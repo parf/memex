@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Memex Knowledge Base</title>
+<meta name="description" content="Memex Knowledge Base: a live, semantic, AI-backed knowledge base for teams or localhost.">
+<meta property="og:title" content="Memex Knowledge Base">
+<meta property="og:description" content="A live, semantic, AI-backed knowledge base for teams or localhost.">
+<meta property="og:url" content="https://memex.work/">
+<meta property="og:type" content="website">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #f6f2ea;
+    --surface: #fffdf8;
+    --ink: #1b2330;
+    --muted: #5b6472;
+    --line: #ddd5c6;
+    --accent: #1f3a5f;
+    --accent-ink: #f6f2ea;
+    --tag: #e9e1d1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161d;
+      --surface: #1a2029;
+      --ink: #e9e4d8;
+      --muted: #9aa3b2;
+      --line: #2c3442;
+      --accent: #9dbbe6;
+      --accent-ink: #12161d;
+      --tag: #242c38;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
+  header.top {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 22px 0; gap: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: .01em; }
+  .brand img { width: 28px; height: 28px; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 15px; }
+  nav a:hover { color: var(--ink); }
+  .hero { padding: 56px 0 44px; border-bottom: 1px solid var(--line); }
+  .status {
+    display: inline-block; font-size: 13px; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--muted); background: var(--tag); border-radius: 999px; padding: 4px 12px;
+  }
+  h1 {
+    font: 600 clamp(34px, 6.2vw, 58px)/1.08 ui-serif, Georgia, "Times New Roman", serif;
+    margin: 18px 0 16px; letter-spacing: -.01em; text-wrap: balance;
+  }
+  .lede { font-size: clamp(18px, 2.4vw, 21px); color: var(--muted); max-width: 40em; margin: 0 0 28px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+  .btn {
+    display: inline-block; padding: 11px 20px; border-radius: 8px; text-decoration: none;
+    font-weight: 600; font-size: 16px; border: 1px solid var(--accent);
+  }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .btn.ghost { color: var(--accent); }
+  section { padding: 44px 0; border-bottom: 1px solid var(--line); }
+  h2 {
+    font: 600 26px/1.2 ui-serif, Georgia, serif; margin: 0 0 22px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 19px; }
+  .card p { margin: 0; color: var(--muted); font-size: 16px; }
+  .flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 14px; align-items: stretch; }
+  .flow .arrow { align-self: center; color: var(--muted); font-size: 22px; }
+  .flow h3 { margin: 0 0 10px; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .tags li { background: var(--tag); border-radius: 6px; padding: 4px 10px; font-size: 15px; }
+  @media (max-width: 720px) {
+    .flow { grid-template-columns: 1fr; }
+    .flow .arrow { justify-self: center; transform: rotate(90deg); }
+    nav a { margin-left: 12px; }
+  }
+  .note { color: var(--muted); max-width: 44em; }
+  .note a, footer a { color: var(--accent); }
+  footer { padding: 30px 0 48px; color: var(--muted); font-size: 15px; }
+  footer p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div class="brand"><img src="favicon.svg" alt=""> Memex</div>
+    <nav>
+      <a href="#what">What it is</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/parf/memex">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <span class="status">Design stage · no release yet</span>
+    <h1>Memex Knowledge Base</h1>
+    <p class="lede">A live, semantic, AI-backed knowledge base for teams or localhost. It takes in mail,
+      chat, tracker tasks and files, and makes them searchable for people and AI agents.</p>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/parf/memex">View on GitHub</a>
+      <a class="btn ghost" href="#what">What it is</a>
+    </div>
+  </div>
+
+  <section id="what">
+    <h2>Four words</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Live</h3>
+        <p>Knowledge arrives by itself from where work happens and stays in step with its sources.
+          It is not an archive someone has to fill by hand.</p>
+      </div>
+      <div class="card">
+        <h3>Semantic</h3>
+        <p>Items are stored and found by meaning: what they are about, who and what they concern,
+          and what they relate to.</p>
+      </div>
+      <div class="card">
+        <h3>AI-backed</h3>
+        <p>AI classifies, summarizes, links, merges duplicates and ranks. It answers from the stored
+          knowledge and names its sources. People curate and decide.</p>
+      </div>
+      <div class="card">
+        <h3>Shared</h3>
+        <p>Private, group and team-wide knowledge in one place. One person on localhost is the same
+          system with one user.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <div class="flow">
+      <div class="card">
+        <h3>In</h3>
+        <ul class="tags">
+          <li>Mail</li><li>Chat</li><li>Task trackers</li><li>Files</li><li>Codebases</li><li>Agents</li>
+        </ul>
+      </div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="card">
+        <h3>Memex</h3>
+        <ul class="tags">
+          <li>Summaries</li><li>Duplicates</li><li>Related items</li><li>Ranking</li><li>Search</li>
+        </ul>
+      </div>
+      <div class="arrow" aria-hidden="true">→</div>
+      <div class="card">
+        <h3>Out</h3>
+        <ul class="tags">
+          <li>Web</li><li>CLI</li><li>MCP</li><li>Browser extension</li><li>Desktop popup</li><li>Feeds</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="status">
+    <h2>Status</h2>
+    <p class="note">Memex is being designed. There is nothing to install yet; this page describes what is
+      planned. It will be written in TypeScript, installed with npm, and run on Linux and macOS.
+      Follow the work in the <a href="https://github.com/parf/memex">repository</a>.</p>
+  </section>
+
+  <footer>
+    <p>Source-available under the
+      <a href="https://github.com/parf/memex/blob/main/LICENSE.md">PolyForm Noncommercial License 1.0.0</a>:
+      free for non-commercial use. Commercial licenses: <a href="mailto:serg@parf.dev">serg@parf.dev</a>.</p>
+    <p>© Sergey Porfiriev · <a href="https://parf.dev">parf.dev</a></p>
+  </footer>
+
+</div>
+</body>
+</html>
