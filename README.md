@@ -32,3 +32,4 @@ Required Notice: Copyright Sergey Porfiriev (https://parf.dev)
 
 - Project: https://memex.work
 - Author: https://parf.dev
+- Agent Bus (message bus for AI agents, same author): https://parf.dev/agent-bus/
