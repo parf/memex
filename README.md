@@ -2,20 +2,43 @@
 
 A live, semantic, AI-backed knowledge base for teams or localhost.
 
-- **Live.** Knowledge arrives by itself from where work happens (mail, chat, trackers, files, agents)
-  and stays in step with its sources.
-- **Semantic.** Items are stored and found by meaning: what they are about, who and what they concern,
-  and what they are related to.
-- **AI-backed.** AI classifies, summarizes, links, merges duplicates and ranks; it answers questions
-  from the stored knowledge and names its sources. People curate and decide.
-- **Shared.** Private, group and team-wide knowledge in one place. One person on localhost is the same
-  system with one user.
+## What Memex is
 
-Access through a web UI, a CLI, MCP for AI agents, and small apps (browser extension, desktop popup).
+Memex Knowledge Base is a shared memory for a team. Everything a team learns passes through mail, chat,
+task trackers, documents and conversations with AI agents, and most of it is lost there: buried in a
+thread, closed with a ticket, or known to one person. Memex collects that flow into one place and turns
+it into knowledge that anyone on the team, or any AI agent working for the team, can find and build on.
+
+**It is live.** Nobody has to file things by hand. Memex connects to the places where work already
+happens and takes in new items as they arrive, and it keeps them in step with their sources: when a task
+changes or a thread gets a reply, the stored item changes too. Material that is old or resolved
+gradually counts for less, so what comes up first is what still matters. You can also hand it something
+directly: a link, a file, a folder, a whole mailbox or a code repository.
+
+**It is semantic and AI-backed.** Memex stores items by what they mean, not by where they were filed. AI
+does the work a good librarian would do on every item: it writes a short summary, decides what the item
+is about, connects it to related items in both directions, recognizes duplicates and ranks results by
+relevance. When you ask a question, the answer comes from the stored knowledge and points to its
+sources. The AI prepares and suggests; people curate and decide.
+
+**It is shared, and it works just as well for one person.** Each item is private, visible to a group, or
+open to the whole team, and everyone sees exactly what belongs to them. The same system runs on a single
+laptop with one user and a local database, or on a server for a team. That makes it easy to start alone
+and bring others in later.
+
+**It is a tool for people and for AI alike.** People use a web interface, a command line, a browser
+extension and a small desktop popup for instant lookup and capture. AI agents use it through MCP, with
+the same abilities: add knowledge, search it, retrieve it with sources. It can also publish feeds of
+what it knows, privately or in public.
+
+The name comes from Vannevar Bush, who in 1945 described the "memex": a device holding all of a person's
+books, records and communications, linked by trails of association so that anything could be recalled
+quickly. Memex Knowledge Base applies that idea to a team, with AI doing the linking.
 
 ## Status
 
-Design stage. There is no code to run yet.
+Design stage. There is no code to run yet; the section above describes what is planned. It will be
+written in TypeScript and installed with npm.
 
 ## Platforms
 
