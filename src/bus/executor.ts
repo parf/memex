@@ -38,8 +38,10 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
   // a query vector for search: a call, not a job (the core has no #ai access)
   if (role === 'enrich' && typeof msg.embed_query === 'string') {
     try {
-      const r = await doors.embed(embedModel, [msg.embed_query.slice(0, 2000)]);
-      return JSON.stringify({ ok: true, model: embedModel, vector: r.vectors[0], usage: [{ purpose: 'embed-query', model: r.model, cost: r.cost, messageId: r.messageId }] });
+      // the core names the model, so query vectors match the stored ones (H41)
+      const model = typeof msg.model === 'string' && msg.model ? msg.model : embedModel;
+      const r = await doors.embed(model, [msg.embed_query.slice(0, 2000)]);
+      return JSON.stringify({ ok: true, model, vector: r.vectors[0], usage: [{ purpose: 'embed-query', model: r.model, cost: r.cost, messageId: r.messageId }] });
     } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
   }
   const id = jobIdOf(m.topic);

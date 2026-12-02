@@ -1,3 +1,3 @@
 #!/bin/sh
-# memex web package launcher: runs the shared entry from the checkout this package lives in.
-exec bun "$(dirname "$(readlink -f "$0")")/../../bin/memex.ts" "$@"
+# memex web package launcher: runs the bundle built by `bun run build:web` in the checkout.
+exec bun "$(dirname "$(readlink -f "$0")")/dist/web.js" "$@"

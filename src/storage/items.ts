@@ -144,6 +144,15 @@ export class Items {
     return r.rows.map(norm);
   }
 
+  /** Items held back by the secret scan, for the owner to release or purge (Secrets.md). */
+  async heldItems(p: Principal, limit = 50): Promise<ItemRow[]> {
+    const params: unknown[] = [];
+    const where = filterSql(p, {}, params);
+    params.push(Math.min(limit, 200));
+    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where i.held and ${where} order by i.id desc limit $${params.length}`, params);
+    return r.rows.map(norm);
+  }
+
   /** Research suggestions waiting for the owner (Research.md). */
   async suggestions(p: Principal, limit = 50): Promise<ItemRow[]> {
     const params: unknown[] = [];

@@ -137,3 +137,26 @@ test('a link to research from a caller without the right: no research after the 
   expect(((await store.items.get(admin, r.data.id))!.extra as any).link.research).toBe(true);
   await store.close();
 });
+
+test('research on a link already stored is queued now; a finished run is not overwritten by a suggestion; held items are listed', async () => {
+  const { api, admin, store } = await setup();
+  const first: any = await api.call(admin, 'link', { url: 'https://d.example.org/page' });
+  expect(first.data.status).toBe('stored');
+  await store.items.mergeExtra(first.data.id, { link: { state: 'fetched' } });
+  await store.db.query(`update items set title='Fetched title', body='fetched body' where id=$1`, [first.data.id]);
+  const again: any = await api.call(admin, 'research', { url: 'https://d.example.org/page' });
+  expect(again.data).toMatchObject({ id: first.data.id, research: 'queued' });
+  expect((await store.jobs.ofItem(first.data.id)).some(j => j.step === 'research')).toBe(true);
+  expect((await store.items.get(admin, first.data.id))).toMatchObject({ title: 'Fetched title', body: 'fetched body' });
+  await store.items.mergeExtra(first.data.id, { research: { state: 'done', run: 1, report: 9 } });
+  const c = client({ seesPrivate: true });
+  expect(((await api.call(c, 'research', { id: first.data.id })) as any).data.research).toBe('done');
+  expect(((await store.items.get(admin, first.data.id))!.extra as any).research).toMatchObject({ state: 'done', report: 9 });
+  const leak: any = await api.call(admin, 'add', { text: 'deploy key AKIA' + 'ABCDEFGHIJKLMNOP here' });
+  expect(leak.data.held).toBe(true);
+  const held: any = await api.call(admin, 'held');
+  expect(held.data.map((x: any) => x.id)).toEqual([leak.data.id]);
+  expect(held.data[0].scan_hits).toContain('aws-key');
+  expect(await api.call(c, 'held')).toMatchObject({ ok: false, error: 'denied' });
+  await store.close();
+});

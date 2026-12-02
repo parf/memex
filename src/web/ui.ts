@@ -98,9 +98,9 @@ export class WebUi {
     if (path === '/add') return page('Add', `<form method=post action="/add">${hidden(form())}<textarea name=text rows=6 placeholder="A link or a text" required></textarea>
       <label><input type=checkbox name=research> research this</label> <button>Add</button></form>`);
     if (path === '/confirm') {
-      const [st, sug] = await Promise.all([call('status'), call('suggestions')]);
+      const [st, sug, held] = await Promise.all([call('status'), call('suggestions'), call('held')]);
       if (!st.ok) return this.err(st);
-      return page('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], form));
+      return page('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form));
     }
     if (path === '/sources') {
       const r = await call('sources');
@@ -164,13 +164,14 @@ function itemView(it: any, related: any[], runs: any[], form: () => string): str
   return `<p class=muted>${esc(it.kind)} from <b>${esc(it.source)}</b>${it.author ? ' by ' + esc(it.author) : ''} · ${esc(String(it.created_at).slice(0, 16))}${it.url ? ` · <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a>` : ''}${it.held ? ' · <b>held back</b>' : ''}</p>
   ${sum ? `<div class=sum><b>${esc(sum.title)}</b><p>${esc(sum.summary)}</p>${(sum.tags ?? []).map((t: string) => `<span class=tag>${esc(t)}</span>`).join(' ')}</div>` : ''}
   ${research}
+  ${it.held ? `<p class=err>Held back by the secret scan: not sent to any model. ${['release', 'purge'].map(a => `<form method=post action="/confirm" class=inline>${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button>${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join(' ')}</p>` : ''}
   <p>${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)} ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)} ${btn('research', 'Research this')} ${btn('archive', 'Archive')} <a href="/item/${it.id}/original">Original</a></p>
   <pre class=body>${esc(it.body)}</pre>
   ${runs.length ? `<h3>Research runs</h3><ul>${runs.map(r => `<li>run ${esc(r.id)}: ${esc(r.state)}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</li>`).join('')}</ul>` : ''}
   ${related.length ? `<h3>Related</h3><ul>${related.map(r => `<li><a href="/item/${r.id}">${esc(r.title)}</a> <span class=muted>${esc(r.how)}</span></li>`).join('')}</ul>` : ''}`;
 }
 
-function confirmView(st: any, sug: any[], form: () => string): string {
+function confirmView(st: any, sug: any[], held: any[], form: () => string): string {
   const f = (fields: Record<string, string | number | boolean>, label: string) =>
     `<form method=post action="/confirm" class=inline>${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button>${label}</button></form>`;
   const est = (st.estimates ?? []).map((e: any) => `<li>${esc(e.source)}: ${esc(e.reason)} — ${esc(e.items)} items, about ${esc(Number(e.cost_usd).toFixed(2))} USD ${f({ estimate: e.id, yes: true }, 'Go')} ${f({ estimate: e.id, yes: false }, 'Decline')}</li>`).join('');
@@ -179,7 +180,7 @@ function confirmView(st: any, sug: any[], form: () => string): string {
   return `<h3>Research suggestions</h3>${s ? `<ul>${s}</ul>` : '<p class=muted>None.</p>'}
   <h3>Estimates</h3>${est ? `<ul>${est}</ul>` : '<p class=muted>None.</p>'}
   <h3>Parked jobs</h3>${parked ? `<ul>${parked}</ul>` : '<p class=muted>None.</p>'}
-  <h3>Held back by the secret scan</h3><p>${esc(st.held_items ?? 0)} items (open one to release or purge it).</p>`;
+  <h3>Held back by the secret scan</h3>${held.length ? `<ul>${held.map(x => `<li><a href="/item/${x.id}">${esc(x.title)}</a> <span class=muted>${esc((x.scan_hits ?? []).join(', '))}</span> ${f({ item: x.id, action: 'release' }, 'Release')} ${f({ item: x.id, action: 'purge' }, 'Purge')}</li>`).join('')}</ul>` : `<p class=muted>${esc(st.held_items ?? 0)} items.</p>`}`;
 }
 
 function sourcesView(d: any, form: () => string): string {

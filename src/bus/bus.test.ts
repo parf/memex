@@ -64,7 +64,7 @@ test('commands parse from text and JSON; mistakes get a short usage line', () =>
   expect(parseCommand('research https://x.org/a read this')).toEqual({ op: 'research', args: { url: 'https://x.org/a', note: 'read this' } });
   expect(parseCommand('research green tea')).toEqual({ op: 'add', args: { text: 'green tea', research: true } });
   expect(parseCommand('confirm estimate 3 yes')).toEqual({ op: 'confirm', args: { estimate: 3, yes: true } });
-  expect(parseCommand('{"op":"search","q":"tea"}')).toEqual({ op: 'search', args: { q: 'tea' } });
+  expect(parseCommand('{"method":"search","q":"tea"}')).toEqual({ op: 'search', args: { q: 'tea' } });
   expect(() => parseCommand('mark 3 maybe')).toThrow('usage: mark');
   expect(() => parseCommand('frobnicate')).toThrow('unknown command');
 });

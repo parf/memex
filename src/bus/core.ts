@@ -107,7 +107,7 @@ export class Core {
   readonly embedQuery: EmbedQuery = async q => {
     if ((await this.budget.state()).left_usd <= 0) return null;
     try {
-      const r = await this.bus.call(this.s.enrich, JSON.stringify({ embed_query: q }), 20000);
+      const r = await this.bus.call(this.s.enrich, JSON.stringify({ embed_query: q, model: this.s.embedModel }), 20000);
       const d = JSON.parse(r.body);
       if (!d.ok || !Array.isArray(d.vector)) return null;
       for (const u of d.usage ?? []) await this.store.usage.record({ ...u, messageId: u.messageId ?? r.messageId });

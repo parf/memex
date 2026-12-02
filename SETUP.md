@@ -18,6 +18,9 @@ memex never holds a provider key or a password: every model call goes through `#
 | `#memex/web@<realm>` | the local endpoint: web screens, HTTP API, feed | `packages/memex-web` (needs host network) |
 | `#memex/mail.in`, `#memex/folder.in`, `#memex/chat.in` | inboxes the connector agents send into | (records only) |
 
+Build the web package first: `bun install && bun run build:web` (a runner package sees only its own
+directory, so `packages/memex-web` holds one built file). Rebuild it after every update.
+
 Install the packages into your runner and register the names. The core needs about 2 GB of memory. The
 executors need no network of their own: they reach the web only through `#ai` and `#fetch`.
 
@@ -25,6 +28,10 @@ Allow sends:
 - the executors may send to `#ai` (and research to `#fetch`); the core may send to the executors;
 - each connector agent may send to its memex inbox, and `#memex` may read from it;
 - `#memex` may write to `#eventlog` (alerts) if you use it.
+
+Admin commands are listed in `agent.json` with the role `memex-admin`, so bus help shows them only to
+the Owner, Maintainers and holders of that role. memex itself treats a person on the bus as the owner
+and every agent as a principal with its own scope.
 
 ## 2. Settings (runner config of `#memex`)
 

@@ -43,3 +43,7 @@ Plans/mvp/scripts/d_*/
 Plans/mvp/Deploy.md
 Plans/mvp/reports/m0-evidence-20261202.md
 config/memex.json
+
+# the web package is built on the host (bun run build:web)
+packages/memex-web/dist/
+packages/memex-web/LICENSE.md

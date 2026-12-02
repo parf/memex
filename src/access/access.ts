@@ -29,6 +29,7 @@ export const OPS: Record<string, Role[]> = {
   source: ['admin'],
   confirm: ['admin'],
   suggestions: ['admin'],
+  held: ['admin'],
   purge: ['admin'],
   token: ['admin'],
   principals: ['admin'],

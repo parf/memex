@@ -128,20 +128,9 @@ export class Api {
       case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface);
       case 'research': {
         if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface);
-        const it = await this.item(p, a);
-        const ex = it.extra as any;
-        if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
-        if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
-        if (ex?.research?.state === 'queued' || ex?.research?.state === 'running') return { research: ex.research.state, id: it.id };
-        // without the research right it leaves a suggestion for the owner (H25)
-        if (!p.mayResearch) {
-          await store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
-          return { research: 'suggested', id: it.id };
-        }
-        await requestResearch({ store }, it.id, str(a, 'how', false) ?? 'topic', p.name);
-        this.d.wake?.();
-        return { research: 'queued', id: it.id };
+        return this.researchItem(p, await this.item(p, a), str(a, 'how', false));
       }
+      case 'held': return (await store.items.heldItems(p, num(a, 'limit', false) ?? 50)).map(it => ({ ...brief(it), scan_hits: (it.extra as any)?.ingest?.scan_hits ?? [] }));
       case 'suggestions': return (await store.items.suggestions(p, num(a, 'limit', false) ?? 50)).map(brief);
 
       // ---- find ----
@@ -281,14 +270,34 @@ export class Api {
   }
 
   /** A link, optionally to research. Without the research right it becomes a suggestion (H25). */
+  /** Research on a stored item: queued with the right, a suggestion without it (H25). */
+  private async researchItem(p: Principal, it: { id: number; held: boolean; extra: Record<string, unknown> }, how?: string) {
+    const ex = it.extra as any;
+    if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
+    if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
+    const state = ex?.research?.state;
+    if (state === 'queued' || state === 'running') return { research: state, id: it.id };
+    if (!p.mayResearch) {
+      // a finished run stays as it is; only the owner may start it again
+      if (state === 'done' || state === 'capped') return { research: state, id: it.id };
+      await this.d.store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
+      return { research: 'suggested', id: it.id };
+    }
+    await requestResearch({ store: this.d.store }, it.id, how ?? 'topic', p.name);
+    this.d.wake?.();
+    return { research: 'queued', id: it.id };
+  }
+
+  /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */
   private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface) {
     const allowed = research && p.mayResearch;
     const r = await this.deliver('link', JSON.stringify({ url, research: allowed, note, surface, by: p.name }), p);
-    if (research && !allowed && r.id && r.status !== 'refused') {
-      await this.d.store.items.mergeExtra(r.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
-      return { ...r, research: 'suggested' };
-    }
-    return { ...r, research: allowed ? 'after-fetch' : r.research };
+    if (!research || !r.id || r.status === 'refused') return r;
+    if (r.status === 'stored' && allowed) return { ...r, research: 'after-fetch' };
+    const it = await this.d.store.items.get(p, r.id);
+    if (!it) return r;
+    const out = await this.researchItem(p, it);
+    return { ...r, research: out.research };
   }
 
   private async deliver(source: string, body: string, p: Principal) {

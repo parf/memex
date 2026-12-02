@@ -10,7 +10,8 @@
   },
   "scripts": {
     "test": "bun test",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "build:web": "bun build bin/memex-web.ts --target=bun --outfile=packages/memex-web/dist/web.js && cp LICENSE.md packages/memex-web/LICENSE.md"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.1",

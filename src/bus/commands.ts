@@ -3,7 +3,7 @@
 
 export interface Command { op: string; args: Record<string, unknown> }
 
-export const HELP = `memex: your knowledge base. Send one command as text, or JSON {"op": ..., ...}.
+export const HELP = `memex: your knowledge base. Send one command as text, or JSON {"method": ..., ...}.
   add <text>                 keep a note; a note starting with "research:" asks for research
   link <url> [note]          keep a web page (fetched once)
   research <id|url|topic>    research an item, a link or a topic (paid, within the daily limit)
@@ -14,12 +14,12 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   status                     counts, jobs, today's spend
 Admin: trace <id>, route <id> <content|research-suggested|ignore>, archive <id>, purge <id>,
   usage, sources, source <add|test|pause|resume|set|sync|reset> <name> [connector],
-  suggestions, confirm estimate <id> yes|no, confirm job <id> retry|drop,
+  suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit`;
 
 const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'purge']);
-const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'principals', 'audit']);
+const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'held', 'principals', 'audit']);
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
@@ -28,8 +28,10 @@ export function parseCommand(body: string): Command {
   if (text.startsWith('{')) {
     let j: any;
     try { j = JSON.parse(text); } catch { throw new Error('body starts with { but is not JSON'); }
-    if (!j || typeof j.op !== 'string') throw new Error('JSON command needs "op"');
-    const { op, ...args } = j;
+    // Agent Bus convention: {"method": ..., args}; "op" is accepted too
+    const op = typeof j?.method === 'string' ? j.method : j?.op;
+    if (typeof op !== 'string') throw new Error('JSON command needs "method"');
+    const { method: _m, op: _o, ...args } = j;
     return { op, args };
   }
   const word = text.split(/\s+/, 1)[0];
