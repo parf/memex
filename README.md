@@ -37,8 +37,11 @@ quickly. Memex Knowledge Base applies that idea to a team, with AI doing the lin
 
 ## Status
 
-Design stage. There is no code to run yet; the section above describes what is planned. It will be
-written in TypeScript and installed with npm.
+MVP in progress, for one owner on one host. It runs as a set of [Agent Bus](https://parf.dev/agent-bus/)
+agents, written in TypeScript on Bun, with an embedded PostgreSQL (PGlite) database. Built and tested so far (not yet released): notes,
+links, mail, chat and folder sources; summaries, vectors and related items; research with sourced
+reports; search; the `memex` command, MCP tools for AI clients, the web screens and a private feed;
+backups with a restore check. Setup: [SETUP.md](SETUP.md).
 
 ## Platforms
 

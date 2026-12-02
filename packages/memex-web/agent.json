@@ -1,0 +1,20 @@
+{
+  "description": "memex web: the local endpoint of memex. Web screens, the HTTP API for MCP clients and desktop capture, and the private feed. Every request carries a memex token; it is relayed to #memex as the token's hash.",
+  "version": "0.2.0",
+  "released": "2026-12-02",
+  "command": "./memex-web",
+  "serves": "itself",
+  "processes": 1,
+  "deadline": "20s",
+  "tags": ["memex"],
+  "license": "SEE LICENSE IN LICENSE.md",
+  "homepage": "https://memex.work",
+  "docs": "https://github.com/parf/memex",
+  "body_formats": ["text"],
+  "needs": { "network": ["localhost"] },
+  "methods": {},
+  "config": {
+    "listen": { "type": "string", "help": "host:port to listen on; default 127.0.0.1:7377. Use the Tailscale address to reach it from other devices (never a public one)" },
+    "allowed_hosts": { "type": "string", "help": "Comma-separated Host names the endpoint answers to; default localhost,127.0.0.1" }
+  }
+}

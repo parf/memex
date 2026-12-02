@@ -1,29 +1,148 @@
 {
-  "description": "memex: a knowledge base on Agent Bus. Keeps mail, notes and research in one searchable store; research requests are answered with a sourced report. Start with help, then search or add.",
-  "version": "0.1.0",
+  "description": "memex: a knowledge base on Agent Bus. Keeps mail, chat, files, links, notes and research in one searchable store, with summaries, related items and sourced research reports. Start with help, then search or add.",
+  "version": "0.2.0",
   "released": "2026-12-02",
   "command": "./bin/memex.ts",
   "serves": "itself",
   "processes": 1,
   "deadline": "20s",
-  "tags": ["memex"],
+  "tags": [
+    "memex"
+  ],
   "license": "SEE LICENSE IN LICENSE.md",
   "homepage": "https://memex.work",
   "docs": "https://github.com/parf/memex",
-  "body_formats": ["text"],
+  "body_formats": [
+    "text",
+    "json"
+  ],
   "methods": {
-    "add": { "help": "Keep a note. A note that starts with research: is researched.", "text": "add <text>", "args": [{ "name": "text", "type": "string", "rest": true, "help": "The note" }] },
-    "research": { "help": "Research a topic now with a searching model and keep the sourced report (paid, within the daily limit).", "text": "research <topic>", "args": [{ "name": "topic", "type": "string", "rest": true, "help": "What to research" }] },
-    "search": { "help": "Full-text search over every item: ids, titles and snippets.", "text": "search <words>", "args": [{ "name": "words", "type": "string", "rest": true, "help": "Search words" }] },
-    "get": { "help": "One item with its body and linked items.", "text": "get <id>", "args": [{ "name": "id", "type": "int", "help": "Item id" }] },
-    "recent": { "help": "The newest items.", "text": "recent [n]", "args": [{ "name": "n", "type": "int", "optional": true, "help": "How many, default 10" }] },
-    "status": { "help": "Counts, jobs and today's spend.", "args": [] }
+    "add": {
+      "help": "Keep a note. A note that starts with research: asks for research.",
+      "text": "add <text>",
+      "args": [
+        {
+          "name": "text",
+          "type": "string",
+          "rest": true,
+          "help": "The note"
+        }
+      ]
+    },
+    "link": {
+      "help": "Keep a web page; it is fetched once through #fetch.",
+      "text": "link <url> [note]",
+      "args": [
+        {
+          "name": "url",
+          "type": "string",
+          "help": "The address"
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "rest": true,
+          "optional": true,
+          "help": "Why it matters"
+        }
+      ]
+    },
+    "research": {
+      "help": "Research an item, a page or a topic with a searching model and keep the sourced report (paid, within the daily limit; agents without the right leave a suggestion).",
+      "text": "research <id|url|topic>",
+      "args": [
+        {
+          "name": "what",
+          "type": "string",
+          "rest": true,
+          "help": "Item id, address or topic"
+        }
+      ]
+    },
+    "search": {
+      "help": "Search what you may see: ids, titles, sources and snippets.",
+      "text": "search <words>",
+      "args": [
+        {
+          "name": "words",
+          "type": "string",
+          "rest": true,
+          "help": "Search words"
+        }
+      ]
+    },
+    "recent": {
+      "help": "The newest items.",
+      "text": "recent [n]",
+      "args": [
+        {
+          "name": "n",
+          "type": "int",
+          "optional": true,
+          "help": "How many, default 30"
+        }
+      ]
+    },
+    "get": {
+      "help": "One item with its body, summary and origin.",
+      "text": "get <id>",
+      "args": [
+        {
+          "name": "id",
+          "type": "int",
+          "help": "Item id"
+        }
+      ]
+    },
+    "status": {
+      "help": "Counts, jobs and today's spend; for the owner also sources, parked jobs and the last backup.",
+      "args": []
+    }
   },
   "config": {
-    "daily_cents": { "type": "int", "help": "Hard daily limit on paid model calls, in US cents; default 100 (1 USD)" },
-    "workers": { "type": "int", "help": "Concurrent jobs in the core; default 4" },
-    "research_model": { "type": "string", "help": "Searching model for research; default perplexity/sonar" },
-    "triage_model": { "type": "string", "help": "Decision model for triage; default typesafe/jev-1.14" },
-    "fetch_sources": { "type": "int", "help": "Cited pages read per research run; default 3" }
+    "owner": {
+      "type": "string",
+      "help": "The user who owns this installation's items; default owner"
+    },
+    "daily_cents": {
+      "type": "int",
+      "help": "Hard daily limit on paid model calls, in US cents; default 100 (1 USD). Can be changed at run time with: limit <usd>"
+    },
+    "workers": {
+      "type": "int",
+      "help": "Concurrent jobs in the core; default 4"
+    },
+    "triage_model": {
+      "type": "string",
+      "help": "Decision model for the first look at new items; default typesafe/jev-1.14"
+    },
+    "research_model": {
+      "type": "string",
+      "help": "Searching model for research; default perplexity/sonar"
+    },
+    "text_model": {
+      "type": "string",
+      "help": "Model for summaries and link reports; default openai/gpt-4.1-mini"
+    },
+    "embed_model": {
+      "type": "string",
+      "help": "Embedding model for vectors; default openai/text-embedding-3-small"
+    },
+    "fetch_sources": {
+      "type": "int",
+      "help": "Cited pages read per research run; default 3"
+    },
+    "imap_agent": {
+      "type": "string",
+      "help": "The #imap/<account> agent of the mail source; without it no mail source is made"
+    },
+    "mail_folder": {
+      "type": "string",
+      "help": "The mailbox folder that agent forwards"
+    },
+    "backup_keep": {
+      "type": "int",
+      "help": "How many daily backups to keep; default 7"
+    }
   }
 }
