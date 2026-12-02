@@ -1,0 +1,109 @@
+// The memex command (Cli.md): a thin client of #memex over the bus with the caller's own bus identity.
+// It never opens the database. Words become the same commands the bus takes; options that text cannot
+// carry (settings, the external-models answer) are sent as a JSON command.
+import { parseCommand, type Command } from '../bus/commands.js';
+
+export const CLI_HELP = `memex <command> [options]
+  add <text> [--research]                 keep a note
+  link <url> [--note <text>] [--research] keep a web page
+  research <id|url|topic>                 research an item, a page or a topic
+  search <words> [--kind k] [--source s] [--limit n]
+  recent [n] | important [n]
+  show <id> | original <id> | related <id> | similar <id> | runs <id> | trace <id>
+  mark <id> read|unread|star|unstar       route <id> <route>    archive <id>    purge <id>
+  sources
+  source add <name> <connector> --external-models yes|no --accepts-research yes|no [--settings '<json>'] [--visibility private|public]
+  source test <name> [<connector>] [--settings '<json>']
+  source pause|resume|sync|reset <name>   source set <name> [--external-models ..] [--settings ..]
+  suggestions | confirm estimate <id> yes|no | confirm job <id> retry|drop
+  confirm item <id> release|purge | confirm suggestion <id>
+  usage | status | audit | principals | limit <usd> | backup [check]
+  token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
+  capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
+Environment: MEMEX_CORE (default #memex@<your realm>).`;
+
+const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how']);
+const BOOL_FLAGS = new Set(['research', 'json']);
+
+export interface CliRequest { cmd: Command; json: boolean }
+
+export function splitArgs(argv: string[]): { pos: string[]; flags: Record<string, string | boolean> } {
+  const pos: string[] = []; const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const m = a.match(/^--([a-z-]+)(?:=(.*))?$/);
+    if (!m) { pos.push(a); continue; }
+    const [, k, inline] = m;
+    if (BOOL_FLAGS.has(k)) { flags[k] = true; continue; }
+    if (!VALUE_FLAGS.has(k)) throw new Error(`unknown option --${k}`);
+    const v = inline ?? argv[++i];
+    if (v === undefined) throw new Error(`--${k} needs a value`);
+    flags[k] = v;
+  }
+  return { pos, flags };
+}
+
+const yesNo = (v: string | boolean | undefined, k: string) => {
+  if (v === undefined) return undefined;
+  if (v === 'yes' || v === 'true') return true;
+  if (v === 'no' || v === 'false') return false;
+  throw new Error(`--${k} is yes or no`);
+};
+
+/** argv (without "memex") → one command for the core. */
+export function cliRequest(argv: string[]): CliRequest {
+  const { pos, flags } = splitArgs(argv);
+  if (!pos.length) return { cmd: { op: 'help', args: {} }, json: Boolean(flags.json) };
+  if (pos[0] === 'show') pos[0] = 'get';
+  const cmd = parseCommand(pos.join(' '));
+  const a = cmd.args;
+  if (flags.research && (cmd.op === 'add' || cmd.op === 'link')) a.research = true;
+  if (typeof flags.note === 'string' && cmd.op === 'link') a.note = flags.note;
+  if (cmd.op === 'source') {
+    if (typeof flags.settings === 'string') {
+      try { a.settings = JSON.parse(flags.settings); } catch { throw new Error('--settings must be JSON'); }
+    }
+    const em = yesNo(flags['external-models'], 'external-models'); if (em !== undefined) a.external_models = em;
+    const ar = yesNo(flags['accepts-research'], 'accepts-research'); if (ar !== undefined) a.accepts_research = ar;
+    if (typeof flags.visibility === 'string') a.visibility = flags.visibility;
+    if (typeof flags.priority === 'string') a.priority = Number(flags.priority);
+    // the add-a-source flow asks both questions explicitly (H34)
+    if (a.action === 'add' && (em === undefined || ar === undefined)) throw new Error('source add needs --external-models yes|no and --accepts-research yes|no');
+  }
+  if (cmd.op === 'search' || cmd.op === 'feed') {
+    for (const k of ['kind', 'source', 'category'] as const) if (typeof flags[k] === 'string') a[k] = flags[k];
+    if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
+  }
+  if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
+  if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
+  if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
+  return { cmd, json: Boolean(flags.json) };
+}
+
+/** What desktop capture adds: a link if the clipboard holds one address, else the text. */
+export function captureCommand(clip: string, research: boolean): Command {
+  const t = clip.trim();
+  if (!t) throw new Error('the clipboard is empty');
+  if (/^https?:\/\/\S+$/i.test(t)) return { op: 'link', args: { url: t, research, surface: 'desktop' } };
+  return { op: 'add', args: { text: t.slice(0, 100_000), research, surface: 'desktop' } };
+}
+
+const one = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').replace(/<\/?b>/g, '');
+
+/** Human output for the terminal; --json prints the raw answer. */
+export function format(op: string, data: any): string {
+  if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions') {
+    if (!Array.isArray(data) || !data.length) return '(nothing)';
+    return data.map((r: any) => `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(r.title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`).join('\n');
+  }
+  if (op === 'related') return Array.isArray(data) && data.length ? data.map((r: any) => `${String(r.id).padStart(6)}  ${one(r.title)}  (${r.how})`).join('\n') : '(nothing)';
+  if (op === 'get') {
+    const sum = data.extra?.enrich?.summarize;
+    return [`#${data.id} ${data.kind} from ${data.source}${data.author ? ` by ${data.author}` : ''} — ${data.title}`, data.url ?? '',
+      sum ? `\n${sum.title}\n${sum.summary}` : '', data.extra?.research ? `research: ${data.extra.research.state}` : '', '', data.body].filter(x => x !== '').join('\n');
+  }
+  if (op === 'original') return data.text ?? `(binary, ${data.size} bytes)`;
+  if (op === 'add' || op === 'link') return `${data.status} item ${data.id}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
+  if (op === 'token' && data.token) return `token for ${data.id}: ${data.token}\n(shown once; memex keeps only its hash)`;
+  return JSON.stringify(data, null, 2);
+}

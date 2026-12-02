@@ -131,7 +131,10 @@ export class Core {
     try { cmd = parseCommand(m.body); } catch (e) { return `error: ${(e as Error).message}`; }
     if (cmd.op === 'help') return HELP;
     const p = await this.access.ofBusSender(m.from);
-    return this.answer(await this.api.call(p, cmd.op, cmd.args, 'bus'));
+    // the memex command and desktop capture reach the core over the bus; they say which they are (H27)
+    const { surface, ...args } = cmd.args as Record<string, unknown> & { surface?: string };
+    const via: Surface = surface === 'cli' || surface === 'desktop' ? surface : 'bus';
+    return this.answer(await this.api.call(p, cmd.op, args, via));
   }
 
   /**

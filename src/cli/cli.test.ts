@@ -1,0 +1,55 @@
+// CLI tests (M13): the words become the core's commands; options carry what text cannot; the M13
+// journey (source add/test/pause, link, research and confirm, estimate, find, trace, purge) runs
+// through the core's bus door, never the database.
+import { test, expect } from 'bun:test';
+import { Store } from '../storage/db';
+import { loadSettings } from '../core/config';
+import { Core, type CoreBus } from '../bus/core';
+import { cliRequest, captureCommand, format, splitArgs } from './cli';
+
+const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+
+test('words and options become one command', () => {
+  expect(cliRequest(['add', 'green', 'tea', '--research']).cmd).toEqual({ op: 'add', args: { text: 'green tea', research: true, surface: 'cli' } });
+  expect(cliRequest(['link', 'https://x.org/a', '--note', 'why']).cmd).toEqual({ op: 'link', args: { url: 'https://x.org/a', note: 'why', surface: 'cli' } });
+  expect(cliRequest(['show', '7']).cmd).toEqual({ op: 'get', args: { id: 7 } });
+  expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5 } });
+  expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)
+    .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', settings: { root: 'notes' }, external_models: false, accepts_research: true } });
+  expect(() => cliRequest(['source', 'add', 'notes', 'folder'])).toThrow('--external-models');
+  expect(() => splitArgs(['--bogus'])).toThrow('unknown option');
+  expect(captureCommand(' https://x.org/p \n', true)).toEqual({ op: 'link', args: { url: 'https://x.org/p', research: true, surface: 'desktop' } });
+  expect(captureCommand('some text', false).op).toBe('add');
+  expect(() => captureCommand('  ', false)).toThrow('empty');
+  expect(format('search', [])).toBe('(nothing)');
+  expect(format('add', { status: 'stored', id: 3, research: 'queued' })).toBe('stored item 3 · research queued');
+});
+
+test('the M13 journey from the terminal, through the bus door only', async () => {
+  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const run = async (...argv: string[]) => {
+    const { cmd } = cliRequest(argv);
+    const out = await core.command({ from: 'parf', body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: String(Math.random()) });
+    if (out!.startsWith('error:')) throw new Error(out!);
+    return JSON.parse(out!);
+  };
+  await run('source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'no', '--settings', '{"filescan_agent":"#filescan/n@t","root":"notes"}');
+  expect(await run('source', 'test', 'notes')).toMatchObject({ ok: true });
+  expect(await run('source', 'pause', 'notes')).toEqual({ name: 'notes', enabled: false });
+  const link = await run('link', 'https://tea.example.org/sencha', '--note', 'sencha harvest notes');
+  const it = await core.store.items.get((await core.access.ofBusSender('parf')), link.id);
+  expect(it!.surface).toBe('cli');
+  const n = await run('add', 'kabusecha', 'shading');
+  await core.store.items.mergeExtra(n.id, { research: { state: 'suggested', reason: 'test' } });
+  expect((await run('suggestions')).map((x: any) => x.id)).toContain(n.id);
+  expect(await run('confirm', 'suggestion', String(n.id))).toMatchObject({ research: 'queued' });
+  const est = await core.store.sources.openEstimate('notes', 'backlog');
+  expect(await run('confirm', 'estimate', String(est), 'yes')).toMatchObject({ state: 'confirmed' });
+  expect((await run('search', 'sencha')).map((x: any) => x.id)).toContain(link.id);
+  expect((await run('trace', String(link.id))).item.id).toBe(link.id);
+  expect(await run('purge', String(link.id))).toEqual({ id: link.id, purged: true });
+  expect(await run('search', 'sencha')).toEqual([]);
+  expect((await run('audit')).map((x: any) => x.op)).toEqual(expect.arrayContaining(['purge', 'confirm', 'source']));
+  await core.close();
+});
