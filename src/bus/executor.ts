@@ -9,16 +9,18 @@ import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { chunk } from '../enrichment/text.js';
 import { jobIdOf } from '../enrichment/worker.js';
 
+export type ExecutorRole = Exclude<InstanceRole, 'core' | 'web'>;
+
 export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 
 /** The steps each executor runs. */
-export const EXECUTOR_STEPS: Record<Exclude<InstanceRole, 'core'>, string[]> = {
+export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage'],
   enrich: ['enrich'],
   research: ['research', 'fetch'],
 };
 
-const HELP: Record<Exclude<InstanceRole, 'core'>, string> = {
+const HELP: Record<ExecutorRole, string> = {
   triage: 'memex triage: decides what a new item is (route and category) with a decision model through #ai. Takes jobs from #memex only.',
   enrich: 'memex enrich: summaries and vectors for items, and query vectors for search, through #ai. Takes jobs from #memex only.',
   research: 'memex research: researches a request with a searching model through #ai and reads pages through #fetch. Takes jobs from #memex only.',
@@ -27,7 +29,7 @@ const HELP: Record<Exclude<InstanceRole, 'core'>, string> = {
 export interface InMessage { from: string; body: string; topic?: string; tag?: string; message_id: string; ask?: string }
 
 /** One message in an executor's inbox; the returned text is the answer on the same route. */
-export async function handleExecutorMessage(role: Exclude<InstanceRole, 'core'>, core: string, doors: Doors, m: InMessage, embedModel: string): Promise<string | null> {
+export async function handleExecutorMessage(role: ExecutorRole, core: string, doors: Doors, m: InMessage, embedModel: string): Promise<string | null> {
   if (m.ask === 'help') return HELP[role];
   if (m.ask) return null;
   if (m.from !== core) return 'error: only #memex sends jobs here';

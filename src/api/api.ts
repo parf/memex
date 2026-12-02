@@ -125,16 +125,9 @@ export class Api {
         const body = JSON.stringify({ text, research: bool(a, 'research') ?? false, surface, addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name });
         return this.deliver('note', body, p);
       }
-      case 'link': {
-        const url = str(a, 'url')!;
-        const body = JSON.stringify({ url, research: bool(a, 'research') ?? false, note: str(a, 'note', false), surface, by: p.name });
-        return this.deliver('link', body, p);
-      }
+      case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface);
       case 'research': {
-        if (a.url !== undefined) {
-          const body = JSON.stringify({ url: str(a, 'url')!, research: true, note: str(a, 'note', false), surface, by: p.name });
-          return this.deliver('link', body, p);
-        }
+        if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface);
         const it = await this.item(p, a);
         const ex = it.extra as any;
         if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
@@ -285,6 +278,17 @@ export class Api {
       }
     }
     throw new Bad('bad-request', `unknown operation ${op}`);
+  }
+
+  /** A link, optionally to research. Without the research right it becomes a suggestion (H25). */
+  private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface) {
+    const allowed = research && p.mayResearch;
+    const r = await this.deliver('link', JSON.stringify({ url, research: allowed, note, surface, by: p.name }), p);
+    if (research && !allowed && r.id && r.status !== 'refused') {
+      await this.d.store.items.mergeExtra(r.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
+      return { ...r, research: 'suggested' };
+    }
+    return { ...r, research: allowed ? 'after-fetch' : r.research };
   }
 
   private async deliver(source: string, body: string, p: Principal) {

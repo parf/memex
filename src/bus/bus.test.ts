@@ -136,3 +136,20 @@ test('the daily limit set by command is kept in the database and survives a rest
   expect((await again.budget.state()).daily_limit_usd).toBe(3);
   await core.close();
 });
+
+test('relay from the local endpoint: the token decides, same answers as the bus; a token hash from anyone else gives nothing', async () => {
+  const { sha256 } = await import('../access/access');
+  const { core } = await start();
+  await core.command(msg('parf', 'add oolong tea notes'));
+  const boss = JSON.parse((await core.command(msg('parf', 'token issue boss admin')))!);
+  const cli = JSON.parse((await core.command(msg('parf', 'token issue claude-code client')))!);
+  const viaBus = JSON.parse((await core.command(msg('parf', 'search oolong')))!);
+  const viaRelay = JSON.parse((await core.command(msg(S.web, JSON.stringify({ token_hash: sha256(boss.token), surface: 'web', op: 'search', args: { q: 'oolong' } }))))!);
+  expect(viaRelay).toEqual({ ok: true, data: viaBus });
+  const denied = JSON.parse((await core.command(msg(S.web, JSON.stringify({ token_hash: sha256(cli.token), op: 'purge', args: { id: 1 } }))))!);
+  expect(denied).toMatchObject({ ok: false, error: 'denied' });
+  expect(JSON.parse((await core.command(msg(S.web, JSON.stringify({ op: 'status' }))))!)).toMatchObject({ ok: false, error: 'denied' });
+  // a stranger sending a token hash is just an agent: no admin
+  expect(await core.command(msg('#stranger@t', JSON.stringify({ op: 'purge', id: 1, token_hash: sha256(boss.token) })))).toMatch(/^error: purge is not allowed/);
+  await core.close();
+});

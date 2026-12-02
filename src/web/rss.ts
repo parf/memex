@@ -1,0 +1,19 @@
+// Syndication (Syndication.md): the owner's newest items as RSS 2.0. Each entry carries the AI title
+// and summary and a link to the Item screen; no item body, no remote content.
+
+export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+
+interface FeedHit { id: number; title: string; kind: string; source: string; created_at: string; summary?: string | null; extra?: any; snippet?: string }
+
+export function rss(title: string, base: string, items: FeedHit[]): string {
+  const entries = items.map(it => {
+    const sum = it.summary ?? it.extra?.enrich?.summarize?.summary ?? '';
+    const t = it.extra?.enrich?.summarize?.title ?? it.title;
+    const link = `${base}/item/${it.id}`;
+    return `<item><title>${esc(t)}</title><link>${esc(link)}</link><guid isPermaLink="false">memex-${it.id}</guid>` +
+      `<pubDate>${new Date(it.created_at).toUTCString()}</pubDate><category>${esc(it.kind)}</category><category>${esc(it.source)}</category>` +
+      `<description>${esc(sum)}</description></item>`;
+  }).join('\n');
+  return `<?xml version="1.0" encoding="utf-8"?>\n<rss version="2.0"><channel><title>${esc(title)}</title><link>${esc(base)}/</link>` +
+    `<description>${esc(title)}: newest items</description>\n${entries}\n</channel></rss>\n`;
+}

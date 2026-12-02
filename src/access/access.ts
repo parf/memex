@@ -47,7 +47,7 @@ export function may(p: Principal, op: string): boolean {
   return Boolean(roles && roles.includes(p.role));
 }
 
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export class Access {
   constructor(private store: Store, private owner: string) {}
@@ -66,7 +66,13 @@ export class Access {
   /** A token presented by a client (MCP, web, syndication, desktop). */
   async ofToken(token: string | null | undefined): Promise<Principal | null> {
     if (!token || !/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
-    const row = await this.store.access.tokenByHash(sha256(token));
+    return this.ofTokenHash(sha256(token));
+  }
+
+  /** The local endpoint hashes the token itself, so the token never travels over the bus. */
+  async ofTokenHash(hash: string | null | undefined): Promise<Principal | null> {
+    if (!hash || !/^[0-9a-f]{64}$/.test(hash)) return null;
+    const row = await this.store.access.tokenByHash(hash);
     if (!row) return null;
     return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
   }

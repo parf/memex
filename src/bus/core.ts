@@ -15,7 +15,8 @@ import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker.js';
 import { enrichSteps } from '../enrichment/enrichers.js';
 import { researchSteps } from '../research/steps.js';
 import { Access } from '../access/access.js';
-import { Api } from '../api/api.js';
+import { Api, type ApiResult } from '../api/api.js';
+import { SURFACES, type Surface } from '../core/model.js';
 import { rescan } from '../ingest/ingest.js';
 import { PATTERNS_VERSION } from '../secrets/scan.js';
 import { backup, checkBackup, alertText } from '../ops/ops.js';
@@ -122,6 +123,7 @@ export class Core {
       return null;
     }
     if (this.executors.has(m.from)) return null;      // executors answer on job topics, never command
+    if (m.from === this.s.web) return m.ask ? null : JSON.stringify(await this.relay(m.body));
     if (m.ask === 'help') return HELP;
     if (m.ask === 'status') return this.answer(await this.api.call(await this.access.ofBusSender(m.from), 'status', {}, 'bus'));
     if (m.ask) return null;
@@ -132,7 +134,22 @@ export class Core {
     return this.answer(await this.api.call(p, cmd.op, cmd.args, 'bus'));
   }
 
-  private answer(r: Awaited<ReturnType<Api['call']>>): string {
+  /**
+   * A request relayed by the local endpoint (#memex/web): {token_hash, surface, op, args}. The
+   * principal is the token's, never the endpoint's own; no token, no access. The answer is the
+   * structured API result, so the endpoint can map it to an HTTP status.
+   */
+  async relay(body: string): Promise<ApiResult> {
+    let r: any;
+    try { r = JSON.parse(body); } catch { return { ok: false, error: 'bad-request', message: 'relay body is not JSON' }; }
+    const p = await this.access.ofTokenHash(typeof r?.token_hash === 'string' ? r.token_hash : null);
+    if (!p) return { ok: false, error: 'denied', message: 'no valid token' };
+    if (typeof r.op !== 'string') return { ok: false, error: 'bad-request', message: 'op is required' };
+    const surface = (SURFACES as readonly string[]).includes(r.surface) ? r.surface as Surface : 'api';
+    return this.api.call(p, r.op, r.args && typeof r.args === 'object' ? r.args : {}, surface);
+  }
+
+  private answer(r: ApiResult): string {
     return r.ok ? JSON.stringify(r.data) : `error: ${r.message}`;
   }
 

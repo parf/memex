@@ -1,7 +1,7 @@
 // Settings, read once at start (Core.md: "one settings model, read once").
 // Names come from the bus (AGENT_BUS_NAME), never from the repository.
 
-export type InstanceRole = 'core' | 'triage' | 'enrich' | 'research';
+export type InstanceRole = 'core' | 'triage' | 'enrich' | 'research' | 'web';
 
 export interface Settings {
   name: string;            // this process's bus name, e.g. #memex@example
@@ -12,6 +12,9 @@ export interface Settings {
   triage: string;          // #memex/triage@<realm>
   research: string;        // #memex/research@<realm>
   enrich: string;          // #memex/enrich@<realm>
+  web: string;             // #memex/web@<realm>: the local endpoint (web, MCP, syndication, desktop)
+  listen: string;          // where the local endpoint listens (web role), host:port
+  allowedHosts: string[];  // Host header values the local endpoint accepts (H33)
   mailIn: string;          // #memex/mail.in@<realm>
   folderIn: string;        // #memex/folder.in@<realm>
   chatIn: string;          // #memex/chat.in@<realm>
@@ -35,6 +38,7 @@ export interface Settings {
 
 function roleOf(name: string): InstanceRole {
   if (/^#memex\/enrich@/.test(name)) return 'enrich';
+  if (/^#memex\/web@/.test(name)) return 'web';
   if (/^#memex\/triage@/.test(name)) return 'triage';
   if (/^#memex\/research@/.test(name)) return 'research';
   if (/^#memex@/.test(name)) return 'core';
@@ -56,7 +60,9 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   return {
     name, realm, role: roleOf(name),
     owner: str('owner', 'owner'),
-    core: at('#memex'), triage: at('#memex/triage'), research: at('#memex/research'), enrich: at('#memex/enrich'),
+    core: at('#memex'), triage: at('#memex/triage'), research: at('#memex/research'), enrich: at('#memex/enrich'), web: at('#memex/web'),
+    listen: str('listen', '127.0.0.1:7377'),
+    allowedHosts: str('allowed_hosts', 'localhost,127.0.0.1').split(',').map(x => x.trim()).filter(Boolean),
     mailIn: at('#memex/mail.in'), folderIn: at('#memex/folder.in'), chatIn: at('#memex/chat.in'), ai: at('#ai'), fetch: at('#fetch'),
     dataDir: str('data_dir', work ? `${work}/db` : ''),
     dailyUsd: num('daily_cents', 100) / 100,

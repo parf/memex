@@ -121,3 +121,19 @@ test('tokens: issued once, work for their principal, revocable; the token never 
   expect(await access.ofToken(t.data.token)).toBeNull();
   await store.close();
 });
+
+test('a link to research from a caller without the right: no research after the fetch, a suggestion instead (H25)', async () => {
+  const { api, admin, store } = await setup();
+  const c = client({ seesPrivate: true });
+  for (const [op, args] of [['link', { url: 'https://a.example.org/x', research: true }], ['research', { url: 'https://b.example.org/y' }]] as const) {
+    const r: any = await api.call(c, op, args, 'mcp');
+    expect(r.data.research).toBe('suggested');
+    const it = (await store.items.get(admin, r.data.id))!;
+    expect((it.extra as any).link.research).toBe(false);
+    expect((it.extra as any).research.state).toBe('suggested');
+  }
+  const r: any = await api.call(admin, 'link', { url: 'https://c.example.org/z', research: true });
+  expect(r.data.research).toBe('after-fetch');
+  expect(((await store.items.get(admin, r.data.id))!.extra as any).link.research).toBe(true);
+  await store.close();
+});
