@@ -29,7 +29,7 @@ Allow sends:
 - each connector agent may send to its memex inbox, and `#memex` may read from it;
 - `#memex` may write to `#eventlog` (alerts) if you use it.
 
-Admin commands are listed in `agent.json` with the role `memex-admin`, so bus help shows them only to
+Admin commands are listed in `agent.json` with the role `memex_admin`, so bus help shows them only to
 the Owner, Maintainers and holders of that role. memex itself treats a person on the bus as the owner
 and every agent as a principal with its own scope.
 

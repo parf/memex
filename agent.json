@@ -101,7 +101,7 @@
     "trace": {
       "help": "The whole story of one item: jobs, model calls with bus message ids, cost.",
       "text": "trace <id>",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "id",
@@ -113,7 +113,7 @@
     "mark": {
       "help": "Mark an item read, unread, starred or unstarred.",
       "text": "mark <id> read|unread|star|unstar",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "id",
@@ -135,7 +135,7 @@
     "route": {
       "help": "Correct an item's route; a person's route sticks.",
       "text": "route <id> <route>",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "id",
@@ -156,7 +156,7 @@
     "archive": {
       "help": "Archive an item.",
       "text": "archive <id>",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "id",
@@ -168,7 +168,7 @@
     "purge": {
       "help": "Remove one item everywhere memex keeps it.",
       "text": "purge <id>",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "id",
@@ -181,13 +181,13 @@
     "sources": {
       "help": "The sources with their state and the external-models answer.",
       "text": "sources",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": []
     },
     "source": {
       "help": "Add, test, pause, resume, set, sync or reset a source (JSON carries settings and both answers).",
       "text": "source <action> <name> [connector]",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "action",
@@ -216,19 +216,19 @@
     "suggestions": {
       "help": "Research suggestions waiting for a go.",
       "text": "suggestions",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": []
     },
     "held": {
       "help": "Items held back by the secret scan.",
       "text": "held",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": []
     },
     "confirm": {
       "help": "Confirm an estimate, retry or drop a parked job, release or purge a held item, start a suggested research.",
       "text": "confirm estimate|job|item|suggestion <id> [answer]",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "what",
@@ -255,13 +255,13 @@
     "usage": {
       "help": "Spending per day and purpose, and the daily limit.",
       "text": "usage",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": []
     },
     "limit": {
       "help": "Set the daily limit in USD.",
       "text": "limit <usd>",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "usd",
@@ -272,7 +272,7 @@
     "backup": {
       "help": "Make a backup now, or check the latest one.",
       "text": "backup [check]",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "check",
@@ -287,7 +287,7 @@
     "token": {
       "help": "Issue a token for a client (shown once) or revoke one.",
       "text": "token issue <name> <role> [label] | token revoke <id>",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "action",
@@ -308,7 +308,7 @@
     "scope": {
       "help": "Widen or narrow what a principal may see and do.",
       "text": "scope <name> private|no-private|research|no-research",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "name",
@@ -329,13 +329,13 @@
     "principals": {
       "help": "Principals with their roles and scopes.",
       "text": "principals",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": []
     },
     "audit": {
       "help": "The audit log of admin operations.",
       "text": "audit [n]",
-      "role": "memex-admin",
+      "role": "memex_admin",
       "args": [
         {
           "name": "n",
