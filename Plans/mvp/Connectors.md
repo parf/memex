@@ -41,7 +41,7 @@ Which upstreams are connected first: [№Q92](QUESTIONS.md#Q92).
 ## Already have
 
 - Upstream agents on this host (from the hand-over listing of 2026-12-01): five `#imap/<account>` agents (one per mailbox), `#slack`, `#telegram/<owner>`, `#filescan/memex`, `#filescan/mdhouse`.
-- Mailbox `<mailbox>` as folder `wiki` on `#imap/<account>`, with one unread test mail and no subscription yet. Which mailbox and which instances: `Deploy.md` ([template](Deploy.md.dist)).
+- Mailbox `<mailbox>` routed by a server rule into its own folder on `#imap/<account>`, subscribed to `#memex/mail.in`. Which mailbox and which instances: `Deploy.md` ([template](Deploy.md.dist)).
 - `#filescan/memex` watching the wiki, with the wiki's secrets directory, its raw sources and its log on its exclude list (the wiki's `AGENTS.md`).
 - **From the Agent Bus documentation, not yet tried by memex; each is confirmed in [№M0](TODO.md#M0):** an IMAP forward goes to an agent (here the mail connector agent `#memex/mail.in@<host>`, registered and subscribed), carries the mail text up to 256 KiB, is sent once, and replays no older mail; the IMAP agent can list and search mail and mark it. FileScan sends to a queue or to RAG only and refuses any other agent ([№Q101](RESOLVED.md#Q101)), resends what was not confirmed, and carries text inline up to 32 KiB.
 - Each connector has a connector agent, `#memex/<connector>.in`, and that agent's inbox is the connector's buffer ([№D45](DECISIONS.md#D45), [№D44](DECISIONS.md#D44)): bounded, strict, drained by memex as fast as ingest stores. Sizes follow what the upstream does when refused ([№H62](DECISIONS.md#H62)).

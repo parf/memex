@@ -56,7 +56,7 @@ None open. The answered threads of this bucket (№Q102, №Q101, №Q100) and �
   Needed before: [№M7](TODO.md#M7), [№M5](TODO.md#M5), [№M6](TODO.md#M6).
   - [ ] the wiki directory through the existing `#filescan/memex` (a second subscriber next to the RAG one; its exclude list already keeps the wiki's secrets directory, its raw sources and its log out) 🌟
   - [ ] the mdhouse directory through the existing `#filescan/mdhouse`
-  - [ ] mailbox `<mailbox>`, folder `wiki` on `#imap/<account>` 🌟
+  - [ ] mailbox `<mailbox>`, its own folder on `#imap/<account>` 🌟
   - [ ] another mailbox with a filter (one of the other `#imap/<account>` agents)
   - [ ] one Telegram chat on `#telegram/<owner>` 🌟
   - [ ] one Slack channel on `#slack`

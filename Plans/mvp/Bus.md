@@ -80,7 +80,7 @@ Every memex record carries the tag `memex` and none is Personal ([№D46](DECISI
 
 - From the hand-over notes of 2026-12-01: the Agent Bus runner `#runner/<user>@<host>`; shared packages in `~/.local/share/agent-bus/agent.d/`, where a package directory may be a link to a checkout; an agent can run as a kept process with its own token; a TypeScript client library in the Agent Bus repository.
 - The upstream agents listed in [Connectors.md](Connectors.md).
-- Registered: the mail connector agent `#memex/mail.in@<host>`, with `#imap/<account>` folder `wiki` subscribed ([№D45](DECISIONS.md#D45)). Bundled with Agent Bus but disabled: `#fetch`. Not there: the other memex agents. Known snag from the same notes: `#filescan/memex` refused a status request from the wiki session for lack of a direct role, so the memex agents must be admitted there explicitly.
+- Registered: the mail connector agent `#memex/mail.in@<host>`, with `#imap/<account>` folder `<folder>` subscribed ([№D45](DECISIONS.md#D45)). Bundled with Agent Bus but disabled: `#fetch`. Not there: the other memex agents. Known snag from the same notes: `#filescan/memex` refused a status request from the wiki session for lack of a direct role, so the memex agents must be admitted there explicitly.
 
 ## Data
 
