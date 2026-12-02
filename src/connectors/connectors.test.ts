@@ -75,7 +75,8 @@ describe('the connector contract, for every connector', () => {
 
 test('mail: forward parsed with sender as data, audience recorded, research marker without a model', async () => {
   const { s, cs } = await withSources();
-  expect(splitForward(FWD('X'))).toBe('X');
+  expect(splitForward(FWD('Subject: x\n\nbody'))).toBe('Subject: x\n\nbody');
+  expect(splitForward('UID 2 (cached; unread)\n' + FWD('Delivered-To: a@b.test\nSubject: y'))).toBe('Delivered-To: a@b.test\nSubject: y');
   const r = await cs.deliver('mail', { body: FWD(RAW('m2', 'research: widget lineup', 'please look')), from: '#imap/x', messageId: 'b3' }, OPTS);
   const it = await s.items.get(admin, r[0].id!);
   expect(it).toMatchObject({ kind: 'mail', source: 'mail', source_key: '<m2@example.test>', author: 'Test Person <person@example.test>', research_marker: true });
@@ -93,7 +94,8 @@ function fakeImap(mails: Record<number, string>, marked: number[][]): ConnectorI
       if (text.startsWith('sync')) return { body: 'fetched 0; more no', messageId: 's' };
       if (text.startsWith('search')) return { body: Object.keys(mails).map(u => `UID ${u} (cached; unread)\nFlags: -\nSubject: x`).join('\n\n'), messageId: 'q' };
       const rd = text.match(/^read (\d+) --no-mark/);
-      if (rd) return { body: FWD(mails[Number(rd[1])]), messageId: 'r' + rd[1] };
+      // the real read answer: a UID line, the warning line, then the raw mail
+      if (rd) return { body: `UID ${rd[1]} (cached; unread)\n` + FWD(mails[Number(rd[1])]), messageId: "r" + rd[1] };
       const mk = text.match(/^mark ([\d,]+) read/);
       if (mk) { marked.push(mk[1].split(',').map(Number)); return { body: 'ok', messageId: 'm' }; }
       throw new Error('unexpected ' + text);

@@ -8,10 +8,19 @@ import type { Connector, ConnectorIO, Delivery } from './contract.js';
 import { contentHash } from '../core/hash.js';
 import { hasResearchMarker } from '../research/marker.js';
 
+const HEADER_LINE = /^[A-Za-z][A-Za-z0-9-]*:[ \t]/;
+
+/**
+ * The raw mail inside what the IMAP agent sends: a forward starts with one warning line, a `read`
+ * answer with a "UID n (…)" line and an "External email: …" line. Both are dropped: the mail starts
+ * at its first header line (a header name has no spaces).
+ */
 export function splitForward(body: string): string {
-  const nl = body.indexOf('\n');
-  const first = nl >= 0 ? body.slice(0, nl) : body;
-  return /untrusted content|not instructions/i.test(first) ? body.slice(nl + 1) : body;
+  const lines = body.split('\n');
+  const max = Math.min(lines.length, 6);
+  let i = 0;
+  while (i < max && !HEADER_LINE.test(lines[i])) i++;
+  return i < max ? lines.slice(i).join('\n') : body;
 }
 
 export function htmlToText(html: string): string {
