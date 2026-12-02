@@ -11,6 +11,7 @@ import { Usage } from './usage.js';
 import { Vectors } from './vectors.js';
 import { Runs } from './research.js';
 import { Sources } from './sources.js';
+import { AccessRepo } from './access.js';
 
 export type Q = PGlite | Transaction;
 
@@ -21,6 +22,7 @@ export class Store {
   readonly vectors: Vectors;
   readonly runs: Runs;
   readonly sources: Sources;
+  readonly access: AccessRepo;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
@@ -29,6 +31,7 @@ export class Store {
     this.vectors = new Vectors(db);
     this.runs = new Runs(db);
     this.sources = new Sources(db);
+    this.access = new AccessRepo(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */

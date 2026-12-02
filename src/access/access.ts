@@ -1,0 +1,88 @@
+// Access (Access.md, H30, H54): who is asking and what they may do. Every caller that is not the
+// admin in person is a principal of its own, with a role and a scope; the default scope is nothing
+// private. Tokens are made by memex, shown once, and kept only as a SHA-256 hash.
+import { createHash, randomBytes } from 'node:crypto';
+import type { Principal, Role } from '../core/model.js';
+import { adminPrincipal } from '../core/model.js';
+import type { Store } from '../storage/db.js';
+
+/** Which roles may call each operation. Admin operations are for the admin only. */
+export const OPS: Record<string, Role[]> = {
+  help: ['admin', 'client', 'capture', 'reader', 'agent'],
+  add: ['admin', 'client', 'capture', 'agent'],
+  link: ['admin', 'client', 'capture', 'agent'],
+  research: ['admin', 'client', 'capture', 'agent'],      // without the right it leaves a suggestion (H25)
+  search: ['admin', 'client', 'agent'],
+  feed: ['admin', 'client', 'agent', 'reader'],
+  get: ['admin', 'client', 'agent'],
+  original: ['admin', 'client', 'agent'],
+  similar: ['admin', 'client', 'agent'],
+  related: ['admin', 'client', 'agent'],
+  runs: ['admin', 'client', 'agent'],
+  status: ['admin', 'client', 'agent'],
+  mark: ['admin'],
+  route: ['admin'],
+  archive: ['admin'],
+  trace: ['admin'],
+  usage: ['admin'],
+  sources: ['admin'],
+  source: ['admin'],
+  confirm: ['admin'],
+  suggestions: ['admin'],
+  purge: ['admin'],
+  token: ['admin'],
+  principals: ['admin'],
+  scope: ['admin'],
+  limit: ['admin'],
+  backup: ['admin'],
+  audit: ['admin'],
+  golden: ['admin'],
+};
+
+/** Operations that write an audit line (Ops.md). */
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'backup', 'research']);
+
+export function may(p: Principal, op: string): boolean {
+  const roles = OPS[op];
+  return Boolean(roles && roles.includes(p.role));
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+export class Access {
+  constructor(private store: Store, private owner: string) {}
+
+  /**
+   * A bus sender: a person (no #) on the bus is the admin in person (the bus admits only who the
+   * Owner allowed); an agent is its own principal, by default reading nothing private (H30).
+   */
+  async ofBusSender(from: string): Promise<Principal> {
+    if (!from.startsWith('#')) return adminPrincipal(this.owner);
+    const row = await this.store.access.principal(from);
+    if (row) return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
+    return { name: from, user: this.owner, role: 'agent', seesPrivate: false, mayResearch: false };
+  }
+
+  /** A token presented by a client (MCP, web, syndication, desktop). */
+  async ofToken(token: string | null | undefined): Promise<Principal | null> {
+    if (!token || !/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
+    const row = await this.store.access.tokenByHash(sha256(token));
+    if (!row) return null;
+    return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
+  }
+
+  /** Make a principal with one token; the token is returned once and never stored. */
+  async issue(name: string, role: Role, label = '', scope: { seesPrivate?: boolean; mayResearch?: boolean } = {}): Promise<{ token: string; id: string }> {
+    if (!/^[a-z0-9][a-z0-9._-]{1,40}$/i.test(name)) throw new Error('principal name: letters, digits, . _ - only');
+    const existing = await this.store.access.principal(name);
+    if (existing && existing.role !== role) throw new Error(`principal ${name} exists with role ${existing.role}`);
+    // a new client sees nothing private until the admin widens its scope (H30); the admin token sees all
+    const seesPrivate = role === 'admin' ? true : existing?.sees_private ?? scope.seesPrivate ?? false;
+    const mayResearch = role === 'admin' ? true : existing?.may_research ?? scope.mayResearch ?? false;
+    await this.store.access.upsertPrincipal({ name, user_name: this.owner, role, sees_private: seesPrivate, may_research: mayResearch });
+    const id = randomBytes(4).toString('hex');
+    const token = `mx_${id}_${randomBytes(24).toString('base64url')}`;
+    await this.store.access.addToken(id, sha256(token), name, label);
+    return { token, id };
+  }
+}

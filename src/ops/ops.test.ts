@@ -1,0 +1,55 @@
+// Ops tests (M19 acceptance): backup readable by its user only, restore check counts items, status, trace.
+import { test, expect, afterAll } from 'bun:test';
+import { mkdtempSync, rmSync, statSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store } from '../storage/db';
+import { Budget } from '../models/budget';
+import { backup, checkBackup, status, trace, alertText } from './ops';
+import { adminPrincipal } from '../core/model';
+
+const dirs: string[] = [];
+afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+const enc = (s: string) => new TextEncoder().encode(s);
+
+async function withItems(n: number) {
+  const s = await Store.open(':memory:');
+  for (let i = 0; i < n; i++) await s.items.store({ kind: 'note', source: 'note', sourceKey: 'k' + i, contentHash: 'h' + i, title: 't' + i, body: 'b',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: enc('x' + i), truncated: false } }, [{ step: 'free' }]);
+  return s;
+}
+
+test('a backup restores into an empty place with the same item count; files are private; old ones age out', async () => {
+  const s = await withItems(3);
+  const dir = mkdtempSync(join(tmpdir(), 'memex-bk-')); dirs.push(dir);
+  const b = await backup(s, join(dir, 'b'), 2);
+  expect(b.items).toBe(3);
+  expect(statSync(b.path).mode & 0o777).toBe(0o600);
+  expect(statSync(join(dir, 'b')).mode & 0o777).toBe(0o700);
+  const chk = await checkBackup(s);
+  expect(chk).toMatchObject({ ok: true, items: 3, expected: 3 });
+  await Bun.sleep(1100); await backup(s, join(dir, 'b'), 2);
+  await Bun.sleep(1100); await backup(s, join(dir, 'b'), 2);
+  expect(readdirSync(join(dir, 'b')).length).toBe(2);
+  const st: any = await status(s, new Budget(s, () => 1), adminPrincipal('owner'));
+  expect(st.last_backup.items).toBe(3);
+  await s.close();
+});
+
+test('status shows parked jobs, sources with their external-models answer; trace explains one item', async () => {
+  const s = await withItems(1);
+  await s.sources.ensure({ name: 'mail', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: false, accepts_research: true, enrichers: null, priority: 0 });
+  const j = await s.jobs.lease(60); await s.jobs.fail(j!.id, 'x', 1, 0);
+  await s.usage.record({ purpose: 'triage', model: 'jev', cost: 0.001, itemId: 1, messageId: 'abc123' });
+  const st: any = await status(s, new Budget(s, () => 1), adminPrincipal('owner'));
+  expect(st.parked.length).toBe(1);
+  expect(st.sources[0]).toMatchObject({ name: 'mail', external_models: false });
+  const client = { name: 'c', user: 'owner', role: 'client' as const, seesPrivate: false, mayResearch: false };
+  expect(Object.keys(await status(s, new Budget(s, () => 1), client))).not.toContain('sources');
+  const t: any = await trace(s, 'owner', 1);
+  expect(t.calls[0]).toMatchObject({ purpose: 'triage', bus_message_id: 'abc123' });
+  expect(t.cost_usd).toBe(0.001);
+  expect(t.history.length).toBe(1);
+  expect(alertText('job-parked', 'job 5\nenrich')).toBe('job-parked: job 5 enrich');
+  await s.close();
+});

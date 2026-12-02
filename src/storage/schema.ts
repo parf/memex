@@ -210,6 +210,44 @@ create table if not exists estimates(
   decided_by text
 );
 alter table jobs add column if not exists estimate_id bigint;`,
+  // v7: Access and Ops: principals, tokens (hashes only), the audit log, backup checks.
+  `
+create table if not exists principals(
+  name text primary key,
+  user_name text not null,
+  role text not null,
+  sees_private boolean not null default false,
+  may_research boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists tokens(
+  id text primary key,
+  hash text not null unique,
+  principal text not null references principals(name),
+  label text not null default '',
+  created_at timestamptz not null default now(),
+  last_used timestamptz,
+  revoked_at timestamptz
+);
+create table if not exists audit(
+  id bigserial primary key,
+  at timestamptz not null default now(),
+  principal text not null,
+  op text not null,
+  target text,
+  detail jsonb not null default '{}'
+);
+create table if not exists backups(
+  id bigserial primary key,
+  at timestamptz not null default now(),
+  path text not null,
+  size bigint not null,
+  items int not null,
+  checked_at timestamptz,
+  check_items int,
+  check_ok boolean
+);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
