@@ -25,6 +25,12 @@ export interface Settings {
   maxModelChars: number;   // largest text sent to a model (H36)
   maxOriginalBytes: number;// largest original stored (H36)
   fetchSources: number;    // how many cited pages research reads
+  textModel: string;       // summaries and link reports
+  embedModel: string;      // vectors (H41: every vector is tagged with it)
+  backupDir: string;       // where daily backups go (core only); empty = no backups
+  backupKeep: number;
+  imapAgent: string;       // the mail source's IMAP agent; empty = no mail source made at start
+  mailFolder: string;
 }
 
 function roleOf(name: string): InstanceRole {
@@ -60,5 +66,11 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     maxModelChars: num('max_model_chars', 12000),
     maxOriginalBytes: num('max_original_bytes', 5 * 1024 * 1024),
     fetchSources: num('fetch_sources', 3),
+    textModel: str('text_model', 'openai/gpt-4.1-mini'),
+    embedModel: str('embed_model', 'openai/text-embedding-3-small'),
+    backupDir: str('backup_dir', work ? `${work}/backups` : ''),
+    backupKeep: num('backup_keep', 7),
+    imapAgent: str('imap_agent', ''),
+    mailFolder: str('mail_folder', ''),
   };
 }

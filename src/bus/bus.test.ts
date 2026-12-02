@@ -1,0 +1,138 @@
+// Bus tests (M2, M10 acceptance): commands in, jobs out on job:<id>, results back on the same topic;
+// executors take jobs from #memex only; connector inboxes; schedules from #bus only. A fake bus runs
+// the real executor handler in process, with fake #ai and #fetch doors.
+import { test, expect } from 'bun:test';
+import { Store } from '../storage/db';
+import { loadSettings } from '../core/config';
+import { Core, isBusy, type CoreBus } from './core';
+import { handleExecutorMessage, type Doors, type InMessage } from './executor';
+import { parseCommand } from './commands';
+import { FOLDER_OK } from '../connectors/folder';
+
+const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', workers: 4 }) });
+
+const doors: Doors = {
+  async decide(model) { return { answers: { route: { choice: 'note' }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'd1' }; },
+  async chat(model, _sys, user) {
+    if (model === S.researchModel) return { text: '## Summary\nGreen tea is tea [1].', citations: [{ url: 'https://a.example.org/tea', title: 'A' }], cost: 0.01, model, messageId: 'c1' };
+    return { text: JSON.stringify({ title: 'Tea', summary: 'About tea.', tags: ['tea'] }), citations: [], cost: 0.001, model, messageId: 'c2-' + user.length };
+  },
+  async embed(model, input) { return { vectors: input.map((_, i) => [1, 0.5, i * 0.01, 0.2]), cost: 0.0001, model, messageId: 'e1' }; },
+  async fetch(url) { return { page: { url, final_url: url, status: 200, title: 'Tea page', text: 'Green tea grows in hills.', fetched_at: '2026-12-02T00:00:00Z', etag: null, last_modified: null, content_type: 'text/html' }, messageId: 'f1' }; },
+};
+
+const roleOf = (to: string) => to === S.triage ? 'triage' : to === S.enrich ? 'enrich' : to === S.research ? 'research' : null;
+
+function fakeBus(o: { busy?: boolean } = {}) {
+  const pending: Promise<void>[] = [];
+  const sent: { to: string; body: string; topic?: string }[] = [];
+  let core!: Core;
+  let n = 0;
+  const bus: CoreBus = {
+    async send(to, body, opt) {
+      if (o.busy && roleOf(to)) throw Object.assign(new Error('inbox is full'), { kind: 'busy', status: 429 });
+      const id = `m${++n}`;
+      sent.push({ to, body, topic: opt?.topic });
+      const role = roleOf(to);
+      if (role) pending.push((async () => {
+        const answer = await handleExecutorMessage(role, S.core, doors, { from: S.core, body, topic: opt?.topic, message_id: id }, S.embedModel);
+        if (answer !== null) await core.result({ from: to, body: answer, topic: opt?.topic, message_id: `a${id}` });
+      })());
+      return id;
+    },
+    async call(to, body) {
+      if (to === S.enrich) return { body: (await handleExecutorMessage('enrich', S.core, doors, { from: S.core, body, message_id: 'q' }, S.embedModel))!, messageId: 'q' };
+      throw new Error(`no agent ${to}`);
+    },
+    async bigfileGet() { return new TextEncoder().encode('big'); },
+  };
+  return { bus, sent, setCore: (c: Core) => { core = c; }, settle: async () => { while (pending.length) await Promise.all(pending.splice(0)); } };
+}
+
+async function start(o: { busy?: boolean } = {}) {
+  const f = fakeBus(o);
+  const core = await Core.open(S, f.bus, () => {}, await Store.open(':memory:'));
+  f.setCore(core);
+  const drain = async (rounds = 12) => { for (let i = 0; i < rounds; i++) { await core.worker.tick(); await Bun.sleep(15); await f.settle(); } };
+  return { core, f, drain };
+}
+
+const msg = (from: string, body: string, extra: Partial<InMessage> = {}): InMessage => ({ from, body, message_id: 'x' + Math.random(), ...extra });
+
+test('commands parse from text and JSON; mistakes get a short usage line', () => {
+  expect(parseCommand('research 12')).toEqual({ op: 'research', args: { id: 12 } });
+  expect(parseCommand('research https://x.org/a read this')).toEqual({ op: 'research', args: { url: 'https://x.org/a', note: 'read this' } });
+  expect(parseCommand('research green tea')).toEqual({ op: 'add', args: { text: 'green tea', research: true } });
+  expect(parseCommand('confirm estimate 3 yes')).toEqual({ op: 'confirm', args: { estimate: 3, yes: true } });
+  expect(parseCommand('{"op":"search","q":"tea"}')).toEqual({ op: 'search', args: { q: 'tea' } });
+  expect(() => parseCommand('mark 3 maybe')).toThrow('usage: mark');
+  expect(() => parseCommand('frobnicate')).toThrow('unknown command');
+});
+
+test('a research note from a person: stored, triaged, researched, enriched; costs recorded with bus ids', async () => {
+  const { core, drain } = await start();
+  const r = JSON.parse((await core.command(msg('parf', 'research green tea benefits')))!);
+  expect(r).toMatchObject({ status: 'stored', research: 'queued' });
+  await drain();
+  const runs = await core.store.runs.ofItem(r.id);
+  expect(runs[0]).toMatchObject({ state: 'done' });
+  const report = JSON.parse((await core.command(msg('parf', `get ${runs[0].report_item}`)))!);
+  expect(report).toMatchObject({ kind: 'report', parent_id: r.id });
+  const calls = await core.store.usage.ofItem(r.id);
+  expect(calls.map(c => c.purpose)).toContain('research');
+  expect(calls.every(c => c.bus_message_id)).toBe(true);
+  const st = JSON.parse((await core.command(msg('parf', 'status')))!);
+  expect(st.jobs.parked ?? 0).toBe(0);
+  const hits = JSON.parse((await core.command(msg('parf', 'search tea')))!);
+  expect(hits.length).toBeGreaterThan(0);
+  await core.close();
+});
+
+test('executors take jobs from #memex only, on a matching job topic', async () => {
+  const job = JSON.stringify({ job: 5, step: 'triage', attempt: 1, payload: {} });
+  expect(await handleExecutorMessage('triage', S.core, doors, msg('#someone@t', job, { topic: 'job:5' }), 'e')).toBe('error: only #memex sends jobs here');
+  expect(JSON.parse((await handleExecutorMessage('triage', S.core, doors, msg(S.core, job, { topic: 'job:6' }), 'e'))!).ok).toBe(false);
+  expect(JSON.parse((await handleExecutorMessage('enrich', S.core, doors, msg(S.core, job, { topic: 'job:5' }), 'e'))!).error).toContain('does not run triage');
+  expect(await handleExecutorMessage('research', S.core, doors, msg('#x', '', { ask: 'help' }), 'e')).toContain('memex research');
+});
+
+test('an unknown agent sees nothing private; a result from a stranger is not applied', async () => {
+  const { core } = await start();
+  const r = JSON.parse((await core.command(msg('parf', 'add my private plan')))!);
+  expect(await core.command(msg('#other@t', `get ${r.id}`))).toMatch(/^error: no item/);
+  expect(await core.command(msg('#other@t', `purge ${r.id}`))).toMatch(/^error: purge is not allowed/);
+  expect(await core.result(msg('#other@t', '{"ok":true}', { topic: 'job:1' }))).toBe(false);
+  await core.close();
+});
+
+test('a full executor inbox puts the job back without an attempt; schedules only from #bus', async () => {
+  const { core, f } = await start({ busy: true });
+  await core.command(msg('parf', 'add busy day note'));
+  await core.worker.tick(); await Bun.sleep(20);
+  const jobs = await core.store.db.query<{ state: string; attempts: number; step: string }>(`select state, attempts, step from jobs where step='triage'`);
+  expect(jobs.rows[0]).toMatchObject({ state: 'ready' });
+  expect(isBusy({ kind: 'busy' })).toBe(true);
+  expect(await core.command(msg('#stranger@t', 'backup', { topic: 'schedule' }))).toBeNull();
+  expect(f.sent.length).toBe(0);
+  await core.close();
+});
+
+test('folder.in: a FileScan change is stored, then confirmed; an unknown sender is told so', async () => {
+  const { core } = await start();
+  await core.connectors.ensureSource('notes', 'folder', 'owner', { filescan_agent: '#filescan/notes@t', root: 'notes' });
+  const change = JSON.stringify({ change: 'created', path: 'a/tea.md', size: 20, mtime_ns: '1764633600000000000', sha256: 'x', text: '# Tea\nGreen tea notes' });
+  expect(await core.inbox('folder', msg('#filescan/notes@t', change, { topic: 'filescan' }))).toBe(FOLDER_OK);
+  const hits = JSON.parse((await core.command(msg('parf', 'search green')))!);
+  expect(hits[0]).toMatchObject({ title: 'Tea' });
+  expect(await core.inbox('folder', msg('#filescan/other@t', change))).toMatch(/^error/);
+  await core.close();
+});
+
+test('the daily limit set by command is kept in the database and survives a restart', async () => {
+  const { core, f } = await start();
+  expect(JSON.parse((await core.command(msg('parf', 'limit 3')))!)).toEqual({ daily_limit_usd: 3 });
+  const again = new Core(S, core.store, f.bus, () => {});
+  await again.init();
+  expect((await again.budget.state()).daily_limit_usd).toBe(3);
+  await core.close();
+});

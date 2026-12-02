@@ -1,0 +1,87 @@
+// Bus surface: a message to #memex is a command, as text ("search green tea") or as JSON
+// ({"op":"search","q":"green tea"}). Both become one API operation (Bus.md).
+
+export interface Command { op: string; args: Record<string, unknown> }
+
+export const HELP = `memex: your knowledge base. Send one command as text, or JSON {"op": ..., ...}.
+  add <text>                 keep a note; a note starting with "research:" asks for research
+  link <url> [note]          keep a web page (fetched once)
+  research <id|url|topic>    research an item, a link or a topic (paid, within the daily limit)
+  search <words>             search everything you may see
+  recent [n] | important [n] the newest or most important items
+  get <id> | original <id> | similar <id> | related <id> | runs <id>
+  mark <id> read|unread|star|unstar
+  status                     counts, jobs, today's spend
+Admin: trace <id>, route <id> <content|research-suggested|ignore>, archive <id>, purge <id>,
+  usage, sources, source <add|test|pause|resume|set|sync|reset> <name> [connector],
+  suggestions, confirm estimate <id> yes|no, confirm job <id> retry|drop,
+  confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
+  token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit`;
+
+const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'purge']);
+const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'principals', 'audit']);
+
+/** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
+export function parseCommand(body: string): Command {
+  const text = body.trim();
+  if (!text) return { op: 'help', args: {} };
+  if (text.startsWith('{')) {
+    let j: any;
+    try { j = JSON.parse(text); } catch { throw new Error('body starts with { but is not JSON'); }
+    if (!j || typeof j.op !== 'string') throw new Error('JSON command needs "op"');
+    const { op, ...args } = j;
+    return { op, args };
+  }
+  const word = text.split(/\s+/, 1)[0];
+  const cmd = word.toLowerCase();
+  const rest = text.slice(word.length).trim();
+  const parts = rest ? rest.split(/\s+/) : [];
+  const need = (n: number, usage: string) => { if (parts.length < n) throw new Error(`usage: ${usage}`); };
+
+  if (plain.has(cmd)) return { op: cmd, args: cmd === 'audit' && parts[0] ? { limit: Number(parts[0]) } : {} };
+  if (idOps.has(cmd)) { need(1, `${cmd} <id>`); return { op: cmd, args: { id: Number(parts[0]) } }; }
+  switch (cmd) {
+    case 'add': if (!rest) throw new Error('usage: add <text>'); return { op: 'add', args: { text: rest } };
+    case 'link': need(1, 'link <url> [note]'); return { op: 'link', args: { url: parts[0], ...(parts.length > 1 ? { note: rest.slice(parts[0].length).trim() } : {}) } };
+    case 'research': {
+      if (!rest) throw new Error('usage: research <id|url|topic>');
+      if (/^\d+$/.test(rest)) return { op: 'research', args: { id: Number(rest) } };
+      if (/^https?:\/\/\S+$/i.test(parts[0])) return { op: 'research', args: { url: parts[0], ...(parts.length > 1 ? { note: rest.slice(parts[0].length).trim() } : {}) } };
+      return { op: 'add', args: { text: rest, research: true } };
+    }
+    case 'search': if (!rest) throw new Error('usage: search <words>'); return { op: 'search', args: { q: rest } };
+    case 'recent': case 'feed': return { op: 'feed', args: { order: 'newest', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    case 'important': return { op: 'feed', args: { order: 'important', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    case 'mark': {
+      need(2, 'mark <id> read|unread|star|unstar');
+      const m: Record<string, Record<string, boolean>> = { read: { read: true }, unread: { read: false }, star: { starred: true }, unstar: { starred: false } };
+      if (!m[parts[1]]) throw new Error('usage: mark <id> read|unread|star|unstar');
+      return { op: 'mark', args: { id: Number(parts[0]), ...m[parts[1]] } };
+    }
+    case 'route': need(2, 'route <id> <route>'); return { op: 'route', args: { id: Number(parts[0]), route: parts[1] } };
+    case 'source': need(2, 'source <action> <name> [connector]'); return { op: 'source', args: { action: parts[0], name: parts[1], ...(parts[2] ? { connector: parts[2] } : {}) } };
+    case 'confirm': {
+      need(2, 'confirm estimate|job|item|suggestion <id> [answer]');
+      const [what, id, answer] = parts;
+      if (what === 'estimate') { if (answer !== 'yes' && answer !== 'no') throw new Error('usage: confirm estimate <id> yes|no'); return { op: 'confirm', args: { estimate: Number(id), yes: answer === 'yes' } }; }
+      if (what === 'job') return { op: 'confirm', args: { job: Number(id), action: answer } };
+      if (what === 'item') return { op: 'confirm', args: { item: Number(id), action: answer } };
+      if (what === 'suggestion') return { op: 'confirm', args: { suggestion: Number(id) } };
+      throw new Error('usage: confirm estimate|job|item|suggestion <id> [answer]');
+    }
+    case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
+    case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
+    case 'token': {
+      if (parts[0] === 'issue') { need(3, 'token issue <name> <role> [label]'); return { op: 'token', args: { action: 'issue', name: parts[1], role: parts[2], label: parts.slice(3).join(' ') } }; }
+      if (parts[0] === 'revoke') { need(2, 'token revoke <id>'); return { op: 'token', args: { action: 'revoke', id: parts[1] } }; }
+      throw new Error('usage: token issue <name> <role> [label] | token revoke <id>');
+    }
+    case 'scope': {
+      need(2, 'scope <name> private|no-private|research|no-research');
+      const m: Record<string, Record<string, boolean>> = { private: { sees_private: true }, 'no-private': { sees_private: false }, research: { may_research: true }, 'no-research': { may_research: false } };
+      if (!m[parts[1]]) throw new Error('usage: scope <name> private|no-private|research|no-research');
+      return { op: 'scope', args: { name: parts[0], ...m[parts[1]] } };
+    }
+  }
+  throw new Error(`unknown command "${word.slice(0, 40)}"; send help`);
+}

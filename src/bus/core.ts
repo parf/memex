@@ -1,0 +1,208 @@
+// Bus: the core runtime (Core.md, Bus.md). #memex owns the database. Its inbox takes commands (text or
+// JSON, through the API with the sender as principal), job results from the executors (answers on
+// topic job:<id>) and schedule firings from #bus. The connector inboxes (mail.in, folder.in, chat.in)
+// go through their sources. The core itself never calls #ai or #fetch: the executors do.
+import type { Settings } from '../core/config.js';
+import { Store } from '../storage/db.js';
+import { Budget } from '../models/budget.js';
+import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
+import { noteConnector } from '../connectors/note.js';
+import { linkConnector, fetchStep } from '../connectors/link.js';
+import { mailConnector } from '../connectors/mail.js';
+import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
+import { chatConnector } from '../connectors/chat.js';
+import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker.js';
+import { enrichSteps } from '../enrichment/enrichers.js';
+import { researchSteps } from '../research/steps.js';
+import { Access } from '../access/access.js';
+import { Api } from '../api/api.js';
+import { rescan } from '../ingest/ingest.js';
+import { PATTERNS_VERSION } from '../secrets/scan.js';
+import { backup, checkBackup, alertText } from '../ops/ops.js';
+import type { EmbedQuery } from '../search/search.js';
+import { parseCommand, HELP } from './commands.js';
+import type { InMessage } from './executor.js';
+
+/** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
+export interface CoreBus {
+  send(to: string, body: string, o?: { topic?: string; tag?: string }): Promise<string>;
+  call(to: string, body: string, timeoutMs: number): Promise<{ body: string; messageId: string }>;
+  bigfileGet(record: string, name: string): Promise<Uint8Array>;
+}
+
+export type InboxKind = 'mail' | 'folder' | 'chat';
+
+export const SCHEDULES = ['mail-catchup', 'backup', 'backup-check', 'rescan'] as const;
+
+/** A send that the bus refused because the inbox is full: flow control, not a failure (D44). */
+export function isBusy(e: unknown): boolean {
+  const x = e as { kind?: string; status?: number; message?: string };
+  return x?.kind === 'busy' || x?.status === 429 || /\bbusy\b|inbox is full/i.test(String(x?.message ?? ''));
+}
+
+export class Core {
+  readonly api: Api;
+  readonly worker: Worker;
+  readonly connectors: Connectors;
+  readonly access: Access;
+  readonly budget: Budget;
+  readonly io: ConnectorIO;
+  private limitUsd: number;
+  private readonly executors: Set<string>;
+  private readonly eventlog: string;
+
+  constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
+    this.limitUsd = s.dailyUsd;
+    this.executors = new Set([s.triage, s.enrich, s.research]);
+    this.eventlog = s.realm ? `#eventlog@${s.realm}` : '#eventlog';
+    this.budget = new Budget(store, () => this.limitUsd);
+    this.connectors = new Connectors(store, [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector]);
+    this.access = new Access(store, s.owner);
+    this.io = { call: (to, text, t) => bus.call(to, text, t ?? 60000), bigfileGet: (r, n) => bus.bigfileGet(r, n), realm: s.realm };
+    const transport: JobTransport = {
+      send: async (to, topic, body) => {
+        try { return { ok: true, messageId: await bus.send(to, body, { topic }) }; }
+        catch (e) { return isBusy(e) ? { ok: false, busy: true } : { ok: false, error: (e as Error).message }; }
+      },
+    };
+    const steps = [
+      ...enrichSteps({ enrichExecutor: s.enrich, nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: s.maxModelChars, textModel: s.textModel, embedModel: s.embedModel }),
+      ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
+        maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources }),
+      fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
+    ];
+    this.worker = new Worker(store, this.budget, transport, {
+      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5,
+      log: m => { log(m); if (/^job \d+ \S+ parked:/.test(m)) void this.alert('job-parked', m.split(':')[0]); },
+    }, steps);
+    this.api = new Api({
+      store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
+      embedQuery: this.embedQuery, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
+      sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
+      setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
+      wake: () => this.worker.wake(), log,
+    });
+  }
+
+  /** Open the database, make the default sources, restore the kept limit, re-scan old items. */
+  static async open(s: Settings, bus: CoreBus, log: (m: string) => void, store?: Store): Promise<Core> {
+    const st = store ?? await Store.open(s.dataDir);
+    const core = new Core(s, st, bus, log);
+    await core.init();
+    return core;
+  }
+
+  async init(): Promise<void> {
+    const kept = Number(await this.store.getMeta('daily_usd'));
+    if (await this.store.getMeta('daily_usd') !== null && Number.isFinite(kept)) this.limitUsd = kept;
+    await this.connectors.ensureSource('note', 'note', this.s.owner);
+    await this.connectors.ensureSource('link', 'link', this.s.owner);
+    if (this.s.imapAgent && this.s.mailFolder) await this.connectors.ensureSource('mail', 'mail', this.s.owner, { imap_agent: this.s.imapAgent, folder: this.s.mailFolder });
+    const n = await rescan(this.store, PATTERNS_VERSION);
+    if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
+  }
+
+  /** The query vector for search, made by the enrich executor; null means keyword search only. */
+  readonly embedQuery: EmbedQuery = async q => {
+    if ((await this.budget.state()).left_usd <= 0) return null;
+    try {
+      const r = await this.bus.call(this.s.enrich, JSON.stringify({ embed_query: q }), 20000);
+      const d = JSON.parse(r.body);
+      if (!d.ok || !Array.isArray(d.vector)) return null;
+      for (const u of d.usage ?? []) await this.store.usage.record({ ...u, messageId: u.messageId ?? r.messageId });
+      return { model: String(d.model), vector: d.vector };
+    } catch (e) { this.log(`query vector: ${(e as Error).message.slice(0, 120)}`); return null; }
+  };
+
+  /** A message in #memex's inbox: a schedule firing, or a command. The returned text is the answer. */
+  async command(m: InMessage): Promise<string | null> {
+    if (m.topic === 'schedule') {
+      if (!/^#bus(@|$)/.test(m.from)) return null;   // only the bus fires schedules
+      await this.schedule(m.body.trim());
+      return null;
+    }
+    if (this.executors.has(m.from)) return null;      // executors answer on job topics, never command
+    if (m.ask === 'help') return HELP;
+    if (m.ask === 'status') return this.answer(await this.api.call(await this.access.ofBusSender(m.from), 'status', {}, 'bus'));
+    if (m.ask) return null;
+    let cmd;
+    try { cmd = parseCommand(m.body); } catch (e) { return `error: ${(e as Error).message}`; }
+    if (cmd.op === 'help') return HELP;
+    const p = await this.access.ofBusSender(m.from);
+    return this.answer(await this.api.call(p, cmd.op, cmd.args, 'bus'));
+  }
+
+  private answer(r: Awaited<ReturnType<Api['call']>>): string {
+    return r.ok ? JSON.stringify(r.data) : `error: ${r.message}`;
+  }
+
+  /** An answer from an executor on topic job:<id>. Returns false if it is not a job result. */
+  async result(m: InMessage): Promise<boolean> {
+    const id = jobIdOf(m.topic);
+    if (id === null || !this.executors.has(m.from)) return false;
+    await this.worker.onResult(id, m.body, m.message_id);
+    return true;
+  }
+
+  /** A connector inbox message. folder.in answers FileScan only after storing (H29). */
+  async inbox(kind: InboxKind, m: InMessage): Promise<string | null> {
+    if (m.ask === 'help') return `memex ${kind} inbox: ${this.connectors.connector(kind)?.info.help ?? ''}`;
+    if (m.ask) return null;
+    const src = await this.sourceFor(kind, m);
+    if (!src) {
+      await this.store.usage.couldNotIngest(`${kind}.in`, null, 'no source for this sender', m.message_id);
+      return kind === 'folder' ? 'error: no folder source for this sender' : null;
+    }
+    const d: Delivery = { body: m.body, from: m.from, topic: m.topic, tag: m.tag, messageId: m.message_id };
+    const rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log });
+    if (rs.some(r => r.status === 'stored' || r.status === 'updated')) this.worker.wake();
+    return kind === 'folder' ? FOLDER_OK : null;
+  }
+
+  private async sourceFor(kind: InboxKind, m: InMessage): Promise<string | null> {
+    const all = (await this.store.sources.list()).filter(x => x.connector === kind);
+    const st = (x: { settings: Record<string, unknown> }, k: string) => String(x.settings?.[k] ?? '');
+    if (kind === 'mail') return (all.find(x => st(x, 'imap_agent') === m.from) ?? (all.length === 1 && !st(all[0], 'imap_agent') ? all[0] : null))?.name ?? null;
+    if (kind === 'folder') return all.find(x => st(x, 'filescan_agent') === m.from)?.name ?? null;
+    return all.find(x => st(x, 'agent') === m.from && (!st(x, 'channel') || st(x, 'channel') === m.tag))?.name ?? null;
+  }
+
+  /** A schedule firing (Ops.md). */
+  async schedule(name: string): Promise<void> {
+    try {
+      if (name === 'mail-catchup') {
+        for (const src of await this.store.sources.list()) {
+          if (src.connector !== 'mail' || !src.enabled) continue;
+          const r = await this.connectors.catchUp(src.name, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log });
+          if (r?.stored) { this.log(`catch-up ${src.name}: ${r.stored} stored`); this.worker.wake(); }
+          const after = await this.store.sources.get(src.name);
+          if (after?.last_error) await this.alert('connector-error', `${src.name}: ${after.last_error}`);
+        }
+      } else if (name === 'backup') {
+        if (!this.s.backupDir) return;
+        const b = await backup(this.store, this.s.backupDir, this.s.backupKeep);
+        this.log(`backup: ${b.items} items, ${b.size} bytes`);
+        const c = await checkBackup(this.store);
+        if (!c?.ok) await this.alert('backup-failed', `restore check counted ${c?.items ?? -1} of ${c?.expected ?? '?'} items`);
+      } else if (name === 'backup-check') {
+        const c = await checkBackup(this.store);
+        if (c && !c.ok) await this.alert('backup-failed', `restore check counted ${c.items} of ${c.expected} items`);
+      } else if (name === 'rescan') {
+        await rescan(this.store, PATTERNS_VERSION);
+      } else {
+        this.log(`schedule: unknown ${name.slice(0, 40)}`);
+      }
+    } catch (e) {
+      this.log(`schedule ${name}: ${(e as Error).message.slice(0, 200)}`);
+      if (name.startsWith('backup')) await this.alert('backup-failed', (e as Error).message);
+    }
+  }
+
+  /** An alert line for #eventlog, without content (Ops.md). Never fails the caller. */
+  async alert(kind: Parameters<typeof alertText>[0], detail: string): Promise<void> {
+    try { await this.bus.send(this.eventlog, `write memex alert ${alertText(kind, detail)}`); }
+    catch (e) { this.log(`alert not sent: ${(e as Error).message.slice(0, 120)}`); }
+  }
+
+  async close(): Promise<void> { this.worker.stop(); await this.store.close(); }
+}

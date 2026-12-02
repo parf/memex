@@ -1,0 +1,87 @@
+// Bus: the executor side (Bus.md, Research.md). #memex/triage, #memex/enrich and #memex/research hold
+// no database. Each takes job messages from #memex only (topic job:<id>), runs the work through #ai
+// and #fetch, and answers on the same topic with {ok, result, usage}. The core applies the result.
+import type { Bus } from 'ai-agent-bus-sdk';
+import type { InstanceRole, Settings } from '../core/config.js';
+import { callAgent, chat, decide, embed } from '../models/ai.js';
+import { runTriage, runFetch, runResearch, type ResearchDoors, type FetchedPage } from '../research/work.js';
+import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
+import { chunk } from '../enrichment/text.js';
+import { jobIdOf } from '../enrichment/worker.js';
+
+export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
+
+/** The steps each executor runs. */
+export const EXECUTOR_STEPS: Record<Exclude<InstanceRole, 'core'>, string[]> = {
+  triage: ['triage'],
+  enrich: ['enrich'],
+  research: ['research', 'fetch'],
+};
+
+const HELP: Record<Exclude<InstanceRole, 'core'>, string> = {
+  triage: 'memex triage: decides what a new item is (route and category) with a decision model through #ai. Takes jobs from #memex only.',
+  enrich: 'memex enrich: summaries and vectors for items, and query vectors for search, through #ai. Takes jobs from #memex only.',
+  research: 'memex research: researches a request with a searching model through #ai and reads pages through #fetch. Takes jobs from #memex only.',
+};
+
+export interface InMessage { from: string; body: string; topic?: string; tag?: string; message_id: string; ask?: string }
+
+/** One message in an executor's inbox; the returned text is the answer on the same route. */
+export async function handleExecutorMessage(role: Exclude<InstanceRole, 'core'>, core: string, doors: Doors, m: InMessage, embedModel: string): Promise<string | null> {
+  if (m.ask === 'help') return HELP[role];
+  if (m.ask) return null;
+  if (m.from !== core) return 'error: only #memex sends jobs here';
+  let msg: any;
+  try { msg = JSON.parse(m.body); } catch { return JSON.stringify({ ok: false, error: 'job is not JSON' }); }
+  // a query vector for search: a call, not a job (the core has no #ai access)
+  if (role === 'enrich' && typeof msg.embed_query === 'string') {
+    try {
+      const r = await doors.embed(embedModel, [msg.embed_query.slice(0, 2000)]);
+      return JSON.stringify({ ok: true, model: embedModel, vector: r.vectors[0], usage: [{ purpose: 'embed-query', model: r.model, cost: r.cost, messageId: r.messageId }] });
+    } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
+  }
+  const id = jobIdOf(m.topic);
+  if (id === null || msg.job !== id) return JSON.stringify({ ok: false, error: 'a job comes on topic job:<id> with the same id in the body' });
+  if (!EXECUTOR_STEPS[role].includes(msg.step)) return JSON.stringify({ ok: false, error: `${role} does not run ${String(msg.step).slice(0, 30)}` });
+  try {
+    const out = await run(msg.step, doors, msg.payload);
+    return JSON.stringify({ ok: true, result: out.result, usage: out.usage });
+  } catch (e) {
+    return JSON.stringify({ ok: false, error: short(e) });
+  }
+}
+
+async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; usage: unknown[] }> {
+  switch (step) {
+    case 'triage': return runTriage(d, p);
+    case 'fetch': return runFetch(d, p);
+    case 'research': return runResearch(d, p);
+    case 'enrich': return runEnrichJob(d, p, t => chunk(t));
+  }
+  throw new Error(`no step ${step}`);
+}
+
+const short = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);
+
+/** The real doors: #ai for models, #fetch for pages. */
+export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch'>): Doors {
+  return {
+    decide: (model, state, questions) => decide(bus, s.ai, model, state, questions),
+    chat: (model, system, user) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }]),
+    embed: (model, input) => embed(bus, s.ai, model, input),
+    async fetch(url, cond) {
+      const headers: Record<string, string> = {};
+      if (cond?.etag) headers['If-None-Match'] = cond.etag;
+      if (cond?.last_modified) headers['If-Modified-Since'] = cond.last_modified;
+      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true, ...(Object.keys(headers).length ? { headers } : {}) }), 90000);
+      const d = JSON.parse(r.body);
+      const page: FetchedPage = {
+        url, final_url: d.url ?? d.final_url ?? url, status: Number(d.status ?? 0), title: String(d.title ?? ''),
+        text: String(d.text ?? d.body ?? ''), fetched_at: d.fetched_at ?? new Date().toISOString(),
+        etag: d.etag ?? null, last_modified: d.last_modified ?? null, content_type: d.content_type ?? null,
+        ...(Number(d.status) === 304 ? { not_modified: true } : {}),
+      };
+      return { page, messageId: r.messageId };
+    },
+  };
+}
