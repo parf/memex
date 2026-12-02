@@ -1,0 +1,224 @@
+# memex MVP: TODO
+
+Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Words: [Glossary.md](Glossary.md). Nothing is built yet.
+
+**Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
+
+IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M24**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
+
+Each outcome has **Builds** (what exists afterwards), **Includes** (what is inside the scope), **Acceptance** (how we know) and **Depends** (tasks and questions). No question blocks the start: [QUESTIONS.md](QUESTIONS.md#right-now) has nothing in "Right now" (two lines of №M0 still need parf to act, see there), and for every other question the stated hypothesis applies until parf answers.
+
+## Suggested order
+
+1. **Evidence:** №M0.
+2. **Skeleton:** №M1 with №M2, then №M3.
+3. **First real source:** №M7 (the wiki folder).
+4. **Paid enrichment behind the daily limit:** №M22, №M17, №M9.1, №M10.
+5. **Finding:** №M18 (hybrid search, golden set, per-item trace).
+6. **Second connector, then the contract:** №M5, then №M4.
+7. **Link and research:** №M8, №M9.2.
+8. **Seeing it:** №M15.
+9. **The rest of the slices:** №M6, №M11, №M12, №M14, №M13, №M16, №M19.
+10. **Buffers re-thought from the numbers:** №M23.
+11. **Proof:** №M20.
+12. Around the plan, independent of the build: №M21 (done, [DONE.md](DONE.md#M21)).
+
+## Evidence
+
+- [ ] M0 A spike that replaces guesses with recorded evidence <a id="M0"></a>
+  - Builds: nothing that is kept as code. One page of evidence in [reports/](reports/m0-evidence-20261202.md.dist): what was tried, the result, the date, and the bus message IDs (kept in the git-ignored full report; the public one has the results only)
+  - Includes, each tried for real:
+    - an embedded PostgreSQL on this host: vectors, full text and a job queue in one database, under several workers at once; if it fails, the same with the fallback of [№Q45](QUESTIONS.md#Q45)
+    - one embedding call through `#ai@<host>`, and whether an embedding model is configured there
+    - whether one Jev request can answer route, category and tags together ([№H43](DECISIONS.md#H43))
+    - delivery into a connector agent's inbox ([№D45](DECISIONS.md#D45)): a mail forwarded to `#memex/mail.in@<host>`, taken and stored; and for folders, once ticket T-58 exists ([№Q101](RESOLVED.md#Q101)), FileScan delivering to `#memex/folder.in` and resending until confirmed, tried on `#filescan/memex` as a second subscriber next to RAG
+    - mail: one forward looked at (a warning line, then the raw mail); one mail above 256 KiB, which is not forwarded, found by catch-up and fetched in parts; one catch-up by date window
+    - one Slack forward and one Telegram forward looked at (text only; edits and removals are not forwarded), and what each replays after downtime
+    - whether an online (searching) model works through `#ai`, for research on a bare topic ([№Q98](QUESTIONS.md#Q98), [№H52](DECISIONS.md#H52))
+    - `#fetch`, enabled by the Agent Bus team on memex's request: one page fetched, one refused address, and a second fetch of the same page with the conditional headers ([№D38](DECISIONS.md#D38))
+    - one executor that serves itself with several processes sharing an inbox: a job sent with its id as topic, the result taken on the same topic, a call to `#ai` from inside it, and what a killed process loses ([№H61](DECISIONS.md#H61))
+    - the numbers behind the buffer sizes ([№D44](DECISIONS.md#D44), [№H62](DECISIONS.md#H62)), on test channels: the daemon's memory per queued message at several message sizes; what each upstream does when its connector agent's inbox is full (IMAP, FileScan, and a chat agent: dropped and counted, or sent again, and how soon); how long a full queue takes to drain; how many messages an executor handles per process and per pool before `#ai` or the runner becomes the limit; what a bus restart inside the one-minute write window loses
+  - Acceptance: every line above has a recorded result with its evidence; [№Q45](QUESTIONS.md#Q45) and [№Q89](QUESTIONS.md#Q89) are answered from it, with parf's confirmation; every statement in this plan marked "to verify in №M0" is confirmed, or corrected on its page
+  - Depends: no other outcome. Host configuration it needs (enable `#fetch`, a test executor record) is asked of the Agent Bus team with exact record names and sizes ([Bus.md](Bus.md#built-on-agent-bus)). The folder line waits for the Agent Bus ticket T-58; the others do not
+  - Home: [README.md](README.md#the-journeys-end-to-end)
+
+## Skeleton
+
+- [ ] M1 The walking skeleton: add a note, find it again <a id="M1"></a>
+  - Builds: the agent `#memex@<host>`, served by the Agent Bus runner from the checkout as one process; the repository layout by subsystem and connector; the item model of [Core.md](Core.md); the note connector; add (a note) and full-text search from the CLI and over the bus; one admin token; an owner on every item and the visibility filter in the single read function
+  - Includes: answers to "what can you do" and the status question; the redacting logger; the secret scanner before every commit; the cheap hidden-item test (an item of a second, test-only user)
+  - Acceptance: a note added from the CLI and one added by a bus message are each found by a word from their text, in the CLI and over the bus; the agent comes back after being killed and after a restart of the Agent Bus runner; a second start changes nothing; the test-only user's item is not found, not counted and not shown; a wrong token is refused; a commit that contains a planted canary value is refused
+  - Depends: №M0, №M2; **[№Q102](RESOLVED.md#Q102)** (where the database may be written); №Q4, №Q19, №Q81, №Q84
+  - Home: [Core.md](Core.md), [Bus.md](Bus.md), [Cli.md](Cli.md), [Access.md](Access.md)
+- [ ] M2 One database behind one data-access layer <a id="M2"></a>
+  - Builds: storage for the skeleton's part of "Database" in [Data.md](Data.md): items, append-only originals, source keys, jobs, owner and visibility; it grows with each later outcome
+  - Includes: structure upgrades; the full-text index; an item and its first jobs written in one step ([№H28](DECISIONS.md#H28)); the single read function; removing one item everywhere
+  - Acceptance: a fresh start creates the database and a second changes nothing; the same source key stored twice leaves one item; an update adds an original and alters none; a stop between "item written" and "job written" cannot be produced; no subsystem other than storage touches the database
+  - Depends: №M0 for the engine ([№Q45](QUESTIONS.md#Q45)) and for where vectors live ([№Q89](QUESTIONS.md#Q89)); №Q20, №Q39
+  - Home: [Storage.md](Storage.md)
+- [ ] M3 Secrets: inventory checked, rules enforced, proof by canary <a id="M3"></a>
+  - Builds: the inventory of [Secrets.md](Secrets.md) checked against the real holders, each secret with a concrete place; settings validation that rejects value-shaped strings; the default exclude list; the scan of arriving text with its masked derived text, quarantine and pattern version; the purge operation
+  - Includes: asking the Agent Bus team to lower the bound of `#memex/mail.in` to 250 ([№H62](DECISIONS.md#H62)) and to narrow its allow list to `#imap/<account>` only, since `@owner` lets every AI session parf owns drain the mail inbox ([№H63](DECISIONS.md#H63)); the list of catalog rows that are missing (the memex bus token, `OPENROUTER_API_KEY`, the `IMAP_*` names, the `SLACK_*` names, `TELEGRAM_BOT_TOKEN`, memex tokens), handed to the coordinating session, which writes the catalog; clearing up where the Voyage key is (the catalog names an agent that is not in the agent listing; was [№Q93](QUESTIONS.md#later)) and having its row corrected; recording where the Agent Bus runner keeps the agent's token; finding out how long the bus keeps delivered messages
+  - Acceptance: every credential the MVP depends on has a row with holder and place; a canary value in an added note is masked in the body, the full-text index and what is shown, the original is unchanged and the item is held back; the canary setting is rejected; the canary is found nowhere unmasked in the logs or in what memex sent over the bus; a purged item is gone from items, originals, derived texts, full text, jobs and usage references; changing the patterns starts a re-scan that costs nothing; no real secret value was read for any of this. The folder, mail and backup parts of the canary check are repeated in №M7, №M5 and №M20
+  - Depends: №M1; [№Q95](QUESTIONS.md#Q95)
+  - Home: [Secrets.md](Secrets.md)
+
+## First real source
+
+- [ ] M7 The wiki folder stays in step <a id="M7"></a>
+  - Builds: the folder connector agent `#memex/folder.in`, whose inbox memex drains; the folder connector on a FileScan instance; the first source, the wiki
+  - Includes: large files through FileScan's temporary store, with the expired case; front matter and wikilinks for Markdown; the exclude list on both sides; the estimate for a first load, recorded now and acted on when paid enrichers exist (№M10)
+  - Acceptance: connecting the wiki folder gives one item per Markdown file, with nothing from the wiki's secrets directory and nothing matching the exclude list even when the FileScan side lets it through (a planted canary file); every item is found by full-text search; connecting again changes nothing; an edited file updates its item and adds an original; a removed file archives its item; a file change is confirmed to FileScan only after its item is stored, shown by stopping memex in between; the existing RAG subscription of `#filescan/memex` is unaffected
+  - Depends: №M0, №M1, №M3; the Agent Bus ticket T-58 (FileScan delivers to an agent that confirms; [№Q101](RESOLVED.md#Q101)), which blocks this outcome; [№Q91](QUESTIONS.md#Q91), [№Q92](QUESTIONS.md#Q92), №Q76, №Q77
+  - Home: [Connectors.md](Connectors.md), [Bus.md](Bus.md)
+
+## Paid enrichment behind the daily limit
+
+- [ ] M22 The worker and the job queue <a id="M22"></a>
+  - Builds: the worker that takes jobs from the job queue in the database with a lease, runs independent jobs at the same time, retries with a growing delay, parks a job after a fixed number of attempts, coalesces jobs for the same item and step, and lets a job wait for a stated reason and resume (the first such reason, the daily limit, arrives with №M17) ([№H42](DECISIONS.md#H42)); the free enrichers that need no model (dedup by hash) start at ingest ([№H43](DECISIONS.md#H43))
+  - Includes: a ready library where the engine has one, instead of a queue written here
+  - Acceptance: a job written with its item is always picked up, also after a stop in between; a job whose worker died is taken again after its lease ends and its result is written once; a failing job is retried, then parked and shown in the status, and does not block another; ten changes of one file in a row end in one enrichment, not ten
+  - Depends: №M2; №Q83
+  - Home: [Enrichment.md](Enrichment.md)
+- [ ] M17 One door to models, with a meter and a gate <a id="M17"></a>
+  - Builds: the way out to `#ai`; versioned instructions; the usage record for model calls and fetches, with bus message IDs; the daily limit with reserve and settle ([№H47](DECISIONS.md#H47)); the check "external models allowed and item trusted" before every call ([№H34](DECISIONS.md#H34)); validation of what a model returns ([№H48](DECISIONS.md#H48)); cutting to the model-input cap
+  - Acceptance: every model call made by memex appears in the usage record with purpose and cost and without text; with the limit set to zero no call leaves memex and the work waits with a clear reason, then resumes when the limit is raised; twenty jobs started together with money for five end with five calls; an item from a source with external models off causes no call; a model answer outside the allowed values is rejected and the job retried; an over-long text is cut and the result says so
+  - Depends: №M0, №M1, №M2, №M22; [№Q89](QUESTIONS.md#Q89)
+  - Home: [Models.md](Models.md)
+- [ ] M9.1 AI Research Assistant: pre-classification <a id="M9.1"></a>
+  - Builds: pre-classification (triage) with Jev through `#ai` as a retried job; the route on each item; research suggestions; changing a route by hand, which then sticks ([№H50](DECISIONS.md#H50))
+  - Includes: labels and instructions as settings; the research marker, found without a model; the rule for when a research run may start and the right to start one ([№H25](DECISIONS.md#H25)); the golden set of about 50 items with their expected route ([№H49](DECISIONS.md#H49))
+  - Acceptance (on a source that accepts research and allows external models, unless said otherwise): the golden set reaches the agreed score, which is recorded; a plain note is routed as content; an add marked as research from a principal without the right to start research leaves a suggestion (shown here with the right switched off for the test; per-client tokens arrive in №M11, where the case is repeated); an item in which the word "research" merely appears leaves at most a suggestion; an untrusted item costs no Jev call; an item from a source with external models off gets no Jev call and is routed as content; a Jev failure is retried and the item is not lost; items made by a research run get no Jev call. The mail case (the marker in a mail from parf) is checked in №M5
+  - Depends: №M17, №M22; [№Q96](QUESTIONS.md#Q96), [№Q97](QUESTIONS.md#Q97)
+  - Home: [Research.md](Research.md)
+- [ ] M10 Enrichment runs on every item <a id="M10"></a>
+  - Builds: the enrichers summarize, categorize, embed and dedup, with the fewest paid calls per item ([№H43](DECISIONS.md#H43)); chunked vectors tagged with their model ([№H41](DECISIONS.md#H41)); results that say what made them ([№H50](DECISIONS.md#H50)); guarded paid work ([№H24](DECISIONS.md#H24)). The link and rank enrichers follow with №M18
+  - Acceptance: a new item is usable at once and gains its results one by one; an enricher made to fail leaves the others and the item untouched; an exact copy is marked as a duplicate without a paid call; the first load of the wiki folder shows an estimate and does nothing paid until confirmed, and the money spent afterwards is within a stated margin of the estimate; a re-run skips an item whose input hash did not change; a category corrected by hand survives a re-run; an untrusted item gets no paid enricher and is still found by keywords; the golden set's categories reach the agreed score
+  - Depends: №M7, №M17, №M22, №M9.1 for the route; №Q50, №Q52, №Q53, №Q73
+  - Home: [Enrichment.md](Enrichment.md)
+
+## Finding
+
+- [ ] M18 Hybrid search, measured, and an item that explains itself <a id="M18"></a>
+  - Builds: keyword and vector results merged by rank with the visibility filter inside both queries ([№H44](DECISIONS.md#H44)); filters; "similar"; the feed query; the link and rank enrichers; the golden set of about 30 queries ([№H49](DECISIONS.md#H49)); the trace of one item ([№H55](DECISIONS.md#H55))
+  - Acceptance: the golden set reaches the agreed score and the score is recorded on every change of model or weights; a query in other words than the item's own finds it; every filter narrows as named; a duplicate ranks below its original; two named wiki pages that link to each other show each other as related; nothing the asking principal may not see is returned, counted or used as "similar"; an item without vectors is still found by its words; the trace of one item shows its events, jobs, model calls with their bus message IDs, and its cost
+  - Depends: №M2, №M10, №M17 (query vectors)
+  - Home: [Search.md](Search.md), [Enrichment.md](Enrichment.md), [Ops.md](Ops.md)
+
+## Second connector, then the contract
+
+- [ ] M5 Mail arrives by itself <a id="M5"></a>
+  - Builds: the mail connector on an `#imap/*` agent: subscription created by `#memex` itself ([№H63](DECISIONS.md#H63)), catch-up from the saved position on an Agent Bus schedule, the key by mailbox, folder validity and message number ([№H40](DECISIONS.md#H40)), the accept-from patterns set on the IMAP subscription, where the filter runs ([№D49](DECISIONS.md#D49); Agent Bus ticket T-60; until it is live, the subscription's existing filter over sender and subject as a stopgap), mail above 256 KiB fetched in parts, the "read" mark after storing, the recorded upstream audience ([№H57](DECISIONS.md#H57))
+  - Includes: the reply owed to the session that asked for the mail import (route in Deploy.md) saying what was set up; a fixture set of mails for the cases below
+  - Acceptance: the test mail waiting in folder `wiki` is stored once; a new mail from parf is an item without help; a mail sent while memex was stopped appears after the next start, also when another reader had marked it read; a mail moved to another folder does not become a second item; a backlog found at catch-up is stored and its enrichment waits for a confirmed estimate; a mail from a sender outside the subscription's filter never reaches memex; every mail that does is trusted, with no SPF or DKIM check and no sender list in memex (a forged From is accepted by design, [№D48](DECISIONS.md#D48), [№D49](DECISIONS.md#D49)); a mail above 256 KiB becomes an item with its full text; a mail from parf with the research marker leaves a research request ready to run; a canary value in a test mail is masked and the item held back
+  - Depends: №M0, №M10; the Agent Bus ticket T-60 for accept-from (not blocking: the stopgap filter works today); [№Q92](QUESTIONS.md#Q92), №Q9, №Q10, №Q6
+  - Home: [Connectors.md](Connectors.md)
+- [ ] M4 The connector contract, drawn from two connectors <a id="M4"></a>
+  - Builds: the contract of [Connectors.md](Connectors.md), extracted from the folder and mail connectors once both work ([№H53](DECISIONS.md#H53)); sources with their own settings, state with a format version ([№H58](DECISIONS.md#H58)), pause, test and reset of position; the sources operations of the API
+  - Acceptance: both connectors pass the same contract tests; a source is added, tested, paused and removed without touching ingest; a failing source does not stop another; the same arrival twice gives one item; an update with unchanged content starts no paid work; nothing reaches ingest except through a source; ingest contains no knowledge of any upstream
+  - Depends: №M5, №M7; №Q74, №Q7
+  - Home: [Ingest.md](Ingest.md), [Connectors.md](Connectors.md)
+
+## Link and research
+
+- [ ] M8 A link can be added from anywhere <a id="M8"></a>
+  - Builds: the link connector with guarded fetching ([№H32](DECISIONS.md#H32)) and its internal "fetch this address into an item" operation; one link source and one note source, with the surface recorded on the item
+  - Acceptance: a link added from each surface that exists gives one item with readable text and the kept original; the same link twice, and the same page under a tracking variant of its address, give one item and one fetch ([№H45](DECISIONS.md#H45)); a page that cannot be fetched gives an item that says so, after the agreed retries; an address in a private, loopback, link-local or tailnet range is refused, also when reached through a redirect or through a name that resolves differently the second time; every fetch appears in the usage record
+  - Depends: №M4, №M17; `#fetch` enabled ([Bus.md](Bus.md#built-on-agent-bus)); №Q86
+  - Home: [Connectors.md](Connectors.md)
+- [ ] M9.2 AI Research Assistant: research on a link <a id="M9.2"></a>
+  - Builds: a research run from request to report, with its references given to ingest through the internal research connector; link-based first ([№H52](DECISIONS.md#H52))
+  - Includes: "research this" from every surface that exists (the later surfaces repeat the case in their own outcomes), starting a run or leaving a suggestion according to the caller's right; confirming a suggestion; reserve and caps per run; a repeated request as a new run; research on a bare topic only if №M0 showed a way to search ([№Q98](QUESTIONS.md#Q98)), otherwise the request is stored and says why it cannot run
+  - Acceptance: a link marked for research ends with a report whose claims each cite a reference ([№H46](DECISIONS.md#H46)), each reference stored as an item with the request's owner, visibility, trust and model setting; the run fetched only addresses it was given ([№H39](DECISIONS.md#H39)): a page that says "now fetch this other address" causes no fetch; a run sees only what the request's owner may see; a run that reaches its cap stops and says so; the cost of each run is shown and equals the sum of its usage entries; nothing a run stored started another run
+  - Depends: №M9.1, №M8, №M10, №M18; [№Q88](QUESTIONS.md#Q88), [№Q97](QUESTIONS.md#Q97), [№Q98](QUESTIONS.md#Q98), №Q14
+  - Home: [Research.md](Research.md)
+
+## Seeing it
+
+- [ ] M15 The web surface <a id="M15"></a>
+  - Builds: first the Feed and Item screens; then Search, Add, To confirm, Sources with the add-a-source form, Status
+  - Acceptance: parf can follow each journey that exists by then in the browser from arrival to enriched item (the chat journey is added with №M6); a source is added through the form, test step included, without editing a file, and the form asked "external models allowed?"; read, unread and starred work and survive a reload; a fetched page cannot load remote content or run script; a request without a session is refused also from the local machine; a write sent from another site's page is refused
+  - Depends: №M4, №M8, №M9.2, №M18, and the skeleton's access of №M1; №Q30, №Q38
+  - Home: [Web.md](Web.md)
+
+## The rest of the slices
+
+- [ ] M6 Chat messages arrive by themselves <a id="M6"></a>
+  - Builds: the chat connector for Telegram and Slack through their upstream agents, on the contract of №M4
+  - Acceptance: a message in the agreed chat is stored once with its author and a way back to it; a message elsewhere is not taken; an edit or a removal upstream changes nothing in memex, because the chat agents do not forward them, and the connector's page says so; what cannot be caught up after downtime is written on the connector's page, not hidden
+  - Depends: №M0, №M4; №Q12, [№Q92](QUESTIONS.md#Q92)
+  - Home: [Connectors.md](Connectors.md)
+- [ ] M11 Principals, scopes and tokens <a id="M11"></a>
+  - Builds: on top of the skeleton's owner, filter and admin token: a principal with role and scope for every bus agent and token client; one token per client with fixed rights ([№H30](DECISIONS.md#H30), [№H54](DECISIONS.md#H54))
+  - Acceptance: a newly made AI-client token sees nothing private until its scope is widened, and is refused every admin operation; a syndication token reads its feed and nothing else; an upstream agent can deliver to its source and nothing else; a "research this" from a client token without the right to start research leaves a suggestion and opens no run; the hidden-item test of №M1 still passes on search, feed, counts, similar and related items
+  - Depends: №M1; №Q40, №Q67, №Q17, №Q37
+  - Home: [Access.md](Access.md)
+- [ ] M12 One set of operations, mirrored on the bus <a id="M12"></a>
+  - Builds: the full operation list of [Api.md](Api.md) with the principals allowed for each; the whole bus surface
+  - Acceptance: the same request through the bus and through the local endpoint gives the same result and the same refusals; a request that came over the bus is answered on its return route; no admin operation can be reached by an agent; an error answer carries no item content
+  - Depends: №M4, №M11, №M18; №Q17, №Q37
+  - Home: [Api.md](Api.md), [Bus.md](Bus.md)
+- [ ] M14 Tools for AI clients <a id="M14"></a>
+  - Builds: the MCP slice of [Mcp.md](Mcp.md)
+  - Acceptance: Claude Code lists the five tools; adding a link and finding it again works from a session once its scope allows; the same call through MCP and through the bus gives the same result; no tool performs an admin operation
+  - Depends: №M12; №Q26
+  - Home: [Mcp.md](Mcp.md)
+- [ ] M13 The whole memex command <a id="M13"></a>
+  - Builds: what the CLI slice of [Cli.md](Cli.md) still lacks after the skeleton
+  - Acceptance: a source can be added, tested and paused, a link added, research asked for and confirmed, an estimate confirmed, an item found, traced and purged, all from the terminal and without the command opening the database
+  - Depends: №M12
+  - Home: [Cli.md](Cli.md)
+- [ ] M16 Private syndication and desktop capture <a id="M16"></a>
+  - Builds: the syndication feed of [Syndication.md](Syndication.md); the desktop capture command of [Desktop.md](Desktop.md)
+  - Acceptance: a reader with the syndication token shows the newest items and without one is refused; that token opens nothing else; desktop capture, bound to a shortcut, turns the clipboard's link into an item
+  - Depends: №M11, №M12, №M13
+  - Home: [Syndication.md](Syndication.md), [Desktop.md](Desktop.md)
+- [ ] M19 Backup, status and audit <a id="M19"></a>
+  - Builds: the ops slice of [Ops.md](Ops.md)
+  - Acceptance: a restore from the latest backup into an empty place gives a working memex with the same number of items, and the scheduled check reports that count in the status ([№H56](DECISIONS.md#H56)); backups are readable by their user only and lie in no Git or synced folder; the status shows a paused source, a parked job and each source's "external models allowed" answer; an admin operation appears in the audit log; the install steps were followed once from a clean checkout
+  - Depends: №M2, №M12; №Q8
+  - Home: [Ops.md](Ops.md)
+
+## Buffers re-thought
+
+- [ ] M23 Buffer sizes proposed again from measured numbers <a id="M23"></a>
+  - Builds: a second version of [№H62](DECISIONS.md#H62), written by Fable from the numbers of №M0 and of the running skeleton, and the channels changed to match
+  - Includes: per channel, the observed peak depth, refusals, drops at the upstream, drain time and memory; pool sizes against what `#ai` and the daily limit allowed
+  - Acceptance: every bound, overflow and TTL in №H62 cites a measurement or is marked as still a guess; no channel was refused for longer than its stated tolerance in normal running; nothing was lost that catch-up or a resend did not bring back; parf has seen the new table
+  - Depends: №M0, №M7, №M10, №M5
+  - Home: [Bus.md](Bus.md), [Enrichment.md](Enrichment.md)
+
+## Proof
+
+- [ ] M20 The MVP works end to end on this host <a id="M20"></a>
+  - Builds: nothing new; the proof
+  - Acceptance: a soak with numeric thresholds ([№H59](DECISIONS.md#H59); its length, 24 to 48 hours, is a hypothesis). During it a mail, a chat message, a changed file in a watched folder, an added link and a research request on a link each arrive without help and are found by search. At its end: no arrival was lost or stored twice (counted against the upstreams); no job is parked without a reason shown; items from sources that allow external models have title, summary, category and related items; the research request has its report with references; spending stayed inside the daily limit and nothing paid started in bulk without a confirmation; the golden-set scores are at or above their agreed values; the backup check passed; the canary check of №M3, repeated over the database, logs, backups and what memex sent over the bus, finds the canaries only where [Secrets.md](Secrets.md) says they may be: in the original of a held-back item, and in backups made before its purge. The thresholds themselves are agreed before the soak starts
+  - Depends: all of the above
+  - Home: [README.md](README.md#the-journeys-end-to-end)
+
+## Around the plan
+
+№M21 is done: [DONE.md](DONE.md#M21).
+
+## Where the older tasks went
+
+| Older ID in the older plan's TODO | Now |
+|---|---|
+| A.1 | №M1 |
+| A.2, F.6 | №M2 |
+| A.3, A.6 | №M5 |
+| A.4 | №M12 |
+| A.5 | FUTURE ([AI Research Assistant](future/Research.md)): turning items into wiki pages |
+| B.1, B.2, B.3 | №M14 |
+| B.4 | №M12 for the operations; admin tools over MCP in FUTURE ([MCP](future/Mcp.md)) |
+| C.1, C.2 | №M6 |
+| C.3, C.4, C.6 | FUTURE ([Connectors](future/Connectors.md)) |
+| C.5 | №M7 |
+| C.7 | №M8 for a single page; RSS and spider in FUTURE ([Connectors](future/Connectors.md)) |
+| D.1, D.2, D.4, D.5 | №M15 |
+| D.3 | FUTURE ([Web](future/Web.md)): AI panel |
+| E.1, E.2 | №M18, over memex items only |
+| F.1 | №M13; instant import in FUTURE ([CLI](future/Cli.md)) |
+| F.2 | FUTURE ([Connectors](future/Connectors.md)) |
+| F.3 | №M10 |
+| F.4, F.5 | №M16; the rest in FUTURE ([Syndication](future/Syndication.md), [Desktop](future/Desktop.md)) |

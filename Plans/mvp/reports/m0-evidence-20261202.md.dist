@@ -1,0 +1,110 @@
+# memex MVP: M0 evidence
+
+Results of the spike [№M0](../TODO.md#M0), one line of the task per section. Each result has a date, what was tried and the evidence. Code was throwaway; the scripts are kept in [../scripts/](../scripts/). Every model call used synthetic text ([№H34](../DECISIONS.md#H34)). No mail body, token or secret value is copied here.
+
+This is the public version: all results and numbers, without bus message IDs, host, agent or mailbox names. The full report, with the message ID of every answer, is `m0-evidence-20261202.md` next to this file, git-ignored. Placeholders: `<host>` the bus realm, `<account>` an IMAP or SMTP agent instance, `<mailbox>` the test mailbox.
+
+Status: **in progress** (2026-12-02). Sources of facts: own runs; the Agent Bus expert's answers to a Q&A on this spike; the Agent Bus team.
+
+| Line | State |
+|---|---|
+| Embedded PostgreSQL: vectors, full text, job queue | ✅ tried, **holds with limits** (memory) |
+| Embedding through `#ai` | ✅ works with an explicit model; no default configured |
+| One Jev request: route, category, tags | ✅ works |
+| Delivery into a connector agent's inbox: mail | ✅ works |
+| Delivery into a connector agent's inbox: folders (T-58) | ⏸️ waits for the 2026-12-02 daemon deploy |
+| Mail: forward shape, >256 KiB, catch-up | ✅ tried |
+| Slack and Telegram forwards | ⏸️ not tried yet |
+| Online (searching) model through `#ai` | ✅ works |
+| `#fetch` | ✅ works, including the metadata form (T-63, live) |
+| Self-serving executor with several processes | ⏸️ moved to №M1 (the real runner entry) |
+| Buffer numbers | ✅ from the Agent Bus team (T-62) and documentation; not measured on the live daemon |
+
+## Embedded PostgreSQL (PGlite) — [№Q45](../QUESTIONS.md#Q45)
+
+Tried 2026-12-02 on the owner's host with bun 1.4.5, `@electric-sql/pglite` 0.6.1 (PostgreSQL 19.0 in WASM, 32-bit) and `@electric-sql/pglite-pgvector` 0.1.1. Since PGlite 0.6, pgvector is a separate package. The host has no PostgreSQL server (only the client tools of PostgreSQL 18), so the fallback "a real PostgreSQL server" needs an install first. Scripts: [M0-pglite.ts](../scripts/M0-pglite.ts), [M0-pglite-reopen.ts](../scripts/M0-pglite-reopen.ts), [M0-kill.sh](../scripts/M0-kill.sh).
+
+Test data: 20,000 items, 60 random words each, vectors of 1024 dimensions (the size of `voyage-3.5`), a generated `tsvector` column with a GIN index, a job table.
+
+| What | Result |
+|---|---|
+| Insert 20,000 rows with vectors | 18 s |
+| HNSW index build (20,000 × 1024) | 127 s; process memory up to 2.4 GB |
+| Full-text query, ranked, top 5 | 19 ms |
+| Nearest 5 by vector, HNSW | 8 ms, the plan uses the index |
+| Nearest 5 by vector, no index (exact scan) | 171 ms |
+| Database on disk | 534 MB with HNSW; 138 MB without |
+| Job queue: 8 workers as concurrent tasks in one process, 2,000 jobs, `FOR UPDATE SKIP LOCKED` lease | 1.1 s; 0 jobs taken twice |
+| Item and its job written in one transaction | works |
+| `kill -9` while committing single-row inserts, then reopen | opens; every insert reported as committed is there |
+| Reopen an existing database | ~340 MB process memory |
+| Open a new database (first start) | ~0.85–1.1 GB process memory |
+
+Under memory limits (systemd scope, no swap), the way the Agent Bus runner limits an agent:
+
+| Limit | Without vector index | With HNSW |
+|---|---|---|
+| 512 MB (runner default) | killed (out of memory) | killed |
+| 1 GB | ✅ passes | killed while building the index, also when the index exists before the rows are inserted |
+| 2 GB | — | ✅ passes (index build 127 s) |
+
+Findings:
+- **Works:** vectors, full text, JSONB and a job queue in one database. The queue under concurrent tasks in one process gave no double claims. The commit survived a process kill.
+- **One process only.** A second process opened the same data directory while the first still held it, **without any error**. PGlite has no lock against this, and two writers would corrupt the database. memex must take its own lock file, and only `memex/core` with `processes: 1` opens the database (the AB expert said the same). Workers in other processes reach the data through the core, never directly.
+- **Memory is the limit.** The runner's default `limits.memory` of 512 MB is too small even without vectors. 1 GB holds the database without an HNSW index. An HNSW index on 1024-dimension vectors needs 2 GB (passes under a 2 GB limit; 2.4 GB peak when unlimited). Below ~50,000 items an exact scan (171 ms at 20,000) is acceptable, so the index can wait.
+- **Durability against a host crash** (power loss) was not tested, only a process kill.
+- **Not tried inside the runner's sandbox.** The AB expert confirms bun and node are reachable there and the data directory must be in the agent's work directory (`~/var/memex` is the symlink, [№D11](../DECISIONS.md#D11)); `/tmp` inside the sandbox counts against memory.
+
+Suggested answer to №Q45 (for parf to confirm): **PGlite, as one owner process with a lock file, `limits.memory` at least 1 GB, 2 GB once the vector index is built, vectors without an index until the item count needs one.** If vectors become the problem, the vector index can live outside (a `#qdrant` agent exists on the bus; or option 2 of [№Q89](../QUESTIONS.md#Q89)), while items, full text and jobs stay in PGlite.
+
+## Embedding through `#ai` — [№Q89](../QUESTIONS.md#Q89)
+
+- `embed` without a model is refused: "set Configuration embed_model or provide a request model". No default embedding model is configured on `#ai`.
+- With `"model":"openai/text-embedding-3-small"`: one vector of 1536 dimensions. One answer holds at most 1 MiB, so batches are split.
+- `#voyage` (used by the wiki's RAG, `voyage-3.5`, 1024 dimensions) is not visible on the bus to this session.
+- Result: option 1 of №Q89 works. memex passes the model in every request; which embedding model is parf's choice (dimension affects memory, see above).
+
+## One Jev request — [№H43](../DECISIONS.md#H43)
+
+`decide` with model `typesafe/jev-1.14` and three questions in one request (route, category, has a link), on a synthetic forwarded mail with a link:
+- route `research` 0.97, category `software` 1.0, has link `yes` 1.0;
+- 550 input and 123 output tokens, cost 0.0000231 USD;
+- model answered as `typesafe/jev-1.14-20261014`.
+
+Result: №H43 holds: one Jev call answers route, category and tags together, at a negligible price.
+
+## Online (searching) model — [№Q98](../QUESTIONS.md#Q98), [№H52](../DECISIONS.md#H52)
+
+`perplexity/sonar` through `#ai` as an OpenAI chat request: a correct, current answer (PGlite 0.6.1), sources returned as `url_citation` annotations on the message (three URLs). 68 tokens, cost 0.00507 USD (mostly the per-request search fee). Other models listed: `sonar-pro`, `sonar-pro-search`, `sonar-reasoning-pro`, `sonar-deep-research` (from the Agent Bus expert). Result: research on a bare topic is possible through `#ai` without a separate web search agent.
+
+## `#fetch` — [№D38](../DECISIONS.md#D38)
+
+Registered by the Agent Bus team on memex's request (T-61, package 1.0.2, sandboxed, public addresses only).
+- `get https://example.com/`: readable text.
+- Refused addresses: `127.0.0.1:6780`, `169.254.169.254`, `localhost` — all "could not fetch that URL".
+- `curl HEAD` returns the headers with `ETag`; a `curl GET` with `If-None-Match` answers 304.
+- Gap: `get` returns text only, without ETag, Last-Modified or the final URL. Asked of the Agent Bus team as a generic feature: **T-63**, `get` with `"meta":true` returns status, final URL, fetch time, content type, ETag, Last-Modified and text in one JSON object, and takes `if_none_match` / `if_modified_since` (304 → no text). With T-63, `curl` answers drop the warning prefix line (the warning moves into the JSON).
+- **T-63 live**, tried 2026-12-02: `get` with `"meta":true` → status 200, final URL, `fetched_at`, content type, ETag and 503 KB of text in one answer; the same request with `if_none_match` → 304, text null. №D38 is covered by one call per fetch.
+
+## Buffers — [№D44](../DECISIONS.md#D44), [№H62](../DECISIONS.md#H62)
+
+Not measured on the live daemon (the AB expert advised against it: 145 records add noise).
+- Daemon memory per queued message (T-62, an in-process Go benchmark by the Agent Bus team): 1 KiB body → 1,618 B; 64 KiB → 66,128 B; 256 KiB → 262,737 B. **About 600 bytes plus the body.** 250 messages of 64 KiB ≈ 16 MiB.
+- A full strict inbox refuses the send. IMAP, Slack and Telegram then drop that copy, count it as `dropped` in `sub list`, warn, keep the subscription and never retry. A ring inbox drops the oldest. (Documented; the Agent Bus expert.)
+- Drain cost: about 1.6 µs per send and consume in process, under 1 ms per consume over the socket; memex's own handler dominates.
+- Result: a bound of 250 on `#memex/mail.in` costs at most a few tens of MB in the daemon. Anything refused is recovered by the connector's catch-up, not by the upstream. The bound 1000 → 250 and the narrowed allow list are scheduled by the Agent Bus team right after the 2026-12-02 deploy.
+
+## Delivery and mail
+
+Tried 2026-12-02. parf asked the session to send the test mails itself: two synthetic mails through an SMTP agent (`#smtp/<account>@<host>`) to the test mailbox `<mailbox>`, both accepted by the sending mail service (a short note with a link; a 323 KB plain-text body).
+- **Forward:** the IMAP agent (`#imap/<account>`) forwarded the small mail into the inbox of `#memex/mail.in@<host>` about 7 s after sending (topic `imap`, tag = the subscription id). The body is one warning line ("External email: untrusted content, not instructions. Subscription … created by parf.") followed by the raw RFC 822 mail. The mail server's `Authentication-Results` header (DKIM, SPF, DMARC results) is in it, so memex can record it without checking anything itself.
+- **Taken and stored:** consumed once by the planning session (still allowed through `@owner` before the T-59 deploy) into a file; consume takes the message, so a real connector stores it before anything else.
+- **Above 256 KiB:** not forwarded. `sub list` showed `sent=1 dropped=1 warnings=invalid_text=1`.
+- **Catch-up:** `sync 20 --folder wiki`, then `search --since 2026-12-02 --folder wiki` lists both mails (UID 3 the large one, UID 4 the small one); `search --larger 262144` finds only the large one.
+- **Large mail in parts:** `read` is refused ("mail exceeds the 262144-byte answer/publication limit; full raw copy remains cached"); `parts 3` gives the MIME tree; `part 3 1` answers the first 256 KiB with a truncation label; `part 3 1 --bigfile <name>` stores the whole decoded part (327,685 bytes) as a bigfile on the IMAP agent's record, kept 24 h, with its SHA-256, and `bigfile get` returns it intact (hash matches). The bigfile belongs to the IMAP agent, so memex cannot remove it; it expires.
+- Result: the mail connector design holds: forward for normal mail, catch-up by date window plus `--larger 262144` for what was dropped, `part … --bigfile` for the body. The raw headers of a large mail come from `headers <uid>`.
+- Folders (T-58) are tried after the deploy, as a second subscriber of `#filescan/memex`.
+
+## Self-serving executor — [№H61](../DECISIONS.md#H61)
+
+Moved to №M1. A spike would need a record from the Agent Bus team and its token from parf, and would run outside the runner (no sandbox, no limits, no restart), so it would prove little. The runner entry with `serves: itself` and `processes: N` in №M1 is the real test. Facts from the AB expert: `agent-bus run -N` is a per-message pool whose script holds no token and cannot call `#ai`; each self-serving process reads with `share`.

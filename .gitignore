@@ -12,3 +12,35 @@ dist/
 /var/
 *.db
 *.db-*
+
+# scratch and raw output (bus replies, mail dumps): never committed
+tmp/
+*.eml
+*.mbox
+
+# credentials and local-only settings
+secrets/
+*.pem
+*.key
+*.p12
+.npmrc
+*.local.*
+.claude/settings.local.json
+
+# databases and test data
+*.sqlite*
+coverage/
+Plans/mvp/scripts/node_modules/
+Plans/mvp/scripts/data*/
+Plans/mvp/scripts/d_*/
+
+# editors
+.idea/
+.vscode/
+*.swp
+
+# private twins: X.dist is public and committed, X is private and ignored
+Plans/mvp/Deploy.md
+Plans/mvp/reports/m0-evidence-20261202.md
+Plans/mvp/future/COVERAGE.md
+config/memex.json

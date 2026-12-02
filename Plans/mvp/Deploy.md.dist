@@ -1,0 +1,101 @@
+# memex MVP: deployment facts of a host (template)
+
+This is a template. Copy it to `Deploy.md` next to it (git-ignored) and fill in the real values of your host. The public plan pages never name a host, an agent instance, a mailbox, a subscription or a secret location; they use the placeholders below and point here. `Deploy.md` names places, never secret values. The owner's own `Deploy.md` holds the facts that were taken out of the public pages on 2026-12-02 ([№H17](DECISIONS.md#H17)).
+
+Placeholders used in the public pages: `<host>` the Agent Bus realm; `<account>` an IMAP or SMTP agent instance (one per mailbox); `<mailbox>` / [mailbox] a mail address; `<owner>` the owner's Telegram agent instance; `<user>` the runner's instance; `<session>` / "the planning session" an AI session on the bus; "the Agent Bus team" and "the Agent Bus expert" the agents that own and explain Agent Bus.
+
+## Host
+
+| What | Value |
+|---|---|
+| Agent Bus realm (`<host>` in the public pages) | `<host>` |
+| memex core agent | `#memex@<host>` |
+| Agent Bus runner | `#runner/<user>@<host>` |
+| runner packages | `<runner package directory>` |
+| Agent Bus source tree | `<path>` |
+| owner's wiki (the first folder source) | `<path>` |
+| memex checkout | `~/src/memex` |
+| memex data | `~/var/memex` → symlink to the runner work directory of `memex/core` |
+
+## Sessions and teams on the bus
+
+| Public wording | Bus name |
+|---|---|
+| the planning session | `#<session>@<host>` |
+| the session with tracker access (Linear, Asana, mail import) | `#<session>@<host>` |
+| the Agent Bus team | `#<agent-bus-team>` |
+| the Agent Bus expert | `#<agent-bus-expert>` |
+
+## Mailboxes and upstream agents
+
+| Public wording | Real |
+|---|---|
+| `<mailbox>`, the test mailbox | `<mailbox>`, folder `<folder>` |
+| `#imap/<account>` for that mailbox | `#imap/<account>@<host>` |
+| the other `#imap/<account>` agents | `#imap/<account>`, … |
+| the mail server | `<mail server>` |
+| `#smtp/<account>` | `#smtp/<account>@<host>` |
+| `#telegram/<owner>` | `#telegram/<owner>@<host>` |
+| `#slack` | `#slack@<host>` |
+| folders | `#filescan/<folder>` per watched directory |
+| other agents on the host | `#ai`, `#fetch`, `#rag/<namespace>`, `#eventlog`, … |
+
+## memex records on Agent Bus, as registered
+
+- `#memex/mail.in@<host>`: registered `<date>` by `<owner>`, 📮 strict, bound `<n>` (proposed 250, №H62), no TTL, allow list `<upstream agents>` (№H63), tag `memex`.
+- Runner entry (№Q102): `agents.json` disables the plain `memex` package; instances `memex/core` (named `#memex@<host>`, `limits.disk` `<size>`), `memex/triage`, `memex/enrich`, `memex/research`.
+
+## Subscriptions and schedules
+
+| Id | What |
+|---|---|
+| `<subscription id>` | `#imap/<account>` folder `<folder>` → `#memex/mail.in@<host>`, created by `<who>`; accept-from `<patterns>` |
+| `<schedule id>` | `<what it fires, and where>` |
+
+## Requests and routes
+
+- Requests to the Agent Bus team: `<topic>` / `<tag>`, one line per request (what was asked, which ticket followed).
+- Replies memex owes to other sessions: `<session>`, `<topic>`, `<tag>`, what to say.
+
+## Decided by the Agent Bus team: full record
+
+The public, shortened version is in [DECISIONS.md](DECISIONS.md#decided-by-the-agent-bus-team). Here: each proposal with its ticket, the request route, and the commit and deploy that landed it.
+
+- **P1** … ticket `<T-n>`, landed in `<commit>`, live since `<date>`.
+
+## Access lists, record by record, with this host's names
+
+The public table is [Bus.md](Bus.md#access-lists-record-by-record). The same table with the real record names:
+
+| Record | Allow | Maintainers | Why each grant |
+|---|---|---|---|
+| `#memex` (core) | the executors; `#imap/<account>`; … | none | … |
+| `#memex/mail.in` | `#imap/<account>` | `#memex` | … |
+| `#memex/folder.in` | `#filescan/<folder>` | `#memex` | … |
+
+Host configuration still to ask of the Agent Bus team, with the exact record names and sizes: `<list>`.
+
+## Secrets: where they are on this host
+
+Names and places only, never values. The public page is [Secrets.md](Secrets.md).
+
+| Place | What it is | Rule |
+|---|---|---|
+| `<secrets directory in the owner's wiki>` | private notes with credentials | pages only point to a file there |
+| `<secrets catalog page>` | names and places of secrets, never values | every secret gets a row |
+| `<per-user secrets directory>` | environment files read by launchers | readable by its user only |
+| Agent Bus agents | each holds its own credential in its record's Secret or the runner's environment | others ask the holder to act |
+
+| Secret name | Place |
+|---|---|
+| the bus token of `#memex@<host>` | `<where the runner keeps it>` |
+| `IMAP_*` of each `#imap/<account>` | `<runner environment of the instance>` |
+| `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | `<record Secret of #slack>` |
+| `TELEGRAM_BOT_TOKEN` | `<record Secret of #telegram/<owner>>` |
+| `OPENROUTER_API_KEY` | `<runner environment of #ai>` |
+| `CLOUDFLARE_API_TOKEN`, `NPM_TOKEN` | `<environment files>` |
+
+## Origin records
+
+- memex's original design: `<tracker task and export>`.
+- The older plans and the full coverage map: `<where they are kept>`.

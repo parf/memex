@@ -1,0 +1,34 @@
+# memex FUTURE: coverage map (public summary)
+
+The coverage map shows where every part of the older memex plans now lives, so that a checker could confirm nothing was lost before the older plans were archived ([№M21](../DONE.md#M21)). This file is its public summary. The map itself is `COVERAGE.md` next to this file, git-ignored, because every row points into the owner's wiki, which is not part of this repository. Rule and page list: [../FUTURE.md](../FUTURE.md).
+
+## Sources harvested
+
+The older plans, all kept in the owner's wiki and archived in place there (a banner on every file, so their links keep working):
+
+- the older plan (`Plans/memex/`): `README.md`, `Subsystems.md`, `TODO.md`, and the hand-over notes `HANDOFF.md` (added on 2026-12-02);
+- the brainstorm threads (`Plans/brainstorm/`): `agent-setup.md`, `components.md`, `functionality.md`, `subsystems.md`, `web.md`, `ai-k-db.md` (a copy of memex's original design with the Asana task notes) and `done/name-memex.md` (the name check);
+- the wiki idea page `ai-k-db`, memex's original design.
+
+## Method
+
+1. Every question thread, every older task and every section of each source file got one row.
+2. Each row names two places: **MVP**, the file of [this plan](../README.md) that now carries it (a decision, a hypothesis, a task or an open question), and **FUTURE**, the item anchor on a page in this folder (`core-1`, `conn-12`, …) that carries what the MVP does not take. A row may have both, when the MVP takes one option of a question and the other options stay open in FUTURE. "—" means nothing is left over for that column.
+3. Where an older thread had suggestions (🌟, ⭐, 💡), they were copied as suggestions, never as decisions; parf's own words were copied verbatim.
+4. Every "Not in MVP" bullet of an MVP subsystem page was given an item here; items with no backing in the older sources say so ("an MVP-page item").
+5. An independent read-only check (source to target, all older files including the hand-over notes) was made by someone other than the author of the harvest. The gaps it found were copied into the MVP and FUTURE pages on 2026-12-02. Then parf agreed (see [№M21](../DONE.md#M21)), and only then were the older plans archived.
+
+## Counts
+
+| Part of the map | Rows |
+|---|---|
+| question threads №Q1 to №Q87 | 87: 19 answered by parf or by a later decision, 39 moved to FUTURE, the rest live for the MVP with a hypothesis ([QUESTIONS.md](../QUESTIONS.md#older-questions-needed-for-the-mvp)) |
+| older tasks A.1 to F.6 | 30 (the short map is in [TODO.md](../TODO.md#where-the-older-tasks-went)) |
+| sections of the 12 source files | 102 |
+| items on the FUTURE pages | 210 on the 18 subsystem pages, plus 12 not tied to one subsystem (`gen-1` to `gen-12` in [FUTURE.md](../FUTURE.md)) |
+
+One row is deliberately **not placed**: a reply the planning session owed to another session, a chat obligation rather than plan content. Snapshot values (a commit id, the state of unrelated wiki tasks) were not carried.
+
+## Copied instead of pointed at
+
+So that this plan does not depend on the older files, some parts were copied whole on 2026-12-02: the name-check tables (domains, registrar prices, the twelve USPTO records, other products) into [Ops.md](Ops.md#ops-19) items `ops-19` to `ops-22`; parf's MVP instruction into [DECISIONS.md](../DECISIONS.md#parfs-mvp-instruction); and the options of the older questions the MVP still needs into [QUESTIONS.md](../QUESTIONS.md#older-question-options). Every other item keeps a "Source:" pointer naming the older file; those files are in the owner's wiki only.
