@@ -369,7 +369,7 @@
     },
     "text_model": {
       "type": "string",
-      "help": "Model for summaries and link reports; default openai/gpt-4.1-mini"
+      "help": "Model for summaries and link reports; default openai/gpt-6-luna"
     },
     "embed_model": {
       "type": "string",
@@ -386,6 +386,10 @@
     "mail_folder": {
       "type": "string",
       "help": "The mailbox folder that agent forwards"
+    },
+    "mail_external_models": {
+      "type": "bool",
+      "help": "Whether mail may be sent to external models (summaries, research). Default false: mail is stored and found by keywords only"
     },
     "backup_keep": {
       "type": "int",

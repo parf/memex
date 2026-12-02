@@ -153,3 +153,13 @@ test('relay from the local endpoint: the token decides, same answers as the bus;
   expect(await core.command(msg('#stranger@t', JSON.stringify({ op: 'purge', id: 1, token_hash: sha256(boss.token) })))).toMatch(/^error: purge is not allowed/);
   await core.close();
 });
+
+test('the mail source is made at start with the owner\'s external-models answer', async () => {
+  const s = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', imap_agent: '#imap/a@t', mail_folder: 'memex', mail_external_models: true }) });
+  const core = await Core.open(s, fakeBus().bus, () => {}, await Store.open(':memory:'));
+  expect(await core.store.sources.get('mail')).toMatchObject({ external_models: true, settings: { imap_agent: '#imap/a@t', folder: 'memex' } });
+  await core.close();
+  const off = await Core.open(S, fakeBus().bus, () => {}, await Store.open(':memory:'));
+  expect(await off.store.sources.get('mail')).toBeNull();
+  await off.close();
+});

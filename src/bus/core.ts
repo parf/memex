@@ -98,7 +98,7 @@ export class Core {
     if (await this.store.getMeta('daily_usd') !== null && Number.isFinite(kept)) this.limitUsd = kept;
     await this.connectors.ensureSource('note', 'note', this.s.owner);
     await this.connectors.ensureSource('link', 'link', this.s.owner);
-    if (this.s.imapAgent && this.s.mailFolder) await this.connectors.ensureSource('mail', 'mail', this.s.owner, { imap_agent: this.s.imapAgent, folder: this.s.mailFolder });
+    if (this.s.imapAgent && this.s.mailFolder) await this.connectors.ensureSource('mail', 'mail', this.s.owner, { imap_agent: this.s.imapAgent, folder: this.s.mailFolder }, { external_models: this.s.mailExternalModels });
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
   }

@@ -41,6 +41,7 @@ and every agent as a principal with its own scope.
 | `daily_cents` | hard daily limit on paid calls, in US cents | 100 |
 | `triage_model`, `research_model`, `text_model`, `embed_model` | model ids as `#ai` knows them | see `agent.json` |
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
+| `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
 | `backup_keep` | daily backups kept | 7 |
 
 Settings may name a secret; they never hold one. memex refuses a setting that looks like a key.

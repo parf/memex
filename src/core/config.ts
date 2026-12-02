@@ -34,6 +34,7 @@ export interface Settings {
   backupKeep: number;
   imapAgent: string;       // the mail source's IMAP agent; empty = no mail source made at start
   mailFolder: string;
+  mailExternalModels: boolean; // the owner's answer for the mail source (H34), asked once at setup
 }
 
 function roleOf(name: string): InstanceRole {
@@ -72,11 +73,12 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     maxModelChars: num('max_model_chars', 12000),
     maxOriginalBytes: num('max_original_bytes', 5 * 1024 * 1024),
     fetchSources: num('fetch_sources', 3),
-    textModel: str('text_model', 'openai/gpt-4.1-mini'),
+    textModel: str('text_model', 'openai/gpt-6-luna'),
     embedModel: str('embed_model', 'openai/text-embedding-3-small'),
     backupDir: str('backup_dir', work ? `${work}/backups` : ''),
     backupKeep: num('backup_keep', 7),
     imapAgent: str('imap_agent', ''),
     mailFolder: str('mail_folder', ''),
+    mailExternalModels: cfg.mail_external_models === true || cfg.mail_external_models === 'yes',
   };
 }
