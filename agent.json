@@ -1,0 +1,29 @@
+{
+  "description": "memex: a knowledge base on Agent Bus. Keeps mail, notes and research in one searchable store; research requests are answered with a sourced report. Start with help, then search or add.",
+  "version": "0.1.0",
+  "released": "2026-12-02",
+  "command": "./bin/memex.ts",
+  "serves": "itself",
+  "processes": 1,
+  "deadline": "20s",
+  "tags": ["memex"],
+  "license": "SEE LICENSE IN LICENSE.md",
+  "homepage": "https://memex.work",
+  "docs": "https://github.com/parf/memex",
+  "body_formats": ["text"],
+  "methods": {
+    "add": { "help": "Keep a note. A note that starts with research: is researched.", "text": "add <text>", "args": [{ "name": "text", "type": "string", "rest": true, "help": "The note" }] },
+    "research": { "help": "Research a topic now with a searching model and keep the sourced report (paid, within the daily limit).", "text": "research <topic>", "args": [{ "name": "topic", "type": "string", "rest": true, "help": "What to research" }] },
+    "search": { "help": "Full-text search over every item: ids, titles and snippets.", "text": "search <words>", "args": [{ "name": "words", "type": "string", "rest": true, "help": "Search words" }] },
+    "get": { "help": "One item with its body and linked items.", "text": "get <id>", "args": [{ "name": "id", "type": "int", "help": "Item id" }] },
+    "recent": { "help": "The newest items.", "text": "recent [n]", "args": [{ "name": "n", "type": "int", "optional": true, "help": "How many, default 10" }] },
+    "status": { "help": "Counts, jobs and today's spend.", "args": [] }
+  },
+  "config": {
+    "daily_usd": { "type": "number", "help": "Hard daily limit on paid model calls, USD; default 1" },
+    "workers": { "type": "int", "help": "Concurrent jobs in the core; default 4" },
+    "research_model": { "type": "string", "help": "Searching model for research; default perplexity/sonar" },
+    "triage_model": { "type": "string", "help": "Decision model for triage; default typesafe/jev-1.14" },
+    "fetch_sources": { "type": "int", "help": "Cited pages read per research run; default 3" }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "memex",
+  "version": "0.1.0",
+  "private": true,
+  "description": "memex: a knowledge base built on Agent Bus",
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "bin": {
+    "memex": "./bin/memex-cli.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "ai-agent-bus-sdk": "^1.0.59",
+    "postal-mime": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
