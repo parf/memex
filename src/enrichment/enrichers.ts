@@ -1,0 +1,151 @@
+// Enrichment: the six enrichers (Enrichment.md). Free ones run in the core (dedup, rank, link);
+// summarize and embed run in one paid "enrich" job on the #memex/enrich executor; categorize comes
+// with the triage call (H43). Every result records what made it (H50); a person's correction stays.
+import type { StepContext, StepSpec } from './worker.js';
+import { simhash, explicitLinks } from './text.js';
+import { SUMMARIZE, id as instrId } from '../models/instructions.js';
+import { cut, checkSummary, checkVector } from '../models/guard.js';
+
+export interface EnrichSettings {
+  enrichExecutor: string;
+  nearCopyBits: number;        // SimHash distance that counts as a near copy
+  relatedDistance: number;     // cosine distance under which items are related
+  maxModelChars: number;
+  textModel: string;
+  embedModel: string;
+}
+
+type Extra = Record<string, any>;
+const enrichOf = (extra: Extra) => (extra?.enrich ?? {}) as Extra;
+
+async function putResult(ctx: StepContext, name: string, value: Record<string, unknown>): Promise<boolean> {
+  const cur = enrichOf(ctx.item.extra)[name];
+  if (cur?.by_person) return false;
+  const enrich = { ...enrichOf(ctx.item.extra), [name]: { ...value, at: new Date().toISOString() } };
+  await ctx.store.items.mergeExtra(ctx.item.id, { enrich });
+  ctx.item.extra = { ...ctx.item.extra, enrich };
+  return true;
+}
+
+/** Importance 0..3 from stored signals: recency, trust, duplicates, noise, the reader's star. */
+export function importance(sig: { ageDays: number; trusted: boolean; nearCopy: boolean; ignored: boolean; kind: string; hasSummary: boolean }): number {
+  let s = 1;
+  if (sig.kind === 'report') s += 1;
+  if (sig.ageDays < 2) s += 1;
+  if (!sig.trusted) s -= 1;
+  if (sig.nearCopy) s -= 1;
+  if (sig.ignored) s -= 2;
+  if (sig.hasSummary) s += 0; // reserved: summary-based signals later
+  return Math.max(0, Math.min(3, s));
+}
+
+async function rank(ctx: StepContext): Promise<number> {
+  const e = enrichOf(ctx.item.extra);
+  const created = ctx.item.created_at;
+  const imp = importance({
+    ageDays: created ? (Date.now() - Date.parse(created)) / 864e5 : 0,
+    trusted: ctx.item.trust === 'trusted', nearCopy: Boolean(e.dedup?.near_copy_of), ignored: ctx.item.route === 'ignore',
+    kind: ctx.item.kind, hasSummary: Boolean(e.summarize),
+  });
+  await putResult(ctx, 'rank', { importance: imp, model: null, instruction: 'rank@1', input_hash: ctx.item.content_hash });
+  return imp;
+}
+
+export function enrichSteps(s: EnrichSettings): StepSpec[] {
+  /** free: near copies by fingerprint, and a first rank; no model, for every item (H43) */
+  const free: StepSpec = {
+    name: 'free', paid: false, leaseSec: 60,
+    async run(ctx) {
+      const fp = simhash(`${ctx.item.title}\n${ctx.item.body}`);
+      await ctx.store.vectors.setFingerprint(ctx.item.id, fp);
+      const near = (await ctx.store.vectors.nearCopies(ctx.item.id, fp, s.nearCopyBits)).filter(n => n.item_id < ctx.item.id);
+      const of = near[0]?.item_id ?? null;
+      await putResult(ctx, 'dedup', { near_copy_of: of, distance: near[0]?.dist ?? null, model: null, instruction: 'simhash@1', input_hash: ctx.item.content_hash });
+      if (of) await ctx.store.vectors.setRelated(ctx.item.id, 'near-copy', [{ id: of, score: 1 - (near[0].dist / 64) }]);
+      const imp = await rank(ctx);
+      return { near_copy_of: of, importance: imp };
+    },
+  };
+
+  /** enrich: AI title + summary + tags and the vectors, in one job on the enrich executor */
+  const enrich: StepSpec = {
+    name: 'enrich', paid: true, executor: s.enrichExecutor, leaseSec: 300,
+    async build(ctx) {
+      const sum = enrichOf(ctx.item.extra).summarize;
+      const emb = await ctx.store.vectors.chunkInfo(ctx.item.id);
+      const sumFresh = sum && (sum.by_person || (sum.input_hash === ctx.item.content_hash && sum.instruction === instrId(SUMMARIZE)));
+      const embFresh = emb.some(c => c.model === s.embedModel && c.input_hash === ctx.item.content_hash);
+      if (sumFresh && embFresh) return { skip: 'unchanged since the last run' }; // H24: a re-run skips unchanged input
+      const c = cut(`${ctx.item.title}\n\n${ctx.item.body}`, s.maxModelChars);
+      return {
+        text: c.text, cut: c.cut, kind: ctx.item.kind,
+        summarize: !sumFresh, embed: !embFresh,
+        text_model: s.textModel, embed_model: s.embedModel, instruction: SUMMARIZE,
+      };
+    },
+    async apply(ctx, r) {
+      if (r?.skipped) return;
+      if (r.summary) {
+        const v = r.summary as { title: string; summary: string; tags: string[] };
+        await putResult(ctx, 'summarize', { ...v, model: r.text_model, instruction: instrId(SUMMARIZE), input_hash: ctx.item.content_hash, cut: Boolean(r.cut) });
+      }
+      if (Array.isArray(r.chunks) && r.chunks.length) {
+        const chunks = r.chunks.map((c: { ord: number; text: string; vector: number[] }) => ({ ord: c.ord, text: String(c.text), vector: checkVector(c.vector) }));
+        await ctx.store.vectors.putChunks(ctx.item.id, r.embed_model, ctx.item.content_hash, chunks);
+        await ctx.store.jobs.add(ctx.item.id, 'link');
+      }
+      await rank(ctx);
+    },
+  };
+
+  /** link: related items from vector neighbours and explicit links; free but needs embed */
+  const link: StepSpec = {
+    name: 'link', paid: false, leaseSec: 60,
+    async run(ctx) {
+      // related items must be visible to the item's owner: search as the owner
+      const owner = ctx.item.owner;
+      const p = { name: 'link-enricher', user: owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
+      const near = (await ctx.store.vectors.similar(p, ctx.item.id, 8)).filter(n => n.distance <= s.relatedDistance);
+      await ctx.store.vectors.setRelated(ctx.item.id, 'vector', near.map(n => ({ id: n.id, score: 1 - n.distance })));
+      const { wikilinks, urls } = explicitLinks(ctx.item.body);
+      const keys = [...urls, ...wikilinks.flatMap(w => [w, `${w}.md`])];
+      const linked = (await ctx.store.vectors.byKeysOrUrls(keys)).filter(x => x !== ctx.item.id);
+      // wikilinks match folder items by file name: page-name.md anywhere in the folder
+      const byPath = (await ctx.store.vectors.byFileNames(owner, wikilinks.map(w => `${w}.md`))).filter(x => x !== ctx.item.id);
+      const explicit = [...new Set([...linked, ...byPath])];
+      await ctx.store.vectors.setRelated(ctx.item.id, 'link', explicit.map(id => ({ id, score: 1 })));
+      return { vector: near.length, explicit: explicit.length };
+    },
+  };
+
+  return [free, enrich, link];
+}
+
+/** The executor side of the enrich step: one text call for title/summary/tags, one embed call. */
+export interface EnrichDoors {
+  chat(model: string, system: string, user: string): Promise<{ text: string; cost: number; model: string; messageId: string }>;
+  embed(model: string, input: string[]): Promise<{ vectors: number[][]; cost: number; model: string; messageId: string }>;
+}
+
+export async function runEnrichJob(doors: EnrichDoors, p: any, chunker: (t: string) => string[]) {
+  const usage: any[] = [];
+  const out: Record<string, unknown> = { text_model: p.text_model, embed_model: p.embed_model, cut: p.cut };
+  if (p.summarize) {
+    const r = await doors.chat(p.text_model, p.instruction.text, `<item kind="${p.kind}">\n${p.text}\n</item>`);
+    usage.push({ purpose: 'summarize', model: r.model, cost: r.cost, inputChars: p.text.length, cut: p.cut, messageId: r.messageId, instruction: `${p.instruction.name}@${p.instruction.version}` });
+    out.summary = checkSummary(r.text);
+    out.text_model = r.model;
+  }
+  if (p.embed) {
+    const parts = chunker(p.text);
+    if (parts.length) {
+      const r = await doors.embed(p.embed_model, parts);
+      usage.push({ purpose: 'embed', model: r.model, cost: r.cost, inputChars: parts.join('').length, messageId: r.messageId });
+      if (r.vectors.length !== parts.length) throw new Error(`embed: ${r.vectors.length} vectors for ${parts.length} chunks`);
+      // rounded to keep the result message small
+      out.chunks = parts.map((t, i) => ({ ord: i, text: t, vector: r.vectors[i].map(x => Math.round(x * 1e5) / 1e5) }));
+      out.embed_model = p.embed_model; // vectors are tagged with the requested model id (H41)
+    }
+  }
+  return { result: out, usage };
+}

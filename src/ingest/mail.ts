@@ -1,7 +1,7 @@
 // Mail connector: turns one forward from an #imap/* agent into a candidate item (Connectors.md, Ingest.md).
 // The forward body is one warning line, then the raw RFC 822 mail.
 import PostalMime from 'postal-mime';
-import { contentHash } from './hash.js';
+import { contentHash } from '../core/hash.js';
 import type { NewItem } from '../storage/db.js';
 
 export function splitForward(body: string): string {

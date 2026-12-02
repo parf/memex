@@ -11,9 +11,7 @@ export async function callAgent(bus: Bus, to: string, body: string, timeoutMs: n
   return { body: b, messageId: out.message.message_id };
 }
 
-export function cut(text: string, max: number): { text: string; cut: boolean } {
-  return text.length > max ? { text: text.slice(0, max), cut: true } : { text, cut: false };
-}
+export { cut } from './guard.js';
 
 /** Jev typed decision: one request answers several questions (H43). */
 export async function decide(bus: Bus, ai: string, model: string, state: string, questions: Record<string, unknown>, timeoutMs = 60000) {
@@ -32,4 +30,12 @@ export async function chat(bus: Bus, ai: string, model: string, messages: { role
   for (const a of msg.annotations ?? []) if (a?.type === 'url_citation' && a.url_citation?.url) citations.push({ url: a.url_citation.url, title: a.url_citation.title ?? '' });
   for (const u of d.citations ?? []) if (typeof u === 'string' && !citations.some(c => c.url === u)) citations.push({ url: u, title: '' });
   return { text: String(msg.content ?? ''), citations, cost: Number(d.usage?.cost ?? 0), model: String(d.model ?? model), messageId: r.messageId };
+}
+
+/** Vectors through #ai: the model is always named (M0: no default embedding model on #ai). */
+export async function embed(bus: Bus, ai: string, model: string, input: string[], timeoutMs = 120000) {
+  const r = await callAgent(bus, ai, `embed ${JSON.stringify({ input, model })}`, timeoutMs);
+  const d = JSON.parse(r.body);
+  const vectors: number[][] = d.vectors ?? d.embeddings ?? (Array.isArray(d.data) ? d.data.map((x: { embedding: number[] }) => x.embedding) : []);
+  return { vectors, model: String(d.model ?? model), cost: Number(d.usage?.cost ?? d.cost ?? 0), messageId: r.messageId };
 }

@@ -3,7 +3,7 @@ import { Bus, type Message } from 'ai-agent-bus-sdk';
 import type { Settings } from './config.js';
 import { Store } from '../storage/db.js';
 import { mailToItem } from '../ingest/mail.js';
-import { contentHash } from '../ingest/hash.js';
+import { contentHash } from './hash.js';
 import { callAgent } from '../models/ai.js';
 
 const MAX_ATTEMPTS = 3;

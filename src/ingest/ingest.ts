@@ -1,0 +1,138 @@
+// Ingest: the one way in (Ingest.md). Model-free and fast: size cap, content hash, secret scan,
+// owner and visibility, duplicate and key checks, then item + original + first jobs in one step.
+import type { Candidate, Principal, SourcePolicy } from '../core/model.js';
+import { contentHash } from '../core/hash.js';
+import { scanText } from '../secrets/scan.js';
+import type { Store } from '../storage/db.js';
+
+export type IngestStatus = 'stored' | 'updated' | 'unchanged' | 'duplicate' | 'refused';
+
+export interface IngestResult {
+  status: IngestStatus;
+  id: number | null;
+  held?: boolean;
+  research?: 'queued' | 'suggested' | 'not-allowed' | null;
+  reason?: string;
+}
+
+export interface IngestOptions {
+  maxOriginalBytes: number;
+  /** the principal that added it, for adds (note and link sources); upstream deliveries have none */
+  by?: Principal | null;
+}
+
+/** Job names written at ingest (H43): free work always, paid work behind the route. */
+export const STEP = { free: 'free', triage: 'triage', enrich: 'enrich', research: 'research', fetch: 'fetch' } as const;
+
+export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: IngestOptions): Promise<IngestResult> {
+  // 2. size cap and content hash of the source data
+  const truncated = c.original.length > o.maxOriginalBytes;
+  const original = truncated ? c.original.slice(0, o.maxOriginalBytes) : c.original;
+  const hash = contentHash(c.original);
+  const size = original.length;
+
+  // 3. secret scan: the original is never changed; the body is the masked derived text
+  const scan = scanText(`${c.title}\n${c.text}`);
+  const titleScan = scanText(c.title);
+  const bodyScan = scanText(c.text);
+  const held = scan.held;
+
+  // 4. owner and visibility: the source's defaults, or the request's for research-made items (H26)
+  let owner = src.owner, visibility: string = src.visibility, trust: string = c.trust ?? 'trusted';
+  let externalModels = src.externalModels;
+  if (c.inheritFrom) {
+    const req = await store.items.internal(c.inheritFrom);
+    if (req) {
+      owner = req.owner; visibility = req.visibility; trust = req.trust;
+      externalModels = Boolean((req.extra as any)?.ingest?.external_models ?? externalModels);
+    }
+  }
+
+  // 5a. an obvious duplicate: same hash and size as an original we hold
+  const dup = await store.items.findByHash(hash, size);
+  if (dup !== null) {
+    const known = await store.items.findByKey(c.source, c.sourceKey);
+    if (known === null) await store.items.sighting(dup, c.source, c.sourceKey);
+    return { status: known === dup ? 'unchanged' : 'duplicate', id: dup };
+  }
+
+  // 5b. a known key is an update or nothing, never a second item
+  const known = await store.items.findByKey(c.source, c.sourceKey);
+  const paidAllowed = trust === 'trusted' && externalModels;
+  const enrichJobs = paidAllowed ? [{ step: STEP.enrich, priority: src.priority ?? 0 }] : [];
+  if (known !== null) {
+    const cur = await store.items.internal(known);
+    if (!cur) return { status: 'refused', id: null, reason: 'item vanished' };
+    if (cur.content_hash === hash) return { status: 'unchanged', id: known };
+    if (cur.author && c.author && cur.author !== c.author) {
+      return { status: 'refused', id: known, reason: 'update from a different sender' }; // H40
+    }
+    await store.items.update(known, {
+      contentHash: hash, title: titleScan.masked.slice(0, 500), body: bodyScan.masked, held: held || undefined,
+      patternsVersion: scan.version, original: { bytes: original, truncated, meta: c.originalMeta },
+    }, [{ step: STEP.free }, ...(cur.route && cur.route !== 'ignore' ? enrichJobs : [])]); // H24: only a changed hash re-runs paid work
+    return { status: 'updated', id: known, held };
+  }
+
+  // 6. route and first jobs
+  const researchMade = Boolean(c.inheritFrom) || c.source === 'research';
+  const jobs: { step: string; priority?: number }[] = [{ step: STEP.free, priority: src.priority ?? 0 }];
+  let route: string | null = null;
+  let research: IngestResult['research'] = null;
+  let researchReason: string | undefined;
+  if (researchMade) {
+    route = 'content';                         // H26: no triage, no further research
+    jobs.push(...enrichJobs);
+  } else if (paidAllowed && !held) {
+    jobs.push({ step: STEP.triage, priority: src.priority ?? 0 });
+  } else {
+    route = 'content';                         // stored and found by keywords only
+  }
+  if (!researchMade && c.researchMarker) {
+    const right = o.by ? o.by.mayResearch : src.acceptsResearch;
+    if (!src.acceptsResearch) { research = 'not-allowed'; researchReason = 'this source does not accept research requests'; }
+    else if (!externalModels) { research = 'not-allowed'; researchReason = 'external models are off for this source'; }
+    else if (held) { research = 'suggested'; researchReason = 'held back by the secret scan'; }
+    else if (!right) { research = 'suggested'; researchReason = 'the caller may not start research'; }
+    else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
+  }
+
+  const r = await store.items.store({
+    kind: c.kind, source: c.source, sourceKey: c.sourceKey, contentHash: hash,
+    title: titleScan.masked.slice(0, 500), body: bodyScan.masked, url: c.url ?? null, author: c.author ?? null,
+    sentAt: c.sentAt ?? null, parentId: c.parentId ?? null, owner, visibility, trust, surface: c.surface ?? null,
+    audience: c.audience ?? [], researchMarker: Boolean(c.researchMarker), held, patternsVersion: scan.version, route,
+    extra: {
+      ...(c.extra ?? {}),
+      ingest: { external_models: externalModels, truncated, scan_hits: scan.hits.map(h => h.kind), by: o.by?.name ?? null },
+      ...(research ? { research: { state: research, reason: researchReason ?? null } } : {}),
+    },
+    original: { bytes: original, truncated, meta: c.originalMeta },
+  }, jobs);
+  if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
+  return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}) };
+}
+
+/** A removal upstream archives the item (H13). */
+export async function ingestRemoval(store: Store, source: string, key: string): Promise<IngestResult> {
+  const id = await store.items.findByKey(source, key);
+  if (id === null) return { status: 'unchanged', id: null };
+  await store.items.archive(id);
+  return { status: 'updated', id };
+}
+
+/** The free re-scan after the patterns changed (Secrets.md): over the derived texts, no model. */
+export async function rescan(store: Store, version: number, batch = 100): Promise<number> {
+  let n = 0;
+  for (;;) {
+    const ids = await store.items.staleScan(version, batch);
+    if (!ids.length) return n;
+    for (const id of ids) {
+      const it = await store.items.internal(id);
+      if (!it) continue;
+      const s = scanText(it.body);
+      await store.items.setScan(id, s.masked, s.held, version);
+      n++;
+    }
+  }
+}

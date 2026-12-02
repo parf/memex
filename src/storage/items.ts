@@ -1,0 +1,270 @@
+// Storage: items, originals, sightings and per-user state. Every read of items passes the one
+// visibility filter below (H54): nothing reads items around it.
+import type { PGlite, Transaction } from '@electric-sql/pglite';
+import type { Principal } from '../core/model.js';
+
+type Q = PGlite | Transaction;
+
+/** An item row as storage writes it. Ingest builds it from a candidate. */
+export interface NewItem {
+  kind: string; source: string; sourceKey: string; contentHash: string;
+  title: string; body: string; url?: string | null; author?: string | null;
+  sentAt?: string | null; parentId?: number | null; extra?: Record<string, unknown>;
+  owner: string; visibility: string; trust: string; surface?: string | null;
+  audience?: string[]; researchMarker?: boolean; held?: boolean; patternsVersion?: number;
+  route?: string | null;
+  original: { bytes: Uint8Array; truncated: boolean; meta?: Record<string, unknown> };
+}
+
+export interface ItemRow {
+  id: number; kind: string; source: string; source_key: string; title: string; body: string;
+  url: string | null; author: string | null; sent_at: string | null; parent_id: number | null;
+  route: string | null; extra: Record<string, unknown>; owner: string; visibility: string;
+  trust: string; surface: string | null; held: boolean; archived_at: string | null;
+  research_marker: boolean; created_at: string; updated_at: string;
+}
+
+export interface ListOptions {
+  kind?: string; source?: string; route?: string; trust?: string;
+  since?: string; until?: string; read?: boolean; starred?: boolean;
+  parentId?: number; includeArchived?: boolean; limit?: number; offset?: number;
+  category?: string; minImportance?: number;
+}
+
+const COLS = `i.id,i.kind,i.source,i.source_key,i.title,i.body,i.url,i.author,i.sent_at,i.parent_id,i.route,i.extra,
+  i.owner,i.visibility,i.trust,i.surface,i.held,i.archived_at,i.research_marker,i.created_at,i.updated_at`;
+
+/**
+ * The visibility filter (Access.md): a principal sees its user's items (private ones only with a
+ * private scope) and public items; held-back items only the admin. Returns SQL using params from $start.
+ */
+export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string {
+  params.push(p.user);
+  const u = `$${params.length}`;
+  const own = p.seesPrivate ? `${alias}.owner = ${u}` : `(${alias}.owner = ${u} and ${alias}.visibility <> 'private')`;
+  const held = p.role === 'admin' ? '' : ` and not ${alias}.held`;
+  return `((${own}) or ${alias}.visibility = 'public')${held}`;
+}
+
+/** Filters shared by the feed, search and counts. */
+export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias = 'i'): string {
+  const w = [visibleSql(p, params, alias)];
+  const add = (sql: string, v: unknown) => { params.push(v); w.push(sql.replaceAll('?', `$${params.length}`)); };
+  if (!o.includeArchived) w.push(`${alias}.archived_at is null`);
+  if (o.kind) add(`${alias}.kind = ?`, o.kind);
+  if (o.source) add(`${alias}.source = ?`, o.source);
+  if (o.route) add(`${alias}.route = ?`, o.route);
+  if (o.trust) add(`${alias}.trust = ?`, o.trust);
+  if (o.since) add(`${alias}.created_at >= ?`, o.since);
+  if (o.until) add(`${alias}.created_at < ?`, o.until);
+  if (o.parentId !== undefined) add(`${alias}.parent_id = ?`, o.parentId);
+  if (o.category) add(`${alias}.extra->'enrich'->'categorize'->>'category' = ?`, o.category);
+  if (o.minImportance !== undefined) add(`coalesce((${alias}.extra->'enrich'->'rank'->>'importance')::int, 0) >= ?`, o.minImportance);
+  if (o.read !== undefined || o.starred !== undefined) {
+    params.push(p.user);
+    const us = `(select read, starred from user_state s where s.user_name = $${params.length} and s.item_id = ${alias}.id)`;
+    if (o.read !== undefined) w.push(`coalesce((select read from ${us} x), false) = ${o.read ? 'true' : 'false'}`);
+    if (o.starred !== undefined) w.push(`coalesce((select starred from ${us} x), false) = ${o.starred ? 'true' : 'false'}`);
+  }
+  return w.join(' and ');
+}
+
+export class Items {
+  constructor(private db: PGlite) {}
+
+  /**
+   * Store an item, its original and its first jobs in one step (H28). A known source key (on the
+   * item or a sighting) is never a second item: the existing id comes back with created=false.
+   */
+  async store(it: NewItem, jobs: { step: string; priority?: number }[] = []): Promise<{ id: number; created: boolean }> {
+    return this.db.transaction(async tx => {
+      const known = await findKey(tx, it.source, it.sourceKey);
+      if (known) return { id: known, created: false };
+      const r = await tx.query<{ id: number }>(
+        `insert into items(kind,source,source_key,content_hash,title,body,url,author,sent_at,parent_id,extra,owner,visibility,
+           trust,surface,audience,research_marker,held,patterns_version,route)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
+        [it.kind, it.source, it.sourceKey, it.contentHash, it.title, it.body, it.url ?? null, it.author ?? null,
+          it.sentAt ?? null, it.parentId ?? null, JSON.stringify(it.extra ?? {}), it.owner, it.visibility, it.trust,
+          it.surface ?? null, JSON.stringify(it.audience ?? []), it.researchMarker ?? false, it.held ?? false,
+          it.patternsVersion ?? 0, it.route ?? null]);
+      const id = Number(r.rows[0].id);
+      await insertOriginal(tx, id, it.contentHash, it.original);
+      for (const j of jobs) await tx.query(`insert into jobs(item_id,step,priority) values($1,$2,$3) on conflict do nothing`, [id, j.step, j.priority ?? 0]);
+      return { id, created: true };
+    });
+  }
+
+  /** An update adds a new original and never alters an old one (H51). Jobs are (re)queued with it. */
+  async update(id: number, u: { contentHash: string; title: string; body: string; held?: boolean; patternsVersion?: number;
+    original: NewItem['original']; extra?: Record<string, unknown> }, jobs: { step: string; priority?: number }[] = []): Promise<void> {
+    await this.db.transaction(async tx => {
+      await insertOriginal(tx, id, u.contentHash, u.original);
+      await tx.query(`update items set content_hash=$2, title=$3, body=$4, held=coalesce($5, held), patterns_version=coalesce($6, patterns_version),
+        extra = extra || $7::jsonb, archived_at=null, updated_at=now() where id=$1`,
+        [id, u.contentHash, u.title, u.body, u.held ?? null, u.patternsVersion ?? null, JSON.stringify(u.extra ?? {})]);
+      for (const j of jobs) await requeue(tx, id, j.step, j.priority ?? 0);
+    });
+  }
+
+  /** Item id holding an original with this hash and size: an obvious duplicate (D40). */
+  async findByHash(hash: string, size: number): Promise<number | null> {
+    const r = await this.db.query<{ item_id: number }>(`select item_id from originals where content_hash=$1 and size=$2 order by id limit 1`, [hash, size]);
+    return r.rows.length ? Number(r.rows[0].item_id) : null;
+  }
+
+  async findByKey(source: string, key: string): Promise<number | null> { return findKey(this.db, source, key); }
+
+  /** Facts about an item that ingest needs without a principal (internal). */
+  async internal(id: number): Promise<{ id: number; content_hash: string; trust: string; owner: string; visibility: string;
+    held: boolean; source: string; kind: string; title: string; body: string; route: string | null; research_marker: boolean;
+    author: string | null; url: string | null; parent_id: number | null; extra: Record<string, unknown>; created_at: string; source_key: string } | null> {
+    const r = await this.db.query<any>(`select id,content_hash,trust,owner,visibility,held,source,source_key,kind,title,body,route,research_marker,author,url,parent_id,extra,created_at from items where id=$1`, [id]);
+    return r.rows[0] ? { ...r.rows[0], id: Number(r.rows[0].id), parent_id: r.rows[0].parent_id === null ? null : Number(r.rows[0].parent_id) } : null;
+  }
+
+  /** The existing item was seen again under another source or key (D40). */
+  async sighting(itemId: number, source: string, key: string): Promise<void> {
+    await this.db.query(`insert into sightings(item_id,source,source_key) values($1,$2,$3) on conflict(source,source_key) do nothing`, [itemId, source, key]);
+  }
+
+  // ---- the read function ----
+
+  async get(p: Principal, id: number): Promise<ItemRow | null> {
+    const params: unknown[] = [id];
+    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where i.id=$1 and ${visibleSql(p, params)}`, params);
+    return r.rows[0] ? norm(r.rows[0]) : null;
+  }
+
+  async list(p: Principal, o: ListOptions = {}): Promise<ItemRow[]> {
+    const params: unknown[] = [];
+    const where = filterSql(p, o, params);
+    params.push(Math.min(o.limit ?? 20, 200), o.offset ?? 0);
+    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where ${where} order by i.id desc limit $${params.length - 1} offset $${params.length}`, params);
+    return r.rows.map(norm);
+  }
+
+  async count(p: Principal, o: ListOptions = {}): Promise<number> {
+    const params: unknown[] = [];
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from items i where ${filterSql(p, o, params)}`, params);
+    return r.rows[0].n;
+  }
+
+  /** Full-text search inside the visibility filter (Search.md: full text first). */
+  async searchText(p: Principal, q: string, o: ListOptions = {}): Promise<(ItemRow & { snippet: string; score: number })[]> {
+    const params: unknown[] = [q];
+    const where = filterSql(p, o, params);
+    params.push(Math.min(o.limit ?? 20, 200));
+    const r = await this.db.query<any>(
+      `select ${COLS}, ts_rank(i.tsv, websearch_to_tsquery('simple',$1)) score,
+         ts_headline('simple', i.body, websearch_to_tsquery('simple',$1), 'MaxFragments=1,MaxWords=25,MinWords=8') snippet
+       from items i where i.tsv @@ websearch_to_tsquery('simple',$1) and ${where}
+       order by score desc, i.id desc limit $${params.length}`, params);
+    return r.rows.map(norm);
+  }
+
+  async originals(p: Principal, id: number): Promise<{ id: number; size: number; truncated: boolean; meta: unknown; content_hash: string; created_at: string }[]> {
+    if (!(await this.get(p, id))) return [];
+    const r = await this.db.query<any>(`select id,size,truncated,meta,content_hash,created_at from originals where item_id=$1 order by id`, [id]);
+    return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
+  }
+
+  async originalBytes(p: Principal, id: number): Promise<Uint8Array | null> {
+    if (!(await this.get(p, id))) return null;
+    const r = await this.db.query<{ bytes: Uint8Array }>(`select bytes from originals where item_id=$1 order by id desc limit 1`, [id]);
+    return r.rows[0]?.bytes ?? null;
+  }
+
+  // ---- changes ----
+
+  async setRoute(id: number, route: string, detail: unknown, byPerson = false): Promise<boolean> {
+    // a person's correction sticks (H50): a model never overwrites it
+    const r = await this.db.query(
+      `update items set route=$2, extra = extra || jsonb_build_object('route', $3::jsonb), updated_at=now()
+       where id=$1 and ($4 or coalesce((extra->'route'->>'by_person')::boolean, false) = false)`,
+      [id, route, JSON.stringify({ ...(detail as object), by_person: byPerson }), byPerson]);
+    return (r.affectedRows ?? 0) > 0;
+  }
+
+  async mergeExtra(id: number, patch: Record<string, unknown>): Promise<void> {
+    await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(patch)]);
+  }
+
+  async archive(id: number): Promise<void> {
+    await this.db.query(`update items set archived_at=coalesce(archived_at, now()), updated_at=now() where id=$1`, [id]);
+  }
+
+  async setHeld(id: number, held: boolean): Promise<void> {
+    await this.db.query(`update items set held=$2, updated_at=now() where id=$1`, [id, held]);
+  }
+
+  async setUserState(user: string, id: number, s: { read?: boolean; starred?: boolean }): Promise<void> {
+    await this.db.query(
+      `insert into user_state(user_name,item_id,read,starred) values($1,$2,coalesce($3,false),coalesce($4,false))
+       on conflict(user_name,item_id) do update set read=coalesce($3,user_state.read), starred=coalesce($4,user_state.starred), updated_at=now()`,
+      [user, id, s.read ?? null, s.starred ?? null]);
+  }
+
+  async userState(user: string, id: number): Promise<{ read: boolean; starred: boolean }> {
+    const r = await this.db.query<{ read: boolean; starred: boolean }>(`select read, starred from user_state where user_name=$1 and item_id=$2`, [user, id]);
+    return r.rows[0] ?? { read: false, starred: false };
+  }
+
+  /** Items needing a re-scan after the secret patterns changed. */
+  async staleScan(version: number, limit = 100): Promise<number[]> {
+    const r = await this.db.query<{ id: number }>(`select id from items where patterns_version < $1 order by id limit $2`, [version, limit]);
+    return r.rows.map(x => Number(x.id));
+  }
+
+  async setScan(id: number, body: string, held: boolean, version: number): Promise<void> {
+    await this.db.query(`update items set body=$2, held = held or $3, patterns_version=$4, updated_at=now() where id=$1`, [id, body, held, version]);
+  }
+
+  /** Remove one item everywhere memex keeps it (Secrets.md: purge). Children lose their parent link. */
+  async purge(id: number): Promise<boolean> {
+    return this.db.transaction(async tx => {
+      const exists = await tx.query(`select 1 from items where id=$1`, [id]);
+      if (!exists.rows.length) return false;
+      await tx.query(`delete from related where other_id=$1`, [id]);
+      for (const t of await purgeTables(tx)) await tx.query(`delete from ${t} where item_id=$1`, [id]);
+      await tx.query(`update usage set item_id=null where item_id=$1`, [id]);
+      await tx.query(`update items set parent_id=null where parent_id=$1`, [id]);
+      await tx.query(`delete from items where id=$1`, [id]);
+      return true;
+    });
+  }
+
+  /** Purge also reaches into the tables later subsystems add; they name the item column item_id. */
+  async tablesWithItemId(): Promise<string[]> { return purgeTables(this.db); }
+}
+
+async function purgeTables(q: Q): Promise<string[]> {
+  const r = await q.query<{ table_name: string }>(
+    `select table_name from information_schema.columns where column_name='item_id' and table_schema='public' and table_name not in ('usage') order by table_name`);
+  return r.rows.map(x => x.table_name);
+}
+
+async function findKey(q: Q, source: string, key: string): Promise<number | null> {
+  const r = await q.query<{ id: number }>(
+    `select id from items where source=$1 and source_key=$2 union all select item_id from sightings where source=$1 and source_key=$2 limit 1`, [source, key]);
+  return r.rows.length ? Number(r.rows[0].id) : null;
+}
+
+async function insertOriginal(q: Q, itemId: number, hash: string, o: NewItem['original']): Promise<void> {
+  await q.query(`insert into originals(item_id,bytes,size,truncated,meta,content_hash) values($1,$2,$3,$4,$5,$6)`,
+    [itemId, o.bytes, o.bytes.length, o.truncated, JSON.stringify(o.meta ?? {}), hash]);
+}
+
+/** A newer version of the item replaces the pending job: one job per item and step (Enrichment.md). */
+export async function requeue(q: Q, itemId: number, step: string, priority = 0): Promise<void> {
+  await q.query(
+    `insert into jobs(item_id,step,priority) values($1,$2,$3)
+     on conflict(item_id,step) do update set state = case when jobs.state='running' then jobs.state else 'ready' end,
+       attempts = case when jobs.state='running' then jobs.attempts else 0 end, run_after=now(), error=null, wait_reason=null, updated_at=now(),
+       result = case when jobs.state='running' then jsonb_build_object('rerun', true) else jobs.result end`,
+    [itemId, step, priority]);
+}
+
+function norm<T extends { id: unknown; parent_id?: unknown }>(r: T): T {
+  return { ...r, id: Number(r.id), parent_id: r.parent_id === null || r.parent_id === undefined ? null : Number(r.parent_id) } as T;
+}

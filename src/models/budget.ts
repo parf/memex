@@ -1,0 +1,37 @@
+// Models: the daily limit with reserve and settle (H47). Lives in the core, which owns the database;
+// the executors make the calls and report the real cost with the result.
+import type { Store } from '../storage/db.js';
+import type { UsageEntry } from '../storage/usage.js';
+import { ESTIMATE_USD } from './instructions.js';
+
+export class Budget {
+  constructor(private store: Store, private limitUsd: () => number, private estimates: Record<string, number> = ESTIMATE_USD) {}
+
+  estimate(step: string): number { return this.estimates[step] ?? 0.01; }
+
+  /** Reserve before sending a paid job; false means: wait for the daily limit. Free steps always pass. */
+  async reserve(jobId: number, itemId: number | null, step: string): Promise<boolean> {
+    const amount = this.estimate(step);
+    if (amount <= 0) return true;
+    return this.store.usage.reserve(jobId, itemId, step, amount, this.limitUsd());
+  }
+
+  /** Record the real cost of every call the job made, then release its reservation. */
+  async settle(jobId: number, itemId: number | null, entries: UsageEntry[]): Promise<number> {
+    let total = 0;
+    for (const u of entries) { await this.store.usage.record({ ...u, itemId: u.itemId ?? itemId, jobId }); total += u.cost; }
+    await this.store.usage.settle(jobId);
+    return total;
+  }
+
+  async release(jobId: number): Promise<void> { await this.store.usage.settle(jobId); }
+
+  async state(): Promise<{ spent_today_usd: number; reserved_usd: number; daily_limit_usd: number; left_usd: number }> {
+    const spent = await this.store.usage.spentToday();
+    const reserved = await this.store.usage.reservedOpen();
+    const limit = this.limitUsd();
+    return { spent_today_usd: round(spent), reserved_usd: round(reserved), daily_limit_usd: limit, left_usd: round(Math.max(0, limit - spent - reserved)) };
+  }
+}
+
+const round = (x: number) => Math.round(x * 1e6) / 1e6;

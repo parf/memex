@@ -3,5 +3,5 @@
     "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
     "strict": true, "noEmit": true, "skipLibCheck": true, "types": ["bun"]
   },
-  "include": ["bin", "src", "test"]
+  "include": ["bin", "src"]
 }

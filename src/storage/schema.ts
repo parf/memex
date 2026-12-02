@@ -1,0 +1,164 @@
+// Storage: versioned structure (Storage.md). A fresh start creates it, a later start upgrades it,
+// a second start changes nothing. Migrations are append-only: never edit a released one.
+
+export const MIGRATIONS: string[] = [
+  // v1: the first live version (2026-12-02). Kept as it was released.
+  `
+create table if not exists meta(key text primary key, value text not null);
+create table if not exists items(
+  id bigserial primary key,
+  kind text not null,
+  source text not null,
+  source_key text not null,
+  content_hash text not null,
+  title text not null default '',
+  body text not null default '',
+  url text,
+  author text,
+  sent_at timestamptz,
+  parent_id bigint references items(id),
+  route text,
+  extra jsonb not null default '{}',
+  owner text not null default 'owner',
+  visibility text not null default 'private',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  tsv tsvector generated always as (to_tsvector('simple', coalesce(title,'') || ' ' || coalesce(body,''))) stored,
+  unique(source, source_key)
+);
+create index if not exists items_tsv on items using gin(tsv);
+create index if not exists items_parent on items(parent_id);
+create table if not exists originals(
+  id bigserial primary key,
+  item_id bigint not null references items(id),
+  bytes bytea not null,
+  size int not null,
+  truncated boolean not null default false,
+  meta jsonb not null default '{}',
+  created_at timestamptz not null default now()
+);
+create table if not exists jobs(
+  id bigserial primary key,
+  item_id bigint not null references items(id),
+  step text not null,
+  state text not null default 'ready',
+  attempts int not null default 0,
+  lease_until timestamptz,
+  wait_reason text,
+  result jsonb,
+  error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(item_id, step)
+);
+create index if not exists jobs_ready on jobs(state, id);
+create table if not exists usage(
+  id bigserial primary key,
+  at timestamptz not null default now(),
+  purpose text not null,
+  model text,
+  cost_usd double precision not null default 0,
+  input_chars int,
+  cut boolean not null default false,
+  item_id bigint,
+  bus_message_id text
+);`,
+  // v2: Core and Storage slice of the MVP (M1, M2).
+  `
+alter table items add column if not exists trust text not null default 'trusted';
+alter table items add column if not exists surface text;
+alter table items add column if not exists audience jsonb not null default '[]';
+alter table items add column if not exists research_marker boolean not null default false;
+alter table items add column if not exists held boolean not null default false;
+alter table items add column if not exists archived_at timestamptz;
+alter table items add column if not exists patterns_version int not null default 0;
+create index if not exists items_owner on items(owner, id desc);
+alter table originals add column if not exists content_hash text;
+update originals o set content_hash = i.content_hash from items i where o.item_id = i.id and o.content_hash is null;
+create index if not exists originals_hash on originals(content_hash, size);
+create index if not exists originals_item on originals(item_id, id desc);
+create table if not exists sightings(
+  id bigserial primary key,
+  item_id bigint not null references items(id),
+  source text not null,
+  source_key text not null,
+  at timestamptz not null default now(),
+  unique(source, source_key)
+);
+create table if not exists user_state(
+  user_name text not null,
+  item_id bigint not null references items(id),
+  read boolean not null default false,
+  starred boolean not null default false,
+  updated_at timestamptz not null default now(),
+  primary key(user_name, item_id)
+);
+alter table jobs add column if not exists run_after timestamptz not null default now();
+alter table jobs add column if not exists priority int not null default 0;
+create index if not exists jobs_pick on jobs(state, priority desc, run_after, id);
+create table if not exists job_history(
+  id bigserial primary key,
+  job_id bigint not null,
+  item_id bigint not null,
+  step text not null,
+  state text not null,
+  attempt int not null,
+  result jsonb,
+  error text,
+  at timestamptz not null default now()
+);
+create index if not exists job_history_item on job_history(item_id, id);
+create table if not exists failed_ingest(
+  id bigserial primary key,
+  source text not null,
+  source_key text,
+  reason text not null,
+  bus_message_id text,
+  at timestamptz not null default now()
+);`,
+  // v3: Models: money is reserved before a paid call and settled after (H47).
+  `
+create table if not exists reservations(
+  id bigserial primary key,
+  job_id bigint not null,
+  item_id bigint,
+  purpose text not null,
+  amount_usd double precision not null,
+  at timestamptz not null default now(),
+  settled_at timestamptz
+);
+create index if not exists reservations_open on reservations(settled_at, at);
+alter table usage add column if not exists job_id bigint;
+alter table usage add column if not exists instruction text;`,
+  // v4: Enrichment: near-copy fingerprints, vectors over chunks tagged with their model (H41), related items.
+  `
+create extension if not exists vector;
+create table if not exists fingerprints(
+  item_id bigint primary key references items(id),
+  simhash bigint not null,
+  at timestamptz not null default now()
+);
+create table if not exists chunks(
+  id bigserial primary key,
+  item_id bigint not null references items(id),
+  ord int not null,
+  text text not null,
+  model text not null,
+  dims int not null,
+  emb vector not null,
+  input_hash text not null,
+  unique(item_id, model, ord)
+);
+create index if not exists chunks_item on chunks(item_id);
+create table if not exists related(
+  item_id bigint not null references items(id),
+  other_id bigint not null references items(id),
+  score double precision not null,
+  how text not null,
+  at timestamptz not null default now(),
+  primary key(item_id, other_id)
+);
+create index if not exists related_other on related(other_id);`,
+];
+
+export const SCHEMA_VERSION = MIGRATIONS.length;
