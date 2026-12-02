@@ -1,6 +1,6 @@
 # memex FUTURE: Syndication
 
-MVP page: [../Syndication.md](../Syndication.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**synd-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Syndication.md](../Syndication.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**synd-N**) are anchors used by the coverage map.
 
 Post-MVP scope for published feeds. parf: "Generate feeds - may be opened for public/login". The MVP has one private feed of the newest items.
 

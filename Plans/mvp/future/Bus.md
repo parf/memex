@@ -1,6 +1,6 @@
 # memex FUTURE: Bus
 
-MVP page: [../Bus.md](../Bus.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**bus-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Bus.md](../Bus.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**bus-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the Agent Bus face and transport. parf's rules stay: "Agent Bus для нас это tool (like mysql)" ([№D14](../DECISIONS.md#D14)) and "we are AB agent (and AB should have its own ingest ~= our usual API)" ([№D23](../DECISIONS.md#D23)).
 

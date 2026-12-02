@@ -1,6 +1,6 @@
 # memex FUTURE: MCP
 
-MVP page: [../Mcp.md](../Mcp.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**mcp-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Mcp.md](../Mcp.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**mcp-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the MCP face. The MVP offers a handful of tools on one local endpoint.
 

@@ -1,6 +1,6 @@
 # memex FUTURE: Enrichment
 
-MVP page: [../Enrichment.md](../Enrichment.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**enrich-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Enrichment.md](../Enrichment.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**enrich-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the enrichment pipelines and their runner. parf's rules stay: "pipelines у нас несколько и должны/могут идти паралельно - like AI summary, dedup, interlink, ranking, classification" ([№D23](../DECISIONS.md#D23)) and, for re-runs, "надо очень аккуратно - а то может быть дорого" ([№D24](../DECISIONS.md#D24)).
 

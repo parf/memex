@@ -1,6 +1,6 @@
 # memex FUTURE: Storage
 
-MVP page: [../Storage.md](../Storage.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**storage-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Storage.md](../Storage.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**storage-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the database: more engines, a team server, object storage, attachments and indexes the MVP does not build. The engine for the MVP itself is [№Q45](../QUESTIONS.md#Q45), in the MVP.
 

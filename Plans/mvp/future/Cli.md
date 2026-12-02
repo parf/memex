@@ -1,6 +1,6 @@
 # memex FUTURE: CLI
 
-MVP page: [../Cli.md](../Cli.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**cli-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Cli.md](../Cli.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**cli-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the `memex` command. parf's notes: "cli tool - insta import from filesystems, g.drive, imap/jmap (general and for cli tool)".
 

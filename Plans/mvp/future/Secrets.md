@@ -1,6 +1,6 @@
 # memex FUTURE: Secrets
 
-MVP page: [../Secrets.md](../Secrets.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**secrets-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Secrets.md](../Secrets.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**secrets-N**) are anchors used by the coverage map.
 
 Post-MVP scope for credentials. This page names no value and no part of one. parf: "мы еще про secrets забыли !!! которые уже есть" ([№D8](../DECISIONS.md#D8)). The older plans say little about secrets; most items below come from the MVP page's own "Not in MVP" list and are marked so.
 

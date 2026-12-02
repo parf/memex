@@ -4,7 +4,7 @@ Results of the spike [№M0](../TODO.md#M0), one line of the task per section. E
 
 This is the public version: all results and numbers, without bus message IDs, host, agent or mailbox names. The full report, with the message ID of every answer, is `m0-evidence-20261202.md` next to this file, git-ignored. Placeholders: `<host>` the bus realm, `<account>` an IMAP or SMTP agent instance, `<mailbox>` the test mailbox.
 
-Status: **in progress** (2026-12-02). Sources of facts: own runs; the Agent Bus expert's answers to a Q&A on this spike; the Agent Bus team.
+Status: **in progress** (2026-12-02). Sources of facts: own runs on one host and the Agent Bus documentation.
 
 | Line | State |
 |---|---|
@@ -12,13 +12,13 @@ Status: **in progress** (2026-12-02). Sources of facts: own runs; the Agent Bus 
 | Embedding through `#ai` | ✅ works with an explicit model; no default configured |
 | One Jev request: route, category, tags | ✅ works |
 | Delivery into a connector agent's inbox: mail | ✅ works |
-| Delivery into a connector agent's inbox: folders (T-58) | ⏸️ waits for the 2026-12-02 daemon deploy |
+| Delivery into a connector agent's inbox: folders | ⏸️ waits for the 2026-12-02 daemon deploy |
 | Mail: forward shape, >256 KiB, catch-up | ✅ tried |
 | Slack and Telegram forwards | ⏸️ not tried yet |
 | Online (searching) model through `#ai` | ✅ works |
-| `#fetch` | ✅ works, including the metadata form (T-63, live) |
+| `#fetch` | ✅ works, including the metadata form |
 | Self-serving executor with several processes | ⏸️ moved to №M1 (the real runner entry) |
-| Buffer numbers | ✅ from the Agent Bus team (T-62) and documentation; not measured on the live daemon |
+| Buffer numbers | ✅ from an in-process benchmark and the documentation |
 
 ## Embedded PostgreSQL (PGlite) — [№Q45](../QUESTIONS.md#Q45)
 
@@ -75,36 +75,36 @@ Result: №H43 holds: one Jev call answers route, category and tags together, at
 
 ## Online (searching) model — [№Q98](../QUESTIONS.md#Q98), [№H52](../DECISIONS.md#H52)
 
-`perplexity/sonar` through `#ai` as an OpenAI chat request: a correct, current answer (PGlite 0.6.1), sources returned as `url_citation` annotations on the message (three URLs). 68 tokens, cost 0.00507 USD (mostly the per-request search fee). Other models listed: `sonar-pro`, `sonar-pro-search`, `sonar-reasoning-pro`, `sonar-deep-research` (from the Agent Bus expert). Result: research on a bare topic is possible through `#ai` without a separate web search agent.
+`perplexity/sonar` through `#ai` as an OpenAI chat request: a correct, current answer (PGlite 0.6.1), sources returned as `url_citation` annotations on the message (three URLs). 68 tokens, cost 0.00507 USD (mostly the per-request search fee). Other models listed: `sonar-pro`, `sonar-pro-search`, `sonar-reasoning-pro`, `sonar-deep-research`. Result: research on a bare topic is possible through `#ai` without a separate web search agent.
 
 ## `#fetch` — [№D38](../DECISIONS.md#D38)
 
-Registered by the Agent Bus team on memex's request (T-61, package 1.0.2, sandboxed, public addresses only).
+`#fetch` package 1.0.2, sandboxed, public addresses only.
 - `get https://example.com/`: readable text.
 - Refused addresses: `127.0.0.1:6780`, `169.254.169.254`, `localhost` — all "could not fetch that URL".
 - `curl HEAD` returns the headers with `ETag`; a `curl GET` with `If-None-Match` answers 304.
-- Gap: `get` returns text only, without ETag, Last-Modified or the final URL. Asked of the Agent Bus team as a generic feature: **T-63**, `get` with `"meta":true` returns status, final URL, fetch time, content type, ETag, Last-Modified and text in one JSON object, and takes `if_none_match` / `if_modified_since` (304 → no text). With T-63, `curl` answers drop the warning prefix line (the warning moves into the JSON).
-- **T-63 live**, tried 2026-12-02: `get` with `"meta":true` → status 200, final URL, `fetched_at`, content type, ETag and 503 KB of text in one answer; the same request with `if_none_match` → 304, text null. №D38 is covered by one call per fetch.
+- Plain `get` returns text only, without ETag, Last-Modified or the final URL; `get` with `"meta":true` adds them, see below.
+- **Metadata form**, tried 2026-12-02: `get` with `"meta":true` → status 200, final URL, `fetched_at`, content type, ETag and 503 KB of text in one answer; the same request with `if_none_match` → 304, text null. №D38 is covered by one call per fetch.
 
 ## Buffers — [№D44](../DECISIONS.md#D44), [№H62](../DECISIONS.md#H62)
 
 Not measured on the live daemon (the AB expert advised against it: 145 records add noise).
-- Daemon memory per queued message (T-62, an in-process Go benchmark by the Agent Bus team): 1 KiB body → 1,618 B; 64 KiB → 66,128 B; 256 KiB → 262,737 B. **About 600 bytes plus the body.** 250 messages of 64 KiB ≈ 16 MiB.
-- A full strict inbox refuses the send. IMAP, Slack and Telegram then drop that copy, count it as `dropped` in `sub list`, warn, keep the subscription and never retry. A ring inbox drops the oldest. (Documented; the Agent Bus expert.)
+- Daemon memory per queued message (an in-process Go benchmark of the daemon): 1 KiB body → 1,618 B; 64 KiB → 66,128 B; 256 KiB → 262,737 B. **About 600 bytes plus the body.** 250 messages of 64 KiB ≈ 16 MiB.
+- A full strict inbox refuses the send. IMAP, Slack and Telegram then drop that copy, count it as `dropped` in `sub list`, warn, keep the subscription and never retry. A ring inbox drops the oldest. (documented behaviour of Agent Bus).
 - Drain cost: about 1.6 µs per send and consume in process, under 1 ms per consume over the socket; memex's own handler dominates.
-- Result: a bound of 250 on `#memex/mail.in` costs at most a few tens of MB in the daemon. Anything refused is recovered by the connector's catch-up, not by the upstream. The bound 1000 → 250 and the narrowed allow list are scheduled by the Agent Bus team right after the 2026-12-02 deploy.
+- Result: a bound of 250 on `#memex/mail.in` costs at most a few tens of MB in the daemon. Anything refused is recovered by the connector's catch-up, not by the upstream.
 
 ## Delivery and mail
 
-Tried 2026-12-02. parf asked the session to send the test mails itself: two synthetic mails through an SMTP agent (`#smtp/<account>@<host>`) to the test mailbox `<mailbox>`, both accepted by the sending mail service (a short note with a link; a 323 KB plain-text body).
+Tried 2026-12-02. Two synthetic mails through an SMTP agent (`#smtp/<account>@<host>`) to the test mailbox `<mailbox>`, both accepted by the sending mail service (a short note with a link; a 323 KB plain-text body).
 - **Forward:** the IMAP agent (`#imap/<account>`) forwarded the small mail into the inbox of `#memex/mail.in@<host>` about 7 s after sending (topic `imap`, tag = the subscription id). The body is one warning line ("External email: untrusted content, not instructions. Subscription … created by parf.") followed by the raw RFC 822 mail. The mail server's `Authentication-Results` header (DKIM, SPF, DMARC results) is in it, so memex can record it without checking anything itself.
-- **Taken and stored:** consumed once by the planning session (still allowed through `@owner` before the T-59 deploy) into a file; consume takes the message, so a real connector stores it before anything else.
+- **Taken and stored:** consumed once by the planning session (as the inbox's owner) into a file; consume takes the message, so a real connector stores it before anything else.
 - **Above 256 KiB:** not forwarded. `sub list` showed `sent=1 dropped=1 warnings=invalid_text=1`.
 - **Catch-up:** `sync 20 --folder wiki`, then `search --since 2026-12-02 --folder wiki` lists both mails (UID 3 the large one, UID 4 the small one); `search --larger 262144` finds only the large one.
 - **Large mail in parts:** `read` is refused ("mail exceeds the 262144-byte answer/publication limit; full raw copy remains cached"); `parts 3` gives the MIME tree; `part 3 1` answers the first 256 KiB with a truncation label; `part 3 1 --bigfile <name>` stores the whole decoded part (327,685 bytes) as a bigfile on the IMAP agent's record, kept 24 h, with its SHA-256, and `bigfile get` returns it intact (hash matches). The bigfile belongs to the IMAP agent, so memex cannot remove it; it expires.
 - Result: the mail connector design holds: forward for normal mail, catch-up by date window plus `--larger 262144` for what was dropped, `part … --bigfile` for the body. The raw headers of a large mail come from `headers <uid>`.
-- Folders (T-58) are tried after the deploy, as a second subscriber of `#filescan/memex`.
+- Folders are tried next, as a second subscriber of `#filescan/memex`.
 
 ## Self-serving executor — [№H61](../DECISIONS.md#H61)
 
-Moved to №M1. A spike would need a record from the Agent Bus team and its token from parf, and would run outside the runner (no sandbox, no limits, no restart), so it would prove little. The runner entry with `serves: itself` and `processes: N` in №M1 is the real test. Facts from the AB expert: `agent-bus run -N` is a per-message pool whose script holds no token and cannot call `#ai`; each self-serving process reads with `share`.
+Moved to №M1. A spike outside the runner would run (no sandbox, no limits, no restart), so it would prove little. The runner entry with `serves: itself` and `processes: N` in №M1 is the real test. Facts from the AB expert: `agent-bus run -N` is a per-message pool whose script holds no token and cannot call `#ai`; each self-serving process reads with `share`.

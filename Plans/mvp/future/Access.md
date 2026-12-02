@@ -1,6 +1,6 @@
 # memex FUTURE: Access
 
-MVP page: [../Access.md](../Access.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**access-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Access.md](../Access.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**access-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the team surface. Decided by parf and kept as product rules: team first ("Not a personal! Team that can be used as Personal", [№D13](../DECISIONS.md#D13)); four sharing levels ("Sharing - specific people - group - people with a link (link gdoc) - public", [№D20](../DECISIONS.md#D20)); private by default ([№D21](../DECISIONS.md#D21)); users, registration and groups from mdhouse ("we'll taks user registration and groups ideas/implementation from mdhouse", [№D22](../DECISIONS.md#D22)). The MVP has one user, owner and visibility on every item and the filter on every read; the screens and the sharing in use are here.
 

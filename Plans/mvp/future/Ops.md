@@ -1,6 +1,6 @@
 # memex FUTURE: Ops
 
-MVP page: [../Ops.md](../Ops.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**ops-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Ops.md](../Ops.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**ops-N**) are anchors used by the coverage map.
 
 Post-MVP scope for installing, packaging, running and publishing memex. Decided by parf and kept: "install with npm (typescript)" ([№D15](../DECISIONS.md#D15)); "taget - linux/mac" ([№D18](../DECISIONS.md#D18)); PolyForm Noncommercial 1.0.0 ([№D19](../DECISIONS.md#D19)).
 

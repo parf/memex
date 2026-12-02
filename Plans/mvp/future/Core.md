@@ -1,6 +1,6 @@
 # memex FUTURE: Core
 
-MVP page: [../Core.md](../Core.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**core-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Core.md](../Core.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**core-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the shared model: item fields, kinds and relations from memex's original design (AI-K-DB, wiki page `ai-k-db`) and the older plans that the MVP item model does not carry. Nothing here is scheduled.
 

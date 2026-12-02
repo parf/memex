@@ -1,6 +1,6 @@
 # memex FUTURE: Connectors
 
-MVP page: [../Connectors.md](../Connectors.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**conn-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Connectors.md](../Connectors.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**conn-N**) are anchors used by the coverage map.
 
 Post-MVP scope for connectors: direct connectors that work without Agent Bus, every source kind beyond mail, chat, directory trees, URLs and notes, and the parts of the connector contract the MVP does not need. parf's rule for all of them stays: "Важно - система универсальная - все ingest каналы идут со своими настройками (connectors) ~= сторонний модуль (даже если и под нашим git & API)" ([№D4](../DECISIONS.md#D4)).
 

@@ -1,101 +1,88 @@
-# memex MVP: deployment facts of a host (template)
+# memex: set it up on your host
 
-This is a template. Copy it to `Deploy.md` next to it (git-ignored) and fill in the real values of your host. The public plan pages never name a host, an agent instance, a mailbox, a subscription or a secret location; they use the placeholders below and point here. `Deploy.md` names places, never secret values. The owner's own `Deploy.md` holds the facts that were taken out of the public pages on 2026-12-02 ([№H17](DECISIONS.md#H17)).
+How to run memex on your own machine. Copy this file to `Deploy.md` next to it (git-ignored), replace every `<placeholder>` with your values, and tick the steps as you go. `Deploy.md` names places, never secret values.
 
-Placeholders used in the public pages: `<host>` the Agent Bus realm; `<account>` an IMAP or SMTP agent instance (one per mailbox); `<mailbox>` / [mailbox] a mail address; `<owner>` the owner's Telegram agent instance; `<user>` the runner's instance; `<session>` / "the planning session" an AI session on the bus; "the Agent Bus team" and "the Agent Bus expert" the agents that own and explain Agent Bus.
+memex is built on [Agent Bus](https://parf.dev/agent-bus/): every connector, worker and surface is a bus agent, and memex keeps its data in one database on your host. Nothing here is final until the MVP ships; the plan behind each step is linked.
 
-## Host
+## What you need
+
+- A host running the Agent Bus daemon and its runner (`agent-bus status` answers), with your realm name: `<host>`.
+- `bun` (or Node 22) on the host; the runner's sandbox mounts `/usr` read-only, so install it there.
+- The Agent Bus agents memex uses, enabled on the runner:
+  - `#ai@<host>` — model calls (summaries, classification, embeddings, research); needs your model provider key in its own Secret. At least 5 processes.
+  - `#fetch@<host>` — reading web pages for link ingest and research.
+  - per source: `#imap/<account>@<host>` for each mailbox, `#filescan/<name>@<host>` for each folder, `#slack@<host>` / `#telegram/<name>@<host>` for chats.
+- Disk for the database: plan about 25 KB per item with vectors, plus the originals.
+
+## Your values
 
 | What | Value |
 |---|---|
-| Agent Bus realm (`<host>` in the public pages) | `<host>` |
-| memex core agent | `#memex@<host>` |
-| Agent Bus runner | `#runner/<user>@<host>` |
-| runner packages | `<runner package directory>` |
-| Agent Bus source tree | `<path>` |
-| owner's wiki (the first folder source) | `<path>` |
+| Agent Bus realm | `<host>` |
 | memex checkout | `~/src/memex` |
-| memex data | `~/var/memex` → symlink to the runner work directory of `memex/core` |
+| memex data | `~/var/memex` (a symlink to the runner work directory of `memex/core`, the only place the sandbox lets it write; [№D11](DECISIONS.md#D11)) |
+| embedding model | `<model id>` (passed in every request; its vector size drives memory) |
+| mailbox(es) to ingest | `<mailbox>` → IMAP folder `<folder>` |
+| folder(s) to ingest | `<directory>` |
+| chats to ingest | `<chat>` |
 
-## Sessions and teams on the bus
+## 1. Install the code
 
-| Public wording | Bus name |
-|---|---|
-| the planning session | `#<session>@<host>` |
-| the session with tracker access (Linear, Asana, mail import) | `#<session>@<host>` |
-| the Agent Bus team | `#<agent-bus-team>` |
-| the Agent Bus expert | `#<agent-bus-expert>` |
+- [ ] `git clone https://github.com/parf/memex ~/src/memex`
+- [ ] Link the checkout into the runner's package directory, so a runner reload picks up a `git pull` ([Ops.md](Ops.md)).
+- [ ] If you will commit: `ln -s ../../scripts/check-private.sh .git/hooks/pre-commit`, and list your own private names (domain, home path, mailbox) one regex per line in `~/.config/memex/private-patterns` (kept outside the repository on purpose).
 
-## Mailboxes and upstream agents
+## 2. Runner entries
 
-| Public wording | Real |
-|---|---|
-| `<mailbox>`, the test mailbox | `<mailbox>`, folder `<folder>` |
-| `#imap/<account>` for that mailbox | `#imap/<account>@<host>` |
-| the other `#imap/<account>` agents | `#imap/<account>`, … |
-| the mail server | `<mail server>` |
-| `#smtp/<account>` | `#smtp/<account>@<host>` |
-| `#telegram/<owner>` | `#telegram/<owner>@<host>` |
-| `#slack` | `#slack@<host>` |
-| folders | `#filescan/<folder>` per watched directory |
-| other agents on the host | `#ai`, `#fetch`, `#rag/<namespace>`, `#eventlog`, … |
+Add to the runner's `agents.json` (ask the runner's owner if it is a system runner):
 
-## memex records on Agent Bus, as registered
+| Instance | Bus name | Serves | Processes | Limits |
+|---|---|---|---|---|
+| `memex/core` | `#memex@<host>` | itself | **1** (the database allows one owner process) | memory ≥ 1 GB, 2 GB once the vector index exists; disk sized for your data |
+| `memex/triage` | `#memex/triage@<host>` | itself, shared inbox | `<n>` | default |
+| `memex/enrich` | `#memex/enrich@<host>` | itself, shared inbox | `<n>` | default |
+| `memex/research` | `#memex/research@<host>` | itself, shared inbox | `<n>` | default |
 
-- `#memex/mail.in@<host>`: registered `<date>` by `<owner>`, 📮 strict, bound `<n>` (proposed 250, №H62), no TTL, allow list `<upstream agents>` (№H63), tag `memex`.
-- Runner entry (№Q102): `agents.json` disables the plain `memex` package; instances `memex/core` (named `#memex@<host>`, `limits.disk` `<size>`), `memex/triage`, `memex/enrich`, `memex/research`.
+The plain `memex` package entry stays disabled. Why one core process and these memory numbers: [the M0 report](reports/m0-evidence-20261202.md.dist).
 
-## Subscriptions and schedules
+## 3. Connector agents (the inboxes upstream agents send to)
 
-| Id | What |
-|---|---|
-| `<subscription id>` | `#imap/<account>` folder `<folder>` → `#memex/mail.in@<host>`, created by `<who>`; accept-from `<patterns>` |
-| `<schedule id>` | `<what it fires, and where>` |
+Register one agent per kind of source, each with tag `memex`, never Personal ([№D46](DECISIONS.md#D46)), strict overflow and a bound:
 
-## Requests and routes
+- [ ] `#memex/mail.in@<host>` — bound 250
+- [ ] `#memex/folder.in@<host>` — when you ingest folders
+- [ ] `#memex/chat.in@<host>` — when you ingest chats
 
-- Requests to the Agent Bus team: `<topic>` / `<tag>`, one line per request (what was asked, which ticket followed).
-- Replies memex owes to other sessions: `<session>`, `<topic>`, `<tag>`, what to say.
+Then give `#memex` the Maintainer role on each. A full inbox refuses new sends; each connector catches up from its stored position, so nothing is lost ([№D44](DECISIONS.md#D44)).
 
-## Decided by the Agent Bus team: full record
+## 4. Access lists
 
-The public, shortened version is in [DECISIONS.md](DECISIONS.md#decided-by-the-agent-bus-team). Here: each proposal with its ticket, the request route, and the commit and deploy that landed it.
+Least privilege, record by record: the table in [Bus.md](Bus.md#access-lists-record-by-record). In short: each connector agent allows only its upstream; the executors allow `#memex`, `#ai`, and (research only) `#fetch`; `#ai` and `#fetch` allow only the executors that call them; `#imap/<account>` allows `#memex` with destructive operations off.
 
-- **P1** … ticket `<T-n>`, landed in `<commit>`, live since `<date>`.
+## 5. Sources
 
-## Access lists, record by record, with this host's names
+- [ ] **Mail:** a server rule puts the mail for `<mailbox>` into folder `<folder>`; then subscribe it: `agent-bus call '#imap/<account>@<host>' 'sub add #memex/mail.in@<host> --folder <folder>'`. Add `from=<patterns>` if only some senders may feed memex. Mail over 256 KiB is not forwarded; memex fetches it by catch-up.
+- [ ] **Folders:** a FileScan instance watching `<directory>` with the exclude list of [Secrets.md](Secrets.md) (secrets directories, environment files, keys); subscribe `#memex/folder.in@<host>` with confirmation, so a change counts as delivered only after memex stored it.
+- [ ] **Chats:** subscribe `#memex/chat.in@<host>` on `#slack` / `#telegram/<name>` for the chats you choose.
 
-The public table is [Bus.md](Bus.md#access-lists-record-by-record). The same table with the real record names:
+## 6. Secrets
 
-| Record | Allow | Maintainers | Why each grant |
-|---|---|---|---|
-| `#memex` (core) | the executors; `#imap/<account>`; … | none | … |
-| `#memex/mail.in` | `#imap/<account>` | `#memex` | … |
-| `#memex/folder.in` | `#filescan/<folder>` | `#memex` | … |
+Names and places only. memex itself holds no provider key: model calls go through `#ai`, mail through `#imap/*`.
 
-Host configuration still to ask of the Agent Bus team, with the exact record names and sizes: `<list>`.
-
-## Secrets: where they are on this host
-
-Names and places only, never values. The public page is [Secrets.md](Secrets.md).
-
-| Place | What it is | Rule |
+| Secret | Where it lives | Who reads it |
 |---|---|---|
-| `<secrets directory in the owner's wiki>` | private notes with credentials | pages only point to a file there |
-| `<secrets catalog page>` | names and places of secrets, never values | every secret gets a row |
-| `<per-user secrets directory>` | environment files read by launchers | readable by its user only |
-| Agent Bus agents | each holds its own credential in its record's Secret or the runner's environment | others ask the holder to act |
+| memex's bus token | `<where your runner keeps agent tokens>` | the runner |
+| model provider key | `#ai`'s Secret | `#ai` only |
+| mailbox credentials | each `#imap/<account>`'s runner environment | that agent only |
+| chat bot tokens | `#slack` / `#telegram/<name>` Secret | that agent only |
+| client tokens (CLI, MCP, web) | each client's own configuration | the client |
 
-| Secret name | Place |
-|---|---|
-| the bus token of `#memex@<host>` | `<where the runner keeps it>` |
-| `IMAP_*` of each `#imap/<account>` | `<runner environment of the instance>` |
-| `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | `<record Secret of #slack>` |
-| `TELEGRAM_BOT_TOKEN` | `<record Secret of #telegram/<owner>>` |
-| `OPENROUTER_API_KEY` | `<runner environment of #ai>` |
-| `CLOUDFLARE_API_TOKEN`, `NPM_TOKEN` | `<environment files>` |
+Never put a value into the repository, `Deploy.md`, a bus message or a log. The rules memex enforces: [Secrets.md](Secrets.md).
 
-## Origin records
+## 7. Check it works
 
-- memex's original design: `<tracker task and export>`.
-- The older plans and the full coverage map: `<where they are kept>`.
+- [ ] `agent-bus ls '#memex@<host>'` shows the agent with a reader.
+- [ ] Add a note from the CLI; find it again by a word from its text ([№M1](TODO.md#M1)).
+- [ ] Send a test mail to `<mailbox>`; it becomes an item without help.
+- [ ] Edit a file in `<directory>`; its item updates.
+- [ ] `status` of each FileScan and `sub list` of each `#imap/<account>`: nothing pending or dropped.

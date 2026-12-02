@@ -1,6 +1,6 @@
 # memex FUTURE: Web
 
-MVP page: [../Web.md](../Web.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**web-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Web.md](../Web.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**web-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the web face. Most ideas below come from web.md, which says of itself: "These are the agent's ideas, not decisions"; only the lines marked as parf's are his. Decided by parf and in the MVP: fast filters with read / unread / starred ([№D26](../DECISIONS.md#D26)) and simple configuration with an add-a-source form ([№D27](../DECISIONS.md#D27)).
 

@@ -1,6 +1,6 @@
 # memex FUTURE: Models
 
-MVP page: [../Models.md](../Models.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**models-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Models.md](../Models.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**models-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the one door to models.
 

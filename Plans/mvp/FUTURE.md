@@ -7,7 +7,7 @@ This page and the pages in [future/](future/) hold the post-MVP scope of memex (
 parf, 2026-12-01: "нельзя все наши OLD убирать - потеряем много - надо сделать FUTURE - и туда перенести все идеи по подсистемам".
 
 - **Post-MVP scope only.** What the MVP builds is not repeated here; an item may point at the MVP where the MVP takes one option of a question and the other options stay open.
-- **Nothing lost.** Every source section, question ID (№Q1 to №Q87) and older task ID (A.1 to F.6) is mapped to the MVP file or the FUTURE item that now carries it, in a coverage map kept git-ignored next to [future/COVERAGE.md.dist](future/COVERAGE.md.dist), which describes how it was made. The older documents (the older plan, the brainstorm threads and the original design page `ai-k-db`) were archived only after this mapping was checked.
+- **Nothing lost.** Every source section, question ID (№Q1 to №Q87) and older task ID (A.1 to F.6) is mapped to the MVP file or the FUTURE item that now carries it, in a coverage map kept with the older plans, outside this repository. The older documents (the older plan, the brainstorm threads and the original design page `ai-k-db`) were archived only after this mapping was checked.
 - **Source pointers** name the older documents, which stay in the owner's wiki and are not in this repository: `agent-setup.md`, `components.md`, `functionality.md`, `subsystems.md`, `web.md`, `ai-k-db.md` and `name-memex.md` are brainstorm threads ("brainstorm" before a file name says the same); "the older plan's README.md, Subsystems.md, TODO.md, HANDOFF.md" are the older plan `Plans/memex/`; "wiki idea page ai-k-db" is memex's original design page. Names in backticks such as `gbrain` are wiki pages.
 - **Faithful.** parf's own words are quoted verbatim, in the original language and spelling. The agent's suggestions are marked as suggestions (🌟, ⭐ and 💡 lines in the threads are suggestions, never decisions). Open questions keep their IDs (❓ №Q…). Nothing is scheduled.
 - **One name.** The product is memex. The older names (AI-K-DB, wiki-inbox, ab-wiki) appear only when citing memex's original design or a quote.
@@ -37,7 +37,6 @@ Same file names as the MVP subsystem pages; each MVP page's "Not in MVP" section
 | [Desktop](future/Desktop.md) | [MVP](Desktop.md) | 6 | desktop popup, browser extension, phone, capture, original front ends |
 | [Ops](future/Ops.md) | [MVP](Ops.md) | 22 | npm, platforms, process layout, retention, export, audit, metrics, site, license, unanswered site offers, name and domains, the name-check tables |
 | [Secrets](future/Secrets.md) | [MVP](Secrets.md) | 6 | credentials of direct connectors, encryption, a thorough scanner, purging bus and backup copies, rotation |
-| [COVERAGE](future/COVERAGE.md.dist) | | | the map from every older section, question and task to its new place |
 
 ## Not tied to one subsystem
 

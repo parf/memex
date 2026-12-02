@@ -1,6 +1,6 @@
 # memex FUTURE: Desktop
 
-MVP page: [../Desktop.md](../Desktop.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**desktop-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Desktop.md](../Desktop.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**desktop-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the small clients. Decided by parf: the desktop app is "simple popup app - instant lookup / ingest command (not a big app)" ([№D29](../DECISIONS.md#D29)). The MVP builds only the capture command.
 

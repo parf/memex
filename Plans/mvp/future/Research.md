@@ -1,6 +1,6 @@
 # memex FUTURE: AI Research Assistant
 
-MVP page: [../Research.md](../Research.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**research-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Research.md](../Research.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**research-N**) are anchors used by the coverage map.
 
 Post-MVP scope for research and for the hand-off of memex content to the wiki. The older plans' "wiki-side drain" lives here because a research result is the main thing that would become a wiki page ([../TODO.md](../TODO.md#where-the-older-tasks-went), task A.5).
 

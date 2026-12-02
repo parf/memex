@@ -1,6 +1,6 @@
 # memex FUTURE: Search
 
-MVP page: [../Search.md](../Search.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**search-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Search.md](../Search.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**search-N**) are anchors used by the coverage map.
 
 Post-MVP scope for finding things: written answers, smart search, boosters, saved searches, and one search over memex items and wiki pages.
 

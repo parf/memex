@@ -1,6 +1,6 @@
 # memex FUTURE: Ingest
 
-MVP page: [../Ingest.md](../Ingest.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**ingest-N**) are anchors used by the coverage map ([COVERAGE.md.dist](COVERAGE.md.dist)).
+MVP page: [../Ingest.md](../Ingest.md). What FUTURE is and the rule it follows: [../FUTURE.md](../FUTURE.md). Item IDs (**ingest-N**) are anchors used by the coverage map.
 
 Post-MVP scope for the one intake path. Channels themselves are [Connectors.md](Connectors.md).
 
