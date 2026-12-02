@@ -72,21 +72,37 @@
   h2 {
     font: 600 26px/1.2 ui-serif, Georgia, serif; margin: 0 0 22px;
   }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .card {
-    background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 20px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 22px;
+    transition: border-color .15s ease, transform .15s ease;
   }
-  .card h3 { margin: 0 0 8px; font-size: 19px; }
+  .grid .card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .card-head { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+  .card h3 { margin: 0; font-size: 19px; }
+  .icon {
+    flex: none; width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center;
+    background: var(--tag); color: var(--accent);
+  }
+  .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .card p { margin: 0; color: var(--muted); font-size: 16px; }
   .flow { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 14px; align-items: stretch; }
-  .flow .arrow { align-self: center; color: var(--muted); font-size: 22px; }
-  .flow h3 { margin: 0 0 10px; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .flow .arrow { align-self: center; color: var(--muted); }
+  .flow .arrow svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; display: block; }
+  .flow .card-head { margin-bottom: 14px; }
+  .flow h3 { font-size: 15px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .flow .core { border-color: var(--accent); }
   .tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
   .tags li { background: var(--tag); border-radius: 6px; padding: 4px 10px; font-size: 15px; }
   @media (max-width: 720px) {
     .flow { grid-template-columns: 1fr; }
     .flow .arrow { justify-self: center; transform: rotate(90deg); }
-    nav a { margin-left: 12px; }
+    header.top { flex-wrap: wrap; }
+    nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    nav a { margin-left: 0; }
+  }
+  @media (max-width: 600px) {
+    .grid { grid-template-columns: 1fr; }
   }
   .note { color: var(--muted); max-width: 44em; }
   .note a, footer a { color: var(--accent); }
@@ -124,22 +140,22 @@
     <h2>Four words</h2>
     <div class="grid">
       <div class="card">
-        <h3>Live</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><h3>Live</h3></div>
         <p>Knowledge arrives by itself from where work happens and stays in step with its sources.
           It is not an archive someone has to fill by hand.</p>
       </div>
       <div class="card">
-        <h3>Semantic</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.3 7.2l7.4-.6M7.3 8.2l3.6 7.6M16.9 9.3l-3.7 6.6"/></svg></span><h3>Semantic</h3></div>
         <p>Items are stored and found by meaning: what they are about, who and what they concern,
           and what they relate to.</p>
       </div>
       <div class="card">
-        <h3>AI-backed</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></span><h3>AI-backed</h3></div>
         <p>AI classifies, summarizes, links, merges duplicates and ranks. It answers from the stored
           knowledge and names its sources. People curate and decide.</p>
       </div>
       <div class="card">
-        <h3>Shared</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5"/><circle cx="17" cy="9" r="2.3"/><path d="M15.5 13.6c2.4-.4 4.5 1.2 5 4.4"/></svg></span><h3>Shared</h3></div>
         <p>Private, group and team-wide knowledge in one place. One person on localhost is the same
           system with one user.</p>
       </div>
@@ -152,22 +168,22 @@
       naming its sources. When the knowledge base does not have the answer, it does the research itself.</p>
     <div class="grid">
       <div class="card">
-        <h3>Ask</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg></span><h3>Ask</h3></div>
         <p>Ask from the command line, an agent or a mail: <em>“research: Gemini 4 model lineup”</em>.
           A message that asks for research is recognized as such on arrival.</p>
       </div>
       <div class="card">
-        <h3>Researches when needed</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/><path d="M4.5 10.5h12M10.5 4.5c-1.7 1.7-2.5 3.7-2.5 6s.8 4.3 2.5 6c1.7-1.7 2.5-3.7 2.5-6s-.8-4.3-2.5-6"/></svg></span><h3>Researches when needed</h3></div>
         <p>A searching model looks the topic up on the web. The assistant reads the pages it cites and
           writes a report with numbered sources.</p>
       </div>
       <div class="card">
-        <h3>Keeps the result</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v4H3z"/><path d="M5 10v9h14v-9"/><path d="M10 14h4"/></svg></span><h3>Keeps the result</h3></div>
         <p>The report and every cited page are stored with fetch time and link, so the next question
           is answered from memex, not from the web again.</p>
       </div>
       <div class="card">
-        <h3>Under control</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.4-7 9-4.1-1.6-7-4.8-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span><h3>Under control</h3></div>
         <p>Paid model calls stay within a hard daily limit. The research step has no network of its own
           and cannot touch the database; it only returns its findings.</p>
       </div>
@@ -178,21 +194,21 @@
     <h2>How it works</h2>
     <div class="flow">
       <div class="card">
-        <h3>In</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l2.5-8h11L20 13v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/><path d="M12 3v7M9.5 7.5L12 10l2.5-2.5"/></svg></span><h3>In</h3></div>
         <ul class="tags">
           <li>Mail</li><li>Chat</li><li>Task trackers</li><li>Files</li><li>Codebases</li><li>Agents</li>
         </ul>
       </div>
-      <div class="arrow" aria-hidden="true">→</div>
-      <div class="card">
-        <h3>Memex</h3>
+      <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg></div>
+      <div class="card core">
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z"/><path d="M12 12l8.5-4.7M12 12v9.5M12 12L3.5 7.3"/></svg></span><h3>Memex</h3></div>
         <ul class="tags">
           <li>Summaries</li><li>Research</li><li>Duplicates</li><li>Related items</li><li>Ranking</li><li>Search</li>
         </ul>
       </div>
-      <div class="arrow" aria-hidden="true">→</div>
+      <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg></div>
       <div class="card">
-        <h3>Out</h3>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5H5V6h5"/></svg></span><h3>Out</h3></div>
         <ul class="tags">
           <li>Web</li><li>CLI</li><li>MCP</li><li>Browser extension</li><li>Desktop popup</li><li>Feeds</li>
         </ul>
@@ -203,8 +219,9 @@
   <section id="status">
     <h2>Status</h2>
     <p class="note">Memex is in an early preview. A first version runs: mail in, research with sources,
-      full-text search. There is no release to install yet. It is written in TypeScript and will be installed with npm
-      and run on Linux and macOS.
+      full-text search. The full first release (sources, summaries and related items, search by meaning,
+      web, CLI, MCP and feeds) is written and tested, and is being rolled out. There is no release to install yet.
+      It is written in TypeScript, runs on Bun as a set of Agent Bus agents, on Linux and macOS.
       Follow the work in the <a href="https://github.com/parf/memex">repository</a>.</p>
   </section>
 
