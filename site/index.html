@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Memex Knowledge Base</title>
-<meta name="description" content="Memex Knowledge Base: a live, semantic, AI-backed knowledge base for teams or localhost.">
+<meta name="description" content="Memex Knowledge Base: a live, semantic, AI-backed knowledge base for teams or localhost, with an AI assistant that researches when needed.">
 <meta property="og:title" content="Memex Knowledge Base">
 <meta property="og:description" content="A live, semantic, AI-backed knowledge base for teams or localhost.">
 <meta property="og:url" content="https://memex.work/">
@@ -101,6 +101,7 @@
     <div class="brand"><img src="favicon.svg" alt=""> Memex</div>
     <nav>
       <a href="#what">What it is</a>
+      <a href="#assistant">AI assistant</a>
       <a href="#how">How it works</a>
       <a href="https://parf.dev/agent-bus/">Agent Bus</a>
       <a href="https://github.com/parf/memex">GitHub</a>
@@ -108,10 +109,11 @@
   </header>
 
   <div class="hero">
-    <span class="status">Design stage · no release yet</span>
+    <span class="status">Early preview · no release yet</span>
     <h1>Memex Knowledge Base</h1>
     <p class="lede">A live, semantic, AI-backed knowledge base for teams or localhost. It takes in mail,
-      chat, tracker tasks and files, and makes them searchable for people and AI agents.</p>
+      chat, tracker tasks and files, and makes them searchable for people and AI agents. Its AI assistant answers from what is stored
+      and does the research itself when needed.</p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/parf/memex">View on GitHub</a>
       <a class="btn ghost" href="#what">What it is</a>
@@ -144,6 +146,34 @@
     </div>
   </section>
 
+  <section id="assistant">
+    <h2>AI assistant</h2>
+    <p class="note">Memex has an AI assistant. Ask it a question and it answers from what is already stored,
+      naming its sources. When the knowledge base does not have the answer, it does the research itself.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>Ask</h3>
+        <p>Ask from the command line, an agent or a mail: <em>“research: Gemini 4 model lineup”</em>.
+          A message that asks for research is recognized as such on arrival.</p>
+      </div>
+      <div class="card">
+        <h3>Researches when needed</h3>
+        <p>A searching model looks the topic up on the web. The assistant reads the pages it cites and
+          writes a report with numbered sources.</p>
+      </div>
+      <div class="card">
+        <h3>Keeps the result</h3>
+        <p>The report and every cited page are stored with fetch time and link, so the next question
+          is answered from memex, not from the web again.</p>
+      </div>
+      <div class="card">
+        <h3>Under control</h3>
+        <p>Paid model calls stay within a hard daily limit. The research step has no network of its own
+          and cannot touch the database; it only returns its findings.</p>
+      </div>
+    </div>
+  </section>
+
   <section id="how">
     <h2>How it works</h2>
     <div class="flow">
@@ -157,7 +187,7 @@
       <div class="card">
         <h3>Memex</h3>
         <ul class="tags">
-          <li>Summaries</li><li>Duplicates</li><li>Related items</li><li>Ranking</li><li>Search</li>
+          <li>Summaries</li><li>Research</li><li>Duplicates</li><li>Related items</li><li>Ranking</li><li>Search</li>
         </ul>
       </div>
       <div class="arrow" aria-hidden="true">→</div>
@@ -172,8 +202,9 @@
 
   <section id="status">
     <h2>Status</h2>
-    <p class="note">Memex is being designed. There is nothing to install yet; this page describes what is
-      planned. It will be written in TypeScript, installed with npm, and run on Linux and macOS.
+    <p class="note">Memex is in an early preview. A first version runs: mail in, research with sources,
+      full-text search. There is no release to install yet. It is written in TypeScript and will be installed with npm
+      and run on Linux and macOS.
       Follow the work in the <a href="https://github.com/parf/memex">repository</a>.</p>
   </section>
 
