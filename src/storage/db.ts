@@ -62,6 +62,16 @@ export class Store {
 
   async schemaVersion(): Promise<number> { return schemaVersion(this.db); }
 
+  /** Installation settings changed at run time (e.g. the daily limit), kept in the database. */
+  async getMeta(key: string): Promise<string | null> {
+    const r = await this.db.query<{ value: string }>(`select value from meta where key=$1`, [key]);
+    return r.rows[0]?.value ?? null;
+  }
+
+  async setMeta(key: string, value: string): Promise<void> {
+    await this.db.query(`insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`, [key, value]);
+  }
+
   /** A dump made by the database itself (H56), never a copy of files under a running database. */
   async dump(): Promise<Blob> { return this.db.dumpDataDir('gzip'); }
 

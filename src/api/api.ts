@@ -1,0 +1,363 @@
+// API (Api.md): the one door. Every surface (bus, MCP, CLI, web, syndication, desktop) calls
+// `call(principal, op, args, surface)`; the API checks the principal's role and scope, runs the
+// operation through the subsystems, and writes an audit line for admin and research operations.
+// Error answers are short and never carry item content.
+import { randomBytes } from 'node:crypto';
+import type { Principal, Surface } from '../core/model.js';
+import { ROUTES, ROLES, type Role } from '../core/model.js';
+import type { Store } from '../storage/db.js';
+import type { ListOptions } from '../storage/items.js';
+import type { Connectors } from '../connectors/contract.js';
+import type { Budget } from '../models/budget.js';
+import { Access, OPS, AUDITED, may } from '../access/access.js';
+import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
+import { requestResearch } from '../research/steps.js';
+import { validateSettings } from '../secrets/scan.js';
+import { backup, checkBackup, status, trace } from '../ops/ops.js';
+
+export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
+export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
+
+export interface ApiDeps {
+  store: Store;
+  owner: string;
+  access: Access;
+  connectors: Connectors;
+  budget: Budget;
+  maxOriginalBytes: number;
+  /** Query vector for search, made through the enrich executor; null = keyword only. */
+  embedQuery?: EmbedQuery | null;
+  backupDir?: string;
+  backupKeep?: number;
+  /** A catch-up pass of a source; the bus runtime gives it (it needs the upstream). */
+  sync?: (source: string) => Promise<unknown>;
+  /** The daily limit changed: the runtime uses the new value at once. */
+  setDailyLimit?: (usd: number) => void;
+  /** New work was written: the worker should look now. */
+  wake?: () => void;
+  log?: (m: string) => void;
+}
+
+class Bad extends Error { constructor(public code: ApiError, msg: string) { super(msg); } }
+
+const str = (a: Record<string, unknown>, k: string, required = true): string | undefined => {
+  const v = a[k];
+  if (v === undefined || v === null || v === '') { if (required) throw new Bad('bad-request', `${k} is required`); return undefined; }
+  if (typeof v !== 'string') throw new Bad('bad-request', `${k} must be text`);
+  return v;
+};
+const num = (a: Record<string, unknown>, k: string, required = true): number | undefined => {
+  const v = a[k];
+  if (v === undefined || v === null || v === '') { if (required) throw new Bad('bad-request', `${k} is required`); return undefined; }
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) throw new Bad('bad-request', `${k} must be a number`);
+  return n;
+};
+const bool = (a: Record<string, unknown>, k: string): boolean | undefined => {
+  const v = a[k];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v === 'boolean') return v;
+  if (v === 'true' || v === 'yes' || v === '1') return true;
+  if (v === 'false' || v === 'no' || v === '0') return false;
+  throw new Bad('bad-request', `${k} must be true or false`);
+};
+
+/** The filters a caller may pass to search and feed. */
+function filters(a: Record<string, unknown>): ListOptions {
+  const o: ListOptions = {};
+  for (const k of ['kind', 'source', 'route', 'trust', 'since', 'until', 'category'] as const) { const v = str(a, k, false); if (v) o[k] = v; }
+  const lim = num(a, 'limit', false); if (lim !== undefined) o.limit = Math.max(1, Math.min(lim, 100));
+  const off = num(a, 'offset', false); if (off !== undefined) o.offset = Math.max(0, off);
+  const mi = num(a, 'min_importance', false); if (mi !== undefined) o.minImportance = mi;
+  const rd = bool(a, 'read'); if (rd !== undefined) o.read = rd;
+  const st = bool(a, 'starred'); if (st !== undefined) o.starred = st;
+  const ar = bool(a, 'archived'); if (ar) o.includeArchived = true;
+  return o;
+}
+
+/** Only names and decisions go into the audit log: never text, notes or tokens. */
+function auditDetail(op: string, a: Record<string, unknown>): Record<string, unknown> {
+  const keep = ['id', 'name', 'action', 'route', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
+  const d: Record<string, unknown> = {};
+  for (const k of keep) if (a[k] !== undefined && (typeof a[k] !== 'string' || (a[k] as string).length <= 80)) d[k] = a[k];
+  if (op === 'research' && typeof a.url === 'string') d.url = true;   // that a link was given, not which
+  return d;
+}
+
+export class Api {
+  constructor(private d: ApiDeps) {}
+
+  /** The operations this principal may call (the help answer). */
+  allowed(p: Principal): string[] { return Object.keys(OPS).filter(op => may(p, op)); }
+
+  async call(p: Principal, op: string, args: Record<string, unknown> = {}, surface: Surface = 'api'): Promise<ApiResult> {
+    if (!OPS[op]) return { ok: false, error: 'bad-request', message: `unknown operation ${op.slice(0, 40)}; try help` };
+    if (!may(p, op)) {
+      if (OPS[op].length === 1) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
+      return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+    }
+    try {
+      const data = await this.run(p, op, args ?? {}, surface);
+      if (AUDITED.has(op)) await this.d.store.access.audit(p.name, op, target(args), auditDetail(op, args ?? {}));
+      return { ok: true, data };
+    } catch (e) {
+      if (e instanceof Bad) return { ok: false, error: e.code, message: e.message };
+      this.d.log?.(`api ${op}: ${(e as Error).message}`);
+      return { ok: false, error: 'failed', message: `${op} failed` };
+    }
+  }
+
+  private async item(p: Principal, a: Record<string, unknown>) {
+    const id = num(a, 'id')!;
+    const it = await this.d.store.items.get(p, id);
+    if (!it) throw new Bad('not-found', `no item ${id}`);
+    return it;
+  }
+
+  private async run(p: Principal, op: string, a: Record<string, unknown>, surface: Surface): Promise<unknown> {
+    const { store } = this.d;
+    switch (op) {
+      case 'help': return { operations: this.allowed(p) };
+
+      // ---- add ----
+      case 'add': {
+        const text = str(a, 'text')!;
+        const body = JSON.stringify({ text, research: bool(a, 'research') ?? false, surface, addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name });
+        return this.deliver('note', body, p);
+      }
+      case 'link': {
+        const url = str(a, 'url')!;
+        const body = JSON.stringify({ url, research: bool(a, 'research') ?? false, note: str(a, 'note', false), surface, by: p.name });
+        return this.deliver('link', body, p);
+      }
+      case 'research': {
+        if (a.url !== undefined) {
+          const body = JSON.stringify({ url: str(a, 'url')!, research: true, note: str(a, 'note', false), surface, by: p.name });
+          return this.deliver('link', body, p);
+        }
+        const it = await this.item(p, a);
+        const ex = it.extra as any;
+        if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
+        if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
+        if (ex?.research?.state === 'queued' || ex?.research?.state === 'running') return { research: ex.research.state, id: it.id };
+        // without the research right it leaves a suggestion for the owner (H25)
+        if (!p.mayResearch) {
+          await store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
+          return { research: 'suggested', id: it.id };
+        }
+        await requestResearch({ store }, it.id, str(a, 'how', false) ?? 'topic', p.name);
+        this.d.wake?.();
+        return { research: 'queued', id: it.id };
+      }
+      case 'suggestions': return (await store.items.suggestions(p, num(a, 'limit', false) ?? 50)).map(brief);
+
+      // ---- find ----
+      case 'search': return search(store, p, str(a, 'q')!, filters(a), this.d.embedQuery ?? null);
+      case 'feed': {
+        const order = str(a, 'order', false);
+        if (order && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is newest or important');
+        return feed(store, p, { ...filters(a), order: (order as 'newest' | 'important') ?? 'newest' });
+      }
+      case 'get': {
+        const it = await this.item(p, a);
+        return { ...it, state: await store.items.userState(p.user, it.id), originals: await store.items.originals(p, it.id) };
+      }
+      case 'original': {
+        const it = await this.item(p, a);
+        const bytes = await store.items.originalBytes(p, it.id);
+        if (!bytes) throw new Bad('not-found', `no original for ${it.id}`);
+        try { return { id: it.id, size: bytes.length, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }; }
+        catch { return { id: it.id, size: bytes.length, base64: Buffer.from(bytes).toString('base64') }; }
+      }
+      case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
+      case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
+      case 'runs': { const it = await this.item(p, a); return store.runs.ofItem(it.id); }
+      case 'status': return status(store, this.d.budget, p);
+
+      // ---- mark ----
+      case 'mark': {
+        const it = await this.item(p, a);
+        const read = bool(a, 'read'); const starred = bool(a, 'starred');
+        if (read === undefined && starred === undefined) throw new Bad('bad-request', 'give read or starred');
+        await store.items.setUserState(p.user, it.id, { read, starred });
+        return store.items.userState(p.user, it.id);
+      }
+      case 'route': {
+        const it = await this.item(p, a);
+        const route = str(a, 'route')!;
+        if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
+        await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
+        return { id: it.id, route };
+      }
+      case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
+      case 'trace': {
+        const t = await trace(store, this.d.owner, num(a, 'id')!);
+        if (!t) throw new Bad('not-found', `no item ${a.id}`);
+        return t;
+      }
+      case 'usage': return { ...(await this.d.budget.state()), days: await store.usage.summary(num(a, 'days', false) ?? 7) };
+
+      // ---- sources ----
+      case 'sources': {
+        const kinds = this.d.connectors.all();
+        return { sources: await store.sources.list(), connectors: kinds.map(c => ({ name: c.name, help: c.help, settings: c.settings, can: c.can })) };
+      }
+      case 'source': return this.source(p, a);
+
+      // ---- confirm ----
+      case 'confirm': {
+        const yes = bool(a, 'yes');
+        if (a.estimate !== undefined) {
+          if (yes === undefined) throw new Bad('bad-request', 'give yes=true or yes=false');
+          const n = await store.sources.decide(num(a, 'estimate')!, yes, p.name);
+          if (yes && n) this.d.wake?.();
+          return { estimate: a.estimate, jobs: n, state: yes ? 'confirmed' : 'declined' };
+        }
+        if (a.job !== undefined) {
+          const action = str(a, 'action')!;
+          const id = num(a, 'job')!;
+          const done = action === 'retry' ? await store.jobs.retry(id) : action === 'drop' ? await store.jobs.drop(id) : null;
+          if (done === null) throw new Bad('bad-request', 'action is retry or drop');
+          if (!done) throw new Bad('not-found', `no parked job ${id}`);
+          if (action === 'retry') this.d.wake?.();
+          return { job: id, action };
+        }
+        if (a.item !== undefined) {
+          const action = str(a, 'action')!;
+          const id = num(a, 'item')!;
+          if (!(await store.items.get(p, id))) throw new Bad('not-found', `no item ${id}`);
+          if (action === 'release') { await store.items.setHeld(id, false); return { item: id, held: false }; }
+          if (action === 'purge') { await store.items.purge(id); return { item: id, purged: true }; }
+          throw new Bad('bad-request', 'action is release or purge');
+        }
+        if (a.suggestion !== undefined) return this.run(p, 'research', { id: a.suggestion, how: a.how }, surface);
+        throw new Bad('bad-request', 'give estimate, job, item or suggestion');
+      }
+      case 'purge': {
+        const id = num(a, 'id')!;
+        if (!(await store.items.get(p, id))) throw new Bad('not-found', `no item ${id}`);
+        await store.items.purge(id);
+        return { id, purged: true };
+      }
+
+      // ---- access ----
+      case 'token': {
+        const action = str(a, 'action')!;
+        if (action === 'issue') {
+          const role = str(a, 'role')! as Role;
+          if (!(ROLES as readonly string[]).includes(role) || role === 'upstream') throw new Bad('bad-request', `role is one of ${ROLES.filter(r => r !== 'upstream').join(', ')}`);
+          try { return await this.d.access.issue(str(a, 'name')!, role, str(a, 'label', false) ?? ''); }
+          catch (e) { throw new Bad('bad-request', (e as Error).message); }
+        }
+        if (action === 'revoke') {
+          if (!(await store.access.revoke(str(a, 'id')!))) throw new Bad('not-found', 'no such token');
+          return { revoked: a.id };
+        }
+        throw new Bad('bad-request', 'action is issue or revoke');
+      }
+      case 'principals': return store.access.principals();
+      case 'scope': {
+        const name = str(a, 'name')!;
+        const ok = await store.access.setScope(name, { sees_private: bool(a, 'sees_private'), may_research: bool(a, 'may_research') });
+        if (!ok) throw new Bad('not-found', `no principal ${name}`);
+        return store.access.principal(name);
+      }
+      case 'audit': return store.access.auditLog(num(a, 'limit', false) ?? 50);
+
+      // ---- ops ----
+      case 'limit': {
+        const usd = num(a, 'usd')!;
+        if (usd < 0 || usd > 1000) throw new Bad('bad-request', 'usd is between 0 and 1000');
+        await store.setMeta('daily_usd', String(usd));
+        this.d.setDailyLimit?.(usd);
+        if (usd > 0) this.d.wake?.();
+        return { daily_limit_usd: usd };
+      }
+      case 'backup': {
+        if (bool(a, 'check')) { const r = await checkBackup(store); if (!r) throw new Bad('not-found', 'no backup yet'); return r; }
+        if (!this.d.backupDir) throw new Bad('failed', 'no backup directory set');
+        return backup(store, this.d.backupDir, this.d.backupKeep ?? 7);
+      }
+      case 'golden': {
+        const set = a.set as GoldenQuery[];
+        if (!Array.isArray(set) || !set.every(g => g && typeof g.q === 'string' && Array.isArray(g.expect))) throw new Bad('bad-request', 'set is [{q, expect:[source keys]}]');
+        return scoreGolden(store, p, set, this.d.embedQuery ?? null);
+      }
+    }
+    throw new Bad('bad-request', `unknown operation ${op}`);
+  }
+
+  private async deliver(source: string, body: string, p: Principal) {
+    const rs = await this.d.connectors.deliver(source, { body, from: p.name, messageId: randomBytes(8).toString('hex') }, { maxOriginalBytes: this.d.maxOriginalBytes, by: p, log: this.d.log });
+    if (!rs.length) throw new Bad('bad-request', `${source} was not stored (see status: could not ingest)`);
+    if (rs.some(r => r.status !== 'refused')) this.d.wake?.();
+    const r = rs[0];
+    return { status: r.status, id: r.id, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}) };
+  }
+
+  private async source(p: Principal, a: Record<string, unknown>) {
+    const { store, connectors } = this.d;
+    const action = str(a, 'action')!;
+    const name = str(a, 'name')!;
+    const settings = (a.settings ?? {}) as Record<string, unknown>;
+    if (typeof settings !== 'object' || Array.isArray(settings)) throw new Bad('bad-request', 'settings is an object');
+    const bad = validateSettings(settings);
+    if (bad.length) throw new Bad('bad-request', `settings may name a secret, never hold one: ${bad.join(', ')}`);
+    const src = await store.sources.get(name);
+    if (action === 'add') {
+      if (src) throw new Bad('bad-request', `source ${name} exists`);
+      const connector = str(a, 'connector')!;
+      if (!connectors.connector(connector)) throw new Bad('bad-request', `no connector ${connector}`);
+      const vis = str(a, 'visibility', false);
+      if (vis && vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public');
+      await connectors.ensureSource(name, connector, p.user, settings, {
+        ...(vis ? { visibility: vis } : {}),
+        ...(bool(a, 'external_models') !== undefined ? { external_models: bool(a, 'external_models') } : {}),
+        ...(bool(a, 'accepts_research') !== undefined ? { accepts_research: bool(a, 'accepts_research') } : {}),
+      });
+      return store.sources.get(name);
+    }
+    if (action === 'test') {
+      const c = connectors.connector(src?.connector ?? str(a, 'connector')!);
+      if (!c) throw new Bad('bad-request', 'no such connector');
+      if (!c.test) return { ok: true, message: `${c.info.name} has no test; it receives what is sent to it`, sample: [] };
+      return c.test({ ...(src?.settings ?? {}), ...settings });
+    }
+    if (!src) throw new Bad('not-found', `no source ${name}`);
+    switch (action) {
+      case 'pause': await store.sources.update(name, { enabled: false }); return { name, enabled: false };
+      case 'resume': await store.sources.update(name, { enabled: true }); this.d.wake?.(); return { name, enabled: true };
+      case 'set': {
+        const patch: Record<string, unknown> = {};
+        if (a.settings !== undefined) patch.settings = { ...src.settings, ...settings };
+        for (const k of ['external_models', 'accepts_research'] as const) { const v = bool(a, k); if (v !== undefined) patch[k] = v; }
+        const vis = str(a, 'visibility', false);
+        if (vis) { if (vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public'); patch.visibility = vis; }
+        const pr = num(a, 'priority', false); if (pr !== undefined) patch.priority = pr;
+        if (!Object.keys(patch).length) throw new Bad('bad-request', 'nothing to set');
+        await store.sources.update(name, patch as any);
+        return store.sources.get(name);
+      }
+      case 'sync': {
+        if (!this.d.sync) throw new Bad('failed', 'sync is not available on this surface');
+        return { name, result: (await this.d.sync(name)) ?? null };
+      }
+      case 'reset': {
+        const c = connectors.connector(src.connector);
+        await store.sources.saveState(name, {}, c?.info.stateVersion ?? 1);
+        return { name, state: 'reset' };
+      }
+    }
+    throw new Bad('bad-request', 'action is add, test, pause, resume, set, sync or reset');
+  }
+}
+
+function target(a: Record<string, unknown> | undefined): string | null {
+  if (!a) return null;
+  for (const k of ['id', 'name', 'estimate', 'job', 'item', 'suggestion']) if (a[k] !== undefined && a[k] !== null) return `${k}:${String(a[k]).slice(0, 80)}`;
+  return null;
+}
+
+function brief(it: { id: number; title: string; kind: string; source: string; created_at: string; extra: Record<string, unknown> }) {
+  return { id: it.id, title: it.title, kind: it.kind, source: it.source, created_at: it.created_at, reason: (it.extra as any)?.research?.reason ?? null };
+}

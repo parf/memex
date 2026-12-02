@@ -144,6 +144,15 @@ export class Items {
     return r.rows.map(norm);
   }
 
+  /** Research suggestions waiting for the owner (Research.md). */
+  async suggestions(p: Principal, limit = 50): Promise<ItemRow[]> {
+    const params: unknown[] = [];
+    const where = filterSql(p, {}, params);
+    params.push(Math.min(limit, 200));
+    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where i.extra->'research'->>'state' = 'suggested' and ${where} order by i.id desc limit $${params.length}`, params);
+    return r.rows.map(norm);
+  }
+
   async count(p: Principal, o: ListOptions = {}): Promise<number> {
     const params: unknown[] = [];
     const r = await this.db.query<{ n: number }>(`select count(*)::int n from items i where ${filterSql(p, o, params)}`, params);
