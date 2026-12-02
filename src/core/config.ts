@@ -39,7 +39,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   if (env.AGENT_BUS_CONFIG) {
     try { cfg = JSON.parse(env.AGENT_BUS_CONFIG); } catch { throw new Error('memex: AGENT_BUS_CONFIG is not JSON'); }
   }
-  const num = (k: string, d: number) => (typeof cfg[k] === 'number' ? (cfg[k] as number) : d);
+  const num = (k: string, d: number) => { const v = Number(cfg[k]); return cfg[k] !== undefined && cfg[k] !== '' && Number.isFinite(v) ? v : d; };
   const str = (k: string, d: string) => (typeof cfg[k] === 'string' ? (cfg[k] as string) : d);
   const work = env.AGENT_BUS_WORK ?? env.MEMEX_DATA ?? '';
   return {
@@ -47,7 +47,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     core: at('#memex'), triage: at('#memex/triage'), research: at('#memex/research'),
     mailIn: at('#memex/mail.in'), ai: at('#ai'), fetch: at('#fetch'),
     dataDir: str('data_dir', work ? `${work}/db` : ''),
-    dailyUsd: num('daily_usd', 1),
+    dailyUsd: num('daily_cents', 100) / 100,
     workers: num('workers', 4),
     researchModel: str('research_model', 'perplexity/sonar'),
     triageModel: str('triage_model', 'typesafe/jev-1.14'),

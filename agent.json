@@ -20,7 +20,7 @@
     "status": { "help": "Counts, jobs and today's spend.", "args": [] }
   },
   "config": {
-    "daily_usd": { "type": "number", "help": "Hard daily limit on paid model calls, USD; default 1" },
+    "daily_cents": { "type": "int", "help": "Hard daily limit on paid model calls, in US cents; default 100 (1 USD)" },
     "workers": { "type": "int", "help": "Concurrent jobs in the core; default 4" },
     "research_model": { "type": "string", "help": "Searching model for research; default perplexity/sonar" },
     "triage_model": { "type": "string", "help": "Decision model for triage; default typesafe/jev-1.14" },
