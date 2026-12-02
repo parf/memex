@@ -1,6 +1,26 @@
 # memex MVP: TODO
 
-Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Words: [Glossary.md](Glossary.md). Nothing is built yet.
+Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Words: [Glossary.md](Glossary.md).
+
+## Build status (2026-12-02)
+
+💬👾 Code for every outcome except №M6's chat choice, №M23 and №M20 is written on branch `dev`, one directory per subsystem under `src/`, each with its own tests (96 tests pass). Nothing below is ticked yet: an outcome is done when its acceptance holds **on this host**, after the deploy. A rehearsal of the v1→v7 migration on a copy of the live database passed (11 items kept).
+
+| Outcome | Code | Tests | Still open for acceptance |
+| --- | --- | --- | --- |
+| №M1, №M2 | `src/core`, `src/storage` | 15 | deploy |
+| №M3 | `src/secrets` | 6 | canary run over the live database, logs, backups |
+| №M22, №M17 | `src/enrichment/worker.ts`, `src/models` | 12 | deploy |
+| №M9.1, №M9.2 | `src/research` | 6 | deploy; one real research on a link |
+| №M10 | `src/enrichment` | 7 | embedding model choice (`openai/text-embedding-3-small` assumed) |
+| №M18 | `src/search` | 5 | golden set and its thresholds agreed |
+| №M4, №M5, №M7, №M8 | `src/connectors` | 12 | mail source setting; FileScan subscription for the wiki folder |
+| №M6 | `src/connectors/chat.ts` | in connectors | which chat first ([№Q92](QUESTIONS.md#Q92)) |
+| №M11, №M12 | `src/access`, `src/api`, `src/bus` | 4 + 7 + 8 | one job over the real bus |
+| №M13, №M16 | `src/cli`, `src/web/rss.ts` | 2 + web | deploy |
+| №M14 | `src/mcp` | 3 | Claude Code lists the tools |
+| №M15 | `src/web` (package `memex-web`) | 4 | the web package on the runner |
+| №M19 | `src/ops` | 2 | schedules held by #memex; install steps followed once |
 
 **Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
 
