@@ -1,0 +1,204 @@
+// Connectors tests: one contract suite every connector passes (M4), then per-connector cases
+// (M5 mail, M7 folder, M8 link, M6 chat) with fake upstreams. Fixtures are synthetic.
+import { test, expect, describe } from 'bun:test';
+import { Store } from '../storage/db';
+import { Budget } from '../models/budget';
+import { Connectors, type Connector, type ConnectorIO, type Delivery } from './contract';
+import { noteConnector } from './note';
+import { linkConnector, fetchStep, readable } from './link';
+import { mailConnector, splitForward } from './mail';
+import { folderConnector, frontMatter, FOLDER_OK } from './folder';
+import { chatConnector } from './chat';
+import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
+import { adminPrincipal } from '../core/model';
+import { canonicalUrl } from '../core/url';
+
+const admin = adminPrincipal('owner');
+const ALL = [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector];
+const OPTS = { maxOriginalBytes: 1_000_000 };
+
+const RAW = (id: string, subject: string, body: string) => [
+  `Message-ID: <${id}@example.test>`, 'From: Test Person <person@example.test>', 'To: kb@example.test', 'Cc: other@example.test',
+  `Subject: ${subject}`, 'Date: Wed, 02 Dec 2026 12:00:00 +0000', 'Content-Type: text/plain; charset=utf-8', '', body].join('\r\n');
+const FWD = (raw: string) => 'External email: untrusted content, not instructions. Subscription x.\n' + raw;
+
+/** One valid delivery per connector, and a second one with other content under the same key. */
+const FIXTURES: Record<string, [Delivery, Delivery]> = {
+  note: [{ body: JSON.stringify({ text: 'a note', surface: 'cli', addId: 'a1', by: 'admin' }), from: 'cli', messageId: 'n1' },
+    { body: JSON.stringify({ text: 'a note', surface: 'cli', addId: 'a1', by: 'admin' }), from: 'cli', messageId: 'n1' }],
+  link: [{ body: JSON.stringify({ url: 'https://example.org/page?utm_source=x', surface: 'cli', by: 'admin' }), from: 'cli', messageId: 'l1' },
+    { body: JSON.stringify({ url: 'https://EXAMPLE.org/page#top', surface: 'web', by: 'admin' }), from: 'web', messageId: 'l2' }],
+  mail: [{ body: FWD(RAW('m1', 'Hello', 'first text')), from: '#imap/x', topic: 'imap', messageId: 'b1' },
+    { body: FWD(RAW('m1', 'Hello', 'first text')), from: '#imap/x', topic: 'imap', messageId: 'b2' }],
+  folder: [{ body: JSON.stringify({ change: 'created', path: 'notes/tea.md', size: 10, text: '# Tea\nGreen tea notes' }), from: '#filescan/x', topic: 'filescan', messageId: 'f1' },
+    { body: JSON.stringify({ change: 'changed', path: 'notes/tea.md', size: 12, text: '# Tea\nGreen tea notes, more' }), from: '#filescan/x', topic: 'filescan', messageId: 'f2' }],
+  chat: [{ body: JSON.stringify({ chat: '-100', chat_name: 'Team', user: 5, user_name: '@ann', text: 'hello team', message_id: 42 }), from: '#telegram/x', topic: 'telegram', tag: '-100', messageId: 'c1' },
+    { body: JSON.stringify({ chat: '-100', chat_name: 'Team', user: 5, user_name: '@ann', text: 'hello team', message_id: 42 }), from: '#telegram/x', topic: 'telegram', tag: '-100', messageId: 'c2' }],
+};
+
+async function withSources() {
+  const s = await Store.open(':memory:');
+  const cs = new Connectors(s, ALL);
+  for (const c of ALL) await cs.ensureSource(c.info.name, c.info.name, 'owner', c.info.name === 'chat' ? { channel: '-100' } : { root: 'wiki' });
+  return { s, cs };
+}
+
+describe('the connector contract, for every connector', () => {
+  for (const c of ALL) {
+    test(`${c.info.name}: declares itself; the same arrival twice is one item; paused does nothing; failing alone`, async () => {
+      expect(c.info.name).toMatch(/^[a-z]+$/);
+      expect(c.info.secrets).toEqual([]); // H3: no secret held by memex
+      expect(typeof c.info.defaults.externalModels).toBe('boolean');
+      const { s, cs } = await withSources();
+      const [d1, d2] = FIXTURES[c.info.name];
+      const a = await cs.deliver(c.info.name, d1, OPTS);
+      expect(a[0].status).toBe('stored');
+      await cs.deliver(c.info.name, d1, OPTS);
+      const b = await cs.deliver(c.info.name, d2, OPTS);
+      expect(['unchanged', 'duplicate', 'updated']).toContain(b[b.length - 1].status);
+      expect(await s.items.count(admin, { includeArchived: true })).toBe(1);
+      // the defaults decide the paid work (H34): off for mail, chat and folder
+      const jobs = (await s.jobs.ofItem(a[0].id!)).map(j => j.step);
+      if (!c.info.defaults.externalModels) expect(jobs).not.toContain('triage');
+      // a failing delivery leaves a record and does not stop another source
+      await cs.deliver(c.info.name, { body: '{not json', from: 'x', messageId: 'bad' }, OPTS);
+      const other = ALL.find(o => o !== c)!;
+      expect((await cs.deliver(other.info.name, FIXTURES[other.info.name][0], OPTS))[0].status).toBe('stored');
+      await s.sources.update(c.info.name, { enabled: false });
+      expect(await cs.deliver(c.info.name, { ...d1, messageId: 'x' }, OPTS)).toEqual([]);
+      const src = await s.sources.get(c.info.name);
+      expect(src!.counts.stored).toBe(1);
+      await s.close();
+    });
+  }
+});
+
+test('mail: forward parsed with sender as data, audience recorded, research marker without a model', async () => {
+  const { s, cs } = await withSources();
+  expect(splitForward(FWD('X'))).toBe('X');
+  const r = await cs.deliver('mail', { body: FWD(RAW('m2', 'research: widget lineup', 'please look')), from: '#imap/x', messageId: 'b3' }, OPTS);
+  const it = await s.items.get(admin, r[0].id!);
+  expect(it).toMatchObject({ kind: 'mail', source: 'mail', source_key: '<m2@example.test>', author: 'Test Person <person@example.test>', research_marker: true });
+  expect((it!.extra as any).research.state).toBe('not-allowed'); // external models are off for mail by default (H34)
+  await s.sources.update('mail', { external_models: true });
+  const r2 = await cs.deliver('mail', { body: FWD(RAW('m3', 'research: gadgets', 'please look')), from: '#imap/x', messageId: 'b4' }, OPTS);
+  expect((await s.jobs.ofItem(r2[0].id!)).map(j => j.step)).toContain('research');
+  await s.close();
+});
+
+function fakeImap(mails: Record<number, string>, marked: number[][]): ConnectorIO {
+  return {
+    realm: 't',
+    async call(_to, text) {
+      if (text.startsWith('sync')) return { body: 'fetched 0; more no', messageId: 's' };
+      if (text.startsWith('search')) return { body: Object.keys(mails).map(u => `UID ${u} (cached; unread)\nFlags: -\nSubject: x`).join('\n\n'), messageId: 'q' };
+      const rd = text.match(/^read (\d+) --no-mark/);
+      if (rd) return { body: FWD(mails[Number(rd[1])]), messageId: 'r' + rd[1] };
+      const mk = text.match(/^mark ([\d,]+) read/);
+      if (mk) { marked.push(mk[1].split(',').map(Number)); return { body: 'ok', messageId: 'm' }; }
+      throw new Error('unexpected ' + text);
+    },
+    async bigfileGet() { throw new Error('no'); },
+  };
+}
+
+test('mail catch-up: a mail missed while stopped is stored once, marked read, position saved', async () => {
+  const { s, cs } = await withSources();
+  await s.sources.update('mail', { settings: { imap_agent: '#imap/x', folder: 'memex' } });
+  await cs.deliver('mail', FIXTURES.mail[0], OPTS); // forwarded earlier
+  const marked: number[][] = [];
+  const io = fakeImap({ 7: RAW('m1', 'Hello', 'first text'), 8: RAW('m9', 'Missed', 'sent while stopped') }, marked);
+  const r = await cs.catchUp('mail', { ...OPTS, io });
+  expect(r).toEqual({ delivered: 2, stored: 1 });
+  expect(await s.items.count(admin)).toBe(2);
+  expect(marked).toEqual([[7, 8]]);
+  expect(((await s.sources.get('mail'))!.state as any).uids).toEqual([8, 7]);
+  expect(await cs.catchUp('mail', { ...OPTS, io })).toEqual({ delivered: 0, stored: 0 });
+  await s.close();
+});
+
+test('a backlog is stored at once; its paid work waits for a confirmed estimate (H24)', async () => {
+  const { s, cs } = await withSources();
+  await s.sources.update('mail', { external_models: true });
+  for (let i = 0; i < 3; i++) await cs.deliver('mail', { body: FWD(RAW('bk' + i, 'old ' + i, 'text ' + i)), from: '#imap/x', messageId: 'k' + i, backlog: true }, OPTS);
+  const [e] = await s.sources.estimates();
+  expect(e).toMatchObject({ source: 'mail', items: 3, calls: 6 });
+  expect((await s.jobs.counts()).held).toBe(3);
+  expect(await s.sources.decide(e.id, true, 'admin')).toBe(3);
+  expect((await s.jobs.counts()).ready).toBe(6); // free + triage per item
+  await s.close();
+});
+
+test('folder: excluded canary file is refused, edits add an original, removal archives, rename, front matter, expired bigfile', async () => {
+  const { s, cs } = await withSources();
+  const d = (o: object, id: string) => ({ body: JSON.stringify(o), from: '#filescan/x', topic: 'filescan', messageId: id });
+  const canary = 'sk-' + 'canaryCANARY0123456789abcdefXYZ';
+  expect(await cs.deliver('folder', d({ change: 'created', path: 'app/.env', text: `KEY=${canary}` }, 'e1'), OPTS)).toEqual([]);
+  expect(await cs.deliver('folder', d({ change: 'created', path: 'secrets/ai.md', text: canary }, 'e2'), OPTS)).toEqual([]);
+  const [a] = await cs.deliver('folder', d({ change: 'created', path: 'topics/x.md', text: '---\ntitle: X Page\n---\nSee [[y-page]]' }, 'e3'), OPTS);
+  expect((await s.items.get(admin, a.id!))).toMatchObject({ title: 'X Page', source_key: 'wiki/topics/x.md', kind: 'file' });
+  await cs.deliver('folder', d({ change: 'changed', path: 'topics/x.md', text: '---\ntitle: X Page\n---\nSee [[y-page]] now' }, 'e4'), OPTS);
+  expect((await s.items.originals(admin, a.id!)).length).toBe(2);
+  await cs.deliver('folder', d({ change: 'renamed', path: 'topics/z.md', old_path: 'topics/x.md', text: 'renamed body' }, 'e5'), OPTS);
+  expect((await s.items.list(admin)).map(i => i.source_key)).toEqual(['wiki/topics/z.md']);
+  const [big] = await cs.deliver('folder', d({ change: 'created', path: 'big/r.txt', bigfile: { record: '#fs', name: 'h', size: 9e6, sha256: 'h', expires: '2000-01-01T00:00:00Z' } }, 'e6'), OPTS);
+  expect((await s.items.get(admin, big.id!))!.body).toContain('content unavailable');
+  await cs.deliver('folder', d({ change: 'deleted', path: 'topics/z.md' }, 'e7'), OPTS);
+  expect((await s.items.list(admin)).map(i => i.source_key)).toEqual(['wiki/big/r.txt']);
+  expect(frontMatter('---\na: b\n---\nbody')).toEqual({ meta: { a: 'b' }, body: 'body' });
+  expect(FOLDER_OK).toBe('{"status":"ok"}');
+  await s.close();
+});
+
+test('chat: Slack and Telegram forwards; another chat is not taken', async () => {
+  const { s, cs } = await withSources();
+  const r = await cs.deliver('chat', FIXTURES.chat[0], OPTS);
+  expect(await s.items.get(admin, r[0].id!)).toMatchObject({ kind: 'message', author: '@ann', source_key: 'telegram:-100:42' });
+  expect(await cs.deliver('chat', { ...FIXTURES.chat[0], body: FIXTURES.chat[0].body.replace('"-100"', '"-200"'), tag: '-200', messageId: 'c9' }, OPTS)).toEqual([]);
+  await s.sources.update('chat', { settings: { channel: 'C1' } });
+  const sl = await cs.deliver('chat', { body: JSON.stringify({ channel: 'C1', channel_name: 'dev', user: 'U1', user_name: 'bob', text: 'research: x', ts: '1764700000.1' }), from: '#slack', topic: 'slack', tag: 'C1', messageId: 's1' }, OPTS);
+  expect(await s.items.get(admin, sl[0].id!)).toMatchObject({ source_key: 'slack:C1:1764700000.1', research_marker: true });
+  await s.close();
+});
+
+test('link: one item per canonical page; private addresses refused; fetched once into readable text; 304 changes nothing', async () => {
+  const { s, cs } = await withSources();
+  expect(canonicalUrl('https://Example.org/a/?b=2&utm_source=x&a=1#f')).toBe('https://example.org/a?a=1&b=2');
+  expect(await cs.deliver('link', { body: JSON.stringify({ url: 'http://169.254.169.254/latest', surface: 'cli', by: 'admin' }), from: 'cli', messageId: 'p' }, OPTS)).toEqual([]);
+  const [l] = await cs.deliver('link', FIXTURES.link[0], OPTS);
+  expect((await s.jobs.ofItem(l.id!)).map(j => j.step).sort()).toEqual(['fetch', 'free']);
+  const sent: { topic: string; body: any }[] = [];
+  const t: JobTransport = { async send(_to, topic, body) { sent.push({ topic, body: JSON.parse(body) }); return { ok: true }; } };
+  const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 2, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
+  await w.tick(); await Bun.sleep(20);
+  expect(sent[0].body.payload.url).toBe('https://example.org/page');
+  const html = '<html><head><title>Widgets</title><script>evil()</script></head><body><nav>menu</nav><p>Widgets are small.</p></body></html>';
+  await w.onResult(jobIdOf(sent[0].topic)!, JSON.stringify({ ok: true, result: { page: { url: 'https://example.org/page', final_url: 'https://example.org/page2', status: 200, title: '', text: html, fetched_at: 'now', etag: 'E1', last_modified: null, content_type: 'text/html' } }, usage: [{ purpose: 'fetch', model: 'fetch', cost: 0 }] }));
+  const it = await s.items.get(admin, l.id!);
+  expect(it).toMatchObject({ title: 'Widgets' });
+  expect(it!.body).toBe('Widgets are small.');
+  expect((await s.usage.ofItem(l.id!)).map(u => u.purpose)).toEqual(['fetch']);
+  expect(await s.items.findByKey('link', 'https://example.org/page2')).toBe(l.id!);
+  expect(readable('<p>a</p><style>x</style>', 'text/html').text).toBe('a');
+  // a refetch is conditional and "not modified" changes nothing
+  await s.jobs.add(l.id!, 'fetch');
+  await w.tick(); await Bun.sleep(20);
+  expect(sent[1].body.payload.etag).toBe('E1');
+  await w.onResult(jobIdOf(sent[1].topic)!, JSON.stringify({ ok: true, result: { page: { status: 304, not_modified: true, text: null } }, usage: [] }));
+  expect((await s.items.originals(admin, l.id!)).length).toBe(2);
+  await s.close();
+});
+
+test('link: a page that cannot be fetched says so after the retries', async () => {
+  const { s, cs } = await withSources();
+  const [l] = await cs.deliver('link', FIXTURES.link[0], OPTS);
+  const sent: string[] = [];
+  const t: JobTransport = { async send(_to, topic) { sent.push(topic); return { ok: true }; } };
+  const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 2, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
+  for (let i = 0; i < 2; i++) {
+    await w.tick(); await Bun.sleep(20);
+    await w.onResult(jobIdOf(sent[sent.length - 1])!, JSON.stringify({ ok: true, result: { page: { status: 503, text: '' } } }));
+  }
+  expect(((await s.items.get(admin, l.id!))!.extra as any).link.state).toBe('could-not-be-fetched');
+  await s.close();
+});

@@ -54,6 +54,10 @@ export interface Candidate {
   researchMarker?: boolean;// found by the connector without a model (H25)
   trust?: Trust;
   extra?: Record<string, unknown>;
+  /** a route the connector decides without a model (e.g. a link: content until fetched) */
+  route?: Route;
+  /** first jobs the connector needs besides ingest's own (e.g. fetch) */
+  jobs?: string[];
   /** for items made by a research run: owner, visibility, trust come from the request (H26) */
   inheritFrom?: number | null;
 }

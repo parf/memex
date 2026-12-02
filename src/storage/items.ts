@@ -76,7 +76,7 @@ export class Items {
    * Store an item, its original and its first jobs in one step (H28). A known source key (on the
    * item or a sighting) is never a second item: the existing id comes back with created=false.
    */
-  async store(it: NewItem, jobs: { step: string; priority?: number }[] = []): Promise<{ id: number; created: boolean }> {
+  async store(it: NewItem, jobs: JobSpec[] = []): Promise<{ id: number; created: boolean }> {
     return this.db.transaction(async tx => {
       const known = await findKey(tx, it.source, it.sourceKey);
       if (known) return { id: known, created: false };
@@ -90,20 +90,20 @@ export class Items {
           it.patternsVersion ?? 0, it.route ?? null]);
       const id = Number(r.rows[0].id);
       await insertOriginal(tx, id, it.contentHash, it.original);
-      for (const j of jobs) await tx.query(`insert into jobs(item_id,step,priority) values($1,$2,$3) on conflict do nothing`, [id, j.step, j.priority ?? 0]);
+      for (const j of jobs) await tx.query(`insert into jobs(item_id,step,priority,state,estimate_id) values($1,$2,$3,$4,$5) on conflict do nothing`, [id, j.step, j.priority ?? 0, j.heldBy ? 'held' : 'ready', j.heldBy ?? null]);
       return { id, created: true };
     });
   }
 
   /** An update adds a new original and never alters an old one (H51). Jobs are (re)queued with it. */
   async update(id: number, u: { contentHash: string; title: string; body: string; held?: boolean; patternsVersion?: number;
-    original: NewItem['original']; extra?: Record<string, unknown> }, jobs: { step: string; priority?: number }[] = []): Promise<void> {
+    original: NewItem['original']; extra?: Record<string, unknown> }, jobs: JobSpec[] = []): Promise<void> {
     await this.db.transaction(async tx => {
       await insertOriginal(tx, id, u.contentHash, u.original);
       await tx.query(`update items set content_hash=$2, title=$3, body=$4, held=coalesce($5, held), patterns_version=coalesce($6, patterns_version),
         extra = extra || $7::jsonb, archived_at=null, updated_at=now() where id=$1`,
         [id, u.contentHash, u.title, u.body, u.held ?? null, u.patternsVersion ?? null, JSON.stringify(u.extra ?? {})]);
-      for (const j of jobs) await requeue(tx, id, j.step, j.priority ?? 0);
+      for (const j of jobs) await requeue(tx, id, j.step, j.priority ?? 0, j.heldBy ?? null);
     });
   }
 
@@ -256,14 +256,19 @@ async function insertOriginal(q: Q, itemId: number, hash: string, o: NewItem['or
 }
 
 /** A newer version of the item replaces the pending job: one job per item and step (Enrichment.md). */
-export async function requeue(q: Q, itemId: number, step: string, priority = 0): Promise<void> {
+export async function requeue(q: Q, itemId: number, step: string, priority = 0, heldBy: number | null = null): Promise<void> {
+  const fresh = heldBy ? 'held' : 'ready';
   await q.query(
-    `insert into jobs(item_id,step,priority) values($1,$2,$3)
-     on conflict(item_id,step) do update set state = case when jobs.state='running' then jobs.state else 'ready' end,
+    `insert into jobs(item_id,step,priority,state,estimate_id) values($1,$2,$3,$4,$5)
+     on conflict(item_id,step) do update set state = case when jobs.state='running' then jobs.state else $4 end,
+       estimate_id = coalesce($5, jobs.estimate_id),
        attempts = case when jobs.state='running' then jobs.attempts else 0 end, run_after=now(), error=null, wait_reason=null, updated_at=now(),
        result = case when jobs.state='running' then jsonb_build_object('rerun', true) else jobs.result end`,
-    [itemId, step, priority]);
+    [itemId, step, priority, fresh, heldBy]);
 }
+
+/** A job to write with an item: heldBy = the estimate that holds this paid job until confirmed (H24). */
+export interface JobSpec { step: string; priority?: number; heldBy?: number | null }
 
 function norm<T extends { id: unknown; parent_id?: unknown }>(r: T): T {
   return { ...r, id: Number(r.id), parent_id: r.parent_id === null || r.parent_id === undefined ? null : Number(r.parent_id) } as T;

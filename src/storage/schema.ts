@@ -159,6 +159,57 @@ create table if not exists related(
   primary key(item_id, other_id)
 );
 create index if not exists related_other on related(other_id);`,
+  // v5: AI Research Assistant: research runs (Research.md).
+  `
+create table if not exists research_runs(
+  id bigserial primary key,
+  item_id bigint not null references items(id),
+  started_by text not null,
+  how text not null,
+  subject text not null,
+  mode text not null,
+  state text not null default 'running',
+  report_item bigint,
+  refs jsonb not null default '[]',
+  note text,
+  created_at timestamptz not null default now(),
+  finished_at timestamptz
+);
+create index if not exists research_runs_item on research_runs(item_id, id desc);`,
+  // v6: Connectors: sources with their own settings and state (H9, H58).
+  `
+create table if not exists sources(
+  name text primary key,
+  connector text not null,
+  settings jsonb not null default '{}',
+  owner text not null,
+  visibility text not null default 'private',
+  external_models boolean not null,
+  accepts_research boolean not null,
+  enrichers jsonb,
+  priority int not null default 0,
+  enabled boolean not null default true,
+  state jsonb not null default '{}',
+  state_version int not null default 1,
+  counts jsonb not null default '{}',
+  last_run timestamptz,
+  last_error text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create table if not exists estimates(
+  id bigserial primary key,
+  source text not null,
+  reason text not null,
+  items int not null,
+  calls int not null,
+  cost_usd double precision not null,
+  state text not null default 'waiting',
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  decided_by text
+);
+alter table jobs add column if not exists estimate_id bigint;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

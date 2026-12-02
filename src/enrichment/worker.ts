@@ -25,6 +25,8 @@ export interface StepSpec {
   apply?(ctx: StepContext, result: any): Promise<void>;
   /** called when the gate refuses a paid step (e.g. route content without a model) */
   refused?(ctx: StepContext, reason: string): Promise<void>;
+  /** called when the job is parked after its last attempt */
+  parked?(ctx: StepContext, error: string): Promise<void>;
 }
 
 export interface SendOutcome { ok: boolean; busy?: boolean; messageId?: string; error?: string }
@@ -132,6 +134,7 @@ export class Worker {
       await this.budget.release(job.id);
       const out = await this.store.jobs.fail(job.id, (e as Error).message, this.o.maxAttempts, this.o.baseDelaySec);
       this.o.log(`job ${job.id} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
+      if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
     }
   }
 
@@ -158,6 +161,7 @@ export class Worker {
     } catch (e) {
       const out = await this.store.jobs.fail(jobId, (e as Error).message, this.o.maxAttempts, this.o.baseDelaySec);
       this.o.log(`job ${jobId} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
+      if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
     }
     this.wake();
   }

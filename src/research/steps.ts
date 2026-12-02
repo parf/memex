@@ -1,0 +1,132 @@
+// AI Research Assistant, core side (Research.md): the triage and research steps of the worker, and how
+// their results are stored. References and the report enter through the generic ingest (D38) as the
+// internal research source, with the request's owner, visibility and trust (H26).
+import type { StepContext, StepSpec } from '../enrichment/worker.js';
+import { ingest } from '../ingest/ingest.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, id as instrId } from '../models/instructions.js';
+import { cut, checkChoice } from '../models/guard.js';
+import { explicitLinks } from '../enrichment/text.js';
+import { canonicalUrl } from '../core/url.js';
+import { researchSubject } from './marker.js';
+import type { SourcePolicy } from '../core/model.js';
+import type { FetchedPage } from './work.js';
+
+export interface ResearchSettings {
+  triageExecutor: string; researchExecutor: string;
+  triageModel: string; searchModel: string; textModel: string;
+  maxModelChars: number; maxOriginalBytes: number;
+  refsCap: number;
+  labels?: { route: Record<string, string>; category: Record<string, string> };
+}
+
+type Extra = Record<string, any>;
+
+export function researchSteps(s: ResearchSettings): StepSpec[] {
+  const labels = s.labels ?? DEFAULT_LABELS;
+
+  const triage: StepSpec = {
+    name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180,
+    async build(ctx) {
+      if (ctx.item.source === 'research') return { skip: 'made by a research run' };
+      const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, Math.min(s.maxModelChars, 6000));
+      return { text: c.text, cut: c.cut, model: s.triageModel, instruction: TRIAGE, labels };
+    },
+    async refused(ctx, reason) { await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' }); },
+    async apply(ctx, r) {
+      const label = checkChoice(r.route, Object.keys(labels.route), 'route');
+      const category = checkChoice(r.category, Object.keys(labels.category), 'category');
+      const route = LABEL_ROUTE[label] ?? 'content';
+      const made = { model: r.model, instruction: instrId(TRIAGE), input_hash: ctx.item.content_hash };
+      await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
+      const extra = ctx.item.extra as Extra;
+      const cur = extra.enrich?.categorize;
+      if (!cur?.by_person) {
+        const enrich = { ...(extra.enrich ?? {}), categorize: { category, scores: r.scores?.category ?? null, ...made, at: new Date().toISOString() } };
+        await ctx.store.items.mergeExtra(ctx.item.id, { enrich });
+      }
+      // a label alone never starts research (H25): it leaves a suggestion for the owner
+      if (route === 'research-suggested' && !extra.research) {
+        await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'pre-classification suggests research' } });
+      }
+      if (route !== 'ignore') await ctx.store.jobs.add(ctx.item.id, 'enrich');
+    },
+  };
+
+  const research: StepSpec = {
+    name: 'research', paid: true, executor: s.researchExecutor, leaseSec: 900,
+    async build(ctx) {
+      const it = ctx.item;
+      const extra = it.extra as Extra;
+      const subject = researchSubject(it.title, it.kind === 'note' ? it.body : '') || it.title;
+      const links = [...new Set([...(it.url ? [it.url] : []), ...explicitLinks(it.body).urls].map(u => canonicalUrl(u)).filter((u): u is string => Boolean(u)))].slice(0, s.refsCap);
+      const mode = links.length ? 'link' : 'topic';
+      const run = (await ctx.store.runs.running(it.id))?.id
+        ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
+      // pages memex already holds are linked, not fetched again (H45)
+      const have: { url: string; item_id: number; title: string; text: string }[] = [];
+      for (const url of links) {
+        const known = (await ctx.store.items.findByKey('link', url)) ?? (await ctx.store.items.findByKey('research', url));
+        if (known && known !== it.id) {
+          const k = await ctx.store.items.internal(known);
+          if (k && k.body) have.push({ url, item_id: known, title: k.title, text: k.body.slice(0, 20000) });
+        }
+        if (known === it.id && it.body && it.kind === 'page') have.push({ url, item_id: it.id, title: it.title, text: it.body.slice(0, 20000) });
+      }
+      // what memex already holds on the subject, as the request's owner; this step cannot fetch
+      const asOwner = { name: 'research', user: it.owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
+      const words = subject.split(/\s+/).filter(w => w.length > 3).slice(0, 6).join(' or ');
+      const known = words ? (await ctx.store.items.searchText(asOwner, words, { limit: 6 })).filter(k => k.id !== it.id && k.parent_id !== it.id).slice(0, 5).map(k => ({ id: k.id, title: k.title })) : [];
+      return {
+        run, subject, body: it.kind === 'note' || it.kind === 'mail' ? cut(it.body, 4000).text : '', mode, links, have, known,
+        caps: { refs: s.refsCap, chars: s.maxModelChars }, searchModel: s.searchModel, textModel: s.textModel,
+        instruction: RESEARCH, linkInstruction: RESEARCH_LINK,
+      };
+    },
+    async refused(ctx, reason) {
+      await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'not-allowed', reason } });
+    },
+    async apply(ctx, r) {
+      const it = ctx.item;
+      const run = (await ctx.store.runs.running(it.id))!;
+      const policy: SourcePolicy = { name: 'research', owner: it.owner, visibility: it.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: false };
+      const opts = { maxOriginalBytes: s.maxOriginalBytes };
+      if (!r.report) {
+        await ctx.store.runs.finish(run.id, 'failed', null, [], (r.notes ?? []).join('; '));
+        await ctx.store.items.mergeExtra(it.id, { research: { state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id } });
+        return;
+      }
+      const cites = (r.citations as { url: string; title: string }[]) ?? [];
+      const sources = cites.map((c, i) => `[${i + 1}] ${c.title ? c.title + ' — ' : ''}${c.url}`).join('\n');
+      const notes = (r.notes as string[] ?? []).length ? `\n\n## Notes from the run\n${(r.notes as string[]).map(n => `- ${n}`).join('\n')}` : '';
+      const body = `${r.report}\n\n## Sources\n${sources}${notes}`;
+      const rep = await ingest(ctx.store, {
+        kind: 'report', source: 'research', sourceKey: `run:${run.id}:report`, title: `Research: ${run.subject}`.slice(0, 200), text: body,
+        original: new TextEncoder().encode(body), parentId: it.id, inheritFrom: it.id,
+        extra: { research_run: run.id, request_item: it.id, citations: cites, mode: r.mode, instruction: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) },
+      }, policy, opts);
+      const refs: { item_id: number; url: string }[] = [];
+      for (const p of (r.pages as FetchedPage[]) ?? []) {
+        const url = canonicalUrl(p.final_url || p.url) ?? p.final_url;
+        const bytes = new TextEncoder().encode(p.text);
+        const ref = await ingest(ctx.store, {
+          kind: 'page', source: 'research', sourceKey: url, title: (p.title || url).slice(0, 300), text: p.text.slice(0, 200000), url,
+          original: bytes, parentId: rep.id, inheritFrom: it.id,
+          originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, requested_url: p.url },
+          extra: { cited_by_report: rep.id, research_run: run.id },
+        }, policy, opts);
+        if (ref.id !== null) refs.push({ item_id: ref.id, url });
+      }
+      const state = r.capped ? 'capped' : 'done';
+      await ctx.store.runs.finish(run.id, state, rep.id, refs, (r.notes ?? []).join('; ') || undefined);
+      await ctx.store.items.mergeExtra(it.id, { research: { state, run: run.id, report: rep.id } });
+    },
+  };
+
+  return [triage, research];
+}
+
+/** Start research on an item now (a confirmed suggestion, or "research this"): writes the job. */
+export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: number, how: string, by: string): Promise<void> {
+  await ctx.store.items.mergeExtra(itemId, { research: { state: 'queued', how, by } });
+  await ctx.store.jobs.add(itemId, 'research', 1);
+}

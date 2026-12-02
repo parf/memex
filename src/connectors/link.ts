@@ -1,0 +1,88 @@
+// Connectors: the link source and the "fetch this address into an item" step (Connectors.md, D38, H45).
+// A link is stored at once (keyed by its canonical address, across sources); the page is fetched once
+// by the research executor through #fetch; readable text becomes the body, the fetched page the
+// original, with fetch time, ETag and Last-Modified. A refetch is conditional: "not modified" changes nothing.
+import type { Connector } from './contract.js';
+import type { StepSpec } from '../enrichment/worker.js';
+import type { Surface, SourcePolicy } from '../core/model.js';
+import { canonicalUrl } from '../core/url.js';
+import { addressAllowed } from './fetchguard.js';
+import { ingest } from '../ingest/ingest.js';
+
+export interface LinkAdd { url: string; research?: boolean; note?: string; surface: Surface; by: string }
+
+export const linkConnector: Connector = {
+  info: {
+    name: 'link', help: 'A web address added from any surface; fetched once through #fetch, then researched when asked.',
+    settings: {}, secrets: [], can: { push: true, catchUp: false, editsRemovals: false },
+    defaults: { externalModels: true, acceptsResearch: true, visibility: 'private' }, stateVersion: 1,
+  },
+  async parse(_src, d) {
+    const a = JSON.parse(d.body) as LinkAdd;
+    const ok = addressAllowed(a.url);
+    if (!ok.ok) return [{ kind: 'skip', reason: `address refused: ${ok.reason}` }];
+    const url = ok.url;
+    return [{ kind: 'candidate', candidate: {
+      kind: 'page', source: 'link', sourceKey: url, title: url, text: a.note ? a.note : '', url,
+      original: new TextEncoder().encode(url), surface: a.surface, researchMarker: false, route: 'content', jobs: ['fetch'],
+      extra: { added_by: a.by, link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null } },
+    } }];
+  },
+};
+
+/** A page parsed from an HTML answer: title and readable text (no remote content, no script). */
+export function readable(html: string, contentType: string | null): { title: string; text: string } {
+  if (contentType && !/html/i.test(contentType)) return { title: '', text: html };
+  const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').replace(/\s+/g, ' ').trim();
+  const text = html
+    .replace(/<head[\s>][\s\S]*?<\/head>/gi, ' ')
+    .replace(/<(script|style|noscript|svg|template|iframe|title)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(nav|footer|header|aside)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d|section|article|blockquote|pre)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+  return { title: decodeEntities(title), text };
+}
+const decodeEntities = (s: string) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: number }): StepSpec {
+  return {
+    name: 'fetch', paid: true, executor: o.researchExecutor, leaseSec: 180,
+    async build(ctx) {
+      const url = ctx.item.url ?? canonicalUrl(ctx.item.source_key);
+      if (!url) return { skip: 'no address' };
+      const last = await ctx.store.db.query<{ meta: any }>(`select meta from originals where item_id=$1 order by id desc limit 1`, [ctx.item.id]);
+      const m = last.rows[0]?.meta ?? {};
+      return { url, etag: m.etag ?? null, last_modified: m.last_modified ?? null };
+    },
+    async refused(ctx, reason) {
+      await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...((ctx.item.extra as any).link ?? {}), state: 'not-fetched', reason } });
+    },
+    async parked(ctx, error) {
+      await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...((ctx.item.extra as any).link ?? {}), state: 'could-not-be-fetched', reason: error.slice(0, 200) } });
+    },
+    async apply(ctx, r) {
+      const link = (ctx.item.extra as any).link ?? {};
+      if (r.refused) { await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'refused', reason: r.refused } }); return; }
+      const p = r.page;
+      if (p.status === 304 || p.not_modified) { await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', checked_at: new Date().toISOString() } }); return; }
+      if (p.status < 200 || p.status >= 300 || !p.text) throw new Error(`HTTP ${p.status}`);
+      const { title, text } = readable(p.text, p.content_type);
+      const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
+      // the fetched page enters through the generic ingest as an update of the link item (D38)
+      await ingest(ctx.store, {
+        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (title || p.final_url || ctx.item.title).slice(0, 300),
+        text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url },
+      }, policy, { maxOriginalBytes: o.maxOriginalBytes });
+      // the same page under its final address is the same item (H45)
+      const fin = canonicalUrl(p.final_url ?? '');
+      if (fin && fin !== ctx.item.source_key) await ctx.store.items.sighting(ctx.item.id, ctx.item.source, fin);
+      await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', fetched_at: p.fetched_at } });
+      await ctx.store.items.setRoute(ctx.item.id, 'content', { by: 'link connector' });
+      await ctx.store.jobs.add(ctx.item.id, 'enrich');
+      if (link.research) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
+    },
+  };
+}

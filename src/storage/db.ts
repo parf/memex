@@ -9,6 +9,8 @@ import { Items } from './items.js';
 import { Jobs } from './jobs.js';
 import { Usage } from './usage.js';
 import { Vectors } from './vectors.js';
+import { Runs } from './research.js';
+import { Sources } from './sources.js';
 
 export type Q = PGlite | Transaction;
 
@@ -17,12 +19,16 @@ export class Store {
   readonly jobs: Jobs;
   readonly usage: Usage;
   readonly vectors: Vectors;
+  readonly runs: Runs;
+  readonly sources: Sources;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
     this.jobs = new Jobs(db);
     this.usage = new Usage(db);
     this.vectors = new Vectors(db);
+    this.runs = new Runs(db);
+    this.sources = new Sources(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */

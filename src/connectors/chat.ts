@@ -1,0 +1,42 @@
+// Connectors: chat (Connectors.md). #slack and #telegram/<owner> forward messages of one channel or
+// chat into #memex/chat.in: JSON text only, topic slack or telegram, tag = channel or chat id. Edits
+// and removals are not forwarded, so an item keeps the text it arrived with. Telegram replays what
+// arrived while it was down; Slack does not. Membership of the chat is recorded when known.
+import type { Connector } from './contract.js';
+import { hasResearchMarker } from '../research/marker.js';
+
+interface SlackMsg { channel: string; channel_name?: string; user?: string; user_name?: string; text: string; ts: string; thread_ts?: string }
+interface TelegramMsg { chat: string; chat_name?: string; user?: number | string; user_name?: string; text: string; message_id: number; reply_to?: number }
+
+export const chatConnector: Connector = {
+  info: {
+    name: 'chat', help: 'Messages of one Slack channel or Telegram chat, forwarded into #memex/chat.in. Edits and removals are not forwarded upstream.',
+    settings: { agent: '#slack or #telegram/<owner>', channel: 'channel or chat id', members: 'who is in the chat (recorded, H57)' },
+    secrets: [], can: { push: true, catchUp: false, editsRemovals: false },
+    defaults: { externalModels: false, acceptsResearch: true, visibility: 'private' }, stateVersion: 1,
+  },
+
+  async parse(src, d) {
+    let m: any;
+    try { m = JSON.parse(d.body); } catch { return [{ kind: 'skip', reason: 'not a chat forward' }]; }
+    const want = String((src.settings as any).channel ?? '');
+    const members = ((src.settings as any).members as string[]) ?? [];
+    const slack = d.topic === 'slack' || 'ts' in m;
+    const chatId = String(slack ? (m as SlackMsg).channel : (m as TelegramMsg).chat);
+    if (want && chatId !== want && d.tag !== want) return [{ kind: 'skip', reason: 'message from another chat' }];
+    const text = String(m.text ?? '').trim();
+    if (!text) return [{ kind: 'skip', reason: 'empty message' }];
+    const id = slack ? (m as SlackMsg).ts : String((m as TelegramMsg).message_id);
+    const where = slack ? `#${m.channel_name ?? chatId}` : (m.chat_name ?? chatId);
+    const author = String(m.user_name ?? m.user ?? '');
+    const first = text.split('\n')[0];
+    return [{ kind: 'candidate', candidate: {
+      kind: 'message', source: 'chat', sourceKey: `${slack ? 'slack' : 'telegram'}:${chatId}:${id}`,
+      title: first.length > 120 ? first.slice(0, 117) + '…' : first, text, original: new TextEncoder().encode(d.body),
+      author: author || null,
+      sentAt: slack ? new Date(Number(id.split('.')[0]) * 1000).toISOString() : null,
+      audience: members, researchMarker: hasResearchMarker(first, text),
+      extra: { chat: { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread: m.thread_ts ?? m.reply_to ?? null }, bus_message_id: d.messageId },
+    } }];
+  },
+};

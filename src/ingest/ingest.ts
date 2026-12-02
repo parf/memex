@@ -19,6 +19,8 @@ export interface IngestOptions {
   maxOriginalBytes: number;
   /** the principal that added it, for adds (note and link sources); upstream deliveries have none */
   by?: Principal | null;
+  /** an open estimate: paid jobs are written held until the admin confirms it (H24) */
+  holdPaid?: number | null;
 }
 
 /** Job names written at ingest (H43): free work always, paid work behind the route. */
@@ -59,7 +61,8 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   // 5b. a known key is an update or nothing, never a second item
   const known = await store.items.findByKey(c.source, c.sourceKey);
   const paidAllowed = trust === 'trusted' && externalModels;
-  const enrichJobs = paidAllowed ? [{ step: STEP.enrich, priority: src.priority ?? 0 }] : [];
+  const hold = o.holdPaid ?? null;
+  const enrichJobs = paidAllowed ? [{ step: STEP.enrich, priority: src.priority ?? 0, heldBy: hold }] : [];
   if (known !== null) {
     const cur = await store.items.internal(known);
     if (!cur) return { status: 'refused', id: null, reason: 'item vanished' };
@@ -76,18 +79,21 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
 
   // 6. route and first jobs
   const researchMade = Boolean(c.inheritFrom) || c.source === 'research';
-  const jobs: { step: string; priority?: number }[] = [{ step: STEP.free, priority: src.priority ?? 0 }];
+  const jobs: { step: string; priority?: number; heldBy?: number | null }[] = [{ step: STEP.free, priority: src.priority ?? 0 }];
   let route: string | null = null;
   let research: IngestResult['research'] = null;
   let researchReason: string | undefined;
-  if (researchMade) {
+  if (c.route) {
+    route = c.route;                           // decided by the connector, no model
+  } else if (researchMade) {
     route = 'content';                         // H26: no triage, no further research
     jobs.push(...enrichJobs);
   } else if (paidAllowed && !held) {
-    jobs.push({ step: STEP.triage, priority: src.priority ?? 0 });
+    jobs.push({ step: STEP.triage, priority: src.priority ?? 0, heldBy: hold });
   } else {
     route = 'content';                         // stored and found by keywords only
   }
+  for (const step of c.jobs ?? []) jobs.push({ step, priority: src.priority ?? 0 });
   if (!researchMade && c.researchMarker) {
     const right = o.by ? o.by.mayResearch : src.acceptsResearch;
     if (!src.acceptsResearch) { research = 'not-allowed'; researchReason = 'this source does not accept research requests'; }
