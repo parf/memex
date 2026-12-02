@@ -19,7 +19,7 @@ tmp/
 *.mbox
 
 # credentials and local-only settings
-secrets/
+/secrets/
 *.pem
 *.key
 *.p12
