@@ -387,6 +387,10 @@
       "type": "string",
       "help": "The mailbox folder that agent forwards"
     },
+    "tinyfish": {
+      "type": "bool",
+      "help": "Research reads pages through #tinyfish (JS rendered, Markdown), falling back to #fetch on any failure. Set on #memex/research. Default false: #fetch only"
+    },
     "mail_external_models": {
       "type": "bool",
       "help": "Whether mail may be sent to external models (summaries, research). Default false: mail is stored and found by keywords only"

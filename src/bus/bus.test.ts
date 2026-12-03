@@ -163,3 +163,32 @@ test('the mail source is made at start with the owner\'s external-models answer'
   expect(await off.store.sources.get('mail')).toBeNull();
   await off.close();
 });
+
+test('pages: #fetch by default; #tinyfish first only when the setting is on, #fetch when it fails', async () => {
+  const { busDoors } = await import('./executor');
+  const at = (cfg: object) => loadSettings({ AGENT_BUS_NAME: '#memex/research@t', AGENT_BUS_CONFIG: JSON.stringify(cfg) });
+  expect(at({}).tinyfish).toBe('');
+  expect(at({ tinyfish: true }).tinyfish).toBe('#tinyfish@t');
+  const make = (tf: 'ok' | 'fail') => {
+    const calls: string[] = [];
+    const bus = {
+      async call(to: string, body: string) {
+        calls.push(to);
+        const b = to === '#tinyfish@t'
+          ? (tf === 'ok' ? JSON.stringify({ results: [{ url: 'https://a.example.org/', final_url: 'https://a.example.org/x', title: 'A', text: '# A' }], errors: [] }) : 'error: TinyFish HTTP 429')
+          : JSON.stringify({ url: 'https://a.example.org/', status: 200, title: 'F', text: 'plain' });
+        return { kind: 'answer', message: { body: b, message_id: 'm' + calls.length } };
+      },
+    } as any;
+    return { calls, bus };
+  };
+  let m = make('ok');
+  let r = await busDoors(m.bus, at({})).fetch('https://a.example.org/');
+  expect(m.calls).toEqual(['#fetch@t']); expect(r.page.title).toBe('F');
+  m = make('ok');
+  r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/');
+  expect(m.calls).toEqual(['#tinyfish@t']); expect(r.page.text).toBe('# A'); expect(r.page.final_url).toBe('https://a.example.org/x');
+  m = make('fail');
+  r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/');
+  expect(m.calls).toEqual(['#tinyfish@t', '#fetch@t']); expect(r.page.title).toBe('F');
+});

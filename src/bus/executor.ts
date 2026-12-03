@@ -67,13 +67,35 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
 
 const short = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);
 
-/** The real doors: #ai for models, #fetch for pages. */
-export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch'>): Doors {
+/** A page through #tinyfish (TinyFetch: JS rendered, Markdown). Throws on any failure, so the caller falls back to #fetch. */
+export async function tinyfishFetch(bus: Bus, agent: string, url: string, cond?: { etag?: string | null; last_modified?: string | null }) {
+  const req: Record<string, unknown> = { method: 'fetch', urls: [url], format: 'markdown', include_etag_and_last_modified: true };
+  if (cond?.etag) req.if_none_match = cond.etag;
+  if (cond?.last_modified) req.if_modified_since = cond.last_modified;
+  const r = await callAgent(bus, agent, JSON.stringify(req), 160000);
+  const d = JSON.parse(r.body);
+  const x = d.results?.[0];
+  if (!x) throw new Error(`${agent}: ${String(d.errors?.[0]?.error ?? 'no result')}`);
+  const notModified = Number(x.status) === 304 || x.not_modified === true;
+  const page: FetchedPage = {
+    url, final_url: String(x.final_url ?? x.url ?? url), status: notModified ? 304 : 200, title: String(x.title ?? ''),
+    text: String(x.text ?? ''), fetched_at: new Date().toISOString(),
+    etag: x.etag ?? null, last_modified: x.last_modified ?? null, content_type: 'text/markdown',
+    ...(notModified ? { not_modified: true } : {}),
+  };
+  return { page, messageId: r.messageId };
+}
+
+/** The real doors: #ai for models, #fetch for pages (or #tinyfish first, when the `tinyfish` setting is on). */
+export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'>): Doors {
   return {
     decide: (model, state, questions) => decide(bus, s.ai, model, state, questions),
     chat: (model, system, user) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }]),
     embed: (model, input) => embed(bus, s.ai, model, input),
     async fetch(url, cond) {
+      if (s.tinyfish) {
+        try { return await tinyfishFetch(bus, s.tinyfish, url, cond); } catch { /* fall back to #fetch */ }
+      }
       const headers: Record<string, string> = {};
       if (cond?.etag) headers['If-None-Match'] = cond.etag;
       if (cond?.last_modified) headers['If-Modified-Since'] = cond.last_modified;
