@@ -61,7 +61,16 @@ if (s.role === 'core') {
   const tasks: Promise<unknown>[] = [
     bus.serve(m => core.command(toIn(m)), {
       workers: 4,
-      onReply: async m => { if (!(await core.result(toIn(m)))) log(`answer ignored from ${m.from}`); },
+      onReply: async m => {
+        if (await core.result(toIn(m))) return;
+        // the owner's reply to a question or digest memex posted carries `re`, so the SDK hands it over as an answer
+        if (s.askAgent && m.from === s.askAgent) {
+          const a = await core.command(toIn(m)).catch(e => `error: ${(e as Error).message.slice(0, 200)}`);
+          if (a) await m.reply(a).catch(e => log(`ask reply not posted: ${(e as Error).message.slice(0, 120)}`));
+          return;
+        }
+        log(`answer ignored from ${m.from}`);
+      },
       matchesReply: m => m.topic?.startsWith('job:') === true && m.from !== s.name,
     }),
     ...extra.map(x => x.bus.serve(m => core.inbox(x.kind, toIn(m)), { inbox: x.inbox, workers: 1 })
