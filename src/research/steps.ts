@@ -107,12 +107,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       }
       const cites = (r.citations as { url: string; title: string }[]) ?? [];
       const sources = cites.map((c, i) => `[${i + 1}] ${c.title ? c.title + ' — ' : ''}${c.url}`).join('\n');
+      const failed = (r.failed as { url: string; reason: string }[] | undefined) ?? [];
+      const failedBlock = failed.length ? `\n\n## Failed to open\n${failed.map(f => `- ${f.url} — ${f.reason}`).join('\n')}` : '';
       const notes = (r.notes as string[] ?? []).length ? `\n\n## Notes from the run\n${(r.notes as string[]).map(n => `- ${n}`).join('\n')}` : '';
-      const body = `${r.report}\n\n## Sources\n${sources}${notes}`;
+      const body = `${r.report}\n\n## Sources\n${sources}${failedBlock}${notes}`;
       const rep = await ingest(ctx.store, {
         kind: 'report', source: 'research', sourceKey: `run:${run.id}:report`, title: `Research: ${run.subject}`.slice(0, 200), text: body,
         original: new TextEncoder().encode(body), parentId: it.id, inheritFrom: it.id,
-        extra: { research_run: run.id, request_item: it.id, citations: cites, mode: r.mode, instruction: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) },
+        extra: { research_run: run.id, request_item: it.id, citations: cites, failed, mode: r.mode, instruction: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) },
       }, policy, opts);
       const refs: { item_id: number; url: string }[] = [];
       for (const p of (r.pages as FetchedPage[]) ?? []) {
@@ -132,8 +134,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         if (m && !refs.some(x => x.item_id === Number(m[1]))) refs.push({ item_id: Number(m[1]), url: c.url });
       }
       const state = r.capped ? 'capped' : 'done';
-      await ctx.store.runs.finish(run.id, state, rep.id, refs, (r.notes ?? []).join('; ') || undefined);
-      await ctx.store.items.mergeExtra(it.id, { research: { state, run: run.id, report: rep.id } });
+      await ctx.store.runs.finish(run.id, state, rep.id, refs, [...(r.notes ?? []), ...failed.map(f => `failed: ${f.url}`)].join('; ') || undefined);
+      await ctx.store.items.mergeExtra(it.id, { research: { state, run: run.id, report: rep.id, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) } });
     },
   };
 

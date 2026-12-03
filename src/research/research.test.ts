@@ -151,6 +151,7 @@ test('research on a link nobody can read (a loader page): the subject is researc
   expect(r.result.report).toContain('Claude ant');
   expect(calls).toEqual(['search-m']);
   expect(r.result.notes.join(' ')).toContain('researched the subject instead');
+  expect(r.result.failed).toEqual([{ url: 'https://linear.example.org/PRF-59', reason: 'no readable content (a loader or sign-in page)' }]);
 });
 
 test('research on a folder page: the pages it links ([[name]]) are read first, ticket ids are not search words', async () => {

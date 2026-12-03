@@ -69,6 +69,7 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
   const usage: UsageOut[] = [];
   const pages: FetchedPage[] = [];
   const notes: string[] = [];
+  const failed: { url: string; reason: string }[] = [];  // named pages we could not open (parf: these are failed)
   const tryFetch = async (url: string) => {
     const ok = addressAllowed(url);
     if (!ok.ok) { notes.push(`not fetched (${ok.reason}): ${url}`); return null; }
@@ -76,8 +77,8 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
       const r = await d.fetch(ok.url);
       usage.push({ purpose: 'fetch', model: 'fetch', cost: 0, messageId: r.messageId });
       if (r.page.status >= 200 && r.page.status < 300 && r.page.text) return r.page;
-      notes.push(`could not be fetched (HTTP ${r.page.status}): ${url}`);
-    } catch (e) { notes.push(`could not be fetched: ${url}`); }
+      failed.push({ url, reason: `HTTP ${r.page.status}` });
+    } catch (e) { failed.push({ url, reason: String((e as Error).message ?? e).slice(0, 120) || 'fetch error' }); }
     return null;
   };
   const knownBlock = p.known.length ? `\n\nAlready in the knowledge base (mention if related): ${p.known.map(k => `#${k.id} ${k.title}`).join('; ')}` : '';
@@ -95,7 +96,7 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
       if (pg) { pages.push({ ...pg, title: pg.title || cit.title }); fetched++; }
     }
     notes.push(...extraNotes);
-    return { result: { mode: 'topic' as const, report: r.text, citations: cites, pages, notes, capped: notes.some(n => n.includes('cap')) }, usage };
+    return { result: { mode: 'topic' as const, report: r.text, citations: cites, pages, notes, failed, capped: notes.some(n => n.includes('cap')) }, usage };
   };
 
   if (p.mode === 'topic') return topic();
@@ -107,7 +108,7 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
     if (refs.some(r => r.url === url)) continue;
     if (refs.length >= p.caps.refs) { notes.push(`reference cap ${p.caps.refs} reached`); break; }
     const pg = await tryFetch(url);
-    if (pg && thinPage(pg.text)) { notes.push(`no readable content (a loader or sign-in page): ${url}`); continue; }
+    if (pg && thinPage(pg.text)) { failed.push({ url, reason: 'no readable content (a loader or sign-in page)' }); continue; }
     if (pg) { pages.push(pg); refs.push({ url: pg.final_url || url, title: pg.title, text: pg.text }); }
   }
   // nothing readable behind the links: the request's own words are enough to research (parf: "even the title alone")
@@ -117,5 +118,5 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
   const c = cut(`Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}${knownBlock}`, p.caps.chars + 2000);
   const r = await d.chat(p.textModel, p.linkInstruction.text, c.text);
   usage.push({ purpose: 'research-link', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: `${p.linkInstruction.name}@${p.linkInstruction.version}` });
-  return { result: { mode: 'link', report: r.text, citations: refs.map(r => ({ url: r.url, title: r.title })), pages, notes, capped: notes.some(n => n.includes('cap')) }, usage };
+  return { result: { mode: 'link', report: r.text, citations: refs.map(r => ({ url: r.url, title: r.title })), pages, notes, failed, capped: notes.some(n => n.includes('cap')) }, usage };
 }
