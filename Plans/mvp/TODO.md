@@ -13,7 +13,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 | №M22, №M17 | `src/enrichment/worker.ts`, `src/models` | 12 | deployed; the wiki's first load ran 775 jobs, none failed, 0.075 USD. A pushed burst now waits for an estimate (it did not, the first time) |
 | №M9.1, №M9.2 | `src/research` | 6 | deployed; one real research on a link. Pages may come from `#tinyfish` (setting `tinyfish`, off by default) |
 | №M10 | `src/enrichment` | 7 | embedding model choice (`openai/text-embedding-3-small` assumed) |
-| №M18 | `src/search` | 5 | golden set and its thresholds agreed |
+| №M18 | `src/search` | 5 | golden set of 32 queries built and run on live (recall@10 1.0, MRR 0.884); thresholds: [№Q103](QUESTIONS.md#Q103) |
 | №M4, №M5, №M7, №M8 | `src/connectors` | 13 | mail source live (catch-up every 15 min; read preamble fixed); wiki folder source live (194 files, external models yes, FileScan `confirms` subscription; its pages are found by search); a changed file arriving on its own |
 | №M6 | `src/connectors/chat.ts` | in connectors | which chat first ([№Q92](QUESTIONS.md#Q92)) |
 | №M11, №M12 | `src/access`, `src/api`, `src/bus` | 4 + 7 + 8 | real-bus jobs done; tokens for web and MCP not issued yet |

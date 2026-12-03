@@ -2,13 +2,20 @@
 
 Buckets, as parf asked ([№D6](DECISIONS.md#D6)): **Right now**, **Tomorrow**, **Later**. Since [№D33](DECISIONS.md#D33) there is a fourth place: questions that the evidence of the spike [№M0](TODO.md#M0) decides, where parf only confirms the result.
 
-This plan holds what is built now ([№D32](DECISIONS.md#D32)). The older question threads №Q1 to №Q87 stay where they were asked, in the brainstorm of the owner's wiki (not in this repository), and keep their IDs. Here they are sorted three ways: still live for the MVP; **moved to FUTURE**, by subsystem; or answered by parf. New questions start at №Q88. Next free ID: **Q103**. Words as in [Glossary.md](Glossary.md); hypothesis IDs (№H…) and decisions (№D…) are in [DECISIONS.md](DECISIONS.md).
+This plan holds what is built now ([№D32](DECISIONS.md#D32)). The older question threads №Q1 to №Q87 stay where they were asked, in the brainstorm of the owner's wiki (not in this repository), and keep their IDs. Here they are sorted three ways: still live for the MVP; **moved to FUTURE**, by subsystem; or answered by parf. New questions start at №Q88. Next free ID: **Q104**. Words as in [Glossary.md](Glossary.md); hypothesis IDs (№H…) and decisions (№D…) are in [DECISIONS.md](DECISIONS.md).
 
 Answer on the page: pick an option, agree or cancel a `💡👾`, or add a `💬 👤parf` line.
 
 ## Right now
 
-None open. The answered threads of this bucket (№Q102, №Q101, №Q100) and №Q90 from "Tomorrow" are kept whole in [RESOLVED.md](RESOLVED.md).
+- ❓ Q103 Which scores must search reach, and what do the soak's thresholds say? <a id="Q103"></a>
+  The golden set of №M18 now exists: 32 queries, each in other words than its page, with the page as the expected hit (kept with the owner's data, not in this repository: it names his pages). First run on the live database (2026-12-02, wiki folder plus mail and notes, 222 items): **recall@10 = 1.0, MRR = 0.884**, no misses. №M20 needs numeric thresholds agreed before its soak.
+  > 💡👾 Search: recall@10 ≥ 0.90 and MRR ≥ 0.75, checked after every change of model, weights or thresholds (today's run leaves room for a weaker model). Soak (24 h): every test arrival (mail, chat message, changed file, link, research request) found by search within 15 minutes; 0 lost and 0 stored twice against the upstream counts; 0 jobs parked without a reason; spending ≤ the daily limit and no paid bulk without a confirmed estimate; the backup check passes; the canary check finds canaries only where Secrets.md allows.
+  - ( ) 🌟 As suggested
+  - ( ) Stricter: MRR ≥ 0.85
+  - ( ) Other: say which
+
+The answered threads of this bucket (№Q102, №Q101, №Q100) and №Q90 from "Tomorrow" are kept whole in [RESOLVED.md](RESOLVED.md).
 
 ## Decided from the evidence of M0
 
