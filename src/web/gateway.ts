@@ -49,12 +49,12 @@ export function hostAllowed(req: Request, allowed: string[]): boolean {
 }
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-const SECURITY = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY' };
+export const SECURITY_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY' };
 
 export function gateway(o: GatewayOptions): (req: Request) => Promise<Response> {
   return async req => {
     const res = await route(o, req).catch(() => json(500, { ok: false, error: 'failed', message: 'request failed' }));
-    for (const [k, v] of Object.entries(SECURITY)) res.headers.set(k, v);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
     return res;
   };
 }

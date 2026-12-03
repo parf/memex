@@ -98,3 +98,8 @@ test('web: sign in with a token; screens show inert text; every write needs a fr
   for (const p of ['/confirm', '/sources', '/status', '/search?q=hojicha']) expect((await req(p, { headers: cookie })).status).toBe(200);
   await core.close();
 });
+
+test('pages keep the Origin on their own forms: referrer policy same-origin (no-referrer made browsers send Origin: null)', async () => {
+  const { SECURITY_HEADERS } = await import('./gateway');
+  expect(SECURITY_HEADERS['referrer-policy']).toBe('same-origin');
+});
