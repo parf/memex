@@ -102,10 +102,10 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
 
   // link mode: study the named pages, write a report whose claims cite them (H46)
   const refs: { url: string; title: string; text: string }[] = [];
-  for (const h of p.have) refs.push({ url: h.url, title: h.title, text: h.text });
+  for (const h of p.have) if (!thinPage(h.text)) refs.push({ url: h.url, title: h.title, text: h.text });
   for (const url of p.links) {
-    if (refs.length >= p.caps.refs) { notes.push(`reference cap ${p.caps.refs} reached`); break; }
     if (refs.some(r => r.url === url)) continue;
+    if (refs.length >= p.caps.refs) { notes.push(`reference cap ${p.caps.refs} reached`); break; }
     const pg = await tryFetch(url);
     if (pg && thinPage(pg.text)) { notes.push(`no readable content (a loader or sign-in page): ${url}`); continue; }
     if (pg) { pages.push(pg); refs.push({ url: pg.final_url || url, title: pg.title, text: pg.text }); }
