@@ -86,13 +86,34 @@ export async function tinyfishFetch(bus: Bus, agent: string, url: string, cond?:
   return { page, messageId: r.messageId };
 }
 
+/** A linear.app issue link through #linear: the issue as a Markdown page. Throws on any failure, so the caller falls back. */
+export async function linearFetch(bus: Bus, agent: string, url: string) {
+  const r = await callAgent(bus, agent, JSON.stringify({ method: 'fetch', url, limit: 50 }), 60000);
+  const d = JSON.parse(r.body);
+  if (!d || d.error || !d.identifier) throw new Error(`${agent}: ${String(d?.error ?? 'no issue')}`);
+  const name = (x: any) => (x && typeof x === 'object' ? x.name ?? x.key ?? '' : x ?? '');
+  const meta = [['State', name(d.state)], ['Team', name(d.team)], ['Assignee', name(d.assignee)], ['Project', name(d.project)],
+    ['Labels', (d.labels ?? []).map(name).join(', ')], ['Created', d.createdAt], ['Updated', d.updatedAt], ['Completed', d.completedAt]]
+    .filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`);
+  const comments = (d.comments?.items ?? []).map((c: any) => `### ${name(c.author) || 'someone'} · ${String(c.createdAt ?? '').slice(0, 10)}\n${c.body ?? ''}`);
+  const title = `${d.identifier}: ${d.title ?? ''}`.trim();
+  const text = [`# ${title}`, meta.join('\n'), d.description || '(no description)', comments.length ? `## Comments\n\n${comments.join('\n\n')}` : ''].filter(Boolean).join('\n\n');
+  const page: FetchedPage = { url, final_url: String(d.url ?? url), status: 200, title, text, fetched_at: new Date().toISOString(), etag: null, last_modified: d.updatedAt ?? null, content_type: 'text/markdown' };
+  return { page, messageId: r.messageId };
+}
+
+export const isLinearIssue = (url: string) => /^https:\/\/linear\.app\/[^/]+\/issue\/[A-Za-z0-9]+-\d+/.test(url);
+
 /** The real doors: #ai for models, #fetch for pages (or #tinyfish first, when the `tinyfish` setting is on). */
-export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'>): Doors {
+export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'> & Partial<Pick<Settings, 'linear'>>): Doors {
   return {
     decide: (model, state, questions) => decide(bus, s.ai, model, state, questions),
     chat: (model, system, user) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }]),
     embed: (model, input) => embed(bus, s.ai, model, input),
     async fetch(url, cond) {
+      if (s.linear && isLinearIssue(url)) {
+        try { return await linearFetch(bus, s.linear, url); } catch { /* fall back to the usual fetch */ }
+      }
       if (s.tinyfish) {
         try { return await tinyfishFetch(bus, s.tinyfish, url, cond); } catch { /* fall back to #fetch */ }
       }

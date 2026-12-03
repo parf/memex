@@ -193,6 +193,38 @@ test('pages: #fetch by default; #tinyfish first only when the setting is on, #fe
   expect(m.calls).toEqual(['#tinyfish@t', '#fetch@t']); expect(r.page.title).toBe('F');
 });
 
+test('pages: a linear.app issue link goes through #linear when the setting is on, the usual fetch when it fails', async () => {
+  const { busDoors } = await import('./executor');
+  const at = (cfg: object) => loadSettings({ AGENT_BUS_NAME: '#memex/research@t', AGENT_BUS_CONFIG: JSON.stringify(cfg) });
+  const U = 'https://linear.app/acme/issue/ENG-7/widgets';
+  const issue = { identifier: 'ENG-7', title: 'Widgets', url: 'https://linear.app/acme/issue/ENG-7', state: { name: 'Todo', type: 'unstarted' }, team: { name: 'Eng', key: 'ENG' },
+    description: 'Look at widgets.', labels: [{ id: 'l', name: 'Research' }], comments: { items: [{ body: 'Use the CLI.', createdAt: '2026-12-01T00:00:00Z', author: { name: 'Ann' } }], cursor: null } };
+  const make = (ok: boolean) => {
+    const calls: string[] = [];
+    const bus = { async call(to: string) {
+      calls.push(to);
+      const b = to === '#linear@t' ? JSON.stringify(ok ? issue : { error: 'not_found', message: 'x' }) : JSON.stringify({ url: U, status: 200, title: 'Linear', text: 'Loading…' });
+      return { kind: 'answer', message: { body: b, message_id: 'm' + calls.length } };
+    } } as any;
+    return { calls, bus };
+  };
+  let m = make(true);
+  expect((await busDoors(m.bus, at({})).fetch(U)).page.text).toBe('Loading…');
+  expect(m.calls).toEqual(['#fetch@t']);
+  m = make(true);
+  const r = await busDoors(m.bus, at({ linear: true })).fetch(U);
+  expect(m.calls).toEqual(['#linear@t']);
+  expect(r.page.title).toBe('ENG-7: Widgets');
+  expect(r.page.text).toContain('- Labels: Research');
+  expect(r.page.text).toContain('### Ann · 2026-12-01\nUse the CLI.');
+  m = make(true);
+  await busDoors(m.bus, at({ linear: true })).fetch('https://a.example.org/');
+  expect(m.calls).toEqual(['#fetch@t']);
+  m = make(false);
+  await busDoors(m.bus, at({ linear: true })).fetch(U);
+  expect(m.calls).toEqual(['#linear@t', '#fetch@t']);
+});
+
 test('folders and asking: Unclear is asked about in the chat, a reply decides; Junk leaves search and is purged', async () => {
   const { decisionOf, digestLines, isPostReceipt, replyText } = await import('./ask');
   expect(decisionOf('Мусор!')).toBe('junk');

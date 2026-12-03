@@ -411,6 +411,10 @@
       "type": "int",
       "help": "Most questions about Unclear items a day; default 10"
     },
+    "linear": {
+      "type": "bool",
+      "help": "Research reads linear.app issue links through a #linear agent (issue, labels, comments as Markdown), falling back to the usual fetch. Set on #memex/research; allow it to send to #linear. Default false"
+    },
     "tinyfish": {
       "type": "bool",
       "help": "Research reads pages through #tinyfish (JS rendered, Markdown), falling back to #fetch on any failure. Set on #memex/research. Default false: #fetch only"

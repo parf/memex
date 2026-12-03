@@ -20,6 +20,7 @@ export interface Settings {
   chatIn: string;          // #memex/chat.in@<realm>
   ai: string;              // #ai@<realm>
   fetch: string;           // #fetch@<realm>
+  linear: string;          // #linear@<realm> when the `linear` setting is on, else '': linear.app issue links read through it
   tinyfish: string;        // #tinyfish@<realm> when the `tinyfish` setting is on, else '': pages through TinyFish, #fetch as fallback
   dataDir: string;         // where the database lives (core only)
   dailyUsd: number;        // hard daily limit on paid model and fetch calls
@@ -72,6 +73,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     listen: str('listen', '127.0.0.1:7377'),
     allowedHosts: str('allowed_hosts', 'localhost,127.0.0.1').split(',').map(x => x.trim()).filter(Boolean),
     mailIn: at('#memex/mail.in'), folderIn: at('#memex/folder.in'), chatIn: at('#memex/chat.in'), ai: at('#ai'), fetch: at('#fetch'),
+    linear: cfg.linear === true || cfg.linear === 'yes' ? at('#linear') : '',
     tinyfish: cfg.tinyfish === true || cfg.tinyfish === 'yes' ? at('#tinyfish') : '',
     dataDir: str('data_dir', work ? `${work}/db` : ''),
     dailyUsd: num('daily_cents', 100) / 100,
