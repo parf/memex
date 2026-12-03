@@ -18,7 +18,7 @@ const WANTED: Record<(typeof SCHEDULES)[number], string> = {
   backup: '17 3 * * *',
   'backup-check': '47 3 * * 0',
   rescan: '29 4 * * *',
-  ask: '*/10 * * * *',
+  ask: '23 * * * *',          // at most one round of questions an hour (parf)
   digest: '0 13 * * *',
   'junk-purge': '41 4 * * *',
 };
@@ -27,7 +27,9 @@ async function ensureSchedules(bus: Bus): Promise<void> {
   try {
     const have = await bus.record(s.name).schedules.list();
     for (const [body, expr] of Object.entries(WANTED)) {
-      if (have.some(x => x.target === s.name && x.body === body)) continue;
+      const cur = have.find(x => x.target === s.name && x.body === body);
+      if (cur && (cur as any).expr === expr) continue;
+      if (cur) { await bus.record(s.name).schedules.edit((cur as any).id, { expr, target: s.name, body } as any); log(`schedule changed: ${body} ${expr}`); continue; }
       await bus.record(s.name).schedules.add({ expr, target: s.name, body } as any);
       log(`schedule added: ${body} ${expr}`);
     }

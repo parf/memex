@@ -41,7 +41,7 @@ export interface Settings {
   mergeMinutes: number;    // chat messages of one author closer than this are one item
   askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
   askChat: string;         // the chat it asks in
-  askPerDay: number;       // at most this many questions a day
+  askPerDay: number;       // at most this many questions a day (asked in one round an hour)
 }
 
 function roleOf(name: string): InstanceRole {
