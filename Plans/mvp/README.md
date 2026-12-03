@@ -59,7 +59,7 @@ Four rules hold on every journey, all of them hypotheses:
 
 ### 1. Mail and messaging
 
-1. A mail reaches a connected mailbox, or a message is written in a connected chat. Which ones is not agreed yet ([№Q92](QUESTIONS.md#Q92), №Q12); the candidates are `<mailbox>`, one Telegram chat and one Slack channel.
+1. A mail reaches a connected mailbox, or a message is written in a connected chat. Which ones is not agreed yet ([№Q92](RESOLVED.md#Q92), №Q12); the candidates are `<mailbox>`, one Telegram chat and one Slack channel.
 2. The upstream agent (`#imap/<account>`, `#telegram/<owner>`, `#slack`) forwards it to `#memex@<host>`, because the source subscribed there. The mailbox password and the chat tokens stay with those agents; memex never sees them.
 3. The mail or chat connector turns the forward into a candidate. A mail is keyed by mailbox, folder validity and message number ([№H40](DECISIONS.md#H40)). The connector judges no sender: every upstream is responsible for what it delivers ([№D49](DECISIONS.md#D49)). Which mail is forwarded at all is the accept-from filter on the Agent Bus subscription, patterns such as `*@domain` ([№D48](DECISIONS.md#D48); Agent Bus ticket T-60, accepted).
 4. Ingest checks size and source key, scans for secret-shaped strings, stores item, original and first jobs together.

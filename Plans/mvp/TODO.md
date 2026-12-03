@@ -89,7 +89,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Builds: the folder connector agent `#memex/folder.in`, whose inbox memex drains; the folder connector on a FileScan instance; the first source, the wiki
   - Includes: large files through FileScan's temporary store, with the expired case; front matter and wikilinks for Markdown; the exclude list on both sides; the estimate for a first load, recorded now and acted on when paid enrichers exist (№M10)
   - Acceptance: connecting the wiki folder gives one item per Markdown file, with nothing from the wiki's secrets directory and nothing matching the exclude list even when the FileScan side lets it through (a planted canary file); every item is found by full-text search; connecting again changes nothing; an edited file updates its item and adds an original; a removed file archives its item; a file change is confirmed to FileScan only after its item is stored, shown by stopping memex in between; the existing RAG subscription of `#filescan/memex` is unaffected
-  - Depends: №M0, №M1, №M3; the Agent Bus ticket T-58 (FileScan delivers to an agent that confirms; [№Q101](RESOLVED.md#Q101)), which blocks this outcome; [№Q91](QUESTIONS.md#Q91), [№Q92](QUESTIONS.md#Q92), №Q76, №Q77
+  - Depends: №M0, №M1, №M3; the Agent Bus ticket T-58 (FileScan delivers to an agent that confirms; [№Q101](RESOLVED.md#Q101)), which blocks this outcome; [№Q91](QUESTIONS.md#Q91), [№Q92](RESOLVED.md#Q92), №Q76, №Q77
   - Home: [Connectors.md](Connectors.md), [Bus.md](Bus.md)
 
 ## Paid enrichment behind the daily limit
@@ -131,7 +131,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Builds: the mail connector on an `#imap/*` agent: subscription created by `#memex` itself ([№H63](DECISIONS.md#H63)), catch-up from the saved position on an Agent Bus schedule, the key by mailbox, folder validity and message number ([№H40](DECISIONS.md#H40)), the accept-from patterns set on the IMAP subscription, where the filter runs ([№D49](DECISIONS.md#D49); Agent Bus ticket T-60; until it is live, the subscription's existing filter over sender and subject as a stopgap), mail above 256 KiB fetched in parts, the "read" mark after storing, the recorded upstream audience ([№H57](DECISIONS.md#H57))
   - Includes: the reply owed to the session that asked for the mail import (route in Deploy.md) saying what was set up; a fixture set of mails for the cases below
   - Acceptance: the test mail waiting in folder `wiki` is stored once; a new mail from parf is an item without help; a mail sent while memex was stopped appears after the next start, also when another reader had marked it read; a mail moved to another folder does not become a second item; a backlog found at catch-up is stored and its enrichment waits for a confirmed estimate; a mail from a sender outside the subscription's filter never reaches memex; every mail that does is trusted, with no SPF or DKIM check and no sender list in memex (a forged From is accepted by design, [№D48](DECISIONS.md#D48), [№D49](DECISIONS.md#D49)); a mail above 256 KiB becomes an item with its full text; a mail from parf with the research marker leaves a research request ready to run; a canary value in a test mail is masked and the item held back
-  - Depends: №M0, №M10; the Agent Bus ticket T-60 for accept-from (not blocking: the stopgap filter works today); [№Q92](QUESTIONS.md#Q92), №Q9, №Q10, №Q6
+  - Depends: №M0, №M10; the Agent Bus ticket T-60 for accept-from (not blocking: the stopgap filter works today); [№Q92](RESOLVED.md#Q92), №Q9, №Q10, №Q6
   - Home: [Connectors.md](Connectors.md)
 - [ ] M4 The connector contract, drawn from two connectors <a id="M4"></a>
   - Builds: the contract of [Connectors.md](Connectors.md), extracted from the folder and mail connectors once both work ([№H53](DECISIONS.md#H53)); sources with their own settings, state with a format version ([№H58](DECISIONS.md#H58)), pause, test and reset of position; the sources operations of the API
@@ -166,7 +166,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
 - [ ] M6 Chat messages arrive by themselves <a id="M6"></a>
   - Builds: the chat connector for Telegram and Slack through their upstream agents, on the contract of №M4
   - Acceptance: a message in the agreed chat is stored once with its author and a way back to it; a message elsewhere is not taken; an edit or a removal upstream changes nothing in memex, because the chat agents do not forward them, and the connector's page says so; what cannot be caught up after downtime is written on the connector's page, not hidden
-  - Depends: №M0, №M4; №Q12, [№Q92](QUESTIONS.md#Q92)
+  - Depends: №M0, №M4; №Q12, [№Q92](RESOLVED.md#Q92)
   - Home: [Connectors.md](Connectors.md)
 - [ ] M11 Principals, scopes and tokens <a id="M11"></a>
   - Builds: on top of the skeleton's owner, filter and admin token: a principal with role and scope for every bus agent and token client; one token per client with fixed rights ([№H30](DECISIONS.md#H30), [№H54](DECISIONS.md#H54))

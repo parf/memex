@@ -36,7 +36,7 @@ A link inside a mail or message arrives through the mail or chat connector, not 
 
 **Every fetch is guarded** ([№H32](DECISIONS.md#H32)): the host name is resolved once, every address is checked, the connection goes to the checked address; private, loopback, link-local and tailnet addresses are refused, again after each redirect; caps on bytes, time and redirects; nothing is fetched for an untrusted item. The bundled `#fetch` agent already does all of this ([№H5](DECISIONS.md#H5)); memex adds its own check of the address before asking. The fetch itself is a job of the research executor, not of the core, so the core needs no grant on `#fetch` ([№H63](DECISIONS.md#H63)). A fetch answer is at most 2 MiB; a larger original comes as a bigfile or in parts. Each fetch is counted in the usage record.
 
-Which upstreams are connected first: [№Q92](QUESTIONS.md#Q92).
+Which upstreams are connected first: [№Q92](RESOLVED.md#Q92).
 
 ## Already have
 
