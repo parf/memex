@@ -160,13 +160,18 @@ function itemView(it: any, related: any[], runs: any[], form: () => string): str
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
   const btn = (action: string, label: string, extra = '') => `<form method=post action="/item/${it.id}/${action}" class=inline>${hidden(form())}${extra}<button>${label}</button></form>`;
+  const cites: { url: string; title?: string }[] = Array.isArray(e.citations) ? e.citations : [];
+  const parent = it.parent_id ? `<p><b>${it.kind === 'report' ? 'Research for' : 'Part of'}:</b> <a href="/item/${esc(it.parent_id)}">#${esc(it.parent_id)}</a>${e.mode ? ` <span class=muted>(${esc(e.mode)})</span>` : ''}</p>` : '';
+  const sources = cites.length ? `<h3>Sources</h3><ol>${cites.map(c => `<li><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a> <span class=muted>${esc(c.url)}</span></li>`).join('')}</ol>` : '';
   const research = e.research ? `<p><b>Research:</b> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</p>` : '';
   return `<p class=muted>${esc(it.kind)} from <b>${esc(it.source)}</b>${it.author ? ' by ' + esc(it.author) : ''} · ${esc(String(it.created_at).slice(0, 16))}${it.url ? ` · <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a>` : ''}${it.held ? ' · <b>held back</b>' : ''}</p>
   ${sum ? `<div class=sum><b>${esc(sum.title)}</b><p>${esc(sum.summary)}</p>${(sum.tags ?? []).map((t: string) => `<span class=tag>${esc(t)}</span>`).join(' ')}</div>` : ''}
+  ${parent}
   ${research}
   ${it.held ? `<p class=err>Held back by the secret scan: not sent to any model. ${['release', 'purge'].map(a => `<form method=post action="/confirm" class=inline>${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button>${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join(' ')}</p>` : ''}
   <p>${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)} ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)} ${btn('research', 'Research this')} ${btn('archive', 'Archive')} <a href="/item/${it.id}/original">Original</a></p>
   <pre class=body>${esc(it.body)}</pre>
+  ${sources}
   ${runs.length ? `<h3>Research runs</h3><ul>${runs.map(r => `<li>run ${esc(r.id)}: ${esc(r.state)}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</li>`).join('')}</ul>` : ''}
   ${related.length ? `<h3>Related</h3><ul>${related.map(r => `<li><a href="/item/${r.id}">${esc(r.title)}</a> <span class=muted>${esc(r.how)}</span></li>`).join('')}</ul>` : ''}`;
 }

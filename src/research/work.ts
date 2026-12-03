@@ -58,6 +58,13 @@ export interface ResearchPayload {
   linkInstruction: { name: string; version: number; text: string };
 }
 
+/** A page that says nothing: a JS loader, a sign-in wall, or almost no text. */
+export function thinPage(text: string): boolean {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length < 40) return true;
+  return t.length < 1500 && /^(loading|please (enable|wait)|sign in|log in|you need to enable javascript|just a moment)/i.test(t);
+}
+
 export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
   const usage: UsageOut[] = [];
   const pages: FetchedPage[] = [];
@@ -75,7 +82,7 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
   };
   const knownBlock = p.known.length ? `\n\nAlready in the knowledge base (mention if related): ${p.known.map(k => `#${k.id} ${k.title}`).join('; ')}` : '';
 
-  if (p.mode === 'topic') {
+  const topic = async (extraNotes: string[] = []) => {
     const c = cut(`Request: ${p.subject}\n\n${p.body}`.trim() + knownBlock, p.caps.chars);
     const r = await d.chat(p.searchModel, p.instruction.text, c.text);
     usage.push({ purpose: 'research', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: `${p.instruction.name}@${p.instruction.version}` });
@@ -87,8 +94,11 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
       const pg = await tryFetch(cit.url);
       if (pg) { pages.push({ ...pg, title: pg.title || cit.title }); fetched++; }
     }
-    return { result: { mode: 'topic', report: r.text, citations: cites, pages, notes, capped: notes.some(n => n.includes('cap')) }, usage };
-  }
+    notes.push(...extraNotes);
+    return { result: { mode: 'topic' as const, report: r.text, citations: cites, pages, notes, capped: notes.some(n => n.includes('cap')) }, usage };
+  };
+
+  if (p.mode === 'topic') return topic();
 
   // link mode: study the named pages, write a report whose claims cite them (H46)
   const refs: { url: string; title: string; text: string }[] = [];
@@ -97,9 +107,11 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
     if (refs.length >= p.caps.refs) { notes.push(`reference cap ${p.caps.refs} reached`); break; }
     if (refs.some(r => r.url === url)) continue;
     const pg = await tryFetch(url);
+    if (pg && thinPage(pg.text)) { notes.push(`no readable content (a loader or sign-in page): ${url}`); continue; }
     if (pg) { pages.push(pg); refs.push({ url: pg.final_url || url, title: pg.title, text: pg.text }); }
   }
-  if (!refs.length) return { result: { mode: 'link', report: null, citations: [], pages, notes: [...notes, 'no reference could be read'], capped: false }, usage };
+  // nothing readable behind the links: the request's own words are enough to research (parf: "even the title alone")
+  if (!refs.length) return topic(['the named pages could not be read; researched the subject instead']);
   const per = Math.floor(p.caps.chars / refs.length);
   const material = refs.map((r, i) => `[${i + 1}] ${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
   const c = cut(`Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}${knownBlock}`, p.caps.chars + 2000);

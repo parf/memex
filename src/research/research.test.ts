@@ -133,3 +133,22 @@ test('research on a link: only the named address is fetched; a page memex holds 
   expect((await s.runs.ofItem(req.id!)).length).toBe(2);
   await s.close();
 });
+
+test('research on a link nobody can read (a loader page): the subject is researched instead', async () => {
+  const { thinPage } = await import('./work');
+  expect(thinPage('Loading…')).toBe(true);
+  expect(thinPage('Sign in to continue to Linear. ' + 'x'.repeat(100))).toBe(true);
+  expect(thinPage('A real page about widgets and their parts. '.repeat(5))).toBe(false);
+  const calls: string[] = [];
+  const doors: ResearchDoors = {
+    async decide(model) { return { answers: {}, cost: 0, model, messageId: 'd' }; },
+    async chat(model) { calls.push(model); return { text: '## Summary\nClaude ant is a CLI [1].', citations: [], cost: 0.002, model, messageId: 'c' }; },
+    async fetch(url) { return { page: { url, final_url: url, status: 200, title: 'Linear', text: 'Loading…', fetched_at: 'now', etag: null, last_modified: null, content_type: 'text/html' }, messageId: 'f' }; },
+  };
+  const r = await runResearch(doors, { run: 1, subject: 'claude ant', body: 'PRF-59: claude ant - research', mode: 'link', links: ['https://linear.example.org/PRF-59'], have: [], known: [],
+    caps: { refs: 3, chars: 4000 }, searchModel: 'search-m', textModel: 'text-m', instruction: { name: 'research', version: 1, text: 'r' }, linkInstruction: { name: 'link', version: 1, text: 'l' } });
+  expect(r.result.mode).toBe('topic');
+  expect(r.result.report).toContain('Claude ant');
+  expect(calls).toEqual(['search-m']);
+  expect(r.result.notes.join(' ')).toContain('researched the subject instead');
+});
