@@ -65,6 +65,18 @@ export class Sources {
     return Number(n.rows[0].id);
   }
 
+  /** A burst of pushed arrivals counts as a backlog (H24): many new items from one source in a short
+   * window, while no estimate of that source was decided lately. The open estimate keeps holding until decided. */
+  async burst(source: string, items = 20, minutes = 10): Promise<boolean> {
+    const r = await this.db.query<{ waiting: number; decided: number; recent: number }>(
+      `select (select count(*) from estimates where source=$1 and state='waiting')::int waiting,
+              (select count(*) from estimates where source=$1 and state<>'waiting' and decided_at > now() - interval '60 minutes')::int decided,
+              (select count(*) from items where source=$1 and created_at > now() - ($2 || ' minutes')::interval)::int recent`,
+      [source, String(minutes)]);
+    const x = r.rows[0];
+    return Number(x.waiting) > 0 || (Number(x.decided) === 0 && Number(x.recent) >= items);
+  }
+
   async addToEstimate(id: number, items: number, calls: number, cost: number): Promise<void> {
     await this.db.query(`update estimates set items=items+$2, calls=calls+$3, cost_usd=cost_usd+$4 where id=$1`, [id, items, calls, cost]);
   }

@@ -93,7 +93,8 @@ export class Connectors {
       const arrivals = await c.parse(src, d, o.io);
       const policy = policyOf(src);
       // a backlog or first load is stored now; its paid work waits for a confirmed estimate (H24)
-      const hold = d.backlog && src.external_models ? await this.store.sources.openEstimate(src.name, 'backlog') : null;
+      const backlog = d.backlog || (c.info.can.push && await this.store.sources.burst(src.name));
+      const hold = backlog && src.external_models ? await this.store.sources.openEstimate(src.name, 'backlog') : null;
       for (const a of arrivals) {
         if (a.kind === 'skip') { counts.skipped = (counts.skipped ?? 0) + 1; continue; }
         const r = a.kind === 'removal'

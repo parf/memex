@@ -136,6 +136,20 @@ test('a backlog is stored at once; its paid work waits for a confirmed estimate 
   await s.close();
 });
 
+test('a burst of pushed files is a backlog: after 20 new items the rest waits for an estimate (H24)', async () => {
+  const { s, cs } = await withSources();
+  await s.sources.update('folder', { external_models: true });
+  const d = (i: number) => ({ body: JSON.stringify({ change: 'created', path: `p/${i}.md`, text: `page ${i}` }), from: '#filescan/x', topic: 'filescan', messageId: 'b' + i });
+  for (let i = 0; i < 25; i++) await cs.deliver('folder', d(i), OPTS);
+  const [e] = await s.sources.estimates();
+  expect(e).toMatchObject({ source: 'folder', items: 5 });
+  expect((await s.jobs.counts()).held).toBe(5);
+  expect(await s.sources.decide(e.id, true, 'admin')).toBe(5);
+  await cs.deliver('folder', d(30), OPTS); // decided lately: the same burst goes on without a new estimate
+  expect(await s.sources.estimates()).toEqual([]);
+  await s.close();
+});
+
 test('folder: excluded canary file is refused, edits add an original, removal archives, rename, front matter, expired bigfile', async () => {
   const { s, cs } = await withSources();
   const d = (o: object, id: string) => ({ body: JSON.stringify(o), from: '#filescan/x', topic: 'filescan', messageId: id });
