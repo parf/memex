@@ -21,9 +21,9 @@ Open seven Kitty tabs, each in its own .ai-team/<role>/ starting directory:
   MX-CTO      #mx/cto       ab-claude -2
   MX-W1       #mx/w1        ab-claude -3
   MX-W2       #mx/w2        ab-claude -2
-  MX-W3       #mx/w3        ab-opencode           (GLM)
+  MX-W3       #mx/w3        ab-claude
   MX-W-API    #mx/w-api     ab-opencode-claude    (Claude API, paid)
-  MX-Review   #mx/review    ab-claude
+  MX-Review   #mx/review    ab-opencode           (GLM)
 
 All sessions use --tag memex-team and an explicit AGENT_BUS_NAME.
 All sessions receive KITTY_LISTEN_ON so CTO can read tab status lines.
@@ -276,7 +276,7 @@ launch_agent ceo mx/ceo '#mx/ceo' 'memex CEO — product and coordination' ab-co
 launch_agent cto MX-CTO '#mx/cto' 'memex CTO — technical direction, Claude account 2' ab-claude -2
 launch_agent w1 MX-W1 '#mx/w1' 'memex worker 1 — implementation, Claude account 3' ab-claude -3
 launch_agent w2 MX-W2 '#mx/w2' 'memex worker 2 — implementation, Claude account 2' ab-claude -2
-launch_agent w3 MX-W3 '#mx/w3' 'memex worker 3 — implementation, GLM' ab-opencode
+launch_agent w3 MX-W3 '#mx/w3' 'memex worker 3 — implementation, Claude account 1' ab-claude
 launch_agent w-api MX-W-API '#mx/w-api' 'memex API worker — implementation, Claude Platform API (paid credit)' ab-opencode-claude
-launch_agent review MX-Review '#mx/review' 'memex independent code review, Claude account 1' ab-claude
+launch_agent review MX-Review '#mx/review' 'memex independent code review, GLM' ab-opencode
 (( ${#started[@]} )) && tell_roles "${started[@]}"

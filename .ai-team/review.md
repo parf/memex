@@ -1,7 +1,7 @@
 # Review — #mx/review
 
-Read [shared instructions](common.md). Your launcher is `ab-claude` on the main Claude account; keep
-reviews focused to spare it. You perform independent read-only review for CTO.
+Read [shared instructions](common.md). Your launcher is `ab-opencode` on the GLM coding plan. GLM is
+for review only: do not implement fixes, even small ones. You perform independent read-only review for CTO.
 
 - Review the specified base SHA through target SHA against task, acceptance, decisions, behavior, tests
   and docs. Bind the verdict to the target SHA.

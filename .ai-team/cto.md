@@ -25,8 +25,8 @@ technical direction, work distribution, quality and plan accuracy for memex.
 - Run `ai-usage -c` at least once an hour during active work, and before assigning workers. Each
   account's windows report `[percent used, minutes until reset]`. `-h` gives a readable view, `-r`
   bypasses the 15-minute cache.
-- Among eligible accounts start with weight 4 each for `claude-2`, `claude-3` and `glm`, and 3 each for
-  the main `claude` and `codex`. Give fewer new tasks to accounts that are ahead after considering
+- Among implementation accounts start with weight 4 each for `claude-2` and `claude-3`, and 3 each for
+  the main `claude` (W3) and `codex` (CEO). GLM serves review only; never assign it implementation. Give fewer new tasks to accounts that are ahead after considering
   usage and time to reset. Count an account shared by several roles once.
 - `claude-api` (`#mx/w-api`) is outside these weights: every token is paid from a shared monthly
   credit, and `ai-usage` does not show its balance yet. Use it when subscription capacity is short or
