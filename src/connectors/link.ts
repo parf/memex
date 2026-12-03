@@ -72,7 +72,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
       // the fetched page enters through the generic ingest as an update of the link item (D38)
       await ingest(ctx.store, {
-        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (title || p.final_url || ctx.item.title).slice(0, 300),
+        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (title || p.title || p.final_url || ctx.item.title).slice(0, 300),
         text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
         originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url },
       }, policy, { maxOriginalBytes: o.maxOriginalBytes });

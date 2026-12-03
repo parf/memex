@@ -207,6 +207,11 @@ test('link: one item per canonical page; private addresses refused; fetched once
   expect(sent[1].body.payload.etag).toBe('E1');
   await w.onResult(jobIdOf(sent[1].topic)!, JSON.stringify({ ok: true, result: { page: { status: 304, not_modified: true, text: null } }, usage: [] }));
   expect((await s.items.originals(admin, l.id!)).length).toBe(2);
+  // Markdown from the fetcher (TinyFish) has no <title>: the fetcher's title is used
+  await s.jobs.add(l.id!, 'fetch');
+  await w.tick(); await Bun.sleep(20);
+  await w.onResult(jobIdOf(sent[2].topic)!, JSON.stringify({ ok: true, result: { page: { url: 'https://example.org/page', final_url: 'https://example.org/page2', status: 200, title: 'Gadgets - Site', text: 'Gadgets are new.', fetched_at: 'now', etag: null, last_modified: null, content_type: 'text/markdown' } }, usage: [] }));
+  expect(await s.items.get(admin, l.id!)).toMatchObject({ title: 'Gadgets - Site' });
   await s.close();
 });
 
