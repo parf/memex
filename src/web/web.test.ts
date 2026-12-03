@@ -103,3 +103,12 @@ test('pages keep the Origin on their own forms: referrer policy same-origin (no-
   const { SECURITY_HEADERS } = await import('./gateway');
   expect(SECURITY_HEADERS['referrer-policy']).toBe('same-origin');
 });
+
+test('Origin null is refused unless the browser says the request is same-origin', async () => {
+  const { hostAllowed } = await import('./gateway');
+  const r = (h: Record<string, string>) => new Request('http://localhost:7377/login', { method: 'POST', headers: { host: 'localhost:7377', ...h } });
+  expect(hostAllowed(r({ origin: 'null' }), ['localhost'])).toBe(false);
+  expect(hostAllowed(r({ origin: 'null', 'sec-fetch-site': 'same-origin' }), ['localhost'])).toBe(true);
+  expect(hostAllowed(r({ origin: 'null', 'sec-fetch-site': 'cross-site' }), ['localhost'])).toBe(false);
+  expect(hostAllowed(r({ origin: 'http://evil.example' }), ['localhost'])).toBe(false);
+});

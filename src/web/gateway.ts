@@ -44,7 +44,7 @@ export function hostAllowed(req: Request, allowed: string[]): boolean {
   const origin = req.headers.get('origin');
   if (origin && origin !== 'null') {
     try { if (!allowed.map(h => h.toLowerCase()).includes(new URL(origin).hostname.toLowerCase())) return false; } catch { return false; }
-  } else if (origin === 'null') return false;
+  } else if (origin === 'null' && req.headers.get('sec-fetch-site') !== 'same-origin') return false;   // a browser marks its own same-origin requests; pages cannot forge Sec- headers
   return true;
 }
 
