@@ -67,6 +67,14 @@ fi
 
 kitty_args=(@ --to "$kitty_socket")
 
+# Nothing from the calling session leaks into the team: a provider key would bill the API, a parent
+# launcher's title owner would stop each launcher from decorating its tab, OpenCode settings would
+# change the reviewer's model. Launchers set their own (ab-opencode-claude loads its key).
+# unset_env applies inside each tab (kitty's own KITTY_* and AB_TAB_TITLE stay); a new Kitty window
+# also drops the caller's KITTY_* and AB_TAB_TITLE.
+unset_env=(-u AGENT_BUS_TITLE_OWNER -u ANTHROPIC_API_KEY)
+while IFS= read -r var; do unset_env+=(-u "$var"); done < <(compgen -e | grep -E '^(OPENCODE|CLAUDE_|CODEX_)')
+
 if (( stop )); then
     for executable in kitty jq; do
         command -v "$executable" >/dev/null 2>&1 || {
@@ -240,7 +248,8 @@ if (( ! kitty_ready )); then
     fi
     new_socket="unix:${XDG_RUNTIME_DIR:-/tmp}/memex-kitty-$UID"
     echo 'Opening detached Kitty; the team will start inside it.'
-    exec env -u KITTY_LISTEN_ON -u ANTHROPIC_API_KEY MEMEX_KITTY_BOOTSTRAPPED=1 kitty --detach \
+    exec env "${unset_env[@]}" -u KITTY_LISTEN_ON -u KITTY_WINDOW_ID -u KITTY_PID -u AB_TAB_TITLE \
+        MEMEX_KITTY_BOOTSTRAPPED=1 kitty --detach \
         --listen-on "$new_socket" -o allow_remote_control=socket-only \
         -o background_image="$kitty_bg_image" -o background_image_layout=centered \
         --directory "$repo_dir" "$team_dir/start-agents.sh" --run
@@ -263,8 +272,7 @@ launch_agent() {
     if [[ $role == ceo ]]; then
         command+=(--env "AB_TAB_TITLE=$title")
     fi
-    # No inherited provider key: subscription roles must not bill the API; ab-opencode-claude loads its own.
-    command+=(env -u ANTHROPIC_API_KEY "$launcher_path" "$@" --tag memex-team --descr "$description")
+    command+=(env "${unset_env[@]}" "$launcher_path" "$@" --tag memex-team --descr "$description")
 
     printf 'Starting %s (%s)\n' "$title" "$name"
     "${command[@]}"
