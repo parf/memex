@@ -24,7 +24,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 
 **Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
 
-IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M24**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
+IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M25**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
 
 Each outcome has **Builds** (what exists afterwards), **Includes** (what is inside the scope), **Acceptance** (how we know) and **Depends** (tasks and questions). No question blocks the start: [QUESTIONS.md](QUESTIONS.md#right-now) has nothing in "Right now" (two lines of №M0 still need parf to act, see there), and for every other question the stated hypothesis applies until parf answers.
 
@@ -198,6 +198,14 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: a restore from the latest backup into an empty place gives a working memex with the same number of items, and the scheduled check reports that count in the status ([№H56](DECISIONS.md#H56)); backups are readable by their user only and lie in no Git or synced folder; the status shows a paused source, a parked job and each source's "external models allowed" answer; an admin operation appears in the audit log; the install steps were followed once from a clean checkout
   - Depends: №M2, №M12; №Q8
   - Home: [Ops.md](Ops.md)
+
+## Folders and asking the owner
+
+- [ ] M24 Junk, Unclear and Proposals; short chat messages joined; questions and a digest in the owner's chat <a id="M24"></a>
+  - Builds: the route `unclear` (triage less sure than `unclear_below`); folders as views (`memex junk|unclear|proposals`); Junk left out of search and the feed and purged after `junk_days` unless starred; chat messages of one author within `merge_minutes` joined into one item (a research request stays apart); questions about Unclear items posted through `ask_agent` into `ask_chat` (at most `ask_per_day`), a daily digest (AB schedule `digest`), and replies to either applied as the owner's decision. Buttons come when the Telegram agent has them (asked of the AB team 2026-12-02); they send the same words
+  - Acceptance: an unclear item is asked about once and a typed reply decides it; a digest reply with "<id> <decision>" lines applies each; Junk is gone from search and purged on schedule; two short messages in a row are one item and a resend changes nothing
+  - Depends: №M6, №M17; parf's ask (2026-12-02: "складывай куда-то непонятные сообщения", options 1 to 4)
+  - Home: [Ingest.md](Ingest.md), [Ops.md](Ops.md)
 
 ## Buffers re-thought
 

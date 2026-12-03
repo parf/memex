@@ -36,6 +36,12 @@ export interface Settings {
   imapAgent: string;       // the mail source's IMAP agent; empty = no mail source made at start
   mailFolder: string;
   mailExternalModels: boolean; // the owner's answer for the mail source (H34), asked once at setup
+  unclearBelow: number;    // a triage label less sure than this goes to the Unclear folder
+  junkDays: number;        // Junk is purged after this many days
+  mergeMinutes: number;    // chat messages of one author closer than this are one item
+  askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
+  askChat: string;         // the chat it asks in
+  askPerDay: number;       // at most this many questions a day
 }
 
 function roleOf(name: string): InstanceRole {
@@ -82,5 +88,11 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     imapAgent: str('imap_agent', ''),
     mailFolder: str('mail_folder', ''),
     mailExternalModels: cfg.mail_external_models === true || cfg.mail_external_models === 'yes',
+    unclearBelow: num('unclear_below', 0.6),
+    junkDays: num('junk_days', 30),
+    mergeMinutes: num('merge_minutes', 5),
+    askAgent: str('ask_agent', ''),
+    askChat: str('ask_chat', ''),
+    askPerDay: num('ask_per_day', 10),
   };
 }

@@ -10,7 +10,7 @@ import { makeLogger } from '../src/secrets/scan.js';
 
 const s = loadSettings();
 const log = makeLogger(`memex/${s.role}`);
-const toIn = (m: Message): InMessage => ({ from: m.from, body: m.body, topic: m.topic, tag: m.tag, message_id: m.message_id, ask: m.ask });
+const toIn = (m: Message): InMessage => ({ from: m.from, body: m.body, topic: m.topic, tag: m.tag, message_id: m.message_id, ask: m.ask, re: m.re });
 
 /** Schedules held by #memex (Ops.md); made once, kept by the bus. */
 const WANTED: Record<(typeof SCHEDULES)[number], string> = {
@@ -18,6 +18,9 @@ const WANTED: Record<(typeof SCHEDULES)[number], string> = {
   backup: '17 3 * * *',
   'backup-check': '47 3 * * 0',
   rescan: '29 4 * * *',
+  ask: '*/10 * * * *',
+  digest: '0 13 * * *',
+  'junk-purge': '41 4 * * *',
 };
 
 async function ensureSchedules(bus: Bus): Promise<void> {

@@ -387,6 +387,30 @@
       "type": "string",
       "help": "The mailbox folder that agent forwards"
     },
+    "unclear_below": {
+      "type": "string",
+      "help": "Triage less sure than this (0..1) puts an item in the Unclear folder; default 0.6"
+    },
+    "junk_days": {
+      "type": "int",
+      "help": "Days before Junk (route ignore) is purged, unless starred; default 30"
+    },
+    "merge_minutes": {
+      "type": "int",
+      "help": "Chat messages of one author closer than this are joined into one item; 0 = never; default 5"
+    },
+    "ask_agent": {
+      "type": "string",
+      "help": "Chat agent memex asks the owner through, e.g. #telegram/<owner>@<realm>; empty = no questions and no digest"
+    },
+    "ask_chat": {
+      "type": "string",
+      "help": "The chat id it asks in (Unclear items, and the daily digest)"
+    },
+    "ask_per_day": {
+      "type": "int",
+      "help": "Most questions about Unclear items a day; default 10"
+    },
     "tinyfish": {
       "type": "bool",
       "help": "Research reads pages through #tinyfish (JS rendered, Markdown), falling back to #fetch on any failure. Set on #memex/research. Default false: #fetch only"

@@ -29,6 +29,7 @@ export interface ListOptions {
   since?: string; until?: string; read?: boolean; starred?: boolean;
   parentId?: number; includeArchived?: boolean; limit?: number; offset?: number;
   category?: string; minImportance?: number;
+  includeJunk?: boolean;   // Junk (route ignore) is left out unless asked for or a route is named
 }
 
 const COLS = `i.id,i.kind,i.source,i.source_key,i.title,i.body,i.url,i.author,i.sent_at,i.parent_id,i.route,i.extra,
@@ -54,6 +55,7 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.kind) add(`${alias}.kind = ?`, o.kind);
   if (o.source) add(`${alias}.source = ?`, o.source);
   if (o.route) add(`${alias}.route = ?`, o.route);
+  else if (!o.includeJunk) w.push(`coalesce(${alias}.route, '') <> 'ignore'`);
   if (o.trust) add(`${alias}.trust = ?`, o.trust);
   if (o.since) add(`${alias}.created_at >= ?`, o.since);
   if (o.until) add(`${alias}.created_at < ?`, o.until);
@@ -160,6 +162,47 @@ export class Items {
     params.push(Math.min(limit, 200));
     const r = await this.db.query<ItemRow>(`select ${COLS} from items i where i.extra->'research'->>'state' = 'suggested' and ${where} order by i.id desc limit $${params.length}`, params);
     return r.rows.map(norm);
+  }
+
+  /** A folder (a view, not a place): junk, unclear or proposals. */
+  async folder(p: Principal, name: string, limit = 50): Promise<ItemRow[]> {
+    if (name === 'proposals') return this.suggestions(p, limit);
+    const route = name === 'junk' ? 'ignore' : name === 'unclear' ? 'unclear' : null;
+    if (!route) throw new Error('folder is junk, unclear or proposals');
+    return this.list(p, { route, limit });
+  }
+
+  /** Junk older than `days` that nobody starred and that is not held: purged by the daily schedule. */
+  async oldJunk(days: number, limit = 500): Promise<number[]> {
+    const r = await this.db.query<{ id: number }>(
+      `select i.id from items i where i.route = 'ignore' and not i.held and ($1 <= 0 or i.updated_at < now() - make_interval(days => $1))
+         and not exists (select 1 from user_state s where s.item_id = i.id and s.starred) order by i.id limit $2`, [days, limit]);
+    return r.rows.map(x => Number(x.id));
+  }
+
+  /** Items memex has asked the owner about, by the bus id of the question. */
+  async byAsk(busMessageId: string): Promise<number | null> {
+    const r = await this.db.query<{ id: number }>(`select id from items where extra->'ask'->>'bus_message_id' = $1 limit 1`, [busMessageId]);
+    return r.rows.length ? Number(r.rows[0].id) : null;
+  }
+
+  /** Unclear items not asked about yet, oldest first; and how many were asked today. */
+  async toAsk(limit: number): Promise<{ id: number; title: string; source: string; author: string | null }[]> {
+    const r = await this.db.query<any>(`select id, title, source, author from items where route = 'unclear' and archived_at is null and not held
+      and extra->'ask' is null order by id limit $1`, [limit]);
+    return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
+  }
+  async askedToday(): Promise<number> {
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from items where (extra->'ask'->>'at')::timestamptz > now() - interval '1 day'`);
+    return Number(r.rows[0].n);
+  }
+
+  /** The last item of one chat author, for joining short messages into one (merge window in minutes). */
+  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number): Promise<{ id: number; source_key: string; title: string; body: string } | null> {
+    const r = await this.db.query<any>(`select id, source_key, title, body from items where source = $1 and extra->'chat'->>'id' = $2
+      and author is not distinct from $3 and archived_at is null and not held and updated_at > now() - make_interval(mins => $4)
+      order by updated_at desc limit 1`, [source, chatId, author, minutes]);
+    return r.rows.length ? { ...r.rows[0], id: Number(r.rows[0].id) } : null;
   }
 
   async count(p: Principal, o: ListOptions = {}): Promise<number> {

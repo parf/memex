@@ -5,7 +5,7 @@ export const ITEM_KINDS = ['mail', 'message', 'file', 'page', 'note', 'report'] 
 export type ItemKind = (typeof ITEM_KINDS)[number];
 
 /** Routes decided by pre-classification (Research.md). */
-export const ROUTES = ['content', 'research-suggested', 'ignore'] as const;
+export const ROUTES = ['content', 'research-suggested', 'unclear', 'ignore'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Visibility levels (Access.md); in the MVP every item is private (H8). */

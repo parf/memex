@@ -43,6 +43,8 @@ and every agent as a principal with its own scope.
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
 | `backup_keep` | daily backups kept | 7 |
+| `unclear_below`, `junk_days`, `merge_minutes` | folders: triage less sure than this goes to Unclear; Junk is purged after so many days; chat messages of one author this close become one item | 0.6, 30, 5 |
+| `ask_agent`, `ask_chat`, `ask_per_day` | memex asks you about Unclear items in this chat and posts a daily digest there; reply to a post with note, task, junk, research or purge (allow `#memex` to send to the chat agent) | none, none, 10 |
 | `tinyfish` | on `#memex/research`: read pages through a `#tinyfish` agent (TinyFetch: JS rendered, Markdown), with `#fetch` as fallback; allow `#memex/research` to send to it | false |
 
 Settings may name a secret; they never hold one. memex refuses a setting that looks like a key.

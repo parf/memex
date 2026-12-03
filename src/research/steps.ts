@@ -16,6 +16,7 @@ export interface ResearchSettings {
   triageModel: string; searchModel: string; textModel: string;
   maxModelChars: number; maxOriginalBytes: number;
   refsCap: number;
+  unclearBelow?: number;   // a label less sure than this goes to Unclear (default 0.6)
   labels?: { route: Record<string, string>; category: Record<string, string> };
 }
 
@@ -35,7 +36,9 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     async apply(ctx, r) {
       const label = checkChoice(r.route, Object.keys(labels.route), 'route');
       const category = checkChoice(r.category, Object.keys(labels.category), 'category');
-      const route = LABEL_ROUTE[label] ?? 'content';
+      const sure = Number(r.scores?.route?.[label] ?? r.confidence ?? 1);
+      // not sure what it is: the Unclear folder, where the owner decides (the label is kept)
+      const route = sure < (s.unclearBelow ?? 0.6) ? 'unclear' : LABEL_ROUTE[label] ?? 'content';
       const made = { model: r.model, instruction: instrId(TRIAGE), input_hash: ctx.item.content_hash };
       await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
       const extra = ctx.item.extra as Extra;

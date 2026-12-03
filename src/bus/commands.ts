@@ -12,7 +12,8 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   get <id> | original <id> | similar <id> | related <id> | runs <id>
   mark <id> read|unread|star|unstar
   status                     counts, jobs, today's spend
-Admin: trace <id>, route <id> <content|research-suggested|ignore>, archive <id>, purge <id>,
+Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, purge <id>,
+  folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
@@ -60,6 +61,8 @@ export function parseCommand(body: string): Command {
       if (!m[parts[1]]) throw new Error('usage: mark <id> read|unread|star|unstar');
       return { op: 'mark', args: { id: Number(parts[0]), ...m[parts[1]] } };
     }
+    case 'folder': need(1, 'folder junk|unclear|proposals'); return { op: 'folder', args: { name: parts[0], ...(parts[1] ? { limit: Number(parts[1]) } : {}) } };
+    case 'junk': case 'unclear': case 'proposals': return { op: 'folder', args: { name: cmd, ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'route': need(2, 'route <id> <route>'); return { op: 'route', args: { id: Number(parts[0]), route: parts[1] } };
     case 'source': need(2, 'source <action> <name> [connector]'); return { op: 'source', args: { action: parts[0], name: parts[1], ...(parts[2] ? { connector: parts[2] } : {}) } };
     case 'confirm': {

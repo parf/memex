@@ -20,7 +20,7 @@ export const DEFAULT_LABELS = {
 } as const;
 
 /** How a triage label maps to a route; a label outside the configured set is refused (H48). */
-export const LABEL_ROUTE: Record<string, 'content' | 'research-suggested' | 'ignore'> = {
+export const LABEL_ROUTE: Record<string, 'content' | 'research-suggested' | 'unclear' | 'ignore'> = {
   research: 'research-suggested', note: 'content', task: 'content', junk: 'ignore',
 };
 

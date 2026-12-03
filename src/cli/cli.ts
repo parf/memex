@@ -16,6 +16,7 @@ export const CLI_HELP = `memex <command> [options]
   source test <name> [<connector>] [--settings '<json>']
   source pause|resume|sync|reset <name>   source set <name> [--external-models ..] [--settings ..]
   suggestions | confirm estimate <id> yes|no | confirm job <id> retry|drop
+  junk | unclear | proposals             folders: Junk (purged after 30 days), Unclear (decide), Proposals
   confirm item <id> release|purge | confirm suggestion <id>
   usage | status | audit | principals | limit <usd> | backup [check]
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
@@ -92,7 +93,7 @@ const one = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').replace(/<\/?b>
 
 /** Human output for the terminal; --json prints the raw answer. */
 export function format(op: string, data: any): string {
-  if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions') {
+  if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
     if (!Array.isArray(data) || !data.length) return '(nothing)';
     return data.map((r: any) => `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(r.title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`).join('\n');
   }

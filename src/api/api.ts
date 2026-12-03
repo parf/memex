@@ -132,6 +132,11 @@ export class Api {
       }
       case 'held': return (await store.items.heldItems(p, num(a, 'limit', false) ?? 50)).map(it => ({ ...brief(it), scan_hits: (it.extra as any)?.ingest?.scan_hits ?? [] }));
       case 'suggestions': return (await store.items.suggestions(p, num(a, 'limit', false) ?? 50)).map(brief);
+      case 'folder': {
+        const name = str(a, 'name')!;
+        if (!['junk', 'unclear', 'proposals'].includes(name)) throw new Bad('bad-request', 'folder is junk, unclear or proposals');
+        return (await store.items.folder(p, name, num(a, 'limit', false) ?? 50)).map(brief);
+      }
 
       // ---- find ----
       case 'search': return search(store, p, str(a, 'q')!, filters(a), this.d.embedQuery ?? null);

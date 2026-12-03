@@ -26,7 +26,7 @@ const HELP: Record<ExecutorRole, string> = {
   research: 'memex research: researches a request with a searching model through #ai and reads pages through #fetch. Takes jobs from #memex only.',
 };
 
-export interface InMessage { from: string; body: string; topic?: string; tag?: string; message_id: string; ask?: string }
+export interface InMessage { from: string; body: string; topic?: string; tag?: string; message_id: string; ask?: string; re?: string }
 
 /** One message in an executor's inbox; the returned text is the answer on the same route. */
 export async function handleExecutorMessage(role: ExecutorRole, core: string, doors: Doors, m: InMessage, embedModel: string): Promise<string | null> {

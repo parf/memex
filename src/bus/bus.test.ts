@@ -192,3 +192,45 @@ test('pages: #fetch by default; #tinyfish first only when the setting is on, #fe
   r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/');
   expect(m.calls).toEqual(['#tinyfish@t', '#fetch@t']); expect(r.page.title).toBe('F');
 });
+
+test('folders and asking: Unclear is asked about in the chat, a reply decides; Junk leaves search and is purged', async () => {
+  const { decisionOf, digestLines, isPostReceipt, replyText } = await import('./ask');
+  expect(decisionOf('Мусор!')).toBe('junk');
+  expect(decisionOf('research please')).toBe('research');
+  expect(decisionOf('maybe')).toBeNull();
+  expect(digestLines('12 junk\njunk 13\n#14 заметка\njunk purge\nhello')).toEqual({ items: [{ id: 12, decision: 'junk' }, { id: 13, decision: 'junk' }, { id: 14, decision: 'note' }], purgeJunk: true, unknown: ['hello'] });
+  expect(isPostReceipt('-100 message 7')).toBe(true);
+  expect(replyText('[parf (TG)] junk')).toBe('junk');
+
+  const A = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100' }) });
+  const f = fakeBus();
+  const core = await Core.open(A, f.bus, () => {}, await Store.open(':memory:'));
+  f.setCore(core);
+  const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
+  const a = await add('installed on box seven'), b = await add('green tea keeps well'), c = await add('another odd line');
+  for (const id of [a, b, c]) await core.store.items.setRoute(id, 'unclear', { label: 'note' });
+  expect(await core.askUnclear()).toBe(3);
+  const posts = f.sent.filter(x => x.to === '#telegram/o@t');
+  expect(posts[0].body).toStartWith(`post -100 ❓ memex #${a}`);
+  expect(await core.askUnclear()).toBe(0);                                   // asked once only
+  const idOf = (n: number) => `m${f.sent.indexOf(posts[n]) + 1}`;           // the fake bus numbers sends m1, m2, …
+  expect(await core.command(msg('#telegram/o@t', '-100 message 9', { topic: 'memex-ask' }))).toBeNull();
+  expect(await core.command(msg('#telegram/o@t', '[parf (TG)] junk', { re: idOf(0) }))).toBe(`✅ #${a} → junk`);
+  expect(await core.command(msg('#telegram/o@t', '[parf (TG)] note', { re: idOf(1) }))).toBe(`✅ #${b} → note`);
+  expect(await core.command(msg('#telegram/o@t', '[parf (TG)] hmm', { re: idOf(2) }))).toContain('reply note');
+  // Junk is out of search and the feed, in its folder; Unclear has its folder
+  const hits = JSON.parse((await core.command(msg('parf', 'search installed')))!);
+  expect(hits.map((h: any) => h.id)).not.toContain(a);
+  expect(JSON.parse((await core.command(msg('parf', 'junk')))!).map((x: any) => x.id)).toEqual([a]);
+  expect(JSON.parse((await core.command(msg('parf', 'unclear')))!).map((x: any) => x.id)).toEqual([c]);
+  // the digest, and a reply to it with lines
+  expect(await core.digest()).toBe(true);
+  const dig = f.sent[f.sent.length - 1];
+  expect(dig.body).toContain('unclear 1');
+  const r = await core.command(msg('#telegram/o@t', `[parf (TG)] ${c} junk\njunk purge`, { re: `m${f.sent.length}` }));
+  expect(r).toContain(`#${c} → junk`);
+  expect(r).toContain('junk purged: 2');
+  expect(await core.store.items.internal(a)).toBeNull();
+  expect((await core.store.access.auditLog(5)).some(x => x.op === 'purge')).toBe(true);
+  await core.close();
+});

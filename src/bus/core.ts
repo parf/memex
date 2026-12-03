@@ -23,6 +23,8 @@ import { backup, checkBackup, alertText } from '../ops/ops.js';
 import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
+import { adminPrincipal } from '../core/model.js';
+import { decisionOf, replyText, isPostReceipt, questionText, digestText, digestLines, type Decision } from './ask.js';
 
 /** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
 export interface CoreBus {
@@ -33,7 +35,7 @@ export interface CoreBus {
 
 export type InboxKind = 'mail' | 'folder' | 'chat';
 
-export const SCHEDULES = ['mail-catchup', 'backup', 'backup-check', 'rescan'] as const;
+export const SCHEDULES = ['mail-catchup', 'backup', 'backup-check', 'rescan', 'ask', 'digest', 'junk-purge'] as const;
 
 /** A send that the bus refused because the inbox is full: flow control, not a failure (D44). */
 export function isBusy(e: unknown): boolean {
@@ -69,7 +71,7 @@ export class Core {
     const steps = [
       ...enrichSteps({ enrichExecutor: s.enrich, nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: s.maxModelChars, textModel: s.textModel, embedModel: s.embedModel }),
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
-        maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources }),
+        maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow }),
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
     ];
     this.worker = new Worker(store, this.budget, transport, {
@@ -124,6 +126,7 @@ export class Core {
     }
     if (this.executors.has(m.from)) return null;      // executors answer on job topics, never command
     if (m.from === this.s.web) return m.ask ? null : JSON.stringify(await this.relay(m.body));
+    if (this.s.askAgent && m.from === this.s.askAgent && !m.ask) return this.askReply(m);
     if (m.ask === 'help') return HELP;
     if (m.ask === 'status') return this.answer(await this.api.call(await this.access.ofBusSender(m.from), 'status', {}, 'bus'));
     if (m.ask) return null;
@@ -174,7 +177,7 @@ export class Core {
       return kind === 'folder' ? 'error: no folder source for this sender' : null;
     }
     const d: Delivery = { body: m.body, from: m.from, topic: m.topic, tag: m.tag, messageId: m.message_id };
-    const rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log });
+    const rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log, mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0 });
     if (rs.some(r => r.status === 'stored' || r.status === 'updated')) this.worker.wake();
     return kind === 'folder' ? FOLDER_OK : null;
   }
@@ -187,9 +190,95 @@ export class Core {
     return all.find(x => st(x, 'agent') === m.from && (!st(x, 'channel') || st(x, 'channel') === m.tag))?.name ?? null;
   }
 
+  // ---- asking the owner in a chat: Unclear items, the daily digest (ask.ts) ----
+
+  private async post(text: string, tag: string): Promise<string | null> {
+    if (!this.s.askAgent || !this.s.askChat) return null;
+    try { return await this.bus.send(this.s.askAgent, `post ${this.s.askChat} ${text}`, { topic: 'memex-ask', tag }); }
+    catch (e) { this.log(`ask: ${(e as Error).message.slice(0, 160)}`); return null; }
+  }
+
+  /** Ask about Unclear items not asked yet, within the daily cap. */
+  async askUnclear(): Promise<number> {
+    if (!this.s.askAgent || !this.s.askChat) return 0;
+    const room = this.s.askPerDay - await this.store.items.askedToday();
+    if (room <= 0) return 0;
+    let n = 0;
+    for (const it of await this.store.items.toAsk(Math.min(room, 5))) {
+      const id = await this.post(questionText(it), `ask-${it.id}`);
+      if (!id) break;
+      await this.store.items.mergeExtra(it.id, { ask: { state: 'asked', bus_message_id: id, at: new Date().toISOString() } });
+      n++;
+    }
+    return n;
+  }
+
+  async digest(): Promise<boolean> {
+    const owner = adminPrincipal(this.s.owner);
+    const unclear = await this.store.items.folder(owner, 'unclear', 200);
+    const proposals = await this.store.items.folder(owner, 'proposals', 200);
+    const junk = await this.store.items.folder(owner, 'junk', 200);
+    const text = digestText({
+      unclear: unclear.slice(0, 5), unclearCount: unclear.length, proposals: proposals.slice(0, 5), proposalCount: proposals.length,
+      junkCount: junk.length, junkDays: this.s.junkDays,
+    });
+    if (!text) return false;
+    const id = await this.post(text, 'digest');
+    if (id) await this.store.setMeta('digest_bus_id', id);
+    return Boolean(id);
+  }
+
+  /** One decision of the owner on one item, through the API as the owner (audited like any other). */
+  async decide(id: number, d: Decision): Promise<string> {
+    const owner = adminPrincipal(this.s.owner);
+    const route = d === 'junk' ? 'ignore' : d === 'note' || d === 'task' ? 'content' : null;
+    const r = route ? await this.api.call(owner, 'route', { id, route }, 'bus')
+      : d === 'research' ? await this.api.call(owner, 'research', { id, how: 'owner' }, 'bus')
+      : await this.api.call(owner, 'purge', { id }, 'bus');
+    if (!r.ok) return `#${id}: ${r.message}`;
+    if (d === 'task') await this.store.items.mergeExtra(id, { decision: { label: 'task', at: new Date().toISOString() } });
+    if (d !== 'purge') await this.store.items.mergeExtra(id, { ask: { state: 'answered', decision: d, at: new Date().toISOString() } });
+    return `#${id} → ${d}`;
+  }
+
+  /** A message from the chat agent: the receipt of our post (nothing to do), or the owner's reply to it. */
+  private async askReply(m: InMessage): Promise<string | null> {
+    if (m.topic === 'memex-ask' && isPostReceipt(m.body)) {
+      if (/^error:/i.test(m.body.trim())) this.log(`ask: ${m.body.slice(0, 160)}`);
+      return null;
+    }
+    const text = replyText(m.body);
+    const re = m.re ?? '';
+    const item = re ? await this.store.items.byAsk(re) : null;
+    if (item !== null) {
+      const d = decisionOf(text);
+      return d ? `✅ ${await this.decide(item, d)}` : 'memex: reply note, task, junk, research or purge';
+    }
+    if (re && re === await this.store.getMeta('digest_bus_id')) {
+      const { items, purgeJunk, unknown } = digestLines(text);
+      const done: string[] = [];
+      for (const x of items) done.push(await this.decide(x.id, x.decision));
+      if (purgeJunk) done.push(`junk purged: ${await this.purgeJunk(0)}`);
+      if (unknown.length) done.push(`not understood: ${unknown.slice(0, 3).join(' | ')}`);
+      return done.length ? `✅ ${done.join('; ')}` : 'memex: reply lines like "123 junk"';
+    }
+    return null;   // not a reply to anything memex asked
+  }
+
+  /** Junk older than `days` (0 = all Junk now) is purged; starred and held items stay. */
+  async purgeJunk(days: number): Promise<number> {
+    const ids = await this.store.items.oldJunk(days);
+    for (const id of ids) await this.store.items.purge(id);
+    if (ids.length) await this.store.access.audit(this.s.owner, 'purge', `junk:${ids.length}`, { days });
+    return ids.length;
+  }
+
   /** A schedule firing (Ops.md). */
   async schedule(name: string): Promise<void> {
     try {
+      if (name === 'ask') { const n = await this.askUnclear(); if (n) this.log(`asked about ${n} unclear items`); return; }
+      if (name === 'digest') { await this.digest(); return; }
+      if (name === 'junk-purge') { const n = await this.purgeJunk(this.s.junkDays); if (n) this.log(`junk purged: ${n}`); return; }
       if (name === 'mail-catchup') {
         for (const src of await this.store.sources.list()) {
           if (src.connector !== 'mail' || !src.enabled) continue;

@@ -55,7 +55,9 @@ export function policyOf(src: SourceRow): SourcePolicy {
   };
 }
 
-export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | null; log?: (m: string) => void; io?: ConnectorIO }
+export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | null; log?: (m: string) => void; io?: ConnectorIO;
+  /** chat: messages of one author closer than this many minutes become one item (0 = never) */
+  mergeMinutes?: number }
 
 export class Connectors {
   private readonly byName = new Map<string, Connector>();
@@ -97,9 +99,14 @@ export class Connectors {
       const hold = backlog && src.external_models ? await this.store.sources.openEstimate(src.name, 'backlog') : null;
       for (const a of arrivals) {
         if (a.kind === 'skip') { counts.skipped = (counts.skipped ?? 0) + 1; continue; }
+        const joined = a.kind === 'candidate' ? await this.joinChat(src.name, a.candidate, o.mergeMinutes ?? 0) : null;
         const r = a.kind === 'removal'
           ? await ingestRemoval(this.store, src.name, a.key)
-          : await ingest(this.store, { ...a.candidate, source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold });
+          : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold });
+        if (joined && r.id !== null && r.status === 'updated') {
+          await this.store.items.sighting(r.id, src.name, joined.ownKey);   // a resend of this message finds the joined item
+          await this.store.jobs.add(r.id, 'triage');                         // the whole thread is judged again
+        }
         results.push(r);
         counts[r.status] = (counts[r.status] ?? 0) + 1;
         if (hold && r.status === 'stored') await this.store.sources.addToEstimate(hold, 1, 2, ESTIMATE_USD.triage + ESTIMATE_USD.enrich);
@@ -116,6 +123,24 @@ export class Connectors {
   }
 
   /** One catch-up pass of a source: deliver what was missed, then save the position (H58). */
+  /**
+   * Short chat messages of one author in a row are one item: the new text is added to the last item of
+   * that author in that chat if it changed less than `minutes` ago. A research request stays its own item.
+   */
+  private async joinChat(source: string, c: Candidate, minutes: number): Promise<{ candidate: Candidate; ownKey: string } | null> {
+    const chat = (c.extra as any)?.chat;
+    if (minutes <= 0 || c.kind !== 'message' || !chat?.id || c.researchMarker) return null;
+    if (await this.store.items.findByKey(source, c.sourceKey) !== null) return null;   // a resend: the usual path
+    const last = await this.store.items.lastChatItem(source, String(chat.id), c.author ?? null, minutes);
+    if (!last || last.body.length + c.text.length > 8000) return null;
+    const ids = [...(((c.extra as any).chat.joined as string[]) ?? []), String(chat.message)];
+    return {
+      ownKey: c.sourceKey,
+      candidate: { ...c, sourceKey: last.source_key, title: last.title, text: `${last.body}\n${c.text}`,
+        extra: { ...(c.extra as object), chat: { ...chat, joined: ids } } },
+    };
+  }
+
   async catchUp(sourceName: string, o: DeliverOptions & { io: ConnectorIO }): Promise<{ delivered: number; stored: number } | null> {
     const src = await this.store.sources.get(sourceName);
     const c = src && this.byName.get(src.connector);

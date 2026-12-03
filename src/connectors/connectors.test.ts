@@ -228,3 +228,20 @@ test('link: a page that cannot be fetched says so after the retries', async () =
   expect(((await s.items.get(admin, l.id!))!.extra as any).link.state).toBe('could-not-be-fetched');
   await s.close();
 });
+
+test('chat: short messages of one author in a row are one item; a resend changes nothing; research stays apart', async () => {
+  const { s, cs } = await withSources();
+  const tg = (id: number, text: string, user = '@a') => ({ body: JSON.stringify({ chat: '-100', chat_name: 'G', user_name: user, text, message_id: id }), from: '#telegram/x', topic: 'telegram', tag: '-100', messageId: 'g' + id });
+  const O = { ...OPTS, mergeMinutes: 5 };
+  const [r1] = await cs.deliver('chat', tg(1, 'stalwart mail server'), O);
+  const [r2] = await cs.deliver('chat', tg(2, 'installed on box seven'), O);
+  expect(r2).toMatchObject({ status: 'updated', id: r1.id });
+  expect((await s.items.get(admin, r1.id!))!.body).toBe('stalwart mail server\ninstalled on box seven');
+  expect((await cs.deliver('chat', tg(2, 'installed on box seven'), O))[0].status).toBe('unchanged');
+  const [r3] = await cs.deliver('chat', tg(3, 'research: stalwart'), O);
+  expect(r3.id).not.toBe(r1.id);
+  const [r4] = await cs.deliver('chat', tg(4, 'hello', '@b'), O);
+  expect(r4.id).not.toBe(r1.id);
+  expect(await s.items.count(admin)).toBe(3);
+  await s.close();
+});
