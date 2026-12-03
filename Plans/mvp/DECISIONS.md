@@ -255,7 +255,7 @@ Not followed in the MVP:
 - 💡 H23 The desktop popup is deferred
   №D29 stands for the product. The MVP has only desktop capture ([Desktop.md](Desktop.md)).
 - 💡 H59 The final soak is 24 to 48 hours with numeric thresholds
-  Its length is an assumption, not a schedule (№D36). The thresholds are in [№M20](TODO.md#M20).
+  Its length is an assumption, not a schedule (№D36). The thresholds are in [№M20](TODO.md#M20), agreed in [№Q103](RESOLVED.md#Q103): search recall@10 ≥ 0.90 and MRR ≥ 0.75 on the golden set; during a 24-hour soak every test arrival is found within 15 minutes, nothing is lost or stored twice, no job is parked without a reason, spending stays in the daily limit with no paid bulk unconfirmed, the backup check passes, and canaries appear only where Secrets.md allows.
 
 ### Sources, ingest and trust
 

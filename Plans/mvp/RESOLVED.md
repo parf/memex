@@ -4,6 +4,15 @@ Answered question threads, moved out of [QUESTIONS.md](QUESTIONS.md) on 2026-12-
 
 ## Answered 2026-12-01
 
+- ✅ Q103 Which scores must search reach, and what do the soak's thresholds say? <a id="Q103"></a>
+  The golden set of №M18 now exists: 32 queries, each in other words than its page, with the page as the expected hit (kept with the owner's data, not in this repository: it names his pages). First run on the live database (2026-12-02, wiki folder plus mail and notes, 222 items): **recall@10 = 1.0, MRR = 0.884**, no misses. №M20 needs numeric thresholds agreed before its soak.
+  > 💡👾 Search: recall@10 ≥ 0.90 and MRR ≥ 0.75, checked after every change of model, weights or thresholds (today's run leaves room for a weaker model). Soak (24 h): every test arrival (mail, chat message, changed file, link, research request) found by search within 15 minutes; 0 lost and 0 stored twice against the upstream counts; 0 jobs parked without a reason; spending ≤ the daily limit and no paid bulk without a confirmed estimate; the backup check passes; the canary check finds canaries only where Secrets.md allows.
+  - (x) 🌟 As suggested
+  - ( ) Stricter: MRR ≥ 0.85
+  - ( ) Other: say which
+  - 💬 👤parf Q103 ок
+  > 💬👾 → thresholds written into №M20 and №M18 (TODO.md) and №H59 (DECISIONS.md), 2026-12-02.
+
 - ✅ Q102 Where does the database live, now that the sandbox allows writing only in the agent's work directory?
   parf: "~/var/memex/ << db data" ([№D11](DECISIONS.md#D11)). From the AB expert Q&A r2, §2: inside the Agent Bus sandbox the only writable host directory is the agent's own work directory; `~/var/memex/` is not writable from there. Every Agent Bus setting is tunable, so the sandbox could be given one more writable directory. Tied to [№Q45](QUESTIONS.md#Q45): an embedded engine writes files in that directory; a PostgreSQL server is reached over the network instead. Needed before [№M1](TODO.md#M1) and [№M2](TODO.md#M2).
   > 💡👾 Keep №D11: ask the Agent Bus team to allow `~/var/memex/` as a writable directory for `#memex` only. If that is refused or takes long, start in the work directory with a raised disk limit and move later.

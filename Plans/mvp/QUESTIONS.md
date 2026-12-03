@@ -8,14 +8,7 @@ Answer on the page: pick an option, agree or cancel a `💡👾`, or add a `💬
 
 ## Right now
 
-- ❓ Q103 Which scores must search reach, and what do the soak's thresholds say? <a id="Q103"></a>
-  The golden set of №M18 now exists: 32 queries, each in other words than its page, with the page as the expected hit (kept with the owner's data, not in this repository: it names his pages). First run on the live database (2026-12-02, wiki folder plus mail and notes, 222 items): **recall@10 = 1.0, MRR = 0.884**, no misses. №M20 needs numeric thresholds agreed before its soak.
-  > 💡👾 Search: recall@10 ≥ 0.90 and MRR ≥ 0.75, checked after every change of model, weights or thresholds (today's run leaves room for a weaker model). Soak (24 h): every test arrival (mail, chat message, changed file, link, research request) found by search within 15 minutes; 0 lost and 0 stored twice against the upstream counts; 0 jobs parked without a reason; spending ≤ the daily limit and no paid bulk without a confirmed estimate; the backup check passes; the canary check finds canaries only where Secrets.md allows.
-  - ( ) 🌟 As suggested
-  - ( ) Stricter: MRR ≥ 0.85
-  - ( ) Other: say which
-
-The answered threads of this bucket (№Q102, №Q101, №Q100) and №Q90 from "Tomorrow" are kept whole in [RESOLVED.md](RESOLVED.md).
+None open. The answered threads of this bucket (№Q103, №Q102, №Q101, №Q100) and №Q90 from "Tomorrow" are kept whole in [RESOLVED.md](RESOLVED.md).
 
 ## Decided from the evidence of M0
 
