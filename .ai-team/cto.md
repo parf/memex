@@ -29,9 +29,9 @@ technical direction, work distribution, quality and plan accuracy for memex.
   the main `claude` (W3) and `codex` (CEO). GLM serves review only; never assign it implementation. Give fewer new tasks to accounts that are ahead after considering
   usage and time to reset. Count an account shared by several roles once.
 - `claude-api` (`#mx/w-api`) is outside these weights: every token is paid from a shared monthly
-  credit, and `ai-usage` does not show its balance yet. Use it when subscription capacity is short or
-  a task is urgent; prefer tasks with a clear spec and small exploration. Tell CEO when you start
-  relying on it for more than occasional tasks.
+  credit, and `ai-usage` does not show its balance yet. The owner wants it used very lightly: only
+  when no subscription worker can take the task in time, one small task with a clear spec and little
+  exploration at a time, never long runs or full-suite loops. Tell CEO each time you use it.
 - When capacity is low, reduce concurrency or task size, defer work or pause affected workers. A pause
   means commit owned work at a safe boundary, write `HANDOFF.md` and wait; never kill sessions.
 - This authorizes workload coordination, not purchases or account changes.
