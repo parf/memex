@@ -15,7 +15,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 | №M10 | `src/enrichment` | 7 | embedding model choice (`openai/text-embedding-3-small` assumed) |
 | №M18 | `src/search` | 5 | golden set of 32 queries built and run on live (recall@10 1.0, MRR 0.884); thresholds agreed ([№Q103](RESOLVED.md#Q103): recall@10 ≥ 0.90, MRR ≥ 0.75) |
 | №M4, №M5, №M7, №M8 | `src/connectors` | 13 | mail source live (catch-up every 15 min; read preamble fixed); wiki folder source live (194 files, external models yes, FileScan `confirms` subscription; its pages are found by search); a changed file arriving on its own |
-| №M6 | `src/connectors/chat.ts` | in connectors | live: Telegram group of the owner via `#telegram/<owner>` (4 messages stored and found, 2026-12-02); №Q92 answered in practice |
+| №M6 | `src/connectors/chat.ts` | in connectors | live: Telegram group of the owner via `#telegram/<owner>` (4 messages stored and found, 2026-12-02); [№Q92](RESOLVED.md#Q92) |
 | №M11, №M12 | `src/access`, `src/api`, `src/bus` | 4 + 7 + 8 | real-bus jobs done; tokens for web and MCP not issued yet |
 | №M13, №M16 | `src/cli`, `src/web/rss.ts` | 2 + web | CLI works for the owner (realm fix); feed token, desktop shortcut |
 | №M14 | `src/mcp` | 3 | Claude Code lists the tools |

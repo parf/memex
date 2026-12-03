@@ -51,15 +51,6 @@ None open. The answered threads of this bucket (№Q103, №Q102, №Q101, №Q1
   Needed before: [№M7](TODO.md#M7).
   > 💡👾 One delivery queue per memex agent, registered and owned by parf together with the agent record, admitting the FileScan instances. Adding a folder stays a two-step act in the MVP: parf sets up the FileScan instance with the required exclude list ([Secrets.md](Secrets.md)), then adds the source in memex. memex confirms a file change only after the item is stored.
   > 💬👾 (2026-12-01) After №D45 there are no queue records: read "delivery queue" above as the folder connector agent `#memex/folder.in`, registered by parf like `#memex/mail.in`. How FileScan delivers to it is №Q101.
-- ❓ Q92 Which upstreams are connected first?
-  [№D33](DECISIONS.md#D33) names the wiki folder as the first source and mail as the second. This asks for the rest and confirms the two.
-  Needed before: [№M7](TODO.md#M7), [№M5](TODO.md#M5), [№M6](TODO.md#M6).
-  - [ ] the wiki directory through the existing `#filescan/memex` (a second subscriber next to the RAG one; its exclude list already keeps the wiki's secrets directory, its raw sources and its log out) 🌟
-  - [ ] the mdhouse directory through the existing `#filescan/mdhouse`
-  - [ ] mailbox `<mailbox>`, its own folder on `#imap/<account>` 🌟
-  - [ ] another mailbox with a filter (one of the other `#imap/<account>` agents)
-  - [ ] one Telegram chat on `#telegram/<owner>` 🌟
-  - [ ] one Slack channel on `#slack`
 - ❓ Q95 Where does a connector keep a credential of its own, when it has one?
   In the MVP no connector has one ([№H3](DECISIONS.md#H3)); the first connector that talks to an upstream directly will.
   Needed before: the first direct connector ([future/Connectors.md](future/Connectors.md)); the rule is written in [№M3](TODO.md#M3).

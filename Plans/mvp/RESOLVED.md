@@ -4,6 +4,18 @@ Answered question threads, moved out of [QUESTIONS.md](QUESTIONS.md) on 2026-12-
 
 ## Answered 2026-12-01
 
+- ✅ Q92 Which upstreams are connected first?
+  [№D33](DECISIONS.md#D33) names the wiki folder as the first source and mail as the second. This asks for the rest and confirms the two.
+  Needed before: [№M7](TODO.md#M7), [№M5](TODO.md#M5), [№M6](TODO.md#M6).
+  - [ ] the wiki directory through the existing `#filescan/memex` (a second subscriber next to the RAG one; its exclude list already keeps the wiki's secrets directory, its raw sources and its log out) 🌟
+  - [ ] the mdhouse directory through the existing `#filescan/mdhouse`
+  - [ ] mailbox `<mailbox>`, its own folder on `#imap/<account>` 🌟
+  - [ ] another mailbox with a filter (one of the other `#imap/<account>` agents)
+  - [ ] one Telegram chat on `#telegram/<owner>` 🌟
+  - [ ] one Slack channel on `#slack`
+  - 💬 👤parf (2026-12-02) created the Telegram group for memex and added it as the chat source.
+  > 💬👾 → chat source `tg-memex` live through `#telegram/<owner>`; messages are stored and found by search. Slack comes later (FUTURE).
+
 - ✅ Q103 Which scores must search reach, and what do the soak's thresholds say? <a id="Q103"></a>
   The golden set of №M18 now exists: 32 queries, each in other words than its page, with the page as the expected hit (kept with the owner's data, not in this repository: it names his pages). First run on the live database (2026-12-02, wiki folder plus mail and notes, 222 items): **recall@10 = 1.0, MRR = 0.884**, no misses. №M20 needs numeric thresholds agreed before its soak.
   > 💡👾 Search: recall@10 ≥ 0.90 and MRR ≥ 0.75, checked after every change of model, weights or thresholds (today's run leaves room for a weaker model). Soak (24 h): every test arrival (mail, chat message, changed file, link, research request) found by search within 15 minutes; 0 lost and 0 stored twice against the upstream counts; 0 jobs parked without a reason; spending ≤ the daily limit and no paid bulk without a confirmed estimate; the backup check passes; the canary check finds canaries only where Secrets.md allows.
