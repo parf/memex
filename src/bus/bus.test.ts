@@ -199,6 +199,8 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   expect(decisionOf('research please')).toBe('research');
   expect(decisionOf('maybe')).toBeNull();
   expect(digestLines('12 junk\njunk 13\n#14 заметка\njunk purge\nhello')).toEqual({ items: [{ id: 12, decision: 'junk' }, { id: 13, decision: 'junk' }, { id: 14, decision: 'note' }], purgeJunk: true, unknown: ['hello'] });
+  expect(digestLines('238-240  research').items.map(x => x.id)).toEqual([238, 239, 240]);
+  expect(digestLines('5-900 junk').unknown).toEqual(['5-900 junk']);
   expect(isPostReceipt('-100 message 7')).toBe(true);
   expect(replyText('[parf (TG)] junk')).toBe('junk');
 

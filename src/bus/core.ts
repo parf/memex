@@ -260,7 +260,8 @@ export class Core {
       for (const x of items) done.push(await this.decide(x.id, x.decision));
       if (purgeJunk) done.push(`junk purged: ${await this.purgeJunk(0)}`);
       if (unknown.length) done.push(`not understood: ${unknown.slice(0, 3).join(' | ')}`);
-      return done.length ? `✅ ${done.join('; ')}` : 'memex: reply lines like "123 junk"';
+      const ok = items.length > 0 || purgeJunk;
+      return done.length ? `${ok ? '✅' : '❓'} ${done.join('; ')}` : 'memex: reply lines like "123 junk" or "238-243 research"';
     }
     return null;   // not a reply to anything memex asked
   }

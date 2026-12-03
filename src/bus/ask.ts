@@ -48,8 +48,21 @@ export function digestText(d: DigestData): string | null {
   const lines = [`📋 memex today: unclear ${d.unclearCount}, proposals ${d.proposalCount}, junk ${d.junkCount} (purged after ${d.junkDays} days)`];
   if (d.unclear.length) lines.push('', 'Unclear:', ...d.unclear.map(x => `#${x.id} ${short(x.title, 80)}`));
   if (d.proposals.length) lines.push('', 'Proposals (research?):', ...d.proposals.map(x => `#${x.id} ${short(x.title, 80)}`));
-  lines.push('', 'Reply with lines like "123 junk", "124 research", "125 note"; "junk purge" empties Junk now.');
+  lines.push('', 'Reply with lines like "123 junk", "124 research", "125-130 note"; "junk purge" empties Junk now.');
   return lines.join('\n');
+}
+
+/** "238-243, 250 #251": the ids, or null when a range is backwards or too long (at most 50 items). */
+export function idList(text: string): number[] | null {
+  const out: number[] = [];
+  for (const part of text.replace(/#/g, '').split(/[\s,]+/).filter(Boolean).join(' ').replace(/\s*-\s*/g, '-').split(' ')) {
+    const m = part.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) return null;
+    const from = Number(m[1]), to = Number(m[2] ?? m[1]);
+    if (to < from || to - from > 49) return null;
+    for (let i = from; i <= to; i++) out.push(i);
+  }
+  return out.length <= 50 ? out : null;
 }
 
 /** Lines of a digest reply: "<id> <decision>" pairs, and whether "junk purge" was asked. */
@@ -61,11 +74,13 @@ export function digestLines(text: string): { items: { id: number; decision: Deci
     const line = raw.trim();
     if (!line) continue;
     if (/^(junk|мусор)\s+(purge|удали(ть)?)$/i.test(line)) { purgeJunk = true; continue; }
-    const a = line.match(/^#?(\d+)\s+(.+)$/);          // "123 junk"
-    const b = a ? null : line.match(/^(.+?)\s+#?(\d+)$/); // "junk 123"
-    const id = a ? Number(a[1]) : b ? Number(b[2]) : NaN;
+    // "123 junk", "junk 123", "238-243 research", "238, 240 241 note", "#238 #240 research"
+    const IDS = String.raw`#?\d+(?:\s*-\s*#?\d+)?(?:[\s,]+#?\d+(?:\s*-\s*#?\d+)?)*`;
+    const a = line.match(new RegExp(`^(${IDS})\\s+(\\D.*)$`));
+    const b = a ? null : line.match(new RegExp(`^(\\D.*?)\\s+(${IDS})$`));
+    const ids = idList(a ? a[1] : b ? b[2] : '');
     const d = a ? decisionOf(a[2]) : b ? decisionOf(b[1]) : null;
-    if (Number.isFinite(id) && d) items.push({ id, decision: d }); else unknown.push(line);
+    if (ids && ids.length && d) for (const id of ids) items.push({ id, decision: d }); else unknown.push(line);
   }
   return { items, purgeJunk, unknown };
 }
