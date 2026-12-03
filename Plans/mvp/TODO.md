@@ -11,7 +11,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 | №M1, №M2 | `src/core`, `src/storage` | 15 | deployed; restart and kill checks on the live host |
 | №M3 | `src/secrets` | 6 | canary run over the live database, logs, backups |
 | №M22, №M17 | `src/enrichment/worker.ts`, `src/models` | 12 | deployed; the wiki's first load ran 775 jobs, none failed, 0.075 USD. A pushed burst now waits for an estimate (it did not, the first time) |
-| №M9.1, №M9.2 | `src/research` | 6 | deployed; one real research on a link. Pages may come from `#tinyfish` (setting `tinyfish`, off by default) |
+| №M9.1, №M9.2 | `src/research` | 6 | deployed; a real research on a link ran 2026-12-02 (report with a cited page, 0.0011 USD), pages read through `#tinyfish` (setting `tinyfish`, on here, off by default) |
 | №M10 | `src/enrichment` | 7 | embedding model choice (`openai/text-embedding-3-small` assumed) |
 | №M18 | `src/search` | 5 | golden set of 32 queries built and run on live (recall@10 1.0, MRR 0.884); thresholds agreed ([№Q103](RESOLVED.md#Q103): recall@10 ≥ 0.90, MRR ≥ 0.75) |
 | №M4, №M5, №M7, №M8 | `src/connectors` | 13 | mail source live (catch-up every 15 min; read preamble fixed); wiki folder source live (194 files, external models yes, FileScan `confirms` subscription; its pages are found by search); a changed file arriving on its own |
