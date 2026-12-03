@@ -24,7 +24,7 @@ import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
-import { decisionOf, replyText, isPostReceipt, questionText, digestText, digestLines, type Decision } from './ask.js';
+import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 
 /** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
 export interface CoreBus {
@@ -192,9 +192,12 @@ export class Core {
 
   // ---- asking the owner in a chat: Unclear items, the daily digest (ask.ts) ----
 
-  private async post(text: string, tag: string): Promise<string | null> {
+  private async post(text: string, tag: string, buttons?: { text: string; data: string }[][]): Promise<string | null> {
     if (!this.s.askAgent || !this.s.askChat) return null;
-    try { return await this.bus.send(this.s.askAgent, `post ${this.s.askChat} ${text}`, { topic: 'memex-ask', tag }); }
+    const body = buttons && this.s.askButtons
+      ? JSON.stringify({ method: 'post', channel: this.s.askChat, text, buttons })
+      : `post ${this.s.askChat} ${text}`;
+    try { return await this.bus.send(this.s.askAgent, body, { topic: 'memex-ask', tag }); }
     catch (e) { this.log(`ask: ${(e as Error).message.slice(0, 160)}`); return null; }
   }
 
@@ -205,7 +208,7 @@ export class Core {
     if (room <= 0) return 0;
     let n = 0;
     for (const it of await this.store.items.toAsk(Math.min(room, 5))) {
-      const id = await this.post(questionText(it), `ask-${it.id}`);
+      const id = await this.post(questionText(it), `ask-${it.id}`, QUESTION_BUTTONS);
       if (!id) break;
       await this.store.items.mergeExtra(it.id, { ask: { state: 'asked', bus_message_id: id, at: new Date().toISOString() } });
       n++;

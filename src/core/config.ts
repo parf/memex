@@ -42,6 +42,7 @@ export interface Settings {
   mergeMinutes: number;    // chat messages of one author closer than this are one item
   askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
   askChat: string;         // the chat it asks in
+  askButtons: boolean;    // questions carry Telegram buttons (the chat agent must support them)
   askPerDay: number;       // at most this many questions a day (asked in one round an hour)
 }
 
@@ -95,6 +96,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     mergeMinutes: num('merge_minutes', 5),
     askAgent: str('ask_agent', ''),
     askChat: str('ask_chat', ''),
+    askButtons: cfg.ask_buttons === true || cfg.ask_buttons === 'yes',
     askPerDay: num('ask_per_day', 10),
   };
 }

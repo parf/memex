@@ -84,3 +84,9 @@ export function digestLines(text: string): { items: { id: number; decision: Deci
   }
   return { items, purgeJunk, unknown };
 }
+
+/** The buttons under a question: a tap comes back as a reply whose text is the decision word. */
+export const QUESTION_BUTTONS = [[
+  { text: 'Note', data: 'note' }, { text: 'Task', data: 'task' }, { text: 'Junk', data: 'junk' },
+  { text: 'Research', data: 'research' }, { text: 'Purge', data: 'purge' },
+]];

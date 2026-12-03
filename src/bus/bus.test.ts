@@ -252,6 +252,21 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   expect(await core.command(msg('#telegram/o@t', '[parf (TG)] junk', { re: idOf(0) }))).toBe(`✅ #${a} → junk`);
   expect(await core.command(msg('#telegram/o@t', '[parf (TG)] note', { re: idOf(1) }))).toBe(`✅ #${b} → note`);
   expect(await core.command(msg('#telegram/o@t', '[parf (TG)] hmm', { re: idOf(2) }))).toContain('reply note');
+  // a button tap comes back as a reply too
+  expect(replyText('[parf (TG button)] research')).toBe('research');
+  {
+    const B = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100', ask_buttons: true }) });
+    const g = fakeBus();
+    const c2 = await Core.open(B, g.bus, () => {}, await Store.open(':memory:'));
+    g.setCore(c2);
+    const x = JSON.parse((await c2.command(msg('parf', 'add one more odd line')))!).id as number;
+    await c2.store.items.setRoute(x, 'unclear', { label: 'note' });
+    expect(await c2.askUnclear()).toBe(1);
+    const p = JSON.parse(g.sent.find(m => m.to === '#telegram/o@t')!.body);
+    expect(p).toMatchObject({ method: 'post', channel: '-100' });
+    expect(p.text).toStartWith(`❓ memex #${x}`);
+    expect(p.buttons[0].map((b: any) => b.data)).toEqual(['note', 'task', 'junk', 'research', 'purge']);
+  }
   // Junk is out of search and the feed, in its folder; Unclear has its folder
   const hits = JSON.parse((await core.command(msg('parf', 'search installed')))!);
   expect(hits.map((h: any) => h.id)).not.toContain(a);

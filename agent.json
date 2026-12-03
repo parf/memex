@@ -407,6 +407,10 @@
       "type": "string",
       "help": "The chat id it asks in (Unclear items, and the daily digest)"
     },
+    "ask_buttons": {
+      "type": "bool",
+      "help": "Questions about Unclear items carry buttons (Note, Task, Junk, Research, Purge); needs a chat agent with buttons (#telegram 791d17ea or later). Default false: reply with the word"
+    },
     "ask_per_day": {
       "type": "int",
       "help": "Most questions about Unclear items a day; default 10"
