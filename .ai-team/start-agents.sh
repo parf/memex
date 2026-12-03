@@ -240,7 +240,7 @@ if (( ! kitty_ready )); then
     fi
     new_socket="unix:${XDG_RUNTIME_DIR:-/tmp}/memex-kitty-$UID"
     echo 'Opening detached Kitty; the team will start inside it.'
-    exec env -u KITTY_LISTEN_ON MEMEX_KITTY_BOOTSTRAPPED=1 kitty --detach \
+    exec env -u KITTY_LISTEN_ON -u ANTHROPIC_API_KEY MEMEX_KITTY_BOOTSTRAPPED=1 kitty --detach \
         --listen-on "$new_socket" -o allow_remote_control=socket-only \
         -o background_image="$kitty_bg_image" -o background_image_layout=centered \
         --directory "$repo_dir" "$team_dir/start-agents.sh" --run
@@ -263,7 +263,8 @@ launch_agent() {
     if [[ $role == ceo ]]; then
         command+=(--env "AB_TAB_TITLE=$title")
     fi
-    command+=("$launcher_path" "$@" --tag memex-team --descr "$description")
+    # No inherited provider key: subscription roles must not bill the API; ab-opencode-claude loads its own.
+    command+=(env -u ANTHROPIC_API_KEY "$launcher_path" "$@" --tag memex-team --descr "$description")
 
     printf 'Starting %s (%s)\n' "$title" "$name"
     "${command[@]}"
