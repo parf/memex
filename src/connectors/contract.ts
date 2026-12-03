@@ -125,19 +125,22 @@ export class Connectors {
   /** One catch-up pass of a source: deliver what was missed, then save the position (H58). */
   /**
    * Short chat messages of one author in a row are one item: the new text is added to the last item of
-   * that author in that chat if it changed less than `minutes` ago. A research request stays its own item.
+   * that author in that chat if it changed less than `minutes` ago. A "research:" request stays its own item.
    */
   private async joinChat(source: string, c: Candidate, minutes: number): Promise<{ candidate: Candidate; ownKey: string } | null> {
     const chat = (c.extra as any)?.chat;
-    if (minutes <= 0 || c.kind !== 'message' || !chat?.id || c.researchMarker) return null;
+    // an explicit "research:" stays apart; a short message (a name, a link) is research only when it
+    // does not continue what the same author just wrote
+    const short = Boolean((c.extra as any)?.short_request);
+    if (minutes <= 0 || c.kind !== 'message' || !chat?.id || (c.researchMarker && !short)) return null;
     if (await this.store.items.findByKey(source, c.sourceKey) !== null) return null;   // a resend: the usual path
     const last = await this.store.items.lastChatItem(source, String(chat.id), c.author ?? null, minutes);
     if (!last || last.body.length + c.text.length > 8000) return null;
     const ids = [...(((c.extra as any).chat.joined as string[]) ?? []), String(chat.message)];
     return {
       ownKey: c.sourceKey,
-      candidate: { ...c, sourceKey: last.source_key, title: last.title, text: `${last.body}\n${c.text}`,
-        extra: { ...(c.extra as object), chat: { ...chat, joined: ids } } },
+      candidate: { ...c, sourceKey: last.source_key, title: last.title, text: `${last.body}\n${c.text}`, researchMarker: false,
+        extra: { ...(c.extra as object), short_request: undefined, chat: { ...chat, joined: ids } } },
     };
   }
 

@@ -243,5 +243,18 @@ test('chat: short messages of one author in a row are one item; a resend changes
   const [r4] = await cs.deliver('chat', tg(4, 'hello', '@b'), O);
   expect(r4.id).not.toBe(r1.id);
   expect(await s.items.count(admin)).toBe(3);
+  // a message that is only a name or a link starts research; small talk and replies do not
+  expect(await s.items.get(admin, r1.id!)).toMatchObject({ research_marker: true });
+  expect(await s.items.get(admin, r4.id!)).toMatchObject({ research_marker: false });
+  const [r5] = await cs.deliver('chat', tg(5, 'https://example.org/tool', '@c'), O);
+  expect(await s.items.get(admin, r5.id!)).toMatchObject({ research_marker: true });
+  const long = await cs.deliver('chat', tg(6, 'we talked about the new mail server yesterday and it went well overall', '@d'), O);
+  expect(await s.items.get(admin, long[0].id!)).toMatchObject({ research_marker: false });
   await s.close();
+});
+
+test('chat: which messages are short research requests', async () => {
+  const { isShortRequest } = await import('../research/marker');
+  for (const t of ['Stalwart', 'claude ant', 'https://example.org/x', 'open source mail servers']) expect(isShortRequest(t)).toBe(true);
+  for (const t of ['ok', 'Спасибо!', '👍', '42', 'two\nlines', 'one two three four five six seven']) expect(isShortRequest(t)).toBe(false);
 });

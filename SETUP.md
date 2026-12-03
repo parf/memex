@@ -80,6 +80,10 @@ memex source add notes folder --external-models no --accepts-research no \
   --settings '{"filescan_agent":"#filescan/notes@<realm>","root":"notes"}'
 ```
 
+In a chat source, a message that is only a link, or only a name or short phrase (up to six words, not a
+reply, not "ok"/"thanks"), starts research; the same author's next lines within `merge_minutes` are added
+to it. Turn this off with `"short_research": false` in the source settings.
+
 Then subscribe `#memex/folder.in@<realm>` to that FileScan agent. A first load of many items waits for
 your go: `memex confirm estimate <id> yes` (see `memex status`).
 
