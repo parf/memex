@@ -180,6 +180,15 @@ export class Items {
     return r.rows.map(x => Number(x.id));
   }
 
+  /** A [[name]] link inside one folder source: the page <anything>/name.md of that source. */
+  async byWikilink(source: string, name: string): Promise<number | null> {
+    const n = name.split('|')[0].split('#')[0].trim().toLowerCase();
+    if (!/^[\p{L}\p{N}._ -]{1,120}$/u.test(n)) return null;
+    const r = await this.db.query<{ id: number }>(`select id from items where source = $1 and archived_at is null
+      and (lower(source_key) like '%/' || $2 || '.md') order by id limit 1`, [source, n.replace(/[%_]/g, '\\$&')]);
+    return r.rows.length ? Number(r.rows[0].id) : null;
+  }
+
   /** Items memex has asked the owner about, by the bus id of the question. */
   async byAsk(busMessageId: string): Promise<number | null> {
     const r = await this.db.query<{ id: number }>(`select id from items where extra->'ask'->>'bus_message_id' = $1 limit 1`, [busMessageId]);

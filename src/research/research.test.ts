@@ -152,3 +152,25 @@ test('research on a link nobody can read (a loader page): the subject is researc
   expect(calls).toEqual(['search-m']);
   expect(r.result.notes.join(' ')).toContain('researched the subject instead');
 });
+
+test('research on a folder page: the pages it links ([[name]]) are read first, ticket ids are not search words', async () => {
+  const { s, t, w } = await setup();
+  const wiki: SourcePolicy = { ...note, name: 'wiki' };
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  const page = await ingest(s, { kind: 'file', source: 'wiki', sourceKey: 'wiki/entities/ant-cli.md', title: 'ant CLI', text: 'ant is a CLI; latest v2.10.0.', original: enc('p') }, wiki, by);
+  const req = await ingest(s, { kind: 'file', source: 'wiki', sourceKey: 'wiki/sources/linear-prf-59.md', title: 'PRF-59: claude ant - research', text: 'research: claude ant, see [[ant-cli]]', original: enc('q'),
+    researchMarker: true, extra: { wikilinks: ['ant-cli', 'missing-page'] } }, wiki, by);
+  await s.db.query(`delete from jobs where step='triage'`);
+  const sent: any[] = [];
+  const { doors, fetched } = makeDoors();
+  const spy: ResearchDoors = { ...doors, chat: async (m, sys, user) => { sent.push(user); return doors.chat(m, sys, user); } };
+  await run(s, w, t, spy);
+  const r = (await s.runs.ofItem(req.id!))[0];
+  expect(r).toMatchObject({ mode: 'link' });
+  expect(fetched).toEqual([]);
+  expect(sent.join('\n')).toContain('latest v2.10.0');
+  expect(r.refs.map((x: any) => x.item_id)).toContain(page.id);
+  expect(await s.items.byWikilink('wiki', 'Ant-CLI')).toBe(page.id!);
+  expect(await s.items.byWikilink('wiki', 'ant_cli')).toBeNull();
+  await s.close();
+});

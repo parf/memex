@@ -62,9 +62,6 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const extra = it.extra as Extra;
       const subject = researchSubject(it.title, it.kind === 'note' ? it.body : '') || it.title;
       const links = [...new Set([...(it.url ? [it.url] : []), ...explicitLinks(it.body).urls].map(u => canonicalUrl(u)).filter((u): u is string => Boolean(u)))].slice(0, s.refsCap);
-      const mode = links.length ? 'link' : 'topic';
-      const run = (await ctx.store.runs.running(it.id))?.id
-        ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
       // pages memex already holds are linked, not fetched again (H45)
       const have: { url: string; item_id: number; title: string; text: string }[] = [];
       for (const url of links) {
@@ -75,12 +72,22 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         }
         if (known === it.id && it.body && it.kind === 'page') have.push({ url, item_id: it.id, title: it.title, text: it.body.slice(0, 20000) });
       }
+      // pages of the same folder the request links to ([[name]]): memex's own knowledge comes first
+      for (const name of ((extra.wikilinks as string[] | undefined) ?? []).slice(0, s.refsCap)) {
+        const id = await ctx.store.items.byWikilink(it.source, name);
+        if (id === null || id === it.id || have.some(h => h.item_id === id)) continue;
+        const k = await ctx.store.items.internal(id);
+        if (k && k.body) have.push({ url: `memex:item/${id}`, item_id: id, title: k.title, text: k.body.slice(0, 20000) });
+      }
+      const mode = links.length || have.length ? 'link' : 'topic';
+      const run = (await ctx.store.runs.running(it.id))?.id
+        ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
       // what memex already holds on the subject, as the request's owner; this step cannot fetch
       const asOwner = { name: 'research', user: it.owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
-      const words = subject.split(/\s+/).filter(w => w.length > 3).slice(0, 6).join(' or ');
+      const words = subject.replace(/\b[A-Z]+-\d+\b|[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(w => w.length >= 3 && !/^(research|linear|issue|ticket|task|try|check)$/i.test(w)).slice(0, 6).join(' or ');
       const known = words ? (await ctx.store.items.searchText(asOwner, words, { limit: 6 })).filter(k => k.id !== it.id && k.parent_id !== it.id).slice(0, 5).map(k => ({ id: k.id, title: k.title })) : [];
       return {
-        run, subject, body: it.kind === 'note' || it.kind === 'mail' ? cut(it.body, 4000).text : '', mode, links, have, known,
+        run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(it.body, 4000).text : '', mode, links, have, known,
         caps: { refs: s.refsCap, chars: s.maxModelChars }, searchModel: s.searchModel, textModel: s.textModel,
         instruction: RESEARCH, linkInstruction: RESEARCH_LINK,
       };
@@ -118,6 +125,11 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
           extra: { cited_by_report: rep.id, research_run: run.id },
         }, policy, opts);
         if (ref.id !== null) refs.push({ item_id: ref.id, url });
+      }
+      // pages memex already held (a folder page the request links to) are references too, not copied
+      for (const c of cites) {
+        const m = /^memex:item\/(\d+)$/.exec(c.url);
+        if (m && !refs.some(x => x.item_id === Number(m[1]))) refs.push({ item_id: Number(m[1]), url: c.url });
       }
       const state = r.capped ? 'capped' : 'done';
       await ctx.store.runs.finish(run.id, state, rep.id, refs, (r.notes ?? []).join('; ') || undefined);
