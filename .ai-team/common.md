@@ -51,8 +51,9 @@ permission discussions with the owner. Continue independent authorized work.
 4. Preserve the owner's answer; apply it to the plan and `DECISIONS.md` and notify the worker.
 5. Do not implement behavior that depends on an unanswered question.
 
-On receiving role instructions, confirm the role and current assignment to the sender, then wait if
-no task was assigned. Do not start work merely because the team launched.
+On receiving role instructions, set your Kitty tab label with `ab_tab_title` to your role (`cto`,
+`w1`, `w2`, `w3`, `w-api`, `review`; CEO keeps `mx/ceo`); the label resets when the launcher restarts.
+Then confirm the role and current assignment to the sender, and wait if no task was assigned. Do not start work merely because the team launched.
 
 ## Task lifecycle and handoff
 
