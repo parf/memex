@@ -4,23 +4,23 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 
 ## Build status (2026-12-02)
 
-💬👾 Code for every outcome except №M6's chat choice, №M23 and №M20 is written on branch `dev`, one directory per subsystem under `src/`, each with its own tests (96 tests pass). Nothing below is ticked yet: an outcome is done when its acceptance holds **on this host**, after the deploy. A rehearsal of the v1→v7 migration on a copy of the live database passed (11 items kept).
+💬👾 Code for every outcome except №M6's chat choice, №M23 and №M20 is written, one directory per subsystem under `src/`, each with its own tests (100 tests pass). **Deployed 2026-12-02** (0.2, five agents on the runner; the v1→v7 migration ran on the live database, owners kept). Nothing below is ticked yet: an outcome is done when its whole acceptance holds **on this host**; the last column says what is still open.
 
 | Outcome | Code | Tests | Still open for acceptance |
 | --- | --- | --- | --- |
-| №M1, №M2 | `src/core`, `src/storage` | 15 | deploy |
+| №M1, №M2 | `src/core`, `src/storage` | 15 | deployed; restart and kill checks on the live host |
 | №M3 | `src/secrets` | 6 | canary run over the live database, logs, backups |
-| №M22, №M17 | `src/enrichment/worker.ts`, `src/models` | 12 | deploy |
-| №M9.1, №M9.2 | `src/research` | 6 | deploy; one real research on a link |
+| №M22, №M17 | `src/enrichment/worker.ts`, `src/models` | 12 | deployed; the wiki's first load ran 775 jobs, none failed, 0.075 USD. A pushed burst now waits for an estimate (it did not, the first time) |
+| №M9.1, №M9.2 | `src/research` | 6 | deployed; one real research on a link. Pages may come from `#tinyfish` (setting `tinyfish`, off by default) |
 | №M10 | `src/enrichment` | 7 | embedding model choice (`openai/text-embedding-3-small` assumed) |
 | №M18 | `src/search` | 5 | golden set and its thresholds agreed |
-| №M4, №M5, №M7, №M8 | `src/connectors` | 12 | mail source setting; FileScan subscription for the wiki folder |
+| №M4, №M5, №M7, №M8 | `src/connectors` | 13 | mail source live (catch-up every 15 min; read preamble fixed); wiki folder source live (194 files, external models yes, FileScan `confirms` subscription; its pages are found by search); a changed file arriving on its own |
 | №M6 | `src/connectors/chat.ts` | in connectors | which chat first ([№Q92](QUESTIONS.md#Q92)) |
-| №M11, №M12 | `src/access`, `src/api`, `src/bus` | 4 + 7 + 8 | one job over the real bus |
-| №M13, №M16 | `src/cli`, `src/web/rss.ts` | 2 + web | deploy |
+| №M11, №M12 | `src/access`, `src/api`, `src/bus` | 4 + 7 + 8 | real-bus jobs done; tokens for web and MCP not issued yet |
+| №M13, №M16 | `src/cli`, `src/web/rss.ts` | 2 + web | CLI works for the owner (realm fix); feed token, desktop shortcut |
 | №M14 | `src/mcp` | 3 | Claude Code lists the tools |
-| №M15 | `src/web` (package `memex-web`) | 4 | the web package on the runner |
-| №M19 | `src/ops` | 2 | schedules held by #memex; install steps followed once |
+| №M15 | `src/web` (package `memex-web`) | 4 | on the runner, 127.0.0.1:7377 only; a web token |
+| №M19 | `src/ops` | 2 | schedules held by #memex (done); first nightly backup and its check; install steps followed once |
 
 **Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
 
