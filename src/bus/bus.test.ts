@@ -229,7 +229,8 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   expect(await core.digest()).toBe(true);
   const dig = f.sent[f.sent.length - 1];
   expect(dig.body).toContain('unclear 1');
-  const r = await core.command(msg('#telegram/o@t', `[parf (TG)] ${c} junk\njunk purge`, { re: `m${f.sent.length}` }));
+  const r = await core.command(msg('#telegram/o@t', `[parf (TG)] ${c} junk\n${b} junk\njunk purge`, { re: `m${f.sent.length}` }));
+  expect(r).toContain(`not in this digest, skipped: #${b}`);
   expect(r).toContain(`#${c} → junk`);
   expect(r).toContain('junk purged: 2');
   expect(await core.store.items.internal(a)).toBeNull();

@@ -224,7 +224,11 @@ export class Core {
     });
     if (!text) return false;
     const id = await this.post(text, 'digest');
-    if (id) await this.store.setMeta('digest_bus_id', id);
+    if (id) {
+      await this.store.setMeta('digest_bus_id', id);
+      // a reply decides only what this digest showed (a range like 238-243 skips the rest)
+      await this.store.setMeta('digest_ids', JSON.stringify([...unclear.slice(0, 5), ...proposals.slice(0, 5)].map(x => x.id)));
+    }
     return Boolean(id);
   }
 
@@ -257,10 +261,15 @@ export class Core {
     if (re && re === await this.store.getMeta('digest_bus_id')) {
       const { items, purgeJunk, unknown } = digestLines(text);
       const done: string[] = [];
-      for (const x of items) done.push(await this.decide(x.id, x.decision));
+      const shown = new Set<number>(JSON.parse(await this.store.getMeta('digest_ids') ?? '[]'));
+      const skipped: number[] = [];
+      for (const x of items) {
+        if (shown.has(x.id)) done.push(await this.decide(x.id, x.decision)); else skipped.push(x.id);
+      }
+      if (skipped.length) done.push(`not in this digest, skipped: ${skipped.map(i => '#' + i).join(' ')}`);
       if (purgeJunk) done.push(`junk purged: ${await this.purgeJunk(0)}`);
       if (unknown.length) done.push(`not understood: ${unknown.slice(0, 3).join(' | ')}`);
-      const ok = items.length > 0 || purgeJunk;
+      const ok = items.length > skipped.length || purgeJunk;
       return done.length ? `${ok ? '✅' : '❓'} ${done.join('; ')}` : 'memex: reply lines like "123 junk" or "238-243 research"';
     }
     return null;   // not a reply to anything memex asked
