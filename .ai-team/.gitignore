@@ -1,0 +1,4 @@
+# role directories keep only their instructions in git
+*/*
+!*/AGENTS.md
+!*/CLAUDE.md

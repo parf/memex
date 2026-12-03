@@ -1,0 +1,77 @@
+# memex AI development team
+
+The AI team is the development model for memex. It uses the `memex-team` Agent Bus tag and the `#mx/`
+name prefix. Start/status script: [start-agents.sh](start-agents.sh). Names and descriptions identify
+sessions; each agent also needs these role instructions in its working context.
+
+## Roles
+
+Role instructions: [CEO](ceo.md), [CTO](cto.md), [W1](w1.md), [W2](w2.md), [W3](w3.md),
+[W-API](w-api.md), [Review](review.md). Every role follows [shared instructions](common.md).
+
+| Agent | Launcher | Account | Responsibility |
+|---|---|---|---|
+| `#mx/ceo` | `ab-codex` | codex | Owner contact, product goals, priorities, decisions and progress reporting. Handles simple tasks directly; delegates larger technical work to CTO. |
+| `#mx/cto` | `ab-claude -2` | claude-2 | Technical direction, work split, worker assignments, acceptance and review coordination. Keeps plans synchronized with actual work. |
+| `#mx/w1` | `ab-claude -3` | claude-3 | Implementation worker. |
+| `#mx/w2` | `ab-claude -2` | claude-2 | Implementation worker. |
+| `#mx/w3` | `ab-opencode` | glm | Implementation worker on OpenCode with the GLM coding plan. |
+| `#mx/w-api` | `ab-opencode-claude` | claude-api | Implementation worker on OpenCode with the Claude Platform API: paid credit, for well-scoped tasks. |
+| `#mx/review` | `ab-claude` | claude | Independent read-only review of a specified revision. |
+
+Accounts follow the shared usage policy: claude-2, claude-3 and glm carry more work; the main
+`claude` account and `codex` carry less. `claude-api` is paid per token from a shared monthly credit,
+outside the subscription weights: CTO gives it bounded, well-specified tasks, mainly when subscription
+capacity is short or a task is urgent. Workers have no fixed domain; CTO assigns by context and
+account capacity.
+
+## The repository and the live service
+
+- Development happens in the `dev` worktree (branch `dev`). The live checkout runs the memex agents;
+  its runner restarts them on any change there. Never edit, build or test in the live checkout.
+- memex is a public repository. Commits carry no host names, realm, personal paths, mail addresses
+  or secrets; the pre-commit hook `scripts/check-private.sh` enforces it. Private settings live in
+  `*.dist` twins or outside the repository.
+- Pushing, merging to `main` and deploying to the live checkout need an owner GO through CEO.
+
+## Task assignment and continuity
+
+Each agent starts in its own directory: [ceo/](ceo/AGENTS.md), [cto/](cto/AGENTS.md),
+[w1/](w1/AGENTS.md), [w2/](w2/AGENTS.md), [w3/](w3/AGENTS.md), [w-api/](w-api/AGENTS.md),
+[review/](review/AGENTS.md).
+These are persistent context/memory homes, not implementation worktrees. Claude roles also have a
+`CLAUDE.md` entry point.
+
+- Simple tasks need not pass through every role: CEO or CTO can do them directly within the
+  authorized scope.
+- CTO assigns substantial tasks with a task/plan link, owner, scope/paths, acceptance, base/target
+  and dependencies. Prefer consecutive tasks from one plan for the same worker.
+- Workers report implementation, checks, exact revision, remaining gaps and blockers. Review findings
+  return to the author; CTO owns integration into `dev`.
+- Each worker owns its file changes and commits. Stage only owned paths/hunks; preserve other agents'
+  changes.
+- Access and tokens, secrets handling, filesystem writes, Agent Bus control, storage schema and
+  migrations, destructive behavior, model spend and substantial architecture changes require
+  independent review before integration.
+
+## Plan accountability
+
+The project index is [`../Plans/mvp/TODO.md`](../Plans/mvp/TODO.md); decisions live in
+[`DECISIONS.md`](../Plans/mvp/DECISIONS.md), open questions in [`QUESTIONS.md`](../Plans/mvp/QUESTIONS.md),
+finished work in [`DONE.md`](../Plans/mvp/DONE.md). CTO is the single owner of checkpoint status: a
+checkpoint is done only after integration and passing checks on the resulting `dev` HEAD. Unfinished
+work must not exist only in private agent context.
+
+CTO also owns [usage and workload control](cto.md#usage-and-workload-control).
+
+## Start and status
+
+```bash
+.ai-team/start-agents.sh            # help and status only
+.ai-team/start-agents.sh --run      # open tabs for missing roles
+.ai-team/start-agents.sh --roles    # tell active roles to re-read their instructions
+.ai-team/start-agents.sh --stop     # close the team's windows
+```
+
+The script never invokes raw `codex`, `claude` or `opencode`; identity, resume and Agent Bus
+integration go through the `ab-*` launchers. Kitty with remote control is required.

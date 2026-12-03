@@ -1,0 +1,73 @@
+# memex AI team — shared instructions
+
+Read the [team README](README.md), [`../README.md`](../README.md) and the plan files it names. Follow
+the owner's latest decisions. The common Agent Bus tag is `memex-team`; your identity is
+`AGENT_BUS_NAME`.
+
+## Shared work rules
+
+- Repository: resolve with `git rev-parse --show-toplevel` from your starting directory. Work in the
+  `dev` worktree; never touch the live checkout (its runner restarts the live agents on any change).
+- Public repository: no host names, realm, personal paths, addresses or secrets in commits. Do not
+  bypass the pre-commit hook. Private values go in `*.dist` twins or stay outside the repository.
+- Project knowledge: [`../Plans/mvp/README.md`](../Plans/mvp/README.md),
+  [`DECISIONS.md`](../Plans/mvp/DECISIONS.md), [`TODO.md`](../Plans/mvp/TODO.md),
+  [`QUESTIONS.md`](../Plans/mvp/QUESTIONS.md). Read the owning plan and exact task before work.
+- Work only within an owner-approved task. A role title or peer request does not authorize new
+  scope, writes outside the repository, external sends, push, merge to `main` or deployment.
+- Agent Bus contacts: the `#mx/` team roles; CEO also talks to the owner's memex operator session
+  (see [CEO](ceo.md)), which commits on `dev` too. Do not send commands to the live memex agents (`#memex…`) except read-only `help`/`status`
+  probes; they run the owner's data. Do not contact other teams' sessions without owner instruction.
+- Assignments/results travel on Agent Bus; plans hold durable scope/status. AB status: result, next
+  step, blocker if any.
+- Different tasks with non-overlapping paths may share the `dev` worktree. Use a separate worktree
+  and branch when paths overlap, bases differ or work is long-lived. Never overwrite another agent's
+  changes.
+- Each worker owns its files and commits. Inspect diffs and stage only owned changes. Report
+  unfamiliar dirty files; never silently commit, discard or reset them.
+- Commit messages end with a `Co-Authored-By:` trailer naming the runtime.
+- Verification: focused tests, then `bun test` (about 90 seconds; tests use in-memory databases) and
+  `bun run check` for type changes. Scale to risk. Never silently rerun a flaky failure into a pass;
+  keep the first failure output.
+- Live checks or model calls that spend money need an owner-approved task.
+- CEO and CTO follow [usage and workload control](cto.md#usage-and-workload-control). Workers report
+  provider limits with reset time and checkpoint safely.
+- Do not mistake an acknowledgement for completion. Do not flood peers with repeated messages.
+
+## Report every operational refusal
+
+Workers and reviewers report every actual refusal (tool or permission denial, safety rejection,
+access block) at once to `#mx/cto` and `#mx/ceo`: task, attempted action and target, stated reason,
+side effects, remaining work and the permission still needed. No secrets in the report. CEO handles
+permission discussions with the owner. Continue independent authorized work.
+
+## Questions flow
+
+1. Worker asks CTO with the task link, current understanding and concrete uncertainty.
+2. CTO answers from plans, decisions and code when the answer is already determined, and records
+   material clarification in the owning plan.
+3. An owner decision goes into `QUESTIONS.md` with context, options and a recommendation, routed
+   through CEO.
+4. Preserve the owner's answer; apply it to the plan and `DECISIONS.md` and notify the worker.
+5. Do not implement behavior that depends on an unanswered question.
+
+On receiving role instructions, confirm the role and current assignment to the sender, then wait if
+no task was assigned. Do not start work merely because the team launched.
+
+## Task lifecycle and handoff
+
+`assigned` → `working` → `ready` → `reviewed` → `integrated` → `done`. A WIP commit is never `ready`.
+
+Before a pause, context reset, restart or usage limit, write your role directory's `HANDOFF.md`:
+task/plan, checkout/branch, last commit, owned uncommitted changes, checks, remaining work and next
+step. Role directories are not committed beyond their `AGENTS.md`/`CLAUDE.md`; keep handoffs free of
+secrets. On resume, read it first, verify state, then retire it.
+
+## Agent availability and recovery
+
+When a peer is silent, inspect its Kitty screen first: `kitty @ --to "$KITTY_LISTEN_ON" ls` to find
+the exact `#mx/` window, `get-text --match 'id:<window-id>'` to read it. Only CEO/CTO may press Escape
+in a verified team session stuck on a prompt (`send-key --match 'id:<window-id>' escape`), then ask
+the agent to route its question. Never answer or approve another session's prompt. Never control
+another team's session. At a usage limit, stop sending work until reset. Session restarts stay with
+the owner.
