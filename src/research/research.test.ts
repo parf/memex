@@ -157,7 +157,7 @@ test('research on a folder page: the pages it links ([[name]]) are read first, t
   const { s, t, w } = await setup();
   const wiki: SourcePolicy = { ...note, name: 'wiki' };
   const by = { maxOriginalBytes: 1e6, by: admin };
-  const page = await ingest(s, { kind: 'file', source: 'wiki', sourceKey: 'wiki/entities/ant-cli.md', title: 'ant CLI', text: 'ant is a CLI; latest v2.10.0.', original: enc('p') }, wiki, by);
+  const page = await ingest(s, { kind: 'file', source: 'wiki', sourceKey: 'wiki/entities/ant-cli.md', title: 'ant CLI', text: 'ant is the Claude Platform CLI, a single Go binary; latest v2.10.0.', original: enc('p') }, wiki, by);
   const req = await ingest(s, { kind: 'file', source: 'wiki', sourceKey: 'wiki/sources/linear-prf-59.md', title: 'PRF-59: claude ant - research', text: 'research: claude ant, see [[ant-cli]]', original: enc('q'),
     researchMarker: true, extra: { wikilinks: ['ant-cli', 'missing-page'] } }, wiki, by);
   await s.db.query(`delete from jobs where step='triage'`);
