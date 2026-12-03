@@ -129,6 +129,8 @@ export class Connectors {
         stored += rs.filter(r => r.status === 'stored').length;
       }
       await this.store.sources.saveState(src.name, cu.state, c.info.stateVersion);
+      // a pass with nothing new is still a run: status shows when it last looked, and an old error clears
+      if (!cu.deliveries.length) await this.store.sources.ran(src.name, {}, null);
       if (cu.after) await cu.after(storedKeys);
       return { delivered: cu.deliveries.length, stored };
     } catch (e) {

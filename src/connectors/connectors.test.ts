@@ -115,7 +115,12 @@ test('mail catch-up: a mail missed while stopped is stored once, marked read, po
   expect(await s.items.count(admin)).toBe(2);
   expect(marked).toEqual([[7, 8]]);
   expect(((await s.sources.get('mail'))!.state as any).uids).toEqual([8, 7]);
+  const before = (await s.sources.get('mail'))!.last_run;
+  await Bun.sleep(5);
   expect(await cs.catchUp('mail', { ...OPTS, io })).toEqual({ delivered: 0, stored: 0 });
+  const after = await s.sources.get('mail');
+  expect(new Date(after!.last_run as any).getTime()).toBeGreaterThan(new Date(before as any).getTime());
+  expect(after!.last_error).toBeNull();
   await s.close();
 });
 
