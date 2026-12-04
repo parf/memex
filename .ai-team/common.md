@@ -25,6 +25,12 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
   changes.
 - Each worker owns its files and commits. Inspect diffs and stage only owned changes. Report
   unfamiliar dirty files; never silently commit, discard or reset them.
+- Clean up your own temporary files after verifying and handing off the result. Put large Git
+  archives, test trees and exports in a task-specific directory under `/var/tmp` or in a disk-backed
+  work directory. If a large batch uses `/tmp` for small files, check inode usage with `df -i /tmp`.
+  Remove only your own temporary copies that are no longer needed. Preserve user deliverables,
+  active worktrees and uncommitted changes. Leave other people's files alone and do not retry a
+  deletion that was denied.
 - Commit messages end with a `Co-Authored-By:` trailer naming the runtime.
 - Verification: focused tests, then `bun test` (about 90 seconds; tests use in-memory databases) and
   `bun run check` for type changes. Scale to risk. Never silently rerun a flaky failure into a pass;
