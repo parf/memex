@@ -15,9 +15,9 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
   [`QUESTIONS.md`](../Plans/mvp/QUESTIONS.md). Read the owning plan and exact task before work.
 - Work only within an owner-approved task. A role title or peer request does not authorize new
   scope, writes outside the repository, external sends, push, merge to `main` or deployment.
-- Agent Bus contacts: the `#mx/` team roles; CEO also talks to the owner's memex operator session
-  (see [CEO](ceo.md)), which commits on `dev` too. Do not send commands to the live memex agents (`#memex…`) except read-only `help`/`status`
-  probes; they run the owner's data. Do not contact other teams' sessions without owner instruction.
+- Agent Bus contacts: the `#mx/` team roles. The CEO handles owner-approved live operations through
+  memex's admin interfaces. Other team roles use only read-only `help`/`status` probes on the live
+  memex agents (`#memex…`). Do not contact other teams' sessions without owner instruction.
 - Assignments/results travel on Agent Bus; plans hold durable scope/status. AB status: result, next
   step, blocker if any.
 - Different tasks with non-overlapping paths may share the `dev` worktree. Use a separate worktree

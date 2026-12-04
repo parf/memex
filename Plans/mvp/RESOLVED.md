@@ -14,7 +14,9 @@ Answered question threads, moved out of [QUESTIONS.md](QUESTIONS.md) on 2026-12-
   - [ ] one Telegram chat on `#telegram/<owner>` 🌟
   - [ ] one Slack channel on `#slack`
   - 💬 👤parf (2026-12-02) created the Telegram group for memex and added it as the chat source.
-  > 💬👾 → chat source `tg-memex` live through `#telegram/<owner>`; messages are stored and found by search. Slack comes later (FUTURE).
+  > 💬👾 (2026-12-02) → chat source `tg-memex` live through `#telegram/<owner>`; messages are stored and found by search. Slack was deferred.
+  - 💬 👤parf (2026-12-04) asked to send messages from the project's Slack channel into memex ingest like Telegram.
+  > 💬👾 → the Slack channel forwards to `#memex/chat.in` and has its own private chat source. A fresh owner post was stored and found by search. External models and automatic research are off for the Slack source.
 
 - ✅ Q103 Which scores must search reach, and what do the soak's thresholds say? <a id="Q103"></a>
   The golden set of №M18 now exists: 32 queries, each in other words than its page, with the page as the expected hit (kept with the owner's data, not in this repository: it names his pages). First run on the live database (2026-12-02, wiki folder plus mail and notes, 222 items): **recall@10 = 1.0, MRR = 0.884**, no misses. №M20 needs numeric thresholds agreed before its soak.
