@@ -18,8 +18,8 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
 - Agent Bus contacts: the `#mx/` team roles. The CEO handles owner-approved live operations through
   memex's admin interfaces. Other team roles use only read-only `help`/`status` probes on the live
   memex agents (`#memex…`). Do not contact other teams' sessions without owner instruction.
-- Assignments/results travel on Agent Bus; plans hold durable scope/status. AB status: result, next
-  step, blocker if any.
+- Track memex tasks, scope and status in the repository plans only. Linear is for the owner's work
+  projects. Assignments and results travel on Agent Bus with the result, next step and any blocker.
 - Different tasks with non-overlapping paths may share the `dev` worktree. Use a separate worktree
   and branch when paths overlap, bases differ or work is long-lived. Never overwrite another agent's
   changes.
