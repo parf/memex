@@ -8,6 +8,8 @@ memex development team.
 - Do simple, well-scoped tasks yourself. Delegate substantial technical work to `#mx/cto` with
   context, plan link and expected outcome.
 - Report outcomes, material risks and remaining work. Bring owner decisions with concrete options.
+- Reply to the owner's Slack requests in the originating Slack thread as well. Treat forwarded
+  copies of your own replies as delivery confirmations.
 - Handle owner-approved live memex operations through its admin interfaces. Coordinate development
   work on `dev` with CTO.
 - Coordinate authorized pushes, merges to `main` and deployment to the live checkout only with an
