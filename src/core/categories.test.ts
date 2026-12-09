@@ -1,0 +1,47 @@
+// Predefined categories tests (M26 T3b): defaults, YAML round-trip, validation errors.
+import { test, expect } from 'bun:test';
+import { Store } from '../storage/db';
+import {
+  defaultCategories, loadCategories, knownCategories,
+  formatCategoriesYaml, parseCategoriesYaml, CATEGORIES_META_KEY,
+} from './categories';
+
+test('default categories when unset, and stored categories override defaults', async () => {
+  const s = await Store.open(':memory:');
+  expect(await loadCategories(s)).toEqual(defaultCategories());
+  expect(await knownCategories(s)).toEqual(Object.keys(defaultCategories()));
+  await s.setMeta(CATEGORIES_META_KEY, JSON.stringify({ tea: 'Tea and brewing', code: 'Software' }));
+  expect(await loadCategories(s)).toEqual({ tea: 'Tea and brewing', code: 'Software' });
+  expect(await knownCategories(s)).toEqual(['tea', 'code']);
+  await s.close();
+});
+
+test('YAML format and parse round-trip including special characters', () => {
+  const cats = {
+    ai: 'AI, models: LLMs & agents #1',
+    'ops-infra': 'Servers, "quotes", and backups',
+    other: 'Anything else',
+  };
+  const yaml = formatCategoriesYaml(cats);
+  const res = parseCategoriesYaml(yaml);
+  expect(res).toEqual({ ok: true, categories: cats });
+});
+
+test('parseCategoriesYaml rejects every invalid form', () => {
+  expect(parseCategoriesYaml('').ok).toBe(false);
+  expect(parseCategoriesYaml('   \n  ').ok).toBe(false);
+  expect(parseCategoriesYaml('- a\n- b\n').ok).toBe(false);             // array, not mapping
+  expect(parseCategoriesYaml('just a string').ok).toBe(false);           // scalar
+  expect(parseCategoriesYaml('{}').ok).toBe(false);                      // empty list
+  expect(parseCategoriesYaml('a: one\na: two\n').ok).toBe(false);        // duplicate key
+  expect(parseCategoriesYaml('"a": one\n"a": two\n').ok).toBe(false);    // duplicate quoted key
+  expect(parseCategoriesYaml('"": empty name\n').ok).toBe(false);        // empty name
+  expect(parseCategoriesYaml(`${'x'.repeat(51)}: too long\n`).ok).toBe(false); // name > 50
+  expect(parseCategoriesYaml('bad/name: slash\n').ok).toBe(false);       // invalid char
+  expect(parseCategoriesYaml('num: 123\n').ok).toBe(false);              // non-string desc
+  expect(parseCategoriesYaml('empty: ""\n').ok).toBe(false);             // empty desc
+  expect(parseCategoriesYaml(`ok: ${'d'.repeat(301)}\n`).ok).toBe(false);// desc > 300
+  const tooMany = Array.from({ length: 101 }, (_, i) => `c${i}: desc ${i}`).join('\n');
+  expect(parseCategoriesYaml(tooMany).ok).toBe(false);                   // > 100 categories
+  expect(parseCategoriesYaml('a: [unclosed').ok).toBe(false);             // invalid YAML
+});

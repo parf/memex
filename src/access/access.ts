@@ -40,10 +40,12 @@ export const OPS: Record<string, Role[]> = {
   backup: ['admin'],
   audit: ['admin'],
   golden: ['admin'],
+  categories: ['admin'],
+  setcategories: ['admin'],
 };
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'backup', 'research']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'backup', 'research', 'setcategories']);
 
 export function may(p: Principal, op: string): boolean {
   const roles = OPS[op];

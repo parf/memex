@@ -346,3 +346,26 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.007, 6);
   await s.close();
 });
+
+test('triage uses updated stored categories immediately and preserves a person-set category', async () => {
+  const { s, t, w } = await setup();
+  // Update stored categories after worker creation (no caching)
+  await s.setMeta('categories', JSON.stringify({ tea: 'Tea and brewing', other: 'Other' }));
+  const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'cat-1', title: 'sencha', text: 'sencha brew', original: enc('1') }, note, { maxOriginalBytes: 1e6 });
+  const b = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'cat-2', title: 'kept', text: 'kept item', original: enc('2'), extra: { enrich: { categorize: { category: 'science', by_person: 'boss', at: '2026-12-09T00:00:00Z' } } } }, note, { maxOriginalBytes: 1e6 });
+
+  let seenCats: string[] = [];
+  const base = makeDoors({ route: 'note', category: 'tea' }).doors;
+  const spy: ResearchDoors = {
+    ...base,
+    async decide(model, state, questions) {
+      seenCats = Object.keys((questions.category as any).criteria ?? {});
+      return base.decide(model, state, questions);
+    },
+  };
+  await run(s, w, t, spy);
+  expect(seenCats).toEqual(['tea', 'other']);
+  expect(((await s.items.get(admin, a.id!))!.extra as any).enrich.categorize.category).toBe('tea');
+  expect(((await s.items.get(admin, b.id!))!.extra as any).enrich.categorize).toMatchObject({ category: 'science', by_person: 'boss' });
+  await s.close();
+});

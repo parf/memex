@@ -21,6 +21,7 @@ const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/add', label: 'Add' },
   { href: '/confirm', label: 'To confirm' },
   { href: '/sources', label: 'Sources' },
+  { href: '/config/categories', label: 'Categories' },
   { href: '/status', label: 'Status' },
 ];
 
@@ -57,7 +58,11 @@ export class WebUi {
         const category = (v('category') ?? '').trim() || undefined;
         const isUrl = /^https?:\/\/\S+$/i.test(text);
         if (mode === 'link-research') {
-          if (!isUrl) return page('Add', '<div class="alert alert-danger" role="alert">Link research requires a single http:// or https:// URL.</div>' + addView(form, { mode, text, title, note, category }), 400, '/add');
+          if (!isUrl) {
+            const cr = await call('categories');
+            const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
+            return page('Add', '<div class="alert alert-danger" role="alert">Link research requires a single http:// or https:// URL.</div>' + addView(form, { mode, text, title, note, category }, cats), 400, '/add');
+          }
           const r = await call('link', { url: text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
           return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
         }
@@ -85,6 +90,25 @@ export class WebUi {
         for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
         const r = await call('confirm', args);
         return r.ok ? redirect('/confirm') : this.err(r);
+      }
+      if (path === '/config/categories') {
+        const yaml = v('yaml') ?? '';
+        const action = v('action') ?? 'preview';
+        if (action === 'save') {
+          const r = await call('setcategories', { yaml });
+          if (!r.ok) {
+            if (r.error === 'denied') return this.err(r);
+            return page('Categories', categoriesView(yaml, form, { error: r.message }), 400, '/config/categories');
+          }
+          return redirect('/config/categories?saved=1');
+        }
+        const r = await call('categories', { preview: yaml });
+        if (!r.ok) {
+          if (r.error === 'denied') return this.err(r);
+          return page('Categories', categoriesView(yaml, form, { error: r.message }), 400, '/config/categories');
+        }
+        const d = r.data as any;
+        return page('Categories', categoriesView(yaml, form, { preview: d.preview, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
       }
       const sm = path.match(/^\/sources\/([^/]+)$/);
       if (sm) {
@@ -155,7 +179,11 @@ export class WebUi {
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
       return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun), 200, '/');
     }
-    if (path === '/add') return page('Add', addView(form), 200, '/add');
+    if (path === '/add') {
+      const cr = await call('categories');
+      const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
+      return page('Add', addView(form, {}, cats), 200, '/add');
+    }
     if (path === '/confirm') {
       const [st, sug, held] = await Promise.all([call('status'), call('suggestions'), call('held')]);
       if (!st.ok) return this.err(st);
@@ -174,6 +202,12 @@ export class WebUi {
       const src = ((r.data as any).sources ?? []).find((x: any) => x.name === name);
       if (!src) return page('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
       return page(`Edit source: ${src.name}`, sourceEditView(src, form), 200, '/sources');
+    }
+    if (path === '/config/categories') {
+      const r = await call('categories');
+      if (!r.ok) return this.err(r);
+      const d = r.data as any;
+      return page('Categories', categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
     }
     if (path === '/status') {
       const r = await call('status');
@@ -287,7 +321,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string): stri
     card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);
 }
 
-function addView(form: () => string, vals: { mode?: string; text?: string; title?: string; note?: string; category?: string } = {}): string {
+function addView(form: () => string, vals: { mode?: string; text?: string; title?: string; note?: string; category?: string } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
   const mode = vals.mode ?? 'document';
   const opt = (val: string, label: string, hint: string) => `<label class="form-selectgroup-item flex-fill">
     <input type="radio" name="mode" value="${val}" class="form-selectgroup-input"${mode === val ? ' checked' : ''}>
@@ -296,7 +330,7 @@ function addView(form: () => string, vals: { mode?: string; text?: string; title
       <span class="text-secondary small">${hint}</span>
     </span>
   </label>`;
-  const cats = Object.entries(DEFAULT_LABELS.category)
+  const cats = Object.entries(categoryMap)
     .map(([k, desc]) => `<option value="${esc(k)}"${vals.category === k ? ' selected' : ''}>${esc(k)} — ${esc(desc)}</option>`).join('');
   return `<div class="card"><div class="card-body"><form method=post action="/add">${hidden(form())}
     <div class="mb-3">
@@ -326,6 +360,44 @@ function addView(form: () => string, vals: { mode?: string; text?: string; title
       <textarea id="add-note" name="note" class="form-control" rows="2" placeholder="Optional context or why this matters">${esc(vals.note ?? '')}</textarea>
     </div>
     <button class="btn btn-primary">Add</button>
+  </form></div></div>`;
+}
+
+function categoriesView(
+  yaml: string,
+  form: () => string,
+  o: { saved?: boolean; isDefault?: boolean; count?: number; error?: string; preview?: { removed: string[]; affected_items: number; by_category: Record<string, number> } } = {},
+): string {
+  const savedBanner = o.saved ? '<div class="alert alert-success mb-3" role="alert">Categories saved. Triage and Add now use the updated list.</div>' : '';
+  const errBanner = o.error ? `<div class="alert alert-danger mb-3" role="alert">${esc(o.error)}</div>` : '';
+  let previewBox = '';
+  if (o.preview) {
+    const p = o.preview;
+    const cls = p.affected_items > 0 ? 'alert-warning' : 'alert-info';
+    const breakdown = Object.entries(p.by_category).map(([k, n]) => `<li><strong>${esc(k)}</strong>: ${esc(n)} item${n === 1 ? '' : 's'}</li>`).join('');
+    previewBox = `<div class="alert ${cls} mb-3" role="alert">
+      <h4 class="alert-title">Preview (${esc(o.count ?? 0)} categories)</h4>
+      <p class="mb-2">${p.affected_items > 0
+        ? `<strong>${esc(p.affected_items)}</strong> existing item${p.affected_items === 1 ? '' : 's'} carry a category that would no longer exist:`
+        : 'Valid YAML. <strong>0</strong> existing items carry a removed category.'}</p>
+      ${breakdown ? `<ul class="mb-2">${breakdown}</ul>` : ''}
+      ${p.removed.length && !breakdown ? `<p class="mb-2 small text-secondary">Removed categories (0 items): ${p.removed.map(esc).join(', ')}</p>` : ''}
+      <form method=post action="/config/categories" class="mt-2">${hidden(form())}<input type=hidden name=yaml value="${esc(yaml)}"><button name=action value=save class="btn btn-primary btn-sm">Confirm and save</button></form>
+    </div>`;
+  }
+  return `${savedBanner}${errBanner}${previewBox}<div class="card"><div class="card-header d-flex align-items-center justify-content-between">
+    <h3 class="card-title mb-0">Predefined categories (YAML)</h3>
+    ${o.isDefault ? '<span class="badge bg-secondary-lt">default</span>' : ''}
+  </div><div class="card-body"><form method=post action="/config/categories">${hidden(form())}
+    <div class="mb-3">
+      <label class="form-label" for="cat-yaml">Name: description mapping</label>
+      <textarea id="cat-yaml" name="yaml" class="form-control font-monospace" rows="12" required>${esc(yaml)}</textarea>
+      <div class="form-hint">One <code>name: description</code> entry per line. Preview first to see how many items carry a category that would be removed.</div>
+    </div>
+    <div class="btn-list">
+      <button name="action" value="preview" class="btn btn-outline-primary">Preview</button>
+      <button name="action" value="save" class="btn btn-primary">Save</button>
+    </div>
   </form></div></div>`;
 }
 

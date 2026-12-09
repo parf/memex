@@ -11,7 +11,7 @@ import type { Connectors } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
-import { knownCategories } from '../core/categories.js';
+import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -123,7 +123,7 @@ export class Api {
       // ---- add ----
       case 'add': {
         const text = str(a, 'text')!;
-        const category = this.validCategory(str(a, 'category', false));
+        const category = await this.validCategory(str(a, 'category', false));
         const body = JSON.stringify({
           text, title: str(a, 'title', false), note: str(a, 'note', false),
           research: bool(a, 'research') ?? false, surface,
@@ -282,6 +282,26 @@ export class Api {
         if (!Array.isArray(set) || !set.every(g => g && typeof g.q === 'string' && Array.isArray(g.expect))) throw new Bad('bad-request', 'set is [{q, expect:[source keys]}]');
         return scoreGolden(store, p, set, this.d.embedQuery ?? null);
       }
+      case 'categories': {
+        const previewYaml = str(a, 'preview', false);
+        if (previewYaml !== undefined) {
+          const parsed = parseCategoriesYaml(previewYaml);
+          if (!parsed.ok) throw new Bad('bad-request', parsed.error);
+          const preview = await previewCategoryImpact(store, parsed.categories);
+          return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
+        }
+        const cats = await loadCategories(store);
+        const raw = await store.getMeta(CATEGORIES_META_KEY);
+        return { categories: cats, yaml: formatCategoriesYaml(cats), is_default: raw === null };
+      }
+      case 'setcategories': {
+        const yaml = str(a, 'yaml')!;
+        const parsed = parseCategoriesYaml(yaml);
+        if (!parsed.ok) throw new Bad('bad-request', parsed.error);
+        const preview = await previewCategoryImpact(store, parsed.categories);
+        await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
+        return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
+      }
     }
     throw new Bad('bad-request', `unknown operation ${op}`);
   }
@@ -305,10 +325,10 @@ export class Api {
     return { research: 'queued', id: it.id };
   }
 
-  private validCategory(cat: string | undefined): string | undefined {
+  private async validCategory(cat: string | undefined): Promise<string | undefined> {
     const c = cat?.trim();
     if (!c) return undefined;
-    const valid = knownCategories();
+    const valid = await knownCategories(this.d.store);
     if (!valid.includes(c)) throw new Bad('bad-request', `category is one of ${valid.join(', ')}`);
     return c;
   }
@@ -321,7 +341,7 @@ export class Api {
 
   /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */
   private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string) {
-    const cat = this.validCategory(category);
+    const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
     const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, note, surface, by: p.name }), p);
     if (cat && r.id && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);

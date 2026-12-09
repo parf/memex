@@ -4,6 +4,7 @@
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
 import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, id as instrId } from '../models/instructions.js';
+import { loadCategories } from '../core/categories.js';
 import { cut, checkChoice } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
@@ -30,12 +31,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
       const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, Math.min(s.maxModelChars, 6000));
-      return { text: c.text, cut: c.cut, model: s.triageModel, instruction: TRIAGE, labels };
+      const category = s.labels?.category ?? await loadCategories(ctx.store);
+      return { text: c.text, cut: c.cut, model: s.triageModel, instruction: TRIAGE, labels: { route: labels.route, category } };
     },
     async refused(ctx, reason) { await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' }); },
     async apply(ctx, r) {
       const label = checkChoice(r.route, Object.keys(labels.route), 'route');
-      const category = checkChoice(r.category, Object.keys(labels.category), 'category');
+      const storedCats = s.labels?.category ?? await loadCategories(ctx.store);
+      const category = checkChoice(r.category, Object.keys(storedCats), 'category');
       const sure = Number(r.scores?.route?.[label] ?? r.confidence ?? 1);
       // not sure what it is: the Unclear folder, where the owner decides (the label is kept)
       const route = sure < (s.unclearBelow ?? 0.6) ? 'unclear' : LABEL_ROUTE[label] ?? 'content';
