@@ -2,7 +2,7 @@
 
 Buckets, as parf asked ([№D6](DECISIONS.md#D6)): **Right now**, **Tomorrow**, **Later**. Since [№D33](DECISIONS.md#D33) there is a fourth place: questions that the evidence of the spike [№M0](TODO.md#M0) decides, where parf only confirms the result.
 
-This plan holds what is built now ([№D32](DECISIONS.md#D32)). The older question threads №Q1 to №Q87 stay where they were asked, in the brainstorm of the owner's wiki (not in this repository), and keep their IDs. Here they are sorted three ways: still live for the MVP; **moved to FUTURE**, by subsystem; or answered by parf. New questions start at №Q88. Next free ID: **Q104**. Words as in [Glossary.md](Glossary.md); hypothesis IDs (№H…) and decisions (№D…) are in [DECISIONS.md](DECISIONS.md).
+This plan holds what is built now ([№D32](DECISIONS.md#D32)). The older question threads №Q1 to №Q87 were asked in the brainstorm of the owner's wiki (removed from the wiki on 2026-12-09; the owner keeps a backup) and keep their IDs. Here they are sorted three ways: still live for the MVP; **moved to FUTURE**, by subsystem; or answered by parf. New questions start at №Q88. Next free ID: **Q104**. Words as in [Glossary.md](Glossary.md); hypothesis IDs (№H…) and decisions (№D…) are in [DECISIONS.md](DECISIONS.md).
 
 Answer on the page: pick an option, agree or cancel a `💡👾`, or add a `💬 👤parf` line.
 
@@ -94,7 +94,7 @@ The middle column is the hypothesis the plan runs on until parf answers. Each th
 | №Q84 | One process or several? | One ([№H10](DECISIONS.md#H10)). Continues №Q27 | [№M1](TODO.md#M1) |
 | №Q86 | How is a web page turned into an item? | Readable text as the body, the fetched original kept | [№M8](TODO.md#M8) |
 
-<a id="older-question-options"></a>**The options of these threads**, copied in short form on 2026-12-02 so this page does not depend on the older files (which stay in the owner's wiki, not in this repository). 🌟 and ⭐ mark the agent's suggestions as written in the thread, never decisions; older names (wiki-inbox, ab-wiki, AI-K-DB) appear only inside quotes. №Q10 and №Q11 are answered (table above).
+<a id="older-question-options"></a>**The options of these threads**, copied in short form on 2026-12-02 so this page does not depend on the older files (removed from the owner's wiki on 2026-12-09; the owner keeps a backup). 🌟 and ⭐ mark the agent's suggestions as written in the thread, never decisions; older names (wiki-inbox, ab-wiki, AI-K-DB) appear only inside quotes. №Q10 and №Q11 are answered (table above).
 
 - **№Q4** sandbox on? "With it on, the agent can write only its own work folder and reach only the bus." Suggestions in turn: "On. Standard-library Python only (`sqlite3`, `email`, `json`), no outside network"; then the choice "sandbox off for this agent, or the work folder to be a place we accept as the data home"; then "sandbox **off** for this agent, because its data lives in `~/var/ab-wiki`" (withdrawn with that path; data home now №Q102).
 - **№Q6** attachments: BLOBs in the database, capped per item ("say 25 MB, the IMAP agent's own limit") 🌟; files in the work folder, path + sha256 in the table; metadata only, fetched from the source on demand.

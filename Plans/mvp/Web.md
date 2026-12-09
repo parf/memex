@@ -4,7 +4,7 @@ Subsystem 12 of [the MVP plan](README.md). Decisions (№D…) and hypotheses (�
 
 ## Purpose
 
-The surface for people in a browser. The full idea list is in the brainstorm thread `web.md` (owner's wiki); the MVP takes the few screens that make the journeys visible and that parf named himself.
+The surface for people in a browser. The full idea list was the brainstorm thread `web.md` (removed from the owner's wiki on 2026-12-09; in the owner's backup); the MVP takes the few screens that make the journeys visible and that parf named himself.
 
 The chosen design system is Tabler. [№D50](DECISIONS.md#D50)
 
