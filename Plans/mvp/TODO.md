@@ -153,19 +153,6 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: parf can follow each journey that exists by then in the browser from arrival to enriched item (the chat journey is added with №M6); a source is added through the form, test step included, without editing a file, and the form asked "external models allowed?"; read, unread and starred work and survive a reload; a fetched page cannot load remote content or run script; a request without a session is refused also from the local machine; a write sent from another site's page is refused
   - Depends: №M4, №M8, №M9.2, №M18, and the skeleton's access of №M1; №Q30, №Q38
   - Home: [Web.md](Web.md)
-- [ ] M26 Refresh the Memex Web UX and fill the gaps using Tabler <a id="M26"></a>
-  - Start after the Web Research work is complete. See [№M9.2](DONE.md#M9.2) and the [Research plan](Research.md) for the research flow. Use the two checklists from [№M25](DONE.md#M25), [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md), to scope the web work.
-  - Use Tabler ([№D50](DECISIONS.md#D50)) across the existing web screens and the missing pages and actions from №M25. Cover document browsing and reading, submission of a document or research request, editing the predefined categories in YAML, and managing users and groups.
-  - Verify the existing flows still work, including opening a completed research report from its request. Check the new flows in the browser and update the two checklists as each gap closes.
-  - See the [Web plan](Web.md) and the [Tabler examples](reports/WebDesignSystems.md).
-  - Tasks (CTO, 2026-12-09). The scope is the `[ ]` lines of [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md). Each task ticks its lines when it is integrated, passes `bun test` and `bun run check`, and is checked in a browser on a local test instance, including opening a report from its request. №M9.2 closed on 2026-12-09 (dev 9f3f969), so tasks integrate as they pass review.
-    - ✅ **T1 Tabler base** (W2; reviewed 10574e8, integrated 2026-12-09 at e83895f): MIT `@tabler/core` and `@tabler/icons` served locally (no CDN, nothing from the purchased kits), a shared shell, the eight existing screens restyled, routes and form fields unchanged.
-    - **T2 Browse and read** (W2, after T1): feed paging, source and category picked from lists with counts, filter controls on Search, read, unread and starred markers in lists, a route and category control on the item page, and an item's duplicates (a small read operation over the original's hash, [№D40](DECISIONS.md#D40)).
-    - **T2b Research display** (W3, after the №D51 branch): cited memex items shown as excerpts, and picked links marked as picked.
-    - ✅ **T3a Entry** (W3; reviewed 27dfe48, integrated at db53094): on Add, a clear choice of document, link research or topic research; an optional title, note and category; editing a source at `/sources/<name>` over the existing `set` operation. File upload only if an ingest operation for it exists; otherwise it stays open with a note.
-    - **T3b Categories** (W3, gated: config write and storage): the categories move from code (`DEFAULT_LABELS`) to a stored setting with the code list as the default, then `/config/categories` shows them as YAML, validates before saving, and previews the items whose category would no longer exist. Triage reads the stored list.
-    - **T4 Users and status** (W1 after №M27, gated: access and tokens): admin-only `/users` (principals, role, scope, tokens; issue a token shown once, revoke it, change scope) and `/users/audit`, over the existing operations; who is signed in and what they may do; `/status` as a readable page; setting the daily limit. A non-admin session gets a refusal on each of these pages and actions.
-    - **Groups**: moved out of №M26 to [№M28](#M28), after №M11 (parf, 2026-12-09).
 
 ## The rest of the slices
 
@@ -182,7 +169,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
 - [ ] M28 Groups of principals <a id="M28"></a>
   - Builds: groups of principals and sharing an item or a source with a group: the data model, the access rules for what a member sees through a group, and the web page `/groups` ([WebPages.md](WebPages.md#groups-planned))
   - Acceptance: a member sees what is shared with the group and nothing else of the owner's; leaving a group removes that view; the hidden-item tests of №M1 and №M11 extend to groups on search, feed, counts, similar and related items; only the admin creates groups and changes their members
-  - Depends: №M11. Split out of [№M26](#M26) by parf, 2026-12-09
+  - Depends: №M11. Split out of [№M26](DONE.md#M26) by parf, 2026-12-09
   - Home: [Access.md](Access.md)
 - [ ] M29 Ranking from the reader's votes <a id="M29"></a>
   - parf (2026-12-09): "Thumbs Up - Upvote; / Thumbs down - Demote / Star - add to favorites (acts as upvote)". And: "Demote - lower ranking (~= show last)". And: "Votes - per document; Stars are personal". And: "starred is also a filter".
