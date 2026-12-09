@@ -185,9 +185,9 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Depends: №M11. Split out of [№M26](#M26) by parf, 2026-12-09
   - Home: [Access.md](Access.md)
 - [ ] M29 Ranking from the reader's votes <a id="M29"></a>
-  - parf (2026-12-09): "Thumbs Up - Upvote; / Thumbs down - Demote / Star - add to favorites (acts as upvote)". And: "Demote - lower ranking (~= show last)".
-  - Builds: thumbs up and thumbs down on an item, kept per person like read and starred; a star also counts as an upvote; the votes feed the item's rank, so they change the "important" order of the feed and the search order; the buttons on the item page and in lists
-  - Acceptance: an upvoted or starred item ranks above an otherwise equal item; a thumbs-down item is shown after every item that is not demoted, in the feed and in search results, but is still found and not hidden; a vote can be taken back; one person's votes do not change another person's ranking; the golden search set still reaches its scores ([№M18](#M18))
+  - parf (2026-12-09): "Thumbs Up - Upvote; / Thumbs down - Demote / Star - add to favorites (acts as upvote)". And: "Demote - lower ranking (~= show last)". And: "Votes - per document; Stars are personal".
+  - Builds: thumbs up and thumbs down on an item, kept on the document, so they rank it the same for everyone (one vote per person, which they can change); stars stay personal, like read, and a star also counts as that person's upvote on the document; the votes feed the item's rank, so they change the "important" order of the feed and the search order; the buttons on the item page and in lists
+  - Acceptance: an upvoted or starred item ranks above an otherwise equal item; a thumbs-down item is shown after every item that is not demoted, in the feed and in search results, but is still found and not hidden; a vote can be taken back; a vote changes the order for everyone who can see the document, while a star is seen only by the person who set it; the golden search set still reaches its scores ([№M18](#M18))
   - Depends: №M18 (rank enricher), №M26 (web pages)
   - Home: [Search.md](Search.md), [Web.md](Web.md)
 - [ ] M12 One set of operations, mirrored on the bus <a id="M12"></a>
