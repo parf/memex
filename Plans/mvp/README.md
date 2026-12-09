@@ -28,7 +28,7 @@ parf: "D3 + сквозной путь" ([№D33](DECISIONS.md#D33)). All subsyst
 4. **Paid enrichment behind the daily limit** ([№M22](TODO.md#M22), [№M17](TODO.md#M17), [№M9.1](TODO.md#M9.1), [№M10](TODO.md#M10)).
 5. **Finding** ([№M18](TODO.md#M18)): hybrid search measured by a golden set, and a trace per item.
 6. **Mail as the second connector, then the connector contract drawn from the two** ([№M5](TODO.md#M5), [№M4](TODO.md#M4)).
-7. **Link and research** ([№M8](TODO.md#M8), [№M9.2](TODO.md#M9.2)).
+7. **Link and research** ([№M8](TODO.md#M8), [№M9.2](DONE.md#M9.2)).
 8. **The web surface** ([№M15](TODO.md#M15)), then the remaining slices and the final soak.
 
 The plan carries no durations ([№D36](DECISIONS.md#D36)): it is built by AI coding agents, the whole is a few days of work and the spike a matter of hours. The order is there for early feedback and to catch a wrong hypothesis, not for the calendar.
@@ -88,7 +88,7 @@ parf: "URL ingest => research => Generic Data Ingest" ([№D38](DECISIONS.md#D38
 2. The link connector fetches the page once, under the fetch guard ([№H32](DECISIONS.md#H32)), makes the readable text the body and keeps the fetched original, with the time it was fetched and the `Last-Modified` and `ETag` headers if the server sent them ([№D38](DECISIONS.md#D38)). The same page has one item, whichever source it came through ([№H45](DECISIONS.md#H45)). It goes through the bundled Agent Bus agent `#fetch`, which has that guard built in and must first be enabled ([№H5](DECISIONS.md#H5)).
 3. Ingest stores it, as in journey 1.
 4. A link added by someone who may start research (the admin, or a principal given that right) starts a research run on it: research is the default for links ([№D38](DECISIONS.md#D38)). A link from anyone else is stored and becomes a research suggestion for the owner to confirm; a label alone starts nothing ([№H25](DECISIONS.md#H25)).
-5. The research run, as the plan assumes it until [№Q88](QUESTIONS.md#Q88) is answered ([№H6](DECISIONS.md#H6)): the AI Research Assistant looks at what memex already holds on the subject, studies the page, fetches only addresses it was given ([№H39](DECISIONS.md#H39)), gives each to ingest as a reference, and writes a report whose claims cite their references ([№H46](DECISIONS.md#H46)).
+5. The research run, as the plan assumes it until [№Q88](RESOLVED.md#Q88) is answered ([№H6](DECISIONS.md#H6)): the AI Research Assistant looks at what memex already holds on the subject, studies the page, fetches only addresses it was given ([№H39](DECISIONS.md#H39)), gives each to ingest as a reference, and writes a report whose claims cite their references ([№H46](DECISIONS.md#H46)).
 6. What the run stored is enriched like any content, and starts no further research ([№H26](DECISIONS.md#H26)).
 
 ### 4. A research request without a link
@@ -97,10 +97,10 @@ parf: "у нас многие ingest задачи будут проходить 
 
 1. It is stored as an item of its kind: a note, a mail, a message. A research request is not an item kind.
 2. It becomes a research request ready to run if it was added as research by someone who may start it, or is a message that carries the research marker, on a source that accepts research and allows external models. Anything else that merely looks like a request becomes a research suggestion ([№H25](DECISIONS.md#H25)).
-3. **Whether the run can happen in the MVP depends on the spike** ([№H52](DECISIONS.md#H52)): research in the MVP is link-based first. A run on a bare topic needs a way to find references ([№Q98](QUESTIONS.md#Q98)); if [№M0](TODO.md#M0) shows that an online model through `#ai` can search, the run searches, fetches what it was given and writes its report; if not, the request is stored, says why it cannot run, and waits for a link.
+3. **Whether the run can happen in the MVP depends on the spike** ([№H52](DECISIONS.md#H52)): research in the MVP is link-based first. A run on a bare topic needs a way to find references ([№Q98](RESOLVED.md#Q98)); if [№M0](TODO.md#M0) shows that an online model through `#ai` can search, the run searches, fetches what it was given and writes its report; if not, the request is stored, says why it cannot run, and waits for a link.
 4. A run stops at its caps on references and money and says so. Sending the same request again is a new run.
 
-What a research run produces, and whether memex or an agent session does the work, is the main open point of this plan: [№Q88](QUESTIONS.md#Q88). The practice it is modelled on is the wiki's own "Auto-summary" and "Research tickets" workflows.
+What a research run produces, and whether memex or an agent session does the work, is the main open point of this plan: [№Q88](RESOLVED.md#Q88). The practice it is modelled on is the wiki's own "Auto-summary" and "Research tickets" workflows.
 
 ## Pre-classification and enrichment
 
@@ -156,10 +156,10 @@ Kept as product scope in [FUTURE.md](FUTURE.md), by subsystem; each page's "Not 
 
 ## Questions that need an answer right now
 
-None. [№Q102](RESOLVED.md#Q102) is answered: the database stays in `~/var/memex/` ([№D11](DECISIONS.md#D11)); the Agent Bus team is asked to make it writable for `#memex` only. After the AB expert review r1, §1 to §6 the Agent Bus questions were settled by the Agent Bus team (2026-12-01; [DECISIONS.md](DECISIONS.md#decided-by-the-agent-bus-team)): FileScan will deliver to an agent that confirms each change (ticket T-58, answers [№Q101](RESOLVED.md#Q101)); executor pools stay fixed, which is the gap with "on-demand" in [№D42](DECISIONS.md#D42); web search is for later ([№Q98](QUESTIONS.md#Q98)). [№Q90](RESOLVED.md#Q90) is answered by fact: `#fetch` exists. Host configuration is asked of the Agent Bus team when a step needs it ([Bus.md](Bus.md#built-on-agent-bus)). With the walking skeleton ([№D33](DECISIONS.md#D33)) the two questions that would have blocked the start are decided from evidence:
+None. [№Q102](RESOLVED.md#Q102) is answered: the database stays in `~/var/memex/` ([№D11](DECISIONS.md#D11)); the Agent Bus team is asked to make it writable for `#memex` only. After the AB expert review r1, §1 to §6 the Agent Bus questions were settled by the Agent Bus team (2026-12-01; [DECISIONS.md](DECISIONS.md#decided-by-the-agent-bus-team)): FileScan will deliver to an agent that confirms each change (ticket T-58, answers [№Q101](RESOLVED.md#Q101)); executor pools stay fixed, which is the gap with "on-demand" in [№D42](DECISIONS.md#D42); web search is for later ([№Q98](RESOLVED.md#Q98)). [№Q90](RESOLVED.md#Q90) is answered by fact: `#fetch` exists. Host configuration is asked of the Agent Bus team when a step needs it ([Bus.md](Bus.md#built-on-agent-bus)). With the walking skeleton ([№D33](DECISIONS.md#D33)) the two questions that would have blocked the start are decided from evidence:
 
 - [№Q45](QUESTIONS.md#Q45), the database engine, and [№Q89](QUESTIONS.md#Q89), where model calls and vectors live: from what [№M0](TODO.md#M0) finds, confirmed by parf.
-- [№Q88](QUESTIONS.md#Q88), what a research run produces and who does the research, is needed before [№M9.2](TODO.md#M9.2) and is in "Tomorrow".
+- [№Q88](RESOLVED.md#Q88), what a research run produces and who does the research, is needed before [№M9.2](DONE.md#M9.2) and is in "Tomorrow".
 
 Everything else is sorted there into "Tomorrow" and "Later", with the hypothesis the plan runs on meanwhile ([№D6](DECISIONS.md#D6)).
 

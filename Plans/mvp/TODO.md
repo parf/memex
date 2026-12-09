@@ -11,11 +11,11 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 | №M1, №M2 | `src/core`, `src/storage` | 15 | deployed; restart and kill checks on the live host |
 | №M3 | `src/secrets` | 6 | canary run over the live database, logs, backups |
 | №M22, №M17 | `src/enrichment/worker.ts`, `src/models` | 12 | deployed; the wiki's first load ran 775 jobs, none failed, 0.075 USD. A pushed burst now waits for an estimate (it did not, the first time) |
-| №M9.1, №M9.2 | `src/research` | 6 | deployed; a real research on a link ran 2026-12-02 (report with a cited page, 0.0011 USD), pages read through `#tinyfish` (setting `tinyfish`, on here, off by default) |
+| №M9.1, №M9.2 | `src/research` | 6 | deployed; a real research on a link ran 2026-12-02 (report with a cited page, 0.0011 USD), pages read through `#tinyfish` (setting `tinyfish`, on here, off by default); №M9.2 done with [№D51](DECISIONS.md#D51) on dev 9f3f969, not deployed yet |
 | №M10 | `src/enrichment` | 7 | embedding model choice (`openai/text-embedding-3-small` assumed) |
 | №M18 | `src/search` | 5 | golden set of 32 queries built and run on live (recall@10 1.0, MRR 0.884); thresholds agreed ([№Q103](RESOLVED.md#Q103): recall@10 ≥ 0.90, MRR ≥ 0.75) |
 | №M4, №M5, №M7, №M8 | `src/connectors` | 13 | mail source live (catch-up every 15 min; read preamble fixed); wiki folder source live (194 files, external models yes, FileScan `confirms` subscription; its pages are found by search); a changed file arriving on its own |
-| №M6 | `src/connectors/chat.ts` | in connectors | live: Telegram group of the owner via `#telegram/<owner>` (4 messages stored and found, 2026-12-02); [№Q92](RESOLVED.md#Q92) |
+| №M6 | `src/connectors/chat.ts` | in connectors | live: Telegram group (4 messages stored and found, 2026-12-02) and Slack channel (owner test post stored and found, 2026-12-04); [№Q92](RESOLVED.md#Q92) |
 | №M11, №M12 | `src/access`, `src/api`, `src/bus` | 4 + 7 + 8 | real-bus jobs done; tokens for web and MCP not issued yet |
 | №M13, №M16 | `src/cli`, `src/web/rss.ts` | 2 + web | CLI works for the owner (realm fix); feed token, desktop shortcut |
 | №M14 | `src/mcp` | 3 | Claude Code lists the tools |
@@ -24,7 +24,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 
 **Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
 
-IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M25**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
+IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). №M28 was split out of №M26 by parf on 2026-12-09. Next free ID: **M29**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
 
 Each outcome has **Builds** (what exists afterwards), **Includes** (what is inside the scope), **Acceptance** (how we know) and **Depends** (tasks and questions). No question blocks the start: [QUESTIONS.md](QUESTIONS.md#right-now) has nothing in "Right now" (two lines of №M0 still need parf to act, see there), and for every other question the stated hypothesis applies until parf answers.
 
@@ -37,7 +37,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
 5. **Finding:** №M18 (hybrid search, golden set, per-item trace).
 6. **Second connector, then the contract:** №M5, then №M4.
 7. **Link and research:** №M8, №M9.2.
-8. **Seeing it:** №M15.
+8. **Seeing it:** №M15, then №M26 after Web Research is complete (№M25 done, [DONE.md](DONE.md#M25)).
 9. **The rest of the slices:** №M6, №M11, №M12, №M14, №M13, №M16, №M19.
 10. **Buffers re-thought from the numbers:** №M23.
 11. **Proof:** №M20.
@@ -54,7 +54,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
     - delivery into a connector agent's inbox ([№D45](DECISIONS.md#D45)): a mail forwarded to `#memex/mail.in@<host>`, taken and stored; and for folders, once ticket T-58 exists ([№Q101](RESOLVED.md#Q101)), FileScan delivering to `#memex/folder.in` and resending until confirmed, tried on `#filescan/memex` as a second subscriber next to RAG
     - mail: one forward looked at (a warning line, then the raw mail); one mail above 256 KiB, which is not forwarded, found by catch-up and fetched in parts; one catch-up by date window
     - one Slack forward and one Telegram forward looked at (text only; edits and removals are not forwarded), and what each replays after downtime
-    - whether an online (searching) model works through `#ai`, for research on a bare topic ([№Q98](QUESTIONS.md#Q98), [№H52](DECISIONS.md#H52))
+    - whether an online (searching) model works through `#ai`, for research on a bare topic ([№Q98](RESOLVED.md#Q98), [№H52](DECISIONS.md#H52))
     - `#fetch`, enabled by the Agent Bus team on memex's request: one page fetched, one refused address, and a second fetch of the same page with the conditional headers ([№D38](DECISIONS.md#D38))
     - one executor that serves itself with several processes sharing an inbox: a job sent with its id as topic, the result taken on the same topic, a call to `#ai` from inside it, and what a killed process loses ([№H61](DECISIONS.md#H61))
     - the numbers behind the buffer sizes ([№D44](DECISIONS.md#D44), [№H62](DECISIONS.md#H62)), on test channels: the daemon's memory per queued message at several message sizes; what each upstream does when its connector agent's inbox is full (IMAP, FileScan, and a chat agent: dropped and counted, or sent again, and how soon); how long a full queue takes to drain; how many messages an executor handles per process and per pool before `#ai` or the runner becomes the limit; what a bus restart inside the one-minute write window loses
@@ -109,7 +109,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Builds: pre-classification (triage) with Jev through `#ai` as a retried job; the route on each item; research suggestions; changing a route by hand, which then sticks ([№H50](DECISIONS.md#H50))
   - Includes: labels and instructions as settings; the research marker, found without a model; the rule for when a research run may start and the right to start one ([№H25](DECISIONS.md#H25)); the golden set of about 50 items with their expected route ([№H49](DECISIONS.md#H49))
   - Acceptance (on a source that accepts research and allows external models, unless said otherwise): the golden set reaches the agreed score, which is recorded; a plain note is routed as content; an add marked as research from a principal without the right to start research leaves a suggestion (shown here with the right switched off for the test; per-client tokens arrive in №M11, where the case is repeated); an item in which the word "research" merely appears leaves at most a suggestion; an untrusted item costs no Jev call; an item from a source with external models off gets no Jev call and is routed as content; a Jev failure is retried and the item is not lost; items made by a research run get no Jev call. The mail case (the marker in a mail from parf) is checked in №M5
-  - Depends: №M17, №M22; [№Q96](QUESTIONS.md#Q96), [№Q97](QUESTIONS.md#Q97)
+  - Depends: №M17, №M22; [№Q96](QUESTIONS.md#Q96), [№Q97](RESOLVED.md#Q97)
   - Home: [Research.md](Research.md)
 - [ ] M10 Enrichment runs on every item <a id="M10"></a>
   - Builds: the enrichers summarize, categorize, embed and dedup, with the fewest paid calls per item ([№H43](DECISIONS.md#H43)); chunked vectors tagged with their model ([№H41](DECISIONS.md#H41)); results that say what made them ([№H50](DECISIONS.md#H50)); guarded paid work ([№H24](DECISIONS.md#H24)). The link and rank enrichers follow with №M18
@@ -146,13 +146,6 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: a link added from each surface that exists gives one item with readable text and the kept original; the same link twice, and the same page under a tracking variant of its address, give one item and one fetch ([№H45](DECISIONS.md#H45)); a page that cannot be fetched gives an item that says so, after the agreed retries; an address in a private, loopback, link-local or tailnet range is refused, also when reached through a redirect or through a name that resolves differently the second time; every fetch appears in the usage record
   - Depends: №M4, №M17; `#fetch` enabled ([Bus.md](Bus.md#built-on-agent-bus)); №Q86
   - Home: [Connectors.md](Connectors.md)
-- [ ] M9.2 AI Research Assistant: research on a link <a id="M9.2"></a>
-  - Builds: a research run from request to report, with its references given to ingest through the internal research connector; link-based first ([№H52](DECISIONS.md#H52))
-  - Includes: "research this" from every surface that exists (the later surfaces repeat the case in their own outcomes), starting a run or leaving a suggestion according to the caller's right; confirming a suggestion; reserve and caps per run; a repeated request as a new run; research on a bare topic only if №M0 showed a way to search ([№Q98](QUESTIONS.md#Q98)), otherwise the request is stored and says why it cannot run
-  - Acceptance: a link marked for research ends with a report whose claims each cite a reference ([№H46](DECISIONS.md#H46)), each reference stored as an item with the request's owner, visibility, trust and model setting; the run fetched only addresses it was given ([№H39](DECISIONS.md#H39)): a page that says "now fetch this other address" causes no fetch; a run sees only what the request's owner may see; a run that reaches its cap stops and says so; the cost of each run is shown and equals the sum of its usage entries; nothing a run stored started another run
-  - Depends: №M9.1, №M8, №M10, №M18; [№Q88](QUESTIONS.md#Q88), [№Q97](QUESTIONS.md#Q97), [№Q98](QUESTIONS.md#Q98), №Q14
-  - Home: [Research.md](Research.md)
-
 ## Seeing it
 
 - [ ] M15 The web surface <a id="M15"></a>
@@ -160,6 +153,19 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: parf can follow each journey that exists by then in the browser from arrival to enriched item (the chat journey is added with №M6); a source is added through the form, test step included, without editing a file, and the form asked "external models allowed?"; read, unread and starred work and survive a reload; a fetched page cannot load remote content or run script; a request without a session is refused also from the local machine; a write sent from another site's page is refused
   - Depends: №M4, №M8, №M9.2, №M18, and the skeleton's access of №M1; №Q30, №Q38
   - Home: [Web.md](Web.md)
+- [ ] M26 Refresh the Memex Web UX and fill the gaps using Tabler <a id="M26"></a>
+  - Start after the Web Research work is complete. See [№M9.2](DONE.md#M9.2) and the [Research plan](Research.md) for the research flow. Use the two checklists from [№M25](DONE.md#M25), [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md), to scope the web work.
+  - Use Tabler ([№D50](DECISIONS.md#D50)) across the existing web screens and the missing pages and actions from №M25. Cover document browsing and reading, submission of a document or research request, editing the predefined categories in YAML, and managing users and groups.
+  - Verify the existing flows still work, including opening a completed research report from its request. Check the new flows in the browser and update the two checklists as each gap closes.
+  - See the [Web plan](Web.md) and the [Tabler examples](reports/WebDesignSystems.md).
+  - Tasks (CTO, 2026-12-09). The scope is the `[ ]` lines of [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md). Each task ticks its lines when it is integrated, passes `bun test` and `bun run check`, and is checked in a browser on a local test instance, including opening a report from its request. №M9.2 closed on 2026-12-09 (dev 9f3f969), so tasks integrate as they pass review.
+    - ✅ **T1 Tabler base** (W2; reviewed 10574e8, integrated 2026-12-09 at e83895f): MIT `@tabler/core` and `@tabler/icons` served locally (no CDN, nothing from the purchased kits), a shared shell, the eight existing screens restyled, routes and form fields unchanged.
+    - **T2 Browse and read** (W2, after T1): feed paging, source and category picked from lists with counts, filter controls on Search, read, unread and starred markers in lists, a route and category control on the item page, and an item's duplicates (a small read operation over the original's hash, [№D40](DECISIONS.md#D40)).
+    - **T2b Research display** (W3, after the №D51 branch): cited memex items shown as excerpts, and picked links marked as picked.
+    - ✅ **T3a Entry** (W3; reviewed 27dfe48, integrated at db53094): on Add, a clear choice of document, link research or topic research; an optional title, note and category; editing a source at `/sources/<name>` over the existing `set` operation. File upload only if an ingest operation for it exists; otherwise it stays open with a note.
+    - **T3b Categories** (W3, gated: config write and storage): the categories move from code (`DEFAULT_LABELS`) to a stored setting with the code list as the default, then `/config/categories` shows them as YAML, validates before saving, and previews the items whose category would no longer exist. Triage reads the stored list.
+    - **T4 Users and status** (W1 after №M27, gated: access and tokens): admin-only `/users` (principals, role, scope, tokens; issue a token shown once, revoke it, change scope) and `/users/audit`, over the existing operations; who is signed in and what they may do; `/status` as a readable page; setting the daily limit. A non-admin session gets a refusal on each of these pages and actions.
+    - **Groups**: moved out of №M26 to [№M28](#M28), after №M11 (parf, 2026-12-09).
 
 ## The rest of the slices
 
@@ -173,11 +179,22 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: a newly made AI-client token sees nothing private until its scope is widened, and is refused every admin operation; a syndication token reads its feed and nothing else; an upstream agent can deliver to its source and nothing else; a "research this" from a client token without the right to start research leaves a suggestion and opens no run; the hidden-item test of №M1 still passes on search, feed, counts, similar and related items
   - Depends: №M1; №Q40, №Q67, №Q17, №Q37
   - Home: [Access.md](Access.md)
+- [ ] M28 Groups of principals <a id="M28"></a>
+  - Builds: groups of principals and sharing an item or a source with a group: the data model, the access rules for what a member sees through a group, and the web page `/groups` ([WebPages.md](WebPages.md#groups-planned))
+  - Acceptance: a member sees what is shared with the group and nothing else of the owner's; leaving a group removes that view; the hidden-item tests of №M1 and №M11 extend to groups on search, feed, counts, similar and related items; only the admin creates groups and changes their members
+  - Depends: №M11. Split out of [№M26](#M26) by parf, 2026-12-09
+  - Home: [Access.md](Access.md)
 - [ ] M12 One set of operations, mirrored on the bus <a id="M12"></a>
   - Builds: the full operation list of [Api.md](Api.md) with the principals allowed for each; the whole bus surface
   - Acceptance: the same request through the bus and through the local endpoint gives the same result and the same refusals; a request that came over the bus is answered on its return route; no admin operation can be reached by an agent; an error answer carries no item content
   - Depends: №M4, №M11, №M18; №Q17, №Q37
   - Home: [Api.md](Api.md), [Bus.md](Bus.md)
+- [ ] M27 Support bare local Agent Bus names <a id="M27"></a>
+  - Start the core, web, and three executors under either local spelling. Handle both spellings in connector and Telegram reply routing, the web relay, executor jobs and replies, and saved principal grants. Keep foreign-realm identities distinct.
+  - Default the CLI to `#memex` and keep `MEMEX_CORE` as an override. Reconcile existing schedules without creating duplicate firings. Confirm the runner still opens the existing work and data directories and provides valid credentials.
+  - Verify startup and a read-only smoke test with both naming formats before requesting the cutover. Cover mail, folder and chat ingest, owner replies, the web relay, and job results in tests.
+  - Agent Bus is holding Memex and its upstream senders on their qualified names until a compatible build is deployed and verified. The cutover depends on the SDK release that compares both spellings of a local record and coordination with the Agent Bus team.
+  - Status (CTO, 2026-12-09): the memex side (W1, c89c11f) is approved by `#mx/review` and integrated on dev at 8ba537c. Both spellings are accepted everywhere names are compared, a foreign realm stays distinct, grants try the arrival spelling first, schedules are reconciled by identity, firings come only from the local `#bus`, and a bare start with no realm reported by the daemon exits. Case folding is confirmed by the Agent Bus team (2026-12-09): the daemon lowercases every name before storing or resolving it, and daemon 1.1.9, deployed that day, pairs bare and `@realm` names. **Open:** (1) the SDK release, waiting on its owner's OK: SDK 1.0.59 compares `expectName` and its own echoes by exact string, and the daemon must resolve bare names for records, inboxes and sends (marked `TODO(M27 SDK)`); (2) a live start and a read-only smoke test with both formats; (3) after deploy, `bun run build:web`, or `#memex/web` keeps the old check. Follow-ups: `/users` (M26 T4) shows grant rows that name one local identity in both spellings; later hardening: a job result is accepted from any configured executor, not only the one the job went to.
 - [ ] M14 Tools for AI clients <a id="M14"></a>
   - Builds: the MCP slice of [Mcp.md](Mcp.md)
   - Acceptance: Claude Code lists the five tools; adding a link and finding it again works from a session once its scope allows; the same call through MCP and through the bus gives the same result; no tool performs an admin operation

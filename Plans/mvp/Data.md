@@ -114,5 +114,5 @@ Found while tracing the four journeys; each is a question or a step of the spike
 - what a Slack or Telegram forward contains, and what is lost while memex is down: [№M0](TODO.md#M0), then [№M6](TODO.md#M6)
 - how FileScan delivers to the folder connector agent at all ([№Q101](RESOLVED.md#Q101)), and whether a FileScan instance that feeds RAG takes a second subscriber: [№M0](TODO.md#M0)
 - a link inside a mail or chat message: who notices it and has it fetched: [№Q96](QUESTIONS.md#Q96)
-- where references for a bare research topic come from: [№Q98](QUESTIONS.md#Q98), [№H52](DECISIONS.md#H52)
+- where references for a bare research topic come from: [№Q98](RESOLVED.md#Q98), [№H52](DECISIONS.md#H52)
 - where the Voyage key really is (the catalog names an agent that is not in the agent listing): a step of [№M3](TODO.md#M3)

@@ -73,7 +73,7 @@ Suggested answer to №Q45 (for parf to confirm): **PGlite, as one owner process
 
 Result: №H43 holds: one Jev call answers route, category and tags together, at a negligible price.
 
-## Online (searching) model — [№Q98](../QUESTIONS.md#Q98), [№H52](../DECISIONS.md#H52)
+## Online (searching) model — [№Q98](../RESOLVED.md#Q98), [№H52](../DECISIONS.md#H52)
 
 `perplexity/sonar` through `#ai` as an OpenAI chat request: a correct, current answer (PGlite 0.6.1), sources returned as `url_citation` annotations on the message (three URLs). 68 tokens, cost 0.00507 USD (mostly the per-request search fee). Other models listed: `sonar-pro`, `sonar-pro-search`, `sonar-reasoning-pro`, `sonar-deep-research`. Result: research on a bare topic is possible through `#ai` without a separate web search agent.
 
