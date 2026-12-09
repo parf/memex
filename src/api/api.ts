@@ -158,7 +158,11 @@ export class Api {
       }
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
       case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
-      case 'runs': { const it = await this.item(p, a); return store.runs.ofItem(it.id); }
+      case 'runs': {
+        const it = await this.item(p, a);
+        const rows = await store.runs.ofItem(it.id);
+        return Promise.all(rows.map(async r => ({ ...r, cost_usd: Math.round((await store.runs.cost(r.id)) * 1e6) / 1e6 })));
+      }
       case 'status': return status(store, this.d.budget, p);
 
       // ---- mark ----

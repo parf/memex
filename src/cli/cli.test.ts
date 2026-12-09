@@ -24,6 +24,8 @@ test('words and options become one command', () => {
   expect(() => captureCommand('  ', false)).toThrow('empty');
   expect(format('search', [])).toBe('(nothing)');
   expect(format('add', { status: 'stored', id: 3, research: 'queued' })).toBe('stored item 3 · research queued');
+  expect(format('runs', [])).toBe('(nothing)');
+  expect(format('runs', [{ id: 12, state: 'done', cost_usd: 0.0011, report_item: 99 }])).toBe('    12  done     0.0011 USD  report #99');
 });
 
 test('the M13 journey from the terminal, through the bus door only', async () => {

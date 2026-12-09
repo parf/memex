@@ -98,6 +98,14 @@ export function format(op: string, data: any): string {
     return data.map((r: any) => `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(r.title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`).join('\n');
   }
   if (op === 'related') return Array.isArray(data) && data.length ? data.map((r: any) => `${String(r.id).padStart(6)}  ${one(r.title)}  (${r.how})`).join('\n') : '(nothing)';
+  if (op === 'runs') {
+    if (!Array.isArray(data) || !data.length) return '(nothing)';
+    return data.map((r: any) => {
+      const cost = typeof r.cost_usd === 'number' && Number.isFinite(r.cost_usd)
+        ? `  ${(r.cost_usd > 0 && r.cost_usd < 0.0001 ? r.cost_usd.toFixed(6) : r.cost_usd.toFixed(4))} USD` : '';
+      return `${String(r.id).padStart(6)}  ${String(r.state ?? '').padEnd(7)}${cost}${r.report_item ? `  report #${r.report_item}` : ''}${r.note ? `  (${one(r.note)})` : ''}`;
+    }).join('\n');
+  }
   if (op === 'get') {
     const sum = data.extra?.enrich?.summarize;
     return [`#${data.id} ${data.kind} from ${data.source}${data.author ? ` by ${data.author}` : ''} — ${data.title}`, data.url ?? '',

@@ -92,8 +92,14 @@ export class WebUi {
       }
       const r = await call('get', { id });
       if (!r.ok) return this.err(r);
-      const [rel, runs] = await Promise.all([call('related', { id }), call('runs', { id })]);
-      return page((r.data as any).title, itemView(r.data as any, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form));
+      const item = r.data as any;
+      const [rel, runs, parentRuns] = await Promise.all([
+        call('related', { id }),
+        call('runs', { id }),
+        item.kind === 'report' && item.parent_id ? call('runs', { id: item.parent_id }) : Promise.resolve(null),
+      ]);
+      const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
+      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun));
     }
     if (path === '/add') return page('Add', `<form method=post action="/add">${hidden(form())}<textarea name=text rows=6 placeholder="A link or a text" required></textarea>
       <label><input type=checkbox name=research> research this</label> <button>Add</button></form>`);
@@ -156,12 +162,16 @@ function hits(list: any[]): string {
     `${h.summary || h.snippet ? `<div class=snip>${esc(String(h.summary ?? h.snippet).replace(/<\/?b>/g, ''))}</div>` : ''}</li>`).join('')}</ul>`;
 }
 
-function itemView(it: any, related: any[], runs: any[], form: () => string): string {
+const fmtCost = (c: unknown): string | null =>
+  typeof c === 'number' && Number.isFinite(c) ? `${(c > 0 && c < 0.0001 ? c.toFixed(6) : c.toFixed(4))} USD` : null;
+
+function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
   const btn = (action: string, label: string, extra = '') => `<form method=post action="/item/${it.id}/${action}" class=inline>${hidden(form())}${extra}<button>${label}</button></form>`;
   const cites: { url: string; title?: string }[] = Array.isArray(e.citations) ? e.citations : [];
-  const parent = it.parent_id ? `<p><b>${it.kind === 'report' ? 'Research for' : 'Part of'}:</b> <a href="/item/${esc(it.parent_id)}">#${esc(it.parent_id)}</a>${e.mode ? ` <span class=muted>(${esc(e.mode)})</span>` : ''}</p>` : '';
+  const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
+  const parent = it.parent_id ? `<p><b>${it.kind === 'report' ? 'Research for' : 'Part of'}:</b> <a href="/item/${esc(it.parent_id)}">#${esc(it.parent_id)}</a>${e.mode ? ` <span class=muted>(${esc(e.mode)})</span>` : ''}${runCost ? ` · <span class=muted>cost: ${esc(runCost)}</span>` : ''}</p>` : '';
   const sources = cites.length ? `<h3>Sources</h3><ol>${cites.map(c => (/^memex:item\/\d+$/.test(c.url) ? `<li><a href="/item/${esc(c.url.split('/')[1])}">${esc(c.title || c.url)}</a> <span class=muted>in memex</span></li>` : `<li><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a> <span class=muted>${esc(c.url)}</span></li>`)).join('')}</ol>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<h3 class=err>Failed to open</h3><ul>${fails.map(f => `<li class=err>${esc(f.url)}${f.reason ? ` <span class=muted>${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul>` : '';
@@ -175,7 +185,7 @@ function itemView(it: any, related: any[], runs: any[], form: () => string): str
   <pre class=body>${esc(it.body)}</pre>
   ${sources}
   ${failedList}
-  ${runs.length ? `<h3>Research runs</h3><ul>${runs.map(r => `<li>run ${esc(r.id)}: ${esc(r.state)}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</li>`).join('')}</ul>` : ''}
+  ${runs.length ? `<h3>Research runs</h3><ul>${runs.map(r => { const cost = fmtCost(r.cost_usd); return `<li>run ${esc(r.id)}: ${esc(r.state)}${cost ? `, ${esc(cost)}` : ''}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</li>`; }).join('')}</ul>` : ''}
   ${related.length ? `<h3>Related</h3><ul>${related.map(r => `<li><a href="/item/${r.id}">${esc(r.title)}</a> <span class=muted>${esc(r.how)}</span></li>`).join('')}</ul>` : ''}`;
 }
 

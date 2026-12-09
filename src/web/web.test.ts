@@ -112,3 +112,34 @@ test('Origin null is refused unless the browser says the request is same-origin'
   expect(hostAllowed(r({ origin: 'null', 'sec-fetch-site': 'cross-site' }), ['localhost'])).toBe(false);
   expect(hostAllowed(r({ origin: 'http://evil.example' }), ['localhost'])).toBe(false);
 });
+
+test('runs op and web pages show the sum of a run\'s research and fetch usage entries', async () => {
+  const { core, req, admin } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const add = await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'research: oolong' }) });
+  expect(add.status).toBe(200);
+  const reqId = (await add.json()).data.id as number;
+  const runId = await core.store.runs.start(reqId, 'parf', 'manual', 'oolong', 'link');
+  await core.store.usage.record({ purpose: 'research-link', model: 'm', cost: 0.0007, itemId: reqId });
+  await core.store.usage.record({ purpose: 'fetch', model: null, cost: 0.0004, itemId: reqId });
+  await core.store.usage.record({ purpose: 'triage', model: 'm', cost: 0.005, itemId: reqId });
+  const rep = await ingest(core.store, {
+    kind: 'report', source: 'research', sourceKey: `run:${runId}:report`, title: 'Research: oolong', text: 'findings',
+    original: new TextEncoder().encode('findings'), parentId: reqId, extra: { mode: 'link' },
+  }, { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: true }, { maxOriginalBytes: 1e6 });
+  await core.store.runs.finish(runId, 'done', rep.id!, []);
+
+  const runsRes = await req('/api/runs', { method: 'POST', token: admin, body: JSON.stringify({ id: reqId }) });
+  expect(runsRes.status).toBe(200);
+  const runs = (await runsRes.json()).data;
+  expect(runs).toHaveLength(1);
+  expect(runs[0].cost_usd).toBeCloseTo(0.0011, 6);
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const reqHtml = await (await req(`/item/${reqId}`, { headers: cookie })).text();
+  expect(reqHtml).toContain(`run ${runId}: done, 0.0011 USD — <a href="/item/${rep.id}">report</a>`);
+  const repHtml = await (await req(`/item/${rep.id}`, { headers: cookie })).text();
+  expect(repHtml).toContain('cost: 0.0011 USD');
+  await core.close();
+});
