@@ -78,7 +78,7 @@ function filters(a: Record<string, unknown>): ListOptions {
 
 /** Only names and decisions go into the audit log: never text, notes or tokens. */
 function auditDetail(op: string, a: Record<string, unknown>): Record<string, unknown> {
-  const keep = ['id', 'name', 'action', 'route', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
+  const keep = ['id', 'name', 'action', 'route', 'category', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
   const d: Record<string, unknown> = {};
   for (const k of keep) if (a[k] !== undefined && (typeof a[k] !== 'string' || (a[k] as string).length <= 80)) d[k] = a[k];
   if (op === 'research' && typeof a.url === 'string') d.url = true;   // that a link was given, not which
@@ -166,6 +166,8 @@ export class Api {
       }
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
       case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
+      case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
+      case 'facets': return store.items.facets(p);
       case 'runs': {
         const it = await this.item(p, a);
         const rows = await store.runs.ofItem(it.id);
@@ -187,6 +189,12 @@ export class Api {
         if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
         await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
         return { id: it.id, route };
+      }
+      case 'category': {
+        const it = await this.item(p, a);
+        const category = (await this.validCategory(str(a, 'category')!))!;
+        await this.setCategory(it.id, category, p.name);   // a person's category sticks (H50)
+        return { id: it.id, category };
       }
       case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
       case 'trace': {
@@ -334,9 +342,7 @@ export class Api {
   }
 
   private async setCategory(itemId: number, category: string, by: string): Promise<void> {
-    const it = await this.d.store.items.internal(itemId);
-    const enrich = { ...((it?.extra as any)?.enrich ?? {}), categorize: { category, by_person: by, at: new Date().toISOString() } };
-    await this.d.store.items.mergeExtra(itemId, { enrich });
+    await this.d.store.items.setCategory(itemId, category, {}, by);
   }
 
   /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */

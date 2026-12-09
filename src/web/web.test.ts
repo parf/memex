@@ -379,3 +379,131 @@ test('M26 T3b /config/categories: preview impact, validation, save + audit, non-
   expect((await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'old cat', category: 'science' }) })).status).toBe(400);
   await core.close();
 });
+
+test('browse & read (M26 T2): feed paging past 50, facet selects with counts, search filters, read/starred markers, route/category forms, duplicates', async () => {
+  const { core, req, admin } = await setup();
+  // Seed 52 items (two sharing an original content_hash for duplicates check)
+  const raw = new TextEncoder().encode('shared duplicate body');
+  const dupA = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'dup-a', contentHash: 'cafebabe01', title: 'Duplicate Alpha', body: 'shared duplicate body',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const dupB = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'dup-b', contentHash: 'cafebabe01', title: 'Duplicate Beta', body: 'shared duplicate body',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  for (let i = 1; i <= 50; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `k-${i}`, contentHash: `h-${i}`, title: `Paged note ${i}`, body: `body ${i}`,
+      owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: new TextEncoder().encode(`body ${i}`), truncated: false },
+    });
+  }
+  await core.store.items.setUserState('owner', dupA.id, { read: true, starred: true });
+  await core.store.items.setCategory(dupA.id, 'ai', {}, 'admin');
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Feed page 1: 50 items, Next link to page=2, source/category dropdowns with counts, unread dot
+  const p1 = await (await req('/', { headers: cookie })).text();
+  expect(p1).toContain('Paged note 50');
+  expect(p1).not.toContain('Duplicate Alpha');
+  expect(p1).toContain('href="/?page=2"');
+  expect(p1).toContain('note (52)');
+  expect(p1).toContain('ai (1)');
+  expect(p1).toContain('aria-label="Unread"');
+
+  // Feed page 2: remaining 2 items, starred badge on Duplicate Alpha, Previous link
+  const p2 = await (await req('/?page=2', { headers: cookie })).text();
+  expect(p2).toContain('Duplicate Alpha');
+  expect(p2).toContain('Duplicate Beta');
+  expect(p2).toContain('aria-label="Starred"');
+  expect(p2).toContain('href="/"');
+
+  // Search page has source/category/kind filter selects with counts
+  const searchHtml = await (await req('/search?q=Duplicate', { headers: cookie })).text();
+  expect(searchHtml).toContain('<select name=source');
+  expect(searchHtml).toContain('note (52)');
+  expect(searchHtml).toContain('<select name=category');
+  expect(searchHtml).toContain('ai (1)');
+  expect(searchHtml).toContain('<select name=kind');
+  expect(searchHtml).toContain('Duplicate Alpha');
+
+  // Item page shows Duplicates card + route & category forms; submitting both persists
+  const itemHtml = await (await req(`/item/${dupB.id}`, { headers: cookie })).text();
+  expect(itemHtml).toContain('Duplicates');
+  expect(itemHtml).toContain(`/item/${dupA.id}`);
+  expect(itemHtml).toContain(`action="/item/${dupB.id}/route"`);
+  expect(itemHtml).toContain(`action="/item/${dupB.id}/category"`);
+
+  const routeToken = itemHtml.match(new RegExp(`action="/item/${dupB.id}/route"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const catToken = itemHtml.match(new RegExp(`action="/item/${dupB.id}/category"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+
+  const rRoute = await req(`/item/${dupB.id}/route`, {
+    method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: routeToken, route: 'unclear' }),
+  });
+  expect(rRoute.status).toBe(303);
+  const rCat = await req(`/item/${dupB.id}/category`, {
+    method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: catToken, category: 'software' }),
+  });
+  expect(rCat.status).toBe(303);
+
+  const updated = (await core.store.items.get({ name: 'admin', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true }, dupB.id))!;
+  expect(updated.route).toBe('unclear');
+  expect((updated.extra as any).enrich.categorize).toMatchObject({ category: 'software', by_person: 'boss' });
+  await core.close();
+});
+
+test('research display (M26 T2b): cited memex items show visibility-checked excerpts and picked links show picked-from label', async () => {
+  const { core, req, admin, client } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const pubNote = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'pub-ref', title: 'Public Tea Ref', text: 'Raw body with <script>x</script> ignored when summary exists',
+    original: new TextEncoder().encode('raw'),
+    extra: { enrich: { summarize: { title: 'Public Tea Ref', summary: 'Escaped <b>oolong</b> summary excerpt.' } } },
+  }, { name: 'note', owner: 'owner', visibility: 'public', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  const privNote = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'priv-ref', title: 'Top Secret Recipe', text: 'Confidential secret blend details',
+    original: new TextEncoder().encode('secret'),
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  const rep = await ingest(core.store, {
+    kind: 'report', source: 'research', sourceKey: 'run:99:report', title: 'Research: tea', text: 'Report body',
+    original: new TextEncoder().encode('Report body'),
+    extra: {
+      mode: 'link',
+      citations: [
+        { url: 'https://example.org/seed', title: 'Seed Page' },
+        { url: 'https://example.org/deep', title: 'Deep Link', picked_from: 'https://example.org/seed' },
+        { url: 'https://example.org/orphan', title: 'Orphan Link', picked_from: 'https://example.org/unlisted' },
+        { url: `memex:item/${pubNote.id}`, title: 'Public Tea Ref' },
+        { url: `memex:item/${privNote.id}`, title: 'Top Secret Recipe' },
+      ],
+    },
+  }, { name: 'research', owner: 'owner', visibility: 'public', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  // Admin sees both cited excerpts and picked-from badges (title when cited, URL fallback otherwise)
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const adminHtml = await (await req(`/item/${rep.id}`, { headers: adminCookie })).text();
+  expect(adminHtml).toContain('picked from Seed Page');
+  expect(adminHtml).toContain('picked from https://example.org/unlisted');
+  expect(adminHtml).toContain('Escaped &lt;b&gt;oolong&lt;/b&gt; summary excerpt.');
+  expect(adminHtml).toContain('Confidential secret blend details');
+  expect(adminHtml).not.toContain('(not visible)');
+
+  // Non-private client sees the public excerpt and picked-from badges, but NOT the private item's title or body
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientHtml = await (await req(`/item/${rep.id}`, { headers: clientCookie })).text();
+  expect(clientHtml).toContain('picked from Seed Page');
+  expect(clientHtml).toContain('picked from https://example.org/unlisted');
+  expect(clientHtml).toContain('Escaped &lt;b&gt;oolong&lt;/b&gt; summary excerpt.');
+  expect(clientHtml).toContain(`#${privNote.id} (not visible)`);
+  expect(clientHtml).not.toContain('Top Secret Recipe');
+  expect(clientHtml).not.toContain('Confidential secret blend details');
+  await core.close();
+});

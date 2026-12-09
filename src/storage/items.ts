@@ -220,6 +220,48 @@ export class Items {
     return r.rows[0].n;
   }
 
+  /** Visibility-filtered item counts per source and per category (same filter as feed/search). */
+  async facets(p: Principal): Promise<{ sources: { name: string; count: number }[]; categories: { name: string; count: number }[] }> {
+    const sp: unknown[] = [];
+    const sWhere = filterSql(p, {}, sp);
+    const sources = await this.db.query<{ name: string; count: number }>(
+      `select i.source as name, count(*)::int as count from items i where ${sWhere} group by i.source order by count desc, name asc`, sp);
+    const cp: unknown[] = [];
+    const cWhere = filterSql(p, {}, cp);
+    const categories = await this.db.query<{ name: string; count: number }>(
+      `select i.extra->'enrich'->'categorize'->>'category' as name, count(*)::int as count
+       from items i where ${cWhere} and coalesce(i.extra->'enrich'->'categorize'->>'category', '') <> ''
+       group by name order by count desc, name asc`, cp);
+    return { sources: sources.rows, categories: categories.rows };
+  }
+
+  /** Visible non-archived items that share an original content_hash (D40) or near-copy link with id. */
+  async duplicates(p: Principal, id: number, limit = 20): Promise<{ id: number; title: string; kind: string; source: string; created_at: string; how: 'exact' | 'near-copy' }[]> {
+    const it = await this.get(p, id);
+    if (!it) return [];
+    const params: unknown[] = [id];
+    const vis = visibleSql(p, params, 'i');
+    params.push(Math.max(1, Math.min(limit, 100)));
+    const r = await this.db.query<any>(
+      `select i.id, i.title, i.kind, i.source, i.created_at,
+         case when exists (
+           select 1 from originals o1 join originals o2 on o2.content_hash = o1.content_hash
+           where o1.item_id = $1 and o2.item_id = i.id
+         ) then 'exact' else 'near-copy' end as how
+       from items i
+       where i.id <> $1 and i.archived_at is null and ${vis}
+         and (
+           exists (
+             select 1 from originals o1 join originals o2 on o2.content_hash = o1.content_hash
+             where o1.item_id = $1 and o2.item_id = i.id
+           )
+           or i.extra->'enrich'->'dedup'->>'near_copy_of' = $1::text
+           or i.id::text = (select x.extra->'enrich'->'dedup'->>'near_copy_of' from items x where x.id = $1)
+         )
+       order by i.id desc limit $${params.length}`, params);
+    return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
+  }
+
   /** Full-text search inside the visibility filter (Search.md: full text first). */
   async searchText(p: Principal, q: string, o: ListOptions = {}): Promise<(ItemRow & { snippet: string; score: number })[]> {
     const params: unknown[] = [q];
@@ -256,6 +298,18 @@ export class Items {
     return (r.affectedRows ?? 0) > 0;
   }
 
+  async setCategory(id: number, category: string, detail: Record<string, unknown> = {}, byPerson: string | false = false): Promise<boolean> {
+    // a person's category choice sticks (H50): triage/enrichment never overwrites it
+    const isPerson = typeof byPerson === 'string' && byPerson.length > 0;
+    const val = { ...detail, category, ...(isPerson ? { by_person: byPerson } : {}), at: new Date().toISOString() };
+    const r = await this.db.query(
+      `update items set extra = jsonb_set(jsonb_set(coalesce(extra, '{}'::jsonb), '{enrich}', coalesce(extra->'enrich', '{}'::jsonb), true), '{enrich,categorize}', $2::jsonb, true),
+         updated_at=now()
+       where id=$1 and ($3 or extra->'enrich'->'categorize'->'by_person' is null or extra->'enrich'->'categorize'->>'by_person' in ('', 'false'))`,
+      [id, JSON.stringify(val), isPerson]);
+    return (r.affectedRows ?? 0) > 0;
+  }
+
   async mergeExtra(id: number, patch: Record<string, unknown>): Promise<void> {
     await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(patch)]);
   }
@@ -278,6 +332,15 @@ export class Items {
   async userState(user: string, id: number): Promise<{ read: boolean; starred: boolean }> {
     const r = await this.db.query<{ read: boolean; starred: boolean }>(`select read, starred from user_state where user_name=$1 and item_id=$2`, [user, id]);
     return r.rows[0] ?? { read: false, starred: false };
+  }
+
+  async userStates(user: string, itemIds: number[]): Promise<Map<number, { read: boolean; starred: boolean }>> {
+    const out = new Map<number, { read: boolean; starred: boolean }>();
+    if (!itemIds.length) return out;
+    const r = await this.db.query<{ item_id: number; read: boolean; starred: boolean }>(
+      `select item_id, read, starred from user_state where user_name=$1 and item_id = any($2::bigint[])`, [user, itemIds]);
+    for (const row of r.rows) out.set(Number(row.item_id), { read: Boolean(row.read), starred: Boolean(row.starred) });
+    return out;
   }
 
   /** Items needing a re-scan after the secret patterns changed. */
