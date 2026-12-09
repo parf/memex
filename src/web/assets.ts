@@ -1,0 +1,80 @@
+// Local static assets for Memex Web (M26 T1, D50): Tabler CSS/JS from @tabler/core (MIT) plus
+// a tiny Memex stylesheet. Served locally with no CDN and no remote fonts.
+// Resolution order:
+//   1. <module dir>/assets/<file> — populated by `bun run build:web` into packages/memex-web/dist/assets/
+//      so the runner package (which only sees its own directory) serves assets without node_modules.
+//   2. node_modules/@tabler/core/dist/<subdir>/<file> — used directly in dev and `bun test`.
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+interface AssetSpec {
+  contentType: string;
+  body: () => string;
+}
+
+const MEMEX_CSS = `.memex-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--tblr-font-sans-serif);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  border-left: 3px solid var(--tblr-border-color);
+  padding-left: 1rem;
+  background: transparent;
+}
+.memex-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.85rem;
+}
+.memex-inline {
+  display: inline;
+}
+`;
+
+function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
+  const candidates = [
+    join(import.meta.dir, 'assets', filename),
+    resolve(import.meta.dir, '../../node_modules/@tabler/core/dist', subdir, filename),
+    resolve(process.cwd(), 'node_modules/@tabler/core/dist', subdir, filename),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) return readFileSync(p, 'utf8');
+  }
+  throw new Error(`memex web asset not found: ${filename} (searched ${candidates.join(', ')})`);
+}
+
+const cache = new Map<string, string>();
+
+const ASSETS: Record<string, AssetSpec> = {
+  'tabler.min.css': {
+    contentType: 'text/css; charset=utf-8',
+    body: () => loadTablerFile('css', 'tabler.min.css'),
+  },
+  'tabler.min.js': {
+    contentType: 'application/javascript; charset=utf-8',
+    body: () => loadTablerFile('js', 'tabler.min.js'),
+  },
+  'memex.css': {
+    contentType: 'text/css; charset=utf-8',
+    body: () => MEMEX_CSS,
+  },
+};
+
+export function serveAsset(pathname: string): Response | null {
+  if (!pathname.startsWith('/assets/')) return null;
+  const name = pathname.slice('/assets/'.length);
+  const spec = Object.prototype.hasOwnProperty.call(ASSETS, name) ? ASSETS[name] : undefined;
+  if (!spec) return new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  let body = cache.get(name);
+  if (body === undefined) {
+    body = spec.body();
+    cache.set(name, body);
+  }
+  return new Response(body, {
+    headers: {
+      'content-type': spec.contentType,
+      'cache-control': 'private, max-age=3600',
+    },
+  });
+}

@@ -143,3 +143,59 @@ test('runs op and web pages show the sum of a run\'s research and fetch usage en
   expect(repHtml).toContain('cost: 0.0011 USD');
   await core.close();
 });
+
+test('local Tabler assets are served with exact content types and security headers; unknown assets 404', async () => {
+  const { core, req } = await setup();
+  const css = await req('/assets/tabler.min.css');
+  expect(css.status).toBe(200);
+  expect(css.headers.get('content-type')).toBe('text/css; charset=utf-8');
+  expect(css.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(css.headers.get('x-frame-options')).toBe('DENY');
+  expect(css.headers.get('referrer-policy')).toBe('same-origin');
+  expect((await css.text()).length).toBeGreaterThan(10000);
+
+  const js = await req('/assets/tabler.min.js');
+  expect(js.status).toBe(200);
+  expect(js.headers.get('content-type')).toBe('application/javascript; charset=utf-8');
+
+  const custom = await req('/assets/memex.css');
+  expect(custom.status).toBe(200);
+  expect(custom.headers.get('content-type')).toBe('text/css; charset=utf-8');
+
+  expect((await req('/assets/missing.css')).status).toBe(404);
+  expect((await req('/assets/..%2Fpackage.json')).status).toBe(404);
+  expect((await req('/assets/../package.json')).status).toBe(303);
+  expect((await req('/assets/tabler.min.css', { method: 'POST' })).status).toBe(405);
+  expect((await req('/assets/tabler.min.css', { host: 'evil.example' })).status).toBe(421);
+  await core.close();
+});
+
+test('no web screen references an external host, CSP forbids inline style/script, and /original stays sandboxed', async () => {
+  const { core, req, admin } = await setup();
+  const add = await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'sencha notes' }) });
+  const itemId = (await add.json()).data.id as number;
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const screens = ['/login', '/', '/search', '/search?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/status'];
+  for (const p of screens) {
+    const res = await req(p, { headers: p === '/login' ? {} : cookie });
+    expect(res.status).toBe(200);
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("style-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toContain('unsafe-inline');
+    const html = await res.text();
+    expect(html).toContain('/assets/tabler.min.css');
+    // No external host references in href, src, or CSS url()
+    expect(html).not.toMatch(/(?:href|src)=["']?(?:https?:)?\/\//i);
+    expect(html).not.toMatch(/url\(["']?(?:https?:)?\/\//i);
+  }
+
+  const orig = await req(`/item/${itemId}/original`, { headers: cookie });
+  expect(orig.status).toBe(200);
+  expect(orig.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+  expect(orig.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'");
+  await core.close();
+});
