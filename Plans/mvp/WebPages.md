@@ -1,28 +1,28 @@
 # Web Pages
 
-The page URLs of Memex Web. ✅ exists, `[ ]` remains; a URL marked *planned* does not exist yet. What each page is for: [WebFunctionality.md](WebFunctionality.md). Plan: [Web.md](Web.md), [№M25](DONE.md#M25), [№M26](TODO.md#M26). Every page needs a signed-in session, and every action carries a one-time form token ([№H33](DECISIONS.md#H33)).
+The page URLs of Memex Web. ✅ exists, `[ ]` remains; a URL marked *planned* does not exist yet. What each page is for: [WebFunctionality.md](WebFunctionality.md). Plan: [Web.md](Web.md), [№M25](DONE.md#M25), [№M26](DONE.md#M26). Every page needs a signed-in session, and every action carries a one-time form token ([№H33](DECISIONS.md#H33)).
 
 ## `/login` ✅
 
 Sign in with a memex token.
 - ✅ Token field; a refused token says so
 - ✅ Sign out (`POST /logout`) from any page
-- [ ] After sign-in, show who is signed in and with which role
+- ✅ After sign-in, show who is signed in and with which role; `/me` shows what the session may do
 
 ## `/` and `/feed` ✅
 
 The stream of items.
 - ✅ Filters: source, category, kind, order (newest, important), read, starred, route
 - ✅ Each entry: title, kind, source, date, category, summary
-- [ ] Next page past 50 items
-- [ ] Source and category chosen from lists; counts per source and category
-- [ ] Unread and starred markers on each entry
+- ✅ Next page past 50 items
+- ✅ Source and category chosen from lists; counts per source and category
+- ✅ Unread and starred markers on each entry
 
 ## `/search` ✅
 
 One search box over everything the user may see.
 - ✅ Results like the feed; `source`, `category`, `kind` in the URL
-- [ ] The same filter controls as the feed
+- ✅ The same filter controls as the feed
 
 ## `/item/<id>` ✅
 
@@ -32,9 +32,10 @@ One document.
 - ✅ Related items
 - ✅ For a research request: its runs with state, cost and report link
 - ✅ For a report: its request, mode, cost, sources and pages that failed to open
-- [ ] Duplicates
-- [ ] Change route or category (the API has `route`; the web has no control)
-- [ ] Cited memex items as excerpts and picked links marked ([№D51](DECISIONS.md#D51))
+- ✅ Duplicates
+- ✅ Change route or category
+- ✅ Cited memex items as excerpts and picked links marked ([№D51](DECISIONS.md#D51))
+- [ ] Thumbs up and down ([№M29](TODO.md#M29))
 
 ## `/item/<id>/original` ✅
 
@@ -68,23 +69,23 @@ Where documents come from.
 
 Health and spending.
 - ✅ Raw status data
-- [ ] Readable sections: arrivals, queues, parked jobs, spending and cost per item, each source's external-models answer, last backup check
-- [ ] Set the daily spending limit
+- ✅ Readable sections: arrivals, queues, parked jobs, spending and cost per item, each source's external-models answer, last backup check
+- ✅ Set the daily spending limit
 
-## `/config/categories` *planned*
+## `/config/categories` ✅
 
 The predefined categories.
-- [ ] Show the categories and descriptions as YAML
-- [ ] Edit and save, with validation and a preview of affected items
-- [ ] Today they are fixed in code; a stored setting comes first
+- ✅ Show the categories and descriptions as YAML
+- ✅ Edit and save, with validation and a preview of affected items
+- ✅ Stored as a setting, with the code list as the default; triage reads the stored list
 
-## `/users` *planned*
+## `/users` ✅
 
 Principals and their tokens.
-- [ ] List: name, role, scope (sees private, may research), tokens
-- [ ] Issue a token (shown once), revoke a token
-- [ ] Change scope
-- [ ] Audit log (*planned* `/users/audit`)
+- ✅ List: name, role, scope (sees private, may research), tokens
+- ✅ Issue a token (shown once), revoke a token
+- ✅ Change scope
+- ✅ Audit log (`/users/audit`, paged)
 
 ## `/groups` *planned*
 
