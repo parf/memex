@@ -120,12 +120,14 @@ export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'
       const headers: Record<string, string> = {};
       if (cond?.etag) headers['If-None-Match'] = cond.etag;
       if (cond?.last_modified) headers['If-Modified-Since'] = cond.last_modified;
-      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true, ...(Object.keys(headers).length ? { headers } : {}) }), 90000);
+      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true, ...(cond?.format ? { format: cond.format } : {}), ...(Object.keys(headers).length ? { headers } : {}) }), 90000);
       const d = JSON.parse(r.body);
+      const ct = d.content_type ? String(d.content_type) : null;
       const page: FetchedPage = {
         url, final_url: d.url ?? d.final_url ?? url, status: Number(d.status ?? 0), title: String(d.title ?? ''),
         text: String(d.text ?? d.body ?? ''), fetched_at: d.fetched_at ?? new Date().toISOString(),
-        etag: d.etag ?? null, last_modified: d.last_modified ?? null, content_type: d.content_type ?? null,
+        etag: d.etag ?? null, last_modified: d.last_modified ?? null,
+        content_type: cond?.format === 'markdown' && (!ct || /html|markdown/i.test(ct)) ? 'text/markdown' : ct,
         ...(Number(d.status) === 304 ? { not_modified: true } : {}),
       };
       return { page, messageId: r.messageId };

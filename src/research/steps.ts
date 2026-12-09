@@ -3,7 +3,7 @@
 // internal research source, with the request's owner, visibility and trust (H26).
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, id as instrId } from '../models/instructions.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, id as instrId } from '../models/instructions.js';
 import { cut, checkChoice } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
@@ -82,14 +82,25 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const mode = links.length || have.length ? 'link' : 'topic';
       const run = (await ctx.store.runs.running(it.id))?.id
         ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
-      // what memex already holds on the subject, as the request's owner; this step cannot fetch
+      // what memex already holds on the subject, as the request's owner; never sent to a fetching/picking model (D51)
       const asOwner = { name: 'research', user: it.owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
       const words = subject.replace(/\b[A-Z]+-\d+\b|[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(w => w.length >= 3 && !/^(research|linear|issue|ticket|task|try|check)$/i.test(w)).slice(0, 6).join(' or ');
-      const known = words ? (await ctx.store.items.searchText(asOwner, words, { limit: 6 })).filter(k => k.id !== it.id && k.parent_id !== it.id).slice(0, 5).map(k => ({ id: k.id, title: k.title })) : [];
+      const known: { id: number; title: string; text: string }[] = [];
+      if (words) {
+        let budget = 6000;
+        for (const k of await ctx.store.items.searchText(asOwner, words, { limit: 8 })) {
+          if (k.id === it.id || k.parent_id === it.id || have.some(h => h.item_id === k.id) || !k.body?.trim()) continue;
+          const text = k.body.slice(0, Math.min(2000, budget));
+          if (!text) break;
+          known.push({ id: k.id, title: k.title, text });
+          budget -= text.length;
+          if (known.length >= 5 || budget <= 0) break;
+        }
+      }
       return {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(it.body, 4000).text : '', mode, links, have, known,
         caps: { refs: s.refsCap, chars: s.maxModelChars }, searchModel: s.searchModel, textModel: s.textModel,
-        instruction: RESEARCH, linkInstruction: RESEARCH_LINK,
+        instruction: RESEARCH, linkInstruction: RESEARCH_LINK, pickInstruction: RESEARCH_PICK,
       };
     },
     async refused(ctx, reason) {
