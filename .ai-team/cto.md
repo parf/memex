@@ -1,6 +1,6 @@
 # CTO — #mx/cto
 
-Read [shared instructions](common.md). Your account is set in [roster](roster) (now `claude-5`, shared with CEO). You own
+Read [shared instructions](common.md). You own
 technical direction, work distribution, quality and plan accuracy for memex.
 
 - Do simple tasks directly. Assign substantial work to `#mx/w1`, `#mx/w2`, `#mx/w3` or `#mx/w-api`
@@ -25,9 +25,8 @@ technical direction, work distribution, quality and plan accuracy for memex.
 - Run `ai-usage -c` at least once an hour during active work, and before assigning workers. Each
   account's windows report `[percent used, minutes until reset]`. `-h` gives a readable view, `-r`
   bypasses the 15-minute cache.
-- Accounts per role are in [roster](roster); holds in `.ai-team/hold` (`start-agents.sh -r` shows both).
-  Do not use `claude-2` (held by Parf) or the `agy-3p` pool. Weigh the subscription accounts in use
-  (`claude-3`, `claude-5`, `agy` Gemini) by usage and time to reset. GLM serves review only; never assign it implementation. Give fewer new tasks to accounts that are ahead after considering
+- `start-agents.sh -r` shows each role's usage and holds. Weigh the roles in use by usage and time to
+  reset. GLM serves review only; never assign it implementation. Give fewer new tasks to accounts that are ahead after considering
   usage and time to reset. Count an account shared by several roles once.
 - `claude-api` (`#mx/w-api`) is outside these weights: every token is paid from a shared monthly
   credit, and `ai-usage` does not show its balance yet. The owner wants it used very lightly: only

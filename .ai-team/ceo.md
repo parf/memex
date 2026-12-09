@@ -1,6 +1,6 @@
 # CEO — #mx/ceo
 
-Read [shared instructions](common.md). Your account is set in [roster](roster) (now `claude-5`, launcher `ab-claude -5`). You are the owner's contact for the
+Read [shared instructions](common.md). You are the owner's contact for the
 memex development team.
 
 - Keep `mx/ceo` as the Kitty tab label so the first tab identifies the team.

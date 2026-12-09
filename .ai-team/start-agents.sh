@@ -9,7 +9,7 @@ TAG=memex-team
 roster_file=${MEMEX_ROSTER:-$team_dir/roster}
 # Temporary holds, one per line: role-or-account TAB until TAB reason TAB set-at. Untracked.
 hold_file=${MEMEX_HOLD:-$team_dir/hold}
-run=0; stop=0; roles_flag=0; roster_only=0; dry_run=0; hold_full=0; soft=0
+run=0; fresh=0; stop=0; roles_flag=0; roster_only=0; dry_run=0; hold_full=0; soft=0
 hold_role=''; hold_until='-'; hold_reason=''; unhold_role=''
 switch_role=''; switch_to=''; switch_only=''
 switch_wait=${MEMEX_SWITCH_WAIT:-15m}
@@ -39,7 +39,7 @@ declare -A account=() title=() descr=()
 
 usage() {
     cat <<'EOF'
-Usage: start-agents.sh [-r | --run [ROLE ...] [--as ROLE=ACCOUNT ...] [--roles] [--hold-full] | --roles
+Usage: start-agents.sh [-r | --run [ROLE ...] [--fresh] [--as ROLE=ACCOUNT ...] [--roles] [--hold-full] | --roles
                         | --switch ROLE ACCOUNT | --hold ROLE|ACCOUNT [UNTIL] [REASON] [--soft] | --unhold ROLE|ACCOUNT
                         | --hold-full | --stop [ROLE ...|held] | --stop-held] [--dry-run] [--to KITTY_SOCKET]
 
@@ -55,6 +55,8 @@ socket starts a detached Kitty with remote control, then the team starts inside 
 over: --run opens tabs only for missing roles. Each new session is told to read its role and its HANDOFF.md.
 
   --run [ROLE ...]       Open the missing team tabs; with ROLEs, only those (e.g. --run w2). Held roles are skipped
+  --fresh                With --run: start each role in a new session, like /clear (the launcher's --fresh);
+                         the old transcript stays on disk. Only a HANDOFF.md carries context over
   --as ROLE=ACCOUNT      With --run: start ROLE on ACCOUNT this time only (repeatable), roster unchanged
   --roles                Tell every active team session to read its role again
   --switch ROLE ACCOUNT  Move a role to another account for good:
@@ -357,6 +359,7 @@ while (($#)); do
             fi
             if (($#)) && [[ $1 != -* ]]; then hold_reason=$1; shift; fi ;;
         --soft) soft=1; shift ;;
+        --fresh) fresh=1; shift ;;
         --unhold)
             (($# >= 2)) && [[ $2 != -* ]] || die 64 '--unhold takes ROLE|ACCOUNT'
             unhold_role=$2; shift 2 ;;
@@ -381,6 +384,7 @@ done
     || die 64 '--run, --stop, --switch, --hold and --unhold are exclusive'
 (( ! stop || ! (roles_flag || hold_full) )) || die 64 '--stop cannot be combined with --roles or --hold-full'
 (( ! soft || ${#hold_role} )) || die 64 '--soft applies to --hold only'
+(( ! fresh || run )) || die 64 '--fresh applies to --run only'
 (( ${#overrides[@]} == 0 || run )) || die 64 '--as applies to --run only (use --switch to change the roster)'
 
 need jq
@@ -646,6 +650,7 @@ if (( ! kitty_ready )); then
     rerun=(--run "${run_roles[@]}")
     for o in "${overrides[@]}"; do rerun+=(--as "$o"); done
     (( roles_flag )) && rerun+=(--roles)
+    (( fresh )) && rerun+=(--fresh)
     if (( dry_run )); then act kitty --detach --listen-on "$new_socket" "$team_dir/start-agents.sh" "${rerun[@]}"; exit 0; fi
     exec env "${unset_env[@]}" -u KITTY_LISTEN_ON -u KITTY_WINDOW_ID -u KITTY_PID -u AB_TAB_TITLE \
         MEMEX_KITTY_BOOTSTRAPPED=1 kitty --detach \
@@ -659,6 +664,7 @@ launch_agent() {
     local -a launcher
     read -r -a launcher <<< "${ACCOUNT[$acct]}"
     launcher_path=$(command -v "${launcher[0]}")
+    (( fresh )) && launcher+=(--fresh)
     local command=(kitty "${kitty_args[@]}" launch --type=tab
         --tab-title "$t" --title "$t" --cwd "$team_dir/$role"
         --env "AGENT_BUS_NAME=$name"
