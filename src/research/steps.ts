@@ -116,16 +116,18 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         await ctx.store.items.mergeExtra(it.id, { research: { state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id } });
         return;
       }
-      const cites = (r.citations as { url: string; title: string }[]) ?? [];
+      const cites = (r.citations as { url: string; title: string; picked_from?: string }[]) ?? [];
       const sources = cites.map((c, i) => `[${i + 1}] ${c.title ? c.title + ' — ' : ''}${c.url}`).join('\n');
       const failed = (r.failed as { url: string; reason: string }[] | undefined) ?? [];
       const failedBlock = failed.length ? `\n\n## Failed to open\n${failed.map(f => `- ${f.url} — ${f.reason}`).join('\n')}` : '';
       const notes = (r.notes as string[] ?? []).length ? `\n\n## Notes from the run\n${(r.notes as string[]).map(n => `- ${n}`).join('\n')}` : '';
       const body = `${r.report}\n\n## Sources\n${sources}${failedBlock}${notes}`;
+      const instructions = (r.instructions as { search?: string; pick?: string; write: string } | undefined)
+        ?? { write: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) };
       const rep = await ingest(ctx.store, {
         kind: 'report', source: 'research', sourceKey: `run:${run.id}:report`, title: `Research: ${run.subject}`.slice(0, 200), text: body,
         original: new TextEncoder().encode(body), parentId: it.id, inheritFrom: it.id,
-        extra: { research_run: run.id, request_item: it.id, citations: cites, failed, mode: r.mode, instruction: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) },
+        extra: { research_run: run.id, request_item: it.id, citations: cites, failed, mode: r.mode, instruction: instructions.write, instructions },
       }, policy, opts);
       const refs: { item_id: number; url: string }[] = [];
       for (const p of (r.pages as FetchedPage[]) ?? []) {

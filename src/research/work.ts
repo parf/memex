@@ -218,22 +218,24 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
     .filter(k => k.text && k.text.trim())
     .map(k => ({ url: `memex:item/${k.id}`, title: k.title, text: k.text }));
 
-  const writeReport = async (refs: { url: string; title: string; text: string }[]) => {
+  const searchInstrId = `${p.instruction.name}@${p.instruction.version}`;
+  const writeInstrId = `${p.linkInstruction.name}@${p.linkInstruction.version}`;
+  const writeReport = async (refs: { url: string; title: string; text: string; picked_from?: string }[]) => {
     const allRefs = [...refs];
     for (const pr of personalRefs) if (!allRefs.some(r => r.url === pr.url)) allRefs.push(pr);
     const per = Math.floor(p.caps.chars / allRefs.length);
     const material = allRefs.map((r, i) => `[${i + 1}] ${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
     const c = cut(`Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}`, p.caps.chars + 2000);
     const r = await d.chat(p.textModel, p.linkInstruction.text, c.text);
-    usage.push({ purpose: 'research-link', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: `${p.linkInstruction.name}@${p.linkInstruction.version}` });
-    return { text: r.text, citations: allRefs.map(x => ({ url: x.url, title: x.title })) };
+    usage.push({ purpose: 'research-link', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: writeInstrId });
+    return { text: r.text, citations: allRefs.map(x => ({ url: x.url, title: x.title, ...(x.picked_from ? { picked_from: x.picked_from } : {}) })) };
   };
 
   const topic = async (extraNotes: string[] = []) => {
     // Search call gets ONLY the request — never private memex titles or text (H39, D51)
     const c = cut(`Request: ${p.subject}\n\n${p.body}`.trim(), p.caps.chars);
     const r = await d.chat(p.searchModel, p.instruction.text, c.text);
-    usage.push({ purpose: 'research', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: `${p.instruction.name}@${p.instruction.version}` });
+    usage.push({ purpose: 'research', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: searchInstrId });
     const cites = r.citations.slice(0, 20);
     const refs: { url: string; title: string; text: string }[] = [];
     let fetched = 0;
@@ -251,18 +253,18 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
     }
     notes.push(...extraNotes);
     if (!refs.length && !personalRefs.length) {
-      return { result: { mode: 'topic' as const, report: r.text, citations: cites, pages, notes, failed, capped: notes.some(n => n.includes('cap')) }, usage };
+      return { result: { mode: 'topic' as const, report: r.text, citations: cites, pages, notes, failed, capped: notes.some(n => n.includes('cap')), instructions: { search: searchInstrId, write: searchInstrId } }, usage };
     }
     // Writer call on textModel (cannot fetch) combines fetched pages with personal memex items (D51)
     const written = await writeReport(refs);
-    return { result: { mode: 'topic' as const, report: written.text, citations: written.citations, pages, notes, failed, capped: notes.some(n => n.includes('cap')) }, usage };
+    return { result: { mode: 'topic' as const, report: written.text, citations: written.citations, pages, notes, failed, capped: notes.some(n => n.includes('cap')), instructions: { search: searchInstrId, write: writeInstrId } }, usage };
   };
 
   if (p.mode === 'topic') return topic();
 
   // link mode: study the named pages, optionally pick candidate links from fetched public pages,
   // then write a report citing web references and personal memex items (H46, D51)
-  const refs: { url: string; title: string; text: string }[] = [];
+  const refs: { url: string; title: string; text: string; picked_from?: string }[] = [];
   const seenUrls = new Set<string>();
   for (const h of p.have) {
     seenUrls.add(h.url);
@@ -286,11 +288,13 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
 
   // Candidate link picking (D51): only from newly fetched public pages; NO have or personal items
   const candidates: string[] = [];
-  const candSeen = new Set<string>();
+  const candSource = new Map<string, string>();
+  let pickInstrId: string | undefined;
   for (const pg of pages) {
+    const srcUrl = canonicalUrl(pg.final_url || pg.url) ?? (pg.final_url || pg.url);
     for (const u of extractMarkdownLinks(pg)) {
-      if (seenUrls.has(u) || candSeen.has(u)) continue;
-      candSeen.add(u);
+      if (seenUrls.has(u) || candSource.has(u)) continue;
+      candSource.set(u, srcUrl);
       candidates.push(u);
       if (candidates.length >= 50) break;
     }
@@ -302,15 +306,16 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
       addCapNote();
     } else {
       const pickInstr = p.pickInstruction ?? RESEARCH_PICK;
+      pickInstrId = `${pickInstr.name}@${pickInstr.version}`;
       const perPage = Math.floor(p.caps.chars / pages.length);
       const publicMaterial = pages.map((pg, i) => `[${i + 1}] ${pg.title || pg.url}\n${pg.final_url || pg.url}\n<page>\n${pg.text.slice(0, perPage)}\n</page>`).join('\n\n');
       const candList = candidates.map((u, i) => `${i + 1}. ${u}`).join('\n');
       const pc = cut(`Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nMaximum links to pick: ${remaining}\n\nCandidate links:\n${candList}\n\nFetched pages:\n\n${publicMaterial}`, p.caps.chars + 2000);
       const pr = await d.chat(p.textModel, pickInstr.text, pc.text);
-      usage.push({ purpose: 'research-pick', model: pr.model, cost: pr.cost, inputChars: pc.text.length, cut: pc.cut, messageId: pr.messageId, instruction: `${pickInstr.name}@${pickInstr.version}` });
-      const candidateSet = new Set(candidates);
+      usage.push({ purpose: 'research-pick', model: pr.model, cost: pr.cost, inputChars: pc.text.length, cut: pc.cut, messageId: pr.messageId, instruction: pickInstrId });
       for (const u of parsePickedUrls(pr.text)) {
-        if (!candidateSet.has(u) || seenUrls.has(u)) continue;
+        const pickedFrom = candSource.get(u);
+        if (!pickedFrom || seenUrls.has(u)) continue;
         if (refs.length >= p.caps.refs) { addCapNote(); break; }
         seenUrls.add(u);
         const pg = await tryFetch(u);
@@ -319,12 +324,12 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
           pages.push(pg);
           const canonFinal = canonicalUrl(pg.final_url || u);
           if (canonFinal) seenUrls.add(canonFinal);
-          refs.push({ url: pg.final_url || u, title: pg.title, text: pg.text });
+          refs.push({ url: pg.final_url || u, title: pg.title, text: pg.text, picked_from: pickedFrom });
         }
       }
     }
   }
 
   const written = await writeReport(refs);
-  return { result: { mode: 'link', report: written.text, citations: written.citations, pages, notes, failed, capped: notes.some(n => n.includes('cap')) }, usage };
+  return { result: { mode: 'link', report: written.text, citations: written.citations, pages, notes, failed, capped: notes.some(n => n.includes('cap')), instructions: { ...(pickInstrId ? { pick: pickInstrId } : {}), write: writeInstrId } }, usage };
 }
