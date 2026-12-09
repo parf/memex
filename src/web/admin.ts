@@ -1,0 +1,150 @@
+// Web views for M26 T4 (WebPages.md): Users (/users, /users/audit), Status (/status), who is signed
+// in (/me and the shell's user block). Markup only: every action is a POST with the one-time form
+// token (H33), and every refusal comes from the API's roles, not from what is shown here.
+import { esc } from './rss.js';
+import { LocalNames } from '../bus/names.js';
+
+export interface Who { name: string; role: string; sees_private?: boolean; may_research?: boolean }
+
+const hidden = (f: string) => `<input type=hidden name=_f value="${esc(f)}">`;
+const card = (title: string, body: string, cls = 'mb-3') => `<div class="card ${cls}"><div class="card-header"><h3 class="card-title">${title}</h3></div>${body}</div>`;
+const yesNo = (b: unknown) => (b ? '<span class="badge bg-green-lt">yes</span>' : '<span class="badge bg-secondary-lt">no</span>');
+const usd = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)} USD` : '—');
+const day = (x: unknown) => esc(String(x ?? '').slice(0, 16).replace('T', ' '));
+
+/** The shell's block: who is signed in, with which role; a link to what they may do; sign out. */
+export function userBlock(who: Who | null, form: () => string): string {
+  if (!who) return '';
+  return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
+    <a href="/me" class="nav-link px-0 text-reset" title="What this session may do"><span class="text-secondary me-1">signed in as</span><strong>${esc(who.name)}</strong><span class="badge bg-azure-lt ms-1">${esc(who.role)}</span></a>
+    <form method=post action="/logout" class="memex-inline">${hidden(form())}<button class="btn btn-outline-secondary btn-sm">Sign out</button></form>
+  </div>`;
+}
+
+/** /me: the session's principal, scope and the operations it may call. */
+export function meView(d: { operations?: string[]; you?: Who }): string {
+  const y = d.you;
+  const ops = (d.operations ?? []).map(o => `<span class="badge bg-secondary-lt">${esc(o)}</span>`).join(' ');
+  return card('Signed in', `<div class="card-body"><dl class="row mb-0">
+    <dt class="col-sm-3">name</dt><dd class="col-sm-9">${esc(y?.name ?? '')}</dd>
+    <dt class="col-sm-3">role</dt><dd class="col-sm-9"><span class="badge bg-azure-lt">${esc(y?.role ?? '')}</span></dd>
+    <dt class="col-sm-3">sees private items</dt><dd class="col-sm-9">${yesNo(y?.sees_private)}</dd>
+    <dt class="col-sm-3">may start research</dt><dd class="col-sm-9">${yesNo(y?.may_research)}</dd>
+  </dl></div><div class="card-footer text-secondary small">The name and role in the header are read at sign-in and refreshed when this page opens. What each request may do is always decided by memex at the time of the request.</div>`) + card('May do', `<div class="card-body"><div class="d-flex flex-wrap gap-1">${ops || '<span class="text-secondary">nothing</span>'}</div></div>`);
+}
+
+export const ISSUABLE_ROLES = ['client', 'capture', 'reader', 'agent', 'admin'] as const;
+
+/**
+ * The principals in display order: a bare bus name (`#x`) and its local-realm spelling (`#x@<local
+ * realm>`) are put together, and marked, because both rows apply to one local identity and the
+ * spelling a message arrives under decides which one (M27). A name of another realm is an ordinary
+ * row; with the local realm unknown nothing is paired. Nothing is merged or removed.
+ */
+export function groupSpellings(list: any[], names: LocalNames): { row: any; pair: boolean }[] {
+  const keyOf = (name: string) => (String(name).startsWith('#') ? names.key(name) : '') || `\0${name}`;
+  const groups = new Map<string, any[]>();
+  for (const p of list) { const k = keyOf(p.name); groups.set(k, [...(groups.get(k) ?? []), p]); }
+  const out: { row: any; pair: boolean }[] = [];
+  for (const p of list) {
+    const k = keyOf(p.name);
+    const g = groups.get(k);
+    if (!g) continue;
+    groups.delete(k);
+    const pair = String(p.name).startsWith('#') && g.some(x => !x.name.includes('@')) && g.some(x => x.name.includes('@'));
+    for (const row of g) out.push({ row, pair });
+  }
+  return out;
+}
+
+/** /users: principals with role, scope and tokens; issue, revoke, change scope. */
+export function usersView(list: any[], form: () => string, names: LocalNames = new LocalNames('')): string {
+  const post = (fields: Record<string, string>, label: string, cls: string) =>
+    `<form method=post action="/users" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
+  const scopeBtn = (p: any, key: 'sees_private' | 'may_research', label: string) =>
+    post({ action: 'scope', name: p.name, [key]: p[key] ? 'no' : 'yes' }, p[key] ? `No ${label}` : `Allow ${label}`, 'btn btn-outline-secondary btn-sm');
+  const rows = groupSpellings(list, names).map(({ row: p, pair }) => {
+    const tokens = (p.token_list ?? []).map((t: any) => `<div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+      <code>${esc(t.id)}</code>${t.label ? `<span class="text-secondary small">${esc(t.label)}</span>` : ''}
+      <span class="text-secondary small">made ${day(t.created_at)}${t.last_used ? `, used ${day(t.last_used)}` : ', never used'}</span>
+      ${post({ action: 'revoke', id: String(t.id) }, 'Revoke', 'btn btn-outline-danger btn-sm')}</div>`).join('');
+    const admin = p.role === 'admin';
+    return `<tr>
+      <td class="fw-medium">${esc(p.name)}${pair ? '<div><span class="badge bg-yellow-lt" title="The spelling a message arrives under decides which row applies">same local identity, two spellings</span></div>' : ''}</td>
+      <td><span class="badge bg-azure-lt">${esc(p.role)}</span></td>
+      <td>${yesNo(p.sees_private)}</td>
+      <td>${yesNo(p.may_research)}</td>
+      <td>${tokens || '<span class="text-secondary small">no active token</span>'}</td>
+      <td class="text-end"><div class="btn-list flex-nowrap justify-content-end">${admin ? '<span class="text-secondary small">admin sees all</span>' : scopeBtn(p, 'sees_private', 'private') + scopeBtn(p, 'may_research', 'research')}</div></td>
+    </tr>`;
+  }).join('');
+  return `<div class="btn-list mb-3"><a href="/users/audit" class="btn btn-outline-secondary btn-sm">Audit log</a></div>
+  <div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>name</th><th>role</th><th>sees private</th><th>may research</th><th>tokens</th><th class="w-1"></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6" class="text-secondary">No principals yet.</td></tr>'}</tbody>
+  </table></div></div>
+  ${card('Issue a token', `<div class="card-body"><form method=post action="/users">${hidden(form())}<input type=hidden name=action value=issue>
+    <div class="row g-3 mb-3">
+      <div class="col-md-4"><label class="form-label" for="u-name">Name</label><input id="u-name" name=name class="form-control" placeholder="claude-code" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{1,40}" required></div>
+      <div class="col-md-4"><label class="form-label" for="u-role">Role</label><select id="u-role" name=role class="form-select">${ISSUABLE_ROLES.map(r => `<option>${r}</option>`).join('')}</select></div>
+      <div class="col-md-4"><label class="form-label" for="u-label">Label</label><input id="u-label" name=label class="form-control" placeholder="laptop"></div>
+    </div>
+    <div class="form-hint mb-3">A new client sees nothing private and may not start research until its scope is widened. The token is shown once.</div>
+    <button class="btn btn-primary">Issue</button></form></div>`, '')}`;
+}
+
+/** The answer page of an issue: the token, once. Never stored, never in an address. */
+export function issuedView(d: { token: string; id: string }, name: string): string {
+  return `<div class="alert alert-warning" role="alert"><h4 class="alert-title">Copy this token now</h4>It is shown only once and cannot be shown again. If it is lost, revoke it and issue a new one.</div>
+  ${card(`Token for ${esc(name)}`, `<div class="card-body"><div class="mb-2 text-secondary small">id <code>${esc(d.id)}</code></div><pre class="memex-pre mb-0 user-select-all">${esc(d.token)}</pre></div>`)}
+  <a href="/users" class="btn btn-outline-secondary">Back to users</a>`;
+}
+
+/** /users/audit: the audit log, newest first, paged by id. */
+export function auditView(list: any[], pageSize: number): string {
+  const rows = list.map(x => `<tr><td class="text-secondary small text-nowrap">${day(x.at)}</td><td>${esc(x.principal)}</td><td><span class="badge bg-secondary-lt">${esc(x.op)}</span></td>
+    <td>${esc(x.target ?? '')}</td><td class="text-secondary small"><code>${esc(JSON.stringify(x.detail ?? {}))}</code></td></tr>`).join('');
+  const last = list[list.length - 1];
+  const older = list.length >= pageSize && last ? `<a href="/users/audit?before=${esc(last.id)}" class="btn btn-outline-secondary btn-sm">Older</a>` : '';
+  return `<div class="btn-list mb-3"><a href="/users" class="btn btn-outline-secondary btn-sm">Users</a><a href="/users/audit" class="btn btn-outline-secondary btn-sm">Newest</a></div>
+  <div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>at</th><th>who</th><th>operation</th><th>target</th><th>detail</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="text-secondary">Nothing here.</td></tr>'}</tbody>
+  </table></div></div><div class="btn-list">${older}</div>`;
+}
+
+/** /status: readable sections; the admin sees everything and may set the daily limit. */
+export function statusView(st: any, usage: any | null, admin: boolean, form: () => string): string {
+  const stat = (label: string, value: string, hint = '') => `<div class="col-sm-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">${label}</div><div class="h2 mb-0">${value}</div>${hint ? `<div class="text-secondary small">${hint}</div>` : ''}</div></div></div>`;
+  const jobs = st.jobs ?? {};
+  const top = `<div class="row row-cards mb-3">
+    ${stat('items', esc(st.items ?? 0))}
+    ${stat('spent today', esc(usd(st.spent_today_usd)), `limit ${esc(usd(st.daily_limit_usd))} · left ${esc(usd(st.left_usd))}`)}
+    ${stat('cost per item', esc(usd(st.cost_per_item_usd)), 'last 7 days')}
+    ${stat('parked jobs', esc(jobs.failed ?? 0), `${esc(jobs.ready ?? 0)} ready · ${esc(jobs.running ?? 0)} running`)}
+  </div>`;
+  const queues = card('Queues', `<div class="card-body"><div class="d-flex flex-wrap gap-2">${Object.entries(jobs).map(([k, v]) => `<span class="badge bg-secondary-lt">${esc(k)}: ${esc(v)}</span>`).join('') || '<span class="text-secondary">empty</span>'}</div></div>`);
+  const limit = admin ? card('Daily spending limit', `<div class="card-body"><form method=post action="/status" class="row g-2 align-items-end">${hidden(form())}<input type=hidden name=action value=limit>
+    <div class="col-auto"><label class="form-label" for="s-usd">USD per day</label><input id="s-usd" name=usd type=number min=0 max=1000 step=0.01 value="${esc(st.daily_limit_usd ?? '')}" class="form-control"></div>
+    <div class="col-auto"><button class="btn btn-primary">Set</button></div></form>
+    <div class="form-hint mt-2">Paid model and fetch calls stop for the day at the limit; 0 stops them now.</div></div>`) : '';
+  if (!admin) return top + queues;
+  const byDay = new Map<string, { items: number; sources: string[] }>();
+  for (const a of st.arrivals ?? []) { const d = byDay.get(a.day) ?? { items: 0, sources: [] }; d.items += a.items; d.sources.push(`${a.source} ${a.items}`); byDay.set(a.day, d); }
+  const cost = new Map<string, number>();
+  for (const u of usage?.days ?? []) cost.set(u.day, (cost.get(u.day) ?? 0) + Number(u.cost_usd));
+  const days = [...new Set([...byDay.keys(), ...cost.keys()])].sort().reverse();
+  const arrivals = card('Arrivals and spending, last 7 days', `<div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>day</th><th>items</th><th>by source</th><th>spent</th><th>per item</th></tr></thead>
+    <tbody>${days.map(d => { const a = byDay.get(d); const c = cost.get(d) ?? 0; return `<tr><td>${esc(d)}</td><td>${esc(a?.items ?? 0)}</td><td class="text-secondary small">${esc((a?.sources ?? []).join(', '))}</td><td>${esc(usd(c))}</td><td>${a?.items ? esc(usd(c / a.items)) : '—'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="text-secondary">Nothing arrived.</td></tr>'}</tbody></table></div>`);
+  const sources = card('Sources', `<div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models allowed</th><th>last run</th><th>last error</th></tr></thead>
+    <tbody>${(st.sources ?? []).map((s: any) => `<tr><td class="fw-medium">${esc(s.name)}</td><td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td>${s.enabled ? 'on' : 'paused'}</td><td>${yesNo(s.external_models)}</td><td class="text-secondary small">${day(s.last_run)}</td><td class="text-danger small">${esc(s.last_error ?? '')}</td></tr>`).join('')}</tbody></table></div>`);
+  const parked = card('Parked jobs', (st.parked ?? []).length ? `<div class="list-group list-group-flush">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div><div class="card-footer"><a href="/confirm">Retry or drop on To confirm</a></div>` : '<div class="card-body text-secondary">None.</div>');
+  const b = st.last_backup;
+  const backup = card('Last backup check', `<div class="card-body">${b ? `backup ${day(b.at)} with ${esc(b.items)} items; ${b.checked_at ? `checked ${day(b.checked_at)}: ${b.check_ok ? '<span class="badge bg-green-lt">restore ok</span>' : '<span class="badge bg-red-lt">restore failed</span>'}` : 'not checked yet'}` : '<span class="text-secondary">No backup yet.</span>'}</div>`);
+  const other = card('Other', `<div class="card-body"><div class="d-flex flex-wrap gap-3 small">
+    <span>held by the secret scan: <strong>${esc(st.held_items ?? 0)}</strong></span><span>could not ingest (24 h): <strong>${esc(st.could_not_ingest_24h ?? 0)}</strong></span>
+    <span>estimates waiting: <strong>${esc((st.estimates ?? []).length)}</strong></span><span>database schema: <strong>${esc(st.schema ?? '')}</strong></span></div></div>`);
+  return top + limit + arrivals + queues + parked + sources + backup + other;
+}

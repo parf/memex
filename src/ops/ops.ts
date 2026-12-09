@@ -49,11 +49,17 @@ export async function status(store: Store, budget: Budget, p: Principal) {
     last_run: s.last_run, last_error: s.last_error, counts: s.counts,
   }));
   const [b] = await store.access.backups(1);
+  // arrivals over the last week, and what the models cost per item that arrived (Ops.md)
+  const arrivals = (await store.db.query<{ day: string; source: string; items: number }>(`select created_at::date::text as day, source, count(*)::int as items
+    from items where created_at > now() - interval '7 days' group by 1,2 order by 1 desc, 2`)).rows;
+  const spent7 = (await store.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where at > now() - interval '7 days'`)).rows[0].s;
+  const arrived7 = arrivals.reduce((n, a) => n + a.items, 0);
   const failedIngest = (await store.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where at > now() - interval '1 day'`)).rows[0].n;
   return {
     ...base, sources, parked: await store.jobs.parked(10), estimates: await store.sources.estimates(),
     held_items: (await store.db.query<{ n: number }>(`select count(*)::int n from items where held`)).rows[0].n,
     could_not_ingest_24h: failedIngest,
+    arrivals, cost_per_item_usd: arrived7 ? Math.round(Number(spent7) / arrived7 * 1e6) / 1e6 : null,
     last_backup: b ? { at: b.at, items: b.items, checked_at: b.checked_at, check_ok: b.check_ok } : null,
     schema: await store.schemaVersion(),
   };

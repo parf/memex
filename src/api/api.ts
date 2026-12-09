@@ -118,7 +118,8 @@ export class Api {
   private async run(p: Principal, op: string, a: Record<string, unknown>, surface: Surface): Promise<unknown> {
     const { store } = this.d;
     switch (op) {
-      case 'help': return { operations: this.allowed(p) };
+      // who is asking and what they may do (the web shows it as "signed in as"; M26 T4)
+      case 'help': return { operations: this.allowed(p), you: { name: p.name, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch } };
 
       // ---- add ----
       case 'add': {
@@ -269,7 +270,7 @@ export class Api {
         if (!ok) throw new Bad('not-found', `no principal ${name}`);
         return store.access.principal(name);
       }
-      case 'audit': return store.access.auditLog(num(a, 'limit', false) ?? 50);
+      case 'audit': return store.access.auditLog(num(a, 'limit', false) ?? 50, num(a, 'before', false) ?? null);
 
       // ---- ops ----
       case 'limit': {
