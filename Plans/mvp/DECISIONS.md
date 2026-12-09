@@ -23,6 +23,7 @@ In numerical order. Where they come from:
 - №D42 to №D49: said by parf in the coordinating session, 2026-12-01.
 - Decisions of the Agent Bus team about Agent Bus itself are not parf's 📌 and have no D number; they are listed under [Decided by the Agent Bus team](#decided-by-the-agent-bus-team).
 - №D41: said by parf in the coordinating session, 2026-12-01, after a test subscription of `#imap/<account>` to the AI planning session (deleted the same minute).
+- №D50: chosen by parf in the Memex Web discussion on 2026-12-09.
 
 <a id="parfs-mvp-instruction"></a>parf's instruction for the MVP, verbatim (2026-12-01, copied from the older plan's HANDOFF.md section 1):
 
@@ -186,6 +187,9 @@ Plans/MVP
 - 📌 D49 Every incoming source is responsible for what it delivers; memex is the end consumer. The sender filter belongs to Agent Bus
   "general rule - all incoming sources are responsible. not us, we are end guys / however tell AB that u want this feature - список шаблонов *@domain или точных адресов. - its HIS part".
   For every connector the upstream (the mail server, Slack, Telegram, FileScan) is responsible for who the sender really is and for spam. memex trusts what its upstream delivered: everything a source delivers is trusted for that source, and memex keeps no sender list of its own. The source's own settings still apply (research requests accepted, external models allowed). The accept-from filter of №D48, patterns such as `*@domain` and exact addresses, is implemented in the Agent Bus upstream agent, on the `#imap/*` subscription: requested from the Agent Bus team by the coordinating session and accepted by the Agent Bus team as ticket T-60 ([below](#decided-by-the-agent-bus-team)). Until it is live, the subscription's existing filter, a regular expression over the sender's address and the subject, approximates it.
+
+- 📌 D50 Use Tabler for Memex Web <a id="D50"></a>
+  “Tabler it is” (2026-12-09, in response to the [design system shortlist](reports/WebDesignSystems.md)). Tabler is the design system for the [Memex application in the browser](Web.md).
 
 ## Decided by the Agent Bus team
 

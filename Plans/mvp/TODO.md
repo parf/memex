@@ -24,7 +24,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 
 **Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
 
-IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M25**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
+IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M28**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
 
 Each outcome has **Builds** (what exists afterwards), **Includes** (what is inside the scope), **Acceptance** (how we know) and **Depends** (tasks and questions). No question blocks the start: [QUESTIONS.md](QUESTIONS.md#right-now) has nothing in "Right now" (two lines of №M0 still need parf to act, see there), and for every other question the stated hypothesis applies until parf answers.
 
@@ -37,7 +37,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
 5. **Finding:** №M18 (hybrid search, golden set, per-item trace).
 6. **Second connector, then the contract:** №M5, then №M4.
 7. **Link and research:** №M8, №M9.2.
-8. **Seeing it:** №M15.
+8. **Seeing it:** №M15 and №M25, then №M26 after Web Research is complete.
 9. **The rest of the slices:** №M6, №M11, №M12, №M14, №M13, №M16, №M19.
 10. **Buffers re-thought from the numbers:** №M23.
 11. **Proof:** №M20.
@@ -160,6 +160,17 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: parf can follow each journey that exists by then in the browser from arrival to enriched item (the chat journey is added with №M6); a source is added through the form, test step included, without editing a file, and the form asked "external models allowed?"; read, unread and starred work and survive a reload; a fetched page cannot load remote content or run script; a request without a session is refused also from the local machine; a write sent from another site's page is refused
   - Depends: №M4, №M8, №M9.2, №M18, and the skeleton's access of №M1; №Q30, №Q38
   - Home: [Web.md](Web.md)
+- [ ] M25 Document Memex Web functionality and pages <a id="M25"></a>
+  - Write two short Markdown documents in `Plans/mvp/`.
+    - **Web Functionality** is a hierarchical bullet list of what Memex Web should support. Cover Browse Documents, New Document Entry through ingest (submit a document or a research request), Config (edit the predefined categories in YAML), and Users and Groups.
+    - **Web Pages** lists the page URLs. Give each a short description and a few bullets describing the content and actions on that page. Mark proposed URLs as planned.
+  - Check both lists against the current web implementation. Use ✅ for what already exists and an unchecked checkbox for what remains. Keep the documents focused on functionality and page contents, with no visual design or layouts.
+  - References: [Web plan](Web.md) and [current web routes](../../src/web/ui.ts).
+- [ ] M26 Refresh the Memex Web UX and fill the gaps using Tabler <a id="M26"></a>
+  - Start after the Web Research work is complete. See [№M9.2](#M9.2) and the [Research plan](Research.md) for the research flow. Use the two checklists from [№M25](#M25) to scope the web work.
+  - Use Tabler ([№D50](DECISIONS.md#D50)) across the existing web screens and the missing pages and actions from №M25. Cover document browsing and reading, submission of a document or research request, editing the predefined categories in YAML, and managing users and groups.
+  - Verify the existing flows still work, including opening a completed research report from its request. Check the new flows in the browser and update the two checklists as each gap closes.
+  - See the [Web plan](Web.md) and the [Tabler examples](reports/WebDesignSystems.md).
 
 ## The rest of the slices
 
@@ -178,6 +189,11 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: the same request through the bus and through the local endpoint gives the same result and the same refusals; a request that came over the bus is answered on its return route; no admin operation can be reached by an agent; an error answer carries no item content
   - Depends: №M4, №M11, №M18; №Q17, №Q37
   - Home: [Api.md](Api.md), [Bus.md](Bus.md)
+- [ ] M27 Support bare local Agent Bus names <a id="M27"></a>
+  - Start the core, web, and three executors under either local spelling. Handle both spellings in connector and Telegram reply routing, the web relay, executor jobs and replies, and saved principal grants. Keep foreign-realm identities distinct.
+  - Default the CLI to `#memex` and keep `MEMEX_CORE` as an override. Reconcile existing schedules without creating duplicate firings. Confirm the runner still opens the existing work and data directories and provides valid credentials.
+  - Verify startup and a read-only smoke test with both naming formats before requesting the cutover. Cover mail, folder and chat ingest, owner replies, the web relay, and job results in tests.
+  - Agent Bus is holding Memex and its upstream senders on their qualified names until a compatible build is deployed and verified. The cutover depends on the SDK release that compares both spellings of a local record and coordination with the Agent Bus team.
 - [ ] M14 Tools for AI clients <a id="M14"></a>
   - Builds: the MCP slice of [Mcp.md](Mcp.md)
   - Acceptance: Claude Code lists the five tools; adding a link and finding it again works from a session once its scope allows; the same call through MCP and through the bus gives the same result; no tool performs an admin operation

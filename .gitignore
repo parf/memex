@@ -48,5 +48,8 @@ config/memex.json
 packages/memex-web/dist/
 packages/memex-web/LICENSE.md
 
+# licensed Tabler downloads for local web development
+/.local/tabler/
+
 # start-agents.sh --hold list, local to this checkout
 .ai-team/holds.local
