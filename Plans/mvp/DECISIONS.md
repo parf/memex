@@ -191,6 +191,14 @@ Plans/MVP
 - 📌 D50 Use Tabler for Memex Web <a id="D50"></a>
   “Tabler it is” (2026-12-09, in response to the [design system shortlist](reports/WebDesignSystems.md)). Tabler is the design system for the [Memex application in the browser](Web.md).
 
+- 📌 D51 Research reads the web and what memex holds; the spider follows links the model picks <a id="D51"></a>
+  Answers to [№Q88](RESOLVED.md#Q88), [№Q97](RESOLVED.md#Q97) and [№Q98](RESOLVED.md#Q98), 2026-12-09: "Report inside memex"; who may start research "as built"; "when URL - spider + personal AI knowledge, topic/text - web + personal", with "model picks links" for the spider and "top items' text" for personal knowledge.
+  - **Output**: a report inside memex, references stored as items (№H6). Starting rights and caps stay as built (№H25, №H18, №H47).
+  - **Link research**: read the named pages, then let the model pick which links found on those pages to read as well, within the run's reference cap. The model chooses only from the list of addresses extracted from the fetched pages and must quote one exactly; it never writes or edits an address. This amends №H39.
+  - **Topic research**: web search through an online model on `#ai` (№H52: bare topics stay in the MVP).
+  - **Personal knowledge, in both modes**: the text of the most relevant items the request's owner may see, found by memex search, is given to the model as cited references (`memex:item/N`), not titles only.
+  - **What still holds from №H39**: no address carries private text. The searching model gets the request, not private excerpts. Private excerpts join only in the step that writes the report, which cannot fetch.
+
 ## Decided by the Agent Bus team
 
 Decisions about Agent Bus itself, made by its scope owner, not by parf and not 📌. Source for all: the Agent Bus team, 2026-12-01, answering the proposals of the AB expert review r1. The full record, with request routes, tickets and commits, is in the git-ignored `Deploy.md` ([template](Deploy.md.dist)).
@@ -199,7 +207,7 @@ Decisions about Agent Bus itself, made by its scope owner, not by parf and not �
 - **P2, no.** No bus token for runner pools. Executors are agents that serve themselves, with a fixed number of processes sharing one inbox (№H61); the number is tuned by a reload.
 - **P4, accepted in principle.** Ticket T-59; impact audit first, code after. "allow" will grant only sending, and reading an agent's inbox will be limited to the agent, its Owner and its Maintainers. Until it lands the plan uses today's rule: every name on an agent's allow list can also read that agent's inbox. **Landed**: an agent's inbox is read only by the agent, its Owner and Maintainers; allow = send only. Effective after the daemon redeploy on 2026-12-02; the least-privilege table above works from then.
 - **accept-from, accepted.** Ticket T-60, asked for after parf's №D49. `#imap/*` subscriptions get a sender allow-list: several patterns per subscription, `*@domain` and exact `user@domain`, Form settled by the Agent Bus team: `sub add <target> from=a@x.com,*@y.org [/regex/]` (the same `from=` as `#slack`), up to 20 patterns, matched case-folded against the From header only, which must hold exactly one address, and ANDed with the optional regex; mail that matches none is not forwarded and shows as a separate `rejected` count in `sub list` (not as dropped, so spam raises no warning). Live on all `#imap` instances since 2026-12-01 21:58. For the first mailbox parf set the list to `*` ("2 = *", 2026-12-01): every sender is accepted, so that subscription needs no `from=` and stays as it is until `#memex` re-creates it as its own (№H63). The same for `#slack` and `#telegram` later, as a separate ticket when memex needs it. [№M5](TODO.md#M5) uses T-60, with the subscription's regular-expression filter as a stopgap until it is live.
-- **P3, later.** A web search agent; its provider and key are parf's decision. [№M0](TODO.md#M0) tries an online model through `#ai` first. [№Q98](QUESTIONS.md#Q98) stays open.
+- **P3, later.** A web search agent; its provider and key are parf's decision. [№M0](TODO.md#M0) tries an online model through `#ai` first. [№Q98](RESOLVED.md#Q98) stays open.
 - **Host configuration** (enable `#fetch`, the size of the `#ai` pool, narrowing access lists, `#memex` as Maintainer): when it is needed, memex asks the Agent Bus team with the exact record names and sizes, and the Agent Bus team carries it out. Not a question for parf.
 
 ## Not carried over
@@ -209,7 +217,7 @@ Lines the older plans list as decided. No quote of parf was found for them, or t
 Kept as hypotheses:
 
 - A dedicated agent kept alive by the Agent Bus runner (№H1).
-- "The wiki session stays wiki-only and is not the importer" (the older plan's README.md, "Decided"). Kept. Note the conflict: the fourth option of [№Q88](QUESTIONS.md#Q88) and the third option of [№Q98](QUESTIONS.md#Q98) would give research work to an agent session; if that session were the wiki session, this line would have to go.
+- "The wiki session stays wiki-only and is not the importer" (the older plan's README.md, "Decided"). Kept. Note the conflict: the fourth option of [№Q88](RESOLVED.md#Q88) and the third option of [№Q98](RESOLVED.md#Q98) would give research work to an agent session; if that session were the wiki session, this line would have to go.
 - Items live in a database, in one common item model for every connector ([Core.md](Core.md)).
 - All database access behind one data-access layer ([Storage.md](Storage.md)); the engine is open ([№Q45](QUESTIONS.md#Q45)).
 
@@ -347,19 +355,19 @@ Not followed in the MVP:
 ### Research
 
 - 💡 H6 A research run ends in a report: one more item, with its references, linked to the request
-  The pages it fetched are stored as reference items. No wiki page is written (№H7). Settles: [№Q88](QUESTIONS.md#Q88).
+  The pages it fetched are stored as reference items. No wiki page is written (№H7). Settles: [№Q88](RESOLVED.md#Q88).
 - 💡 H18 A research request counts only from a source that accepts research, and each run has limits
-  Settles: [№Q97](QUESTIONS.md#Q97). Limits: №H47. After №D49 the gate is the source's setting "research requests accepted", not a judgment about the sender: whoever the upstream lets through on such a source can ask.
+  Settles: [№Q97](RESOLVED.md#Q97). Limits: №H47. After №D49 the gate is the source's setting "research requests accepted", not a judgment about the sender: whoever the upstream lets through on such a source can ask.
 - 💡 H25 A research run starts only on an explicit command from someone who may start research, or on the owner's confirmation
-  Starting research is a right. The admin has it and can give it to another principal (for example desktop capture). Three ways a run starts: an add marked as research from a principal with that right; a message that carries the research marker, delivered by a source (№D49: whatever a source delivers is trusted), on a source that accepts research requests; the owner confirming a research suggestion. An add marked as research from a principal without the right becomes a research suggestion. The research marker is recognised without any model: it is a setting of the source, and the connector reports it with the candidate. Jev's label alone never starts a run, least of all on forwarded, quoted or fetched text. Settles: [№Q96](QUESTIONS.md#Q96), [№Q97](QUESTIONS.md#Q97).
+  Starting research is a right. The admin has it and can give it to another principal (for example desktop capture). Three ways a run starts: an add marked as research from a principal with that right; a message that carries the research marker, delivered by a source (№D49: whatever a source delivers is trusted), on a source that accepts research requests; the owner confirming a research suggestion. An add marked as research from a principal without the right becomes a research suggestion. The research marker is recognised without any model: it is a setting of the source, and the connector reports it with the candidate. Jev's label alone never starts a run, least of all on forwarded, quoted or fetched text. Settles: [№Q96](QUESTIONS.md#Q96), [№Q97](RESOLVED.md#Q97).
 - 💡 H26 What a research run creates does not start more research, and a run stays inside its request's limits
   A run needs "external models allowed" (№H34) on the source its request came from. Its references and its report are marked as made by research, get the route content without a Jev call, and inherit the request's owner, visibility, trust and that setting. The run acts as the request's owner. Each add of a request is a request of its own; a message delivered twice by its upstream is still one item and one request.
-- 💡 H39 A research run fetches only addresses it was given
-  It fetches, through `#fetch`, addresses named in the request or returned by a search tool, never an address the model wrote after reading content. Search queries are built before private items are read, or the step that reads private items cannot fetch. Otherwise a fetched page could make the run send private text out inside an address. If search comes from an online model through `#ai` ([№Q98](QUESTIONS.md#Q98)), the same holds for what that model is given.
+- 💡 H39 A research run fetches only addresses it was given (amended by №D51)
+  It fetches, through `#fetch`, addresses named in the request or returned by a search tool, never an address the model wrote after reading content. Search queries are built before private items are read, or the step that reads private items cannot fetch. Otherwise a fetched page could make the run send private text out inside an address. If search comes from an online model through `#ai` ([№Q98](RESOLVED.md#Q98)), the same holds for what that model is given.
 - 💡 H46 A report cites its references claim by claim
   Each claim points to the reference item it rests on. The report records its run, the model and the instruction version.
-- 💡 H52 Research in the MVP is link-based first; a bare topic only if a search provider is found
-  A request without a link needs web search, which does not exist on the host. [№M0](TODO.md#M0) looks for a provider. If one is found, the bare-topic journey stays in the MVP; if not, it moves to FUTURE. parf decides through [№Q98](QUESTIONS.md#Q98).
+- 💡 H52 Research in the MVP is link-based first; a bare topic only if a search provider is found (№D51: bare topics stay, through an online model on `#ai`)
+  A request without a link needs web search, which does not exist on the host. [№M0](TODO.md#M0) looks for a provider. If one is found, the bare-topic journey stays in the MVP; if not, it moves to FUTURE. parf decides through [№Q98](RESOLVED.md#Q98).
 
 ### Access and secrets
 

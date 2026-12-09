@@ -38,14 +38,6 @@ None open. The answered threads of this bucket (№Q103, №Q102, №Q101, №Q1
   - ( ) keep H34 (off for mail, chat, folders); required enrichments wait until the admin allows a source
   - ( ) required enrichments always run on external models; no per-source switch
 
-- ❓ Q88 What does a research run produce, and who does the research?
-  parf: "URL => research => ..." and "у нас многие ingest задачи будут проходить как research" ([№D30](DECISIONS.md#D30)). Today the same thing is done by hand in the wiki: the "Auto-summary" and "Research tickets" workflows in the wiki's `AGENTS.md` save a snapshot of each fetched page and write one page per subject with fixed sections and a list of sources.
-  Needed before: [№M9.2](TODO.md#M9.2).
-  - ( ) **Enrich only**: fetch the page, keep the original, run the usual enrichers. Research adds nothing of its own
-  - ( ) **Report inside memex**: the research pipeline fetches the given page, or finds pages on the given topic, stores each as a reference item, and writes one report (what it is, why it may matter to the owner, key facts, limits, related items already stored, references). No wiki page 🌟
-  - ( ) **Subject page inside memex**: as above, and the result is kept as one page per subject that later research updates instead of duplicating, as the wiki's entity pages do ⭐
-  - ( ) **Passed to an agent session**: memex only recognises and tracks the request; an agent session does the research and writes into the wiki. If that session is the wiki session, this contradicts the older line "the wiki session stays wiki-only and is not the importer" ([DECISIONS.md](DECISIONS.md#not-carried-over))
-  > 💡👾 The second option for the MVP, shaped so the third can grow out of it: the report records its subject, so a later run on the same subject can find it.
 - ❓ Q91 Who creates and owns the folder connector agent, and who sets up a FileScan instance for a new folder?
   From the Agent Bus documentation: FileScan sends to a queue or to RAG only; one FileScan instance watches one directory, which the node owner lists for it. No queue is registered today. [№M0](TODO.md#M0) creates one and drains it.
   Needed before: [№M7](TODO.md#M7).
@@ -63,20 +55,6 @@ None open. The answered threads of this bucket (№Q103, №Q102, №Q101, №Q1
   A step nobody owns yet: a mail or message that is only a link arrives through the mail or chat connector, not the link connector. Something must notice the link and have the page fetched.
   Needed before: [№M9.1](TODO.md#M9.1).
   > 💡👾 Three routes, so three label groups to start: **content**, **research-suggested** (with the kind: on a link, or on a topic or question), **ignore**. Marker: a message that begins with the word "research" followed by a colon, set per source. Links inside messages: the AI Research Assistant asks the link connector to fetch the address into an item, only for trusted items from sources that allow external models, and only when the message carries the marker or the owner asks; a link in ordinary content stays a link and is not fetched.
-- ❓ Q97 Who may start research, and what may one run cost?
-  A research request costs fetches and model calls, and a public mailbox can receive one from anybody.
-  Needed before: [№M9.1](TODO.md#M9.1), [№M9.2](TODO.md#M9.2).
-  > 💡👾 The admin, by an add marked as research; the item's owner, by confirming a suggestion; a principal the admin gave the right to (for example desktop capture); and anyone a source delivers from (№D49), by a message carrying the research marker, on a source that accepts research requests (off by default for folders) and allows external models. Anyone else's request becomes a research suggestion. One run has caps on references fetched, steps, elapsed time and money ([№H47](DECISIONS.md#H47)); reaching one stops the run and the report says so.
-- ❓ Q98 Where do references for a bare research topic come from?
-  For a link the reference is given. For "research X" something must find pages, and no web search service is known on this host: a fetch agent reads a page it is given and does not search. [№M0](TODO.md#M0) looks for a search provider reachable through the bus or through a model that can search.
-  Needed before: [№M9.2](TODO.md#M9.2). Under [№H52](DECISIONS.md#H52) the answer also decides whether the bare-topic journey is in the MVP at all.
-  > 💬👾 (2026-12-01) After [№D37](DECISIONS.md#D37) the suggestion is a reusable agent: the spike looks for a provider, and what it finds is wrapped as an Agent Bus agent, not called from inside memex.
-  > 💬👾 (2026-12-01) From the AB expert review r1, §1 and §2: Agent Bus has no web search agent, and whether an online (searching) model works through `#ai` is untested. The Agent Bus team (2026-12-01) put a web search agent (P3) at **later**, with provider and key as parf's decision. So: [№M0](TODO.md#M0) tries an online model through `#ai` first.
-  - ( ) an online model through `#ai`, if the spike shows it works; bare topics stay in the MVP 🌟
-  - ( ) a web search agent on Agent Bus (P3, later): parf picks the provider and the key; **web search as a reusable Agent Bus agent**, built on the provider the spike finds; memex calls it and any other agent can; bare topics stay in the MVP, with the fetch rule of [№H39](DECISIONS.md#H39) ([№H60](DECISIONS.md#H60))
-  - ( ) a search provider called from inside memex
-  - ( ) none is found: the MVP researches links only, plus what memex already holds; a bare topic is answered "no references, send links", and bare-topic research moves to FUTURE ⭐
-  - ( ) bare topics are passed to an agent session that has web search of its own (the fourth option of №Q88, for this case only, with the same conflict noted there)
 
 <a id="older-questions-needed-for-the-mvp"></a>
 ### Older questions needed for the MVP

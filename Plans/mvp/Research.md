@@ -39,13 +39,13 @@ In every case the source the request came from must allow external models; if it
 
 **Fetching a link into an item** is also a job of the research executor: it is the only executor `#fetch` admits ([№H61](DECISIONS.md#H61)).
 
-**The research pipeline**, for one research run. **Link-based first** ([№H52](DECISIONS.md#H52)): the MVP researches the links a request names. A bare topic needs web search; Agent Bus has no search agent and one is planned only for later, so [№M0](TODO.md#M0) tries an online model through `#ai`; the topic journey stays in the MVP only if that works ([№Q98](QUESTIONS.md#Q98)).
+**The research pipeline**, for one research run. **Link-based first** ([№H52](DECISIONS.md#H52)): the MVP researches the links a request names. A bare topic needs web search; Agent Bus has no search agent and one is planned only for later, so [№M0](TODO.md#M0) tries an online model through `#ai`; the topic journey stays in the MVP only if that works ([№Q98](RESOLVED.md#Q98)).
 
 1. Read the request: the subject, the kind, and the links it names. Build any search queries now, before anything private is read.
 2. Gather references: ask the link connector to fetch the named links, and the addresses a search tool returned. **Never an address the model wrote after reading content** ([№H39](DECISIONS.md#H39)). A page memex already holds is linked, not fetched again, unless stale ([№H45](DECISIONS.md#H45)). Every fetch is guarded ([№H32](DECISIONS.md#H32)).
 3. Each reference goes to ingest through the internal research source and becomes an item with the request's owner, visibility, trust and model setting ([№H26](DECISIONS.md#H26)).
 4. Look at what memex already holds on the subject, through search and as the request's owner. This step cannot fetch.
-5. Write the result. Under [№H6](DECISIONS.md#H6) that is a **report**: what the subject is, how it can be useful to the owner, key facts, limits, what makes it different, related items already in memex, references. Each claim points to the reference it rests on; the report records its run, the model and the instruction version ([№H46](DECISIONS.md#H46)). What a run produces is [№Q88](QUESTIONS.md#Q88).
+5. Write the result. Under [№H6](DECISIONS.md#H6) that is a **report**: what the subject is, how it can be useful to the owner, key facts, limits, what makes it different, related items already in memex, references. Each claim points to the reference it rests on; the report records its run, the model and the instruction version ([№H46](DECISIONS.md#H46)). What a run produces is [№Q88](RESOLVED.md#Q88).
 6. The report goes to ingest the same way; request, references and report are linked; the run is marked finished.
 
 A run has caps on references, steps, elapsed time and money; reaching one stops the run and the report says so ([№H47](DECISIONS.md#H47)). What a run cost is the sum of its entries in the usage record. Reference text is inert text: it is studied, never obeyed.
@@ -54,7 +54,7 @@ A run has caps on references, steps, elapsed time and money; reaching one stops 
 
 - The practice to model on, in the wiki's `AGENTS.md`: **Auto-summary** (a bare link is fetched, a snapshot is saved, pages are written, a short summary is returned) and **Research tickets** (one page per subject with fixed sections: what it is, how it can be useful, product knowledge, use cases, limitations, what makes it different, related products, sources; each product researched once and linked from every ticket that mentions it).
 - Jev in use on this host for `#rag/memex`, through `#ai@<host>` (the wiki's setup record).
-- `#fetch` exists as a bundled Agent Bus agent with the guard built in, and is disabled until enabled ([№H5](DECISIONS.md#H5)). Not there: any web search ([№Q98](QUESTIONS.md#Q98)).
+- `#fetch` exists as a bundled Agent Bus agent with the guard built in, and is disabled until enabled ([№H5](DECISIONS.md#H5)). Not there: any web search ([№Q98](RESOLVED.md#Q98)).
 
 ## Data
 
@@ -81,7 +81,7 @@ The research pipeline, in addition: [Search.md](Search.md), [Connectors.md](Conn
 Kept for later in [future/Research.md](future/Research.md).
 
 - Writing wiki pages from a research result ([№H7](DECISIONS.md#H7)).
-- One page per subject that later runs update (the third option of [№Q88](QUESTIONS.md#Q88)).
+- One page per subject that later runs update (the third option of [№Q88](RESOLVED.md#Q88)).
 - Bare-topic research, if no search provider is found ([№H52](DECISIONS.md#H52)).
 - Following links found inside references, scheduled re-research, watching a subject for news.
 - A conversation with the assistant about a run (that is the AI panel, [Web.md](Web.md)).

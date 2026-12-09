@@ -31,7 +31,7 @@ parf: "idea - generic stuff that can be reused (universal building blocks -> AB)
 | Timers: mail catch-up, lease sweep, daily reset of the limit | Agent Bus schedules | persistent, survive restarts, fire into an inbox |
 | Ops alerts: failed jobs, limit reached, connector errors | Agent Bus `#eventlog`; `#memex` posts alert-level ones through `#telegram/<owner>` | named logs with severities; a subscription cannot target a person, so memex posts itself, to a chat parf picks |
 | Large payloads | Agent Bus bigfiles | for originals above the message limits |
-| Web search | nothing exists | an online model through `#ai` is tried first ([№Q98](QUESTIONS.md#Q98)) |
+| Web search | nothing exists | an online model through `#ai` is tried first ([№Q98](RESOLVED.md#Q98)) |
 | Item database, ingest, dedup | memex | durable state with transactions |
 | Job table, leases, retries, parked jobs | memex | Agent Bus locks are in memory, have no fencing and are released by a restart: not leases. Its key-value store has no lease rules |
 | Budget: reserve and settle, daily limit | memex | Agent Bus reports cost per answer but has no per-caller or daily budget |
