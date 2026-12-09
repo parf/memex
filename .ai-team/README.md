@@ -18,6 +18,8 @@ Each role's account is set in [roster](roster); `start-agents.sh -r` shows it wi
 | `#mx/w1` | Implementation worker. |
 | `#mx/w2` | Implementation worker. |
 | `#mx/w3` | Implementation worker. |
+| `#mx/w4` | Implementation worker. |
+| `#mx/w5` | Implementation worker. |
 | `#mx/w-api` | Implementation worker on OpenCode with the Claude Platform API: paid credit, for well-scoped tasks. |
 | `#mx/review` | Independent read-only review of a specified revision, on OpenCode with the GLM coding plan. |
 

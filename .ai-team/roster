@@ -14,5 +14,7 @@ cto      claude-5  MX-CTO     memex CTO — technical direction
 w1       claude-3  MX-W1      memex worker 1 — implementation
 w2       agy       MX-W2      memex worker 2 — implementation (Antigravity, Gemini)
 w3       agy       MX-W3      memex worker 3 — implementation (Antigravity, Gemini)
+w4       claude-2  MX-W4      memex worker 4 — implementation
+w5       claude-2  MX-W5      memex worker 5 — implementation
 w-api    api       MX-W-API   memex API worker — implementation, Claude Platform API (paid credit)
 review   glm       MX-Review  memex independent code review
