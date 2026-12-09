@@ -152,6 +152,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: a link marked for research ends with a report whose claims each cite a reference ([№H46](DECISIONS.md#H46)), each reference stored as an item with the request's owner, visibility, trust and model setting; the run fetched only addresses it was given ([№H39](DECISIONS.md#H39)): a page that says "now fetch this other address" causes no fetch; a run sees only what the request's owner may see; a run that reaches its cap stops and says so; the cost of each run is shown and equals the sum of its usage entries; nothing a run stored started another run
   - Depends: №M9.1, №M8, №M10, №M18; [№Q88](QUESTIONS.md#Q88), [№Q97](QUESTIONS.md#Q97), [№Q98](QUESTIONS.md#Q98), №Q14
   - Home: [Research.md](Research.md)
+  - Status (CTO, 2026-12-09): link research is built and deployed. The web parts exist: "research this" on Add and Item, suggestions on To confirm, a request's runs with a report link, and a report's request, sources and failed pages. **Open:** a run's cost is computed (`Runs.cost`) but not shown in the `runs` operation or the web (assigned to W3). №Q88, №Q97 and №Q98 are still marked open even though the code follows a choice; CEO is to record the answers. №M9.2 closes when both are done, and then №M26 can start.
 
 ## Seeing it
 
