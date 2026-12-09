@@ -160,3 +160,102 @@ test('research on a link already stored is queued now; a finished run is not ove
   expect(await api.call(c, 'held')).toMatchObject({ ok: false, error: 'denied' });
   await store.close();
 });
+
+test('category op: admin-only, audited, validated against knownCategories, sticks across triage re-run (H50)', async () => {
+  const { api, admin, store } = await setup();
+  const r: any = await api.call(admin, 'add', { text: 'TypeScript compiler notes' });
+  const id = r.data.id as number;
+  const c = client({ seesPrivate: true });
+  expect(await api.call(c, 'category', { id, category: 'software' })).toMatchObject({ ok: false, error: 'denied' });
+  expect(await api.call(admin, 'category', { id, category: 'not-a-category' })).toMatchObject({ ok: false, error: 'bad-request' });
+  expect(await api.call(admin, 'category', { id, category: 'software' })).toMatchObject({ ok: true, data: { id, category: 'software' } });
+  const it = (await store.items.get(admin, id))!;
+  expect((it.extra as any).enrich.categorize).toMatchObject({ category: 'software', by_person: 'admin' });
+  // Model/triage re-run must not overwrite a person's category choice (H50)
+  expect(await store.items.setCategory(id, 'news', { model: 'jev' }, false)).toBe(false);
+  const { researchSteps } = await import('../research/steps');
+  const [step] = researchSteps({ triageExecutor: '#memex/triage@t', researchExecutor: '#memex/research@t', triageModel: 'jev', searchModel: 'm', textModel: 'm', maxModelChars: 4000, maxOriginalBytes: 1e6, refsCap: 5 });
+  await step.apply!({ store, item: (await store.items.internal(id))!, job: { id: 1, item_id: id, step: 'triage', attempts: 1 } } as any, { route: 'note', category: 'news', model: 'jev', scores: { route: { note: 0.9 }, category: { news: 0.9 } } });
+  const after = (await store.items.get(admin, id))!;
+  expect((after.extra as any).enrich.categorize).toMatchObject({ category: 'software', by_person: 'admin' });
+  // T3a add with category uses the same unified storage path and also survives model/triage re-run
+  const addedWithCat: any = await api.call(admin, 'add', { text: 'Added with category', category: 'ai' });
+  const addedId = addedWithCat.data.id as number;
+  expect(((await store.items.get(admin, addedId))!.extra as any).enrich.categorize).toMatchObject({ category: 'ai', by_person: 'admin' });
+  expect(await store.items.setCategory(addedId, 'news', { model: 'jev' }, false)).toBe(false);
+  const log = await store.access.auditLog(5);
+  expect(log.some(l => l.op === 'category' && l.target === `id:${id}` && (l.detail as any).category === 'software')).toBe(true);
+  await store.close();
+});
+
+test('facets op: visibility-filtered source and category counts never leak hidden sources or categories', async () => {
+  const { api, admin, store } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const pub = await ingest(store, {
+    kind: 'note', source: 'pub-src', sourceKey: 'p1', title: 'Public AI note', text: 'public ai note',
+    original: new TextEncoder().encode('public ai note'),
+  }, { name: 'pub-src', owner: 'owner', visibility: 'public', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  await api.call(admin, 'category', { id: pub.id!, category: 'ai' });
+
+  const priv = await ingest(store, {
+    kind: 'note', source: 'secret-src', sourceKey: 's1', title: 'Private finance note', text: 'private finance note',
+    original: new TextEncoder().encode('private finance note'),
+  }, { name: 'secret-src', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  await api.call(admin, 'category', { id: priv.id!, category: 'business' });
+
+  // Archived and junk items must be excluded just like feed/search
+  const junk = await ingest(store, {
+    kind: 'note', source: 'junk-src', sourceKey: 'j1', title: 'Spam', text: 'spam',
+    original: new TextEncoder().encode('spam'), route: 'ignore',
+  }, { name: 'junk-src', owner: 'owner', visibility: 'public', externalModels: false, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  expect(junk.id).toBeTruthy();
+
+  const adminFacets: any = await api.call(admin, 'facets');
+  expect(adminFacets.ok).toBe(true);
+  expect(adminFacets.data.sources).toEqual([
+    { name: 'pub-src', count: 1 },
+    { name: 'secret-src', count: 1 },
+  ]);
+  expect(adminFacets.data.categories).toEqual([
+    { name: 'ai', count: 1 },
+    { name: 'business', count: 1 },
+  ]);
+
+  // Non-private client must see neither the private item in counts nor the hidden source/category names
+  const c = client({ seesPrivate: false });
+  const clientFacets: any = await api.call(c, 'facets');
+  expect(clientFacets.ok).toBe(true);
+  expect(clientFacets.data.sources).toEqual([{ name: 'pub-src', count: 1 }]);
+  expect(clientFacets.data.categories).toEqual([{ name: 'ai', count: 1 }]);
+  expect(JSON.stringify(clientFacets.data)).not.toContain('secret-src');
+  expect(JSON.stringify(clientFacets.data)).not.toContain('business');
+  await store.close();
+});
+
+test('duplicates op: finds exact-hash duplicates respecting visibility (D40)', async () => {
+  const { api, admin, store } = await setup();
+  const raw = new TextEncoder().encode('identical payload for duplicate check');
+  const first = await store.items.store({
+    kind: 'note', source: 'src-a', sourceKey: 'k1', contentHash: 'deadbeef01', title: 'First copy', body: 'identical payload',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const second = await store.items.store({
+    kind: 'note', source: 'src-b', sourceKey: 'k2', contentHash: 'deadbeef01', title: 'Public copy', body: 'identical payload',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const privCopy = await store.items.store({
+    kind: 'note', source: 'src-c', sourceKey: 'k3', contentHash: 'deadbeef01', title: 'Private copy', body: 'identical payload',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+
+  const adminDups: any = await api.call(admin, 'duplicates', { id: first.id });
+  expect(adminDups.ok).toBe(true);
+  expect(adminDups.data.map((d: any) => d.id)).toEqual([privCopy.id, second.id]);
+  expect(adminDups.data.every((d: any) => d.how === 'exact')).toBe(true);
+
+  const c = client({ seesPrivate: false });
+  const clientDups: any = await api.call(c, 'duplicates', { id: first.id });
+  expect(clientDups.ok).toBe(true);
+  expect(clientDups.data.map((d: any) => d.id)).toEqual([second.id]);
+  await store.close();
+});

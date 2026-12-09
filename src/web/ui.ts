@@ -6,6 +6,8 @@ import { randomBytes } from 'node:crypto';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
+import { ITEM_KINDS, ROUTES } from '../core/model.js';
+import { knownCategories } from '../core/categories.js';
 import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { esc } from './rss.js';
@@ -71,12 +73,13 @@ export class WebUi {
           : await call('add', { text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
         return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
       }
-      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|archive)$/);
+      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive)$/);
       if (im) {
         const id = Number(im[1]);
         const args: Record<string, unknown> = { id };
         if (im[2] === 'mark') { const k = v('what'); if (k === 'read' || k === 'unread') args.read = k === 'read'; else args.starred = k === 'star'; }
         if (im[2] === 'route') args.route = v('route');
+        if (im[2] === 'category') args.category = v('category');
         const r = await call(im[2], args);
         return r.ok ? redirect(`/item/${id}`) : this.err(r);
       }
@@ -122,18 +125,27 @@ export class WebUi {
 
     // ---- screens ----
     if (path === '/' || path === '/feed') {
-      const args: Record<string, unknown> = { limit: 50 };
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const pageSize = 50;
+      const args: Record<string, unknown> = { limit: pageSize + 1, offset: (pageNum - 1) * pageSize };
       for (const k of ['source', 'category', 'kind', 'order', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
-      const r = await call('feed', args);
-      return r.ok ? page('Feed', filterBar(url, '/') + hits(r.data as any[]), 200, '/') : this.err(r);
+      const [r, fac] = await Promise.all([call('feed', args), call('facets')]);
+      if (!r.ok) return this.err(r);
+      const rows = r.data as any[];
+      const hasNext = rows.length > pageSize;
+      const items = hasNext ? rows.slice(0, pageSize) : rows;
+      const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
+      return page('Feed', filterBar(url, '/', facets) + hits(items) + pager(url, '/', pageNum, hasNext), 200, '/');
     }
     if (path === '/search') {
       const q = url.searchParams.get('q') ?? '';
-      if (!q.trim()) return page('Search', searchBox(''), 200, '/search');
+      const fac = await call('facets');
+      const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
+      if (!q.trim()) return page('Search', searchBox(q, url, facets), 200, '/search');
       const args: Record<string, unknown> = { q, limit: 50 };
       for (const k of ['source', 'category', 'kind']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
       const r = await call('search', args);
-      return r.ok ? page('Search', searchBox(q) + hits(r.data as any[]), 200, '/search') : this.err(r);
+      return r.ok ? page('Search', searchBox(q, url, facets) + hits(r.data as any[]), 200, '/search') : this.err(r);
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
     if (it) {
@@ -147,13 +159,14 @@ export class WebUi {
       const r = await call('get', { id });
       if (!r.ok) return this.err(r);
       const item = r.data as any;
-      const [rel, runs, parentRuns] = await Promise.all([
+      const [rel, runs, dups, parentRuns] = await Promise.all([
         call('related', { id }),
         call('runs', { id }),
+        call('duplicates', { id }),
         item.kind === 'report' && item.parent_id ? call('runs', { id: item.parent_id }) : Promise.resolve(null),
       ]);
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
-      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun), 200, '/');
+      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : []), 200, '/');
     }
     if (path === '/add') return page('Add', addView(form), 200, '/add');
     if (path === '/confirm') {
@@ -210,20 +223,58 @@ function cookie(req: Request, name: string): string | null {
 const redirect = (to: string, setCookie?: string) => new Response(null, { status: 303, headers: { location: to, ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
 const hidden = (f: string) => `<input type=hidden name=_f value="${f}">`;
 const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
-const searchBox = (q: string) => `<div class="card mb-3"><div class="card-body"><form action="/search" class="input-group"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" autofocus><button class="btn btn-primary">Search</button></form></div></div>`;
+interface FacetBucket { name: string; count: number }
+interface Facets { sources: FacetBucket[]; categories: FacetBucket[] }
 
-function filterBar(url: URL, action: string): string {
-  const sel = (name: string, opts: string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}"><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
-  const src = `<div class="col-6 col-sm-auto"><input name=source class="form-control form-control-sm" placeholder=source value="${esc(url.searchParams.get('source') ?? '')}"></div>`;
-  const cat = `<div class="col-6 col-sm-auto"><input name=category class="form-control form-control-sm" placeholder=category value="${esc(url.searchParams.get('category') ?? '')}"></div>`;
-  return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}" class="row g-2 align-items-center">${src}${cat}${sel('kind', ['mail', 'message', 'file', 'page', 'note', 'report'])}${sel('order', ['newest', 'important'])}${sel('read', ['true', 'false'])}${sel('starred', ['true'])}${sel('route', ['content', 'research-suggested', 'ignore'])}<div class="col-auto"><button class="btn btn-primary btn-sm">Filter</button></div></form></div></div>`;
+function facetSelect(name: string, label: string, buckets: FacetBucket[], selected: string): string {
+  const seen = new Set(buckets.map(b => b.name));
+  const opts = buckets.map(b => `<option value="${esc(b.name)}"${selected === b.name ? ' selected' : ''}>${esc(b.name)} (${b.count})</option>`);
+  if (selected && !seen.has(selected)) opts.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} (0)</option>`);
+  return `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${label}"><option value="">${label}</option>${opts.join('')}</select></div>`;
+}
+
+const searchBox = (q: string, url: URL, facets: Facets) => {
+  const kindSel = `<div class="col-6 col-sm-auto"><select name=kind class="form-select form-select-sm" aria-label="kind"><option value="">kind</option>${ITEM_KINDS.map(o => `<option${url.searchParams.get('kind') === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
+  return `<div class="card mb-3"><div class="card-body"><form action="/search">
+    <div class="input-group mb-2"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" autofocus><button class="btn btn-primary">Search</button></div>
+    <div class="row g-2 align-items-center">${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${kindSel}</div>
+  </form></div></div>`;
+};
+
+function filterBar(url: URL, action: string, facets: Facets): string {
+  const sel = (name: string, opts: readonly string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}"><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
+  return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}" class="row g-2 align-items-center">${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${sel('kind', ITEM_KINDS)}${sel('order', ['newest', 'important'])}${sel('read', ['true', 'false'])}${sel('starred', ['true'])}${sel('route', ROUTES)}<div class="col-auto"><button class="btn btn-primary btn-sm">Filter</button></div></form></div></div>`;
+}
+
+function pager(url: URL, basePath: string, pageNum: number, hasNext: boolean): string {
+  if (pageNum <= 1 && !hasNext) return '';
+  const href = (p: number) => {
+    const q = new URLSearchParams(url.searchParams);
+    if (p <= 1) q.delete('page'); else q.set('page', String(p));
+    const s = q.toString();
+    return s ? `${basePath}?${s}` : basePath;
+  };
+  return `<nav aria-label="Feed pages" class="mt-3 d-flex align-items-center justify-content-between">
+    <span class="text-secondary small">Page ${pageNum}</span>
+    <ul class="pagination m-0">
+      <li class="page-item${pageNum <= 1 ? ' disabled' : ''}">${pageNum > 1 ? `<a class="page-link" href="${esc(href(pageNum - 1))}">Previous</a>` : '<span class="page-link">Previous</span>'}</li>
+      <li class="page-item${hasNext ? '' : ' disabled'}">${hasNext ? `<a class="page-link" href="${esc(href(pageNum + 1))}">Next</a>` : '<span class="page-link">Next</span>'}</li>
+    </ul>
+  </nav>`;
 }
 
 function hits(list: any[]): string {
   if (!list.length) return '<div class="card"><div class="card-body text-secondary">Nothing here.</div></div>';
-  return `<div class="card"><div class="list-group list-group-flush">${list.map(h => `<div class="list-group-item">
+  return `<div class="card"><div class="list-group list-group-flush">${list.map(h => {
+    const unread = !h.read;
+    const starred = Boolean(h.starred);
+    return `<div class="list-group-item">
     <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2">
-      <a href="/item/${h.id}" class="text-reset fw-semibold">${esc(h.title || '(no title)')}</a>
+      <div class="d-flex align-items-center gap-2">
+        ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span>' : ''}
+        <a href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(h.title || '(no title)')}</a>
+        ${starred ? '<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">★</span>' : ''}
+      </div>
       <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
         <span class="badge bg-azure-lt">${esc(h.kind)}</span>
         ${h.category ? `<span class="badge bg-secondary-lt">${esc(h.category)}</span>` : ''}
@@ -231,15 +282,19 @@ function hits(list: any[]): string {
       </div>
     </div>
     ${h.summary || h.snippet ? `<div class="text-secondary small mt-1">${esc(String(h.summary ?? h.snippet).replace(/<\/?b>/g, ''))}</div>` : ''}
-  </div>`).join('')}</div></div>`;
+  </div>`;
+  }).join('')}</div></div>`;
 }
 
 const fmtCost = (c: unknown): string | null =>
   typeof c === 'number' && Number.isFinite(c) ? `${(c > 0 && c < 0.0001 ? c.toFixed(6) : c.toFixed(4))} USD` : null;
 
-function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null): string {
+function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null, duplicates: any[] = []): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
+  const curCategory: string = e.enrich?.categorize?.category ?? '';
+  const curRoute: string = it.route ?? '';
+  const cats = knownCategories();
   const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm') => `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}">${label}</button></form>`;
   const cites: { url: string; title?: string }[] = Array.isArray(e.citations) ? e.citations : [];
   const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
@@ -248,8 +303,12 @@ function itemView(it: any, related: any[], runs: any[], form: () => string, repo
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
   const research = e.research ? `<div class="alert alert-secondary mb-3" role="alert"><strong>Research:</strong> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</div>` : '';
+  const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto">${ROUTES.map(r => `<option value="${r}"${curRoute === r ? ' selected' : ''}>${r}</option>`).join('')}</select><button class="btn btn-outline-secondary btn-sm">Set</button></form>`;
+  const categoryForm = `<form method=post action="/item/${it.id}/category" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-category">Category</label><select id="item-category" name=category class="form-select form-select-sm w-auto"><option value=""${curCategory ? '' : ' selected'} disabled>choose…</option>${cats.map(c => `<option value="${esc(c)}"${curCategory === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><button class="btn btn-outline-secondary btn-sm">Set</button></form>`;
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="badge bg-azure-lt">${esc(it.kind)}</span>
+    ${curCategory ? `<span class="badge bg-secondary-lt">${esc(curCategory)}</span>` : ''}
+    ${curRoute ? `<span class="badge bg-purple-lt">${esc(curRoute)}</span>` : ''}
     <span>from <strong>${esc(it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
@@ -259,17 +318,21 @@ function itemView(it: any, related: any[], runs: any[], form: () => string, repo
   ${parent}
   ${research}
   ${it.held ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
-  <div class="btn-list mb-3">
-    ${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)}
-    ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)}
-    ${btn('research', 'Research this', '', 'btn btn-outline-primary btn-sm')}
-    ${btn('archive', 'Archive')}
-    <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div class="btn-list">
+      ${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)}
+      ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)}
+      ${btn('research', 'Research this', '', 'btn btn-outline-primary btn-sm')}
+      ${btn('archive', 'Archive')}
+      <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>
   </div>
   <div class="card mb-3"><div class="card-body"><pre class="memex-body mb-0">${esc(it.body)}</pre></div></div>
   ${sources}
   ${failedList}
   ${runs.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Research runs</h3></div><div class="list-group list-group-flush">${runs.map(r => { const cost = fmtCost(r.cost_usd); return `<div class="list-group-item">run ${esc(r.id)}: ${esc(r.state)}${cost ? `, ${esc(cost)}` : ''}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</div>`; }).join('')}</div></div>` : ''}
+  ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }
 
