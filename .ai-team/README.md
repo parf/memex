@@ -67,11 +67,20 @@ CTO also owns [usage and workload control](cto.md#usage-and-workload-control).
 ## Start and status
 
 ```bash
-.ai-team/start-agents.sh            # help and status only
+.ai-team/start-agents.sh            # help, roster and status only
+.ai-team/start-agents.sh -r         # roster only: each role's account, its usage and state
 .ai-team/start-agents.sh --run      # open tabs for missing roles
+.ai-team/start-agents.sh --run w1   # open only w1's tab, if missing
 .ai-team/start-agents.sh --roles    # tell active roles to re-read their instructions
-.ai-team/start-agents.sh --stop     # close the team's windows
+.ai-team/start-agents.sh --stop     # close the team's windows except ceo's
+.ai-team/start-agents.sh --stop w2 --dry-run   # show what would close; change nothing
+.ai-team/start-agents.sh --hold w2       # --run skips w2 until --unhold w2 (list in .ai-team/holds.local, untracked)
+.ai-team/start-agents.sh --run --hold-full     # also skip roles whose account is at its cap
 ```
+
+Each role's account is named once, in the `TEAM` table at the top of the script; the launcher, the
+`AB_ACCOUNT` environment variable and the description's ", account X" come from it. Roster usage comes
+from `~/bin/ai-usage -c` when it is installed; without it the usage columns stay blank.
 
 The script never invokes raw `codex`, `claude` or `opencode`; identity, resume and Agent Bus
 integration go through the `ab-*` launchers. Kitty with remote control is required.

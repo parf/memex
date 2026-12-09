@@ -47,3 +47,6 @@ config/memex.json
 # the web package is built on the host (bun run build:web)
 packages/memex-web/dist/
 packages/memex-web/LICENSE.md
+
+# start-agents.sh --hold list, local to this checkout
+.ai-team/holds.local
