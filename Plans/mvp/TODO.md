@@ -37,7 +37,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
 5. **Finding:** №M18 (hybrid search, golden set, per-item trace).
 6. **Second connector, then the contract:** №M5, then №M4.
 7. **Link and research:** №M8, №M9.2.
-8. **Seeing it:** №M15 and №M25, then №M26 after Web Research is complete.
+8. **Seeing it:** №M15, then №M26 after Web Research is complete (№M25 done, [DONE.md](DONE.md#M25)).
 9. **The rest of the slices:** №M6, №M11, №M12, №M14, №M13, №M16, №M19.
 10. **Buffers re-thought from the numbers:** №M23.
 11. **Proof:** №M20.
@@ -161,14 +161,8 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: parf can follow each journey that exists by then in the browser from arrival to enriched item (the chat journey is added with №M6); a source is added through the form, test step included, without editing a file, and the form asked "external models allowed?"; read, unread and starred work and survive a reload; a fetched page cannot load remote content or run script; a request without a session is refused also from the local machine; a write sent from another site's page is refused
   - Depends: №M4, №M8, №M9.2, №M18, and the skeleton's access of №M1; №Q30, №Q38
   - Home: [Web.md](Web.md)
-- [ ] M25 Document Memex Web functionality and pages <a id="M25"></a>
-  - Write two short Markdown documents in `Plans/mvp/`.
-    - **Web Functionality** is a hierarchical bullet list of what Memex Web should support. Cover Browse Documents, New Document Entry through ingest (submit a document or a research request), Config (edit the predefined categories in YAML), and Users and Groups.
-    - **Web Pages** lists the page URLs. Give each a short description and a few bullets describing the content and actions on that page. Mark proposed URLs as planned.
-  - Check both lists against the current web implementation. Use ✅ for what already exists and an unchecked checkbox for what remains. Keep the documents focused on functionality and page contents, with no visual design or layouts.
-  - References: [Web plan](Web.md) and [current web routes](../../src/web/ui.ts).
 - [ ] M26 Refresh the Memex Web UX and fill the gaps using Tabler <a id="M26"></a>
-  - Start after the Web Research work is complete. See [№M9.2](#M9.2) and the [Research plan](Research.md) for the research flow. Use the two checklists from [№M25](#M25) to scope the web work.
+  - Start after the Web Research work is complete. See [№M9.2](#M9.2) and the [Research plan](Research.md) for the research flow. Use the two checklists from [№M25](DONE.md#M25), [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md), to scope the web work.
   - Use Tabler ([№D50](DECISIONS.md#D50)) across the existing web screens and the missing pages and actions from №M25. Cover document browsing and reading, submission of a document or research request, editing the predefined categories in YAML, and managing users and groups.
   - Verify the existing flows still work, including opening a completed research report from its request. Check the new flows in the browser and update the two checklists as each gap closes.
   - See the [Web plan](Web.md) and the [Tabler examples](reports/WebDesignSystems.md).

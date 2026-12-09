@@ -8,7 +8,7 @@ The surface for people in a browser. The full idea list is in the brainstorm thr
 
 The chosen design system is Tabler. [№D50](DECISIONS.md#D50)
 
-The UX refresh and missing web features follow the Web Research work. [№M26](TODO.md#M26)
+The UX refresh and missing web features follow the Web Research work. [№M26](TODO.md#M26) What exists and what remains: [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md).
 
 The licensed Tabler bundle for local development lives in `.local/tabler/` at the checkout root. That directory is gitignored. Check the license for each product before including its assets in a public build. [Tabler licenses](https://tabler.io/license)
 

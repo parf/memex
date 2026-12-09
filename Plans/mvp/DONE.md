@@ -2,6 +2,16 @@
 
 Finished outcomes of [TODO.md](TODO.md), with the same IDs, a short result and the evidence. IDs are never reused ([№H19](DECISIONS.md#H19)).
 
+## 2026-12-09
+
+- [x] M25 Document Memex Web functionality and pages <a id="M25"></a>
+  - Write two short Markdown documents in `Plans/mvp/`.
+    - **Web Functionality** is a hierarchical bullet list of what Memex Web should support. Cover Browse Documents, New Document Entry through ingest (submit a document or a research request), Config (edit the predefined categories in YAML), and Users and Groups.
+    - **Web Pages** lists the page URLs. Give each a short description and a few bullets describing the content and actions on that page. Mark proposed URLs as planned.
+  - Check both lists against the current web implementation. Use ✅ for what already exists and an unchecked checkbox for what remains. Keep the documents focused on functionality and page contents, with no visual design or layouts.
+  - References: [Web plan](Web.md) and [current web routes](../../src/web/ui.ts).
+  > 💬👾 2026-12-09 → done: [WebFunctionality.md](WebFunctionality.md) and [WebPages.md](WebPages.md), checked against `src/web/ui.ts` at dev ac09209. Categories are fixed in code (`DEFAULT_LABELS`), and users and tokens exist in the API and CLI only. Groups do not exist in any layer.
+
 ## 2026-12-02
 
 - [x] M21 The older plans are archived only after FUTURE holds everything <a id="M21"></a>

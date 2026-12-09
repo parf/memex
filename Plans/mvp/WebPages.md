@@ -1,0 +1,98 @@
+# Web Pages
+
+The page URLs of Memex Web. ✅ exists, `[ ]` remains; a URL marked *planned* does not exist yet. What each page is for: [WebFunctionality.md](WebFunctionality.md). Plan: [Web.md](Web.md), [№M25](DONE.md#M25), [№M26](TODO.md#M26). Every page needs a signed-in session, and every action carries a one-time form token ([№H33](DECISIONS.md#H33)).
+
+## `/login` ✅
+
+Sign in with a memex token.
+- ✅ Token field; a refused token says so
+- ✅ Sign out (`POST /logout`) from any page
+- [ ] After sign-in, show who is signed in and with which role
+
+## `/` and `/feed` ✅
+
+The stream of items.
+- ✅ Filters: source, category, kind, order (newest, important), read, starred, route
+- ✅ Each entry: title, kind, source, date, category, summary
+- [ ] Next page past 50 items
+- [ ] Source and category chosen from lists; counts per source and category
+- [ ] Unread and starred markers on each entry
+
+## `/search` ✅
+
+One search box over everything the user may see.
+- ✅ Results like the feed; `source`, `category`, `kind` in the URL
+- [ ] The same filter controls as the feed
+
+## `/item/<id>` ✅
+
+One document.
+- ✅ AI title, summary and tags; body as inert text; source, author, date, original link
+- ✅ Actions: mark read or unread, star, research this, archive, open the original
+- ✅ Related items
+- ✅ For a research request: its runs with state, cost and report link
+- ✅ For a report: its request, mode, cost, sources and pages that failed to open
+- [ ] Duplicates
+- [ ] Change route or category (the API has `route`; the web has no control)
+- [ ] Cited memex items as excerpts and picked links marked ([№D51](DECISIONS.md#D51))
+
+## `/item/<id>/original` ✅
+
+The stored original, as plain text in a sandbox with no script.
+
+## `/add` ✅
+
+Submit a document or a research request.
+- ✅ One field for a link or a text; "research this" switch
+- [ ] A clear choice between document, link research and topic research
+- [ ] Optional title, note and category
+- [ ] File upload
+
+## `/confirm` ✅
+
+What waits for the owner.
+- ✅ Research suggestions → Research
+- ✅ Cost estimates → Go or Decline
+- ✅ Parked jobs → Retry or Drop
+- ✅ Items held by the secret scan → Release or Purge
+
+## `/sources` ✅
+
+Where documents come from.
+- ✅ Table: name, connector, state, external models, research, last run, last error
+- ✅ Pause or resume, sync
+- ✅ Add a source with a test step and the two questions
+- [ ] Edit a source's settings (*planned* `/sources/<name>`)
+
+## `/status` ✅
+
+Health and spending.
+- ✅ Raw status data
+- [ ] Readable sections: arrivals, queues, parked jobs, spending and cost per item, each source's external-models answer, last backup check
+- [ ] Set the daily spending limit
+
+## `/config/categories` *planned*
+
+The predefined categories.
+- [ ] Show the categories and descriptions as YAML
+- [ ] Edit and save, with validation and a preview of affected items
+- [ ] Today they are fixed in code; a stored setting comes first
+
+## `/users` *planned*
+
+Principals and their tokens.
+- [ ] List: name, role, scope (sees private, may research), tokens
+- [ ] Issue a token (shown once), revoke a token
+- [ ] Change scope
+- [ ] Audit log (*planned* `/users/audit`)
+
+## `/groups` *planned*
+
+Groups of principals and what is shared with them.
+- [ ] Create a group, add and remove members
+- [ ] Share an item or a source with a group
+- [ ] Not built in any layer yet: needs the data model first (№M11, [future/Web.md](future/Web.md))
+
+## `/feed.xml` ✅
+
+Private RSS for a reader with a feed token in a header. Not a page.
