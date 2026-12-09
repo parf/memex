@@ -11,7 +11,7 @@ import type { Connectors } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
-import { DEFAULT_LABELS } from '../models/instructions.js';
+import { knownCategories } from '../core/categories.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -308,7 +308,7 @@ export class Api {
   private validCategory(cat: string | undefined): string | undefined {
     const c = cat?.trim();
     if (!c) return undefined;
-    const valid = Object.keys(DEFAULT_LABELS.category);
+    const valid = knownCategories();
     if (!valid.includes(c)) throw new Bad('bad-request', `category is one of ${valid.join(', ')}`);
     return c;
   }
