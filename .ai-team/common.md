@@ -7,7 +7,11 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
 ## Shared work rules
 
 - Repository: resolve with `git rev-parse --show-toplevel` from your starting directory. Work in the
-  `dev` worktree; never touch the live checkout (its runner restarts the live agents on any change).
+  `dev` worktree; never touch the live checkout's code (its runner restarts the live agents on any change).
+- **Plans live in the live checkout** (owner decision 2026-12-09): edit `Plans/mvp/` only there, on
+  `main`, and commit it there. Never switch its branch, never edit anything else in it, and do not edit
+  `Plans/` in `dev` or a task branch. `dev` picks plans up by merging `main`. Every plan commit there
+  restarts the live agents briefly, so batch plan edits.
 - Public repository: no host names, realm, personal paths, addresses or secrets in commits. Do not
   bypass the pre-commit hook. Private values go in `*.dist` twins or stay outside the repository.
 - Project knowledge: [`../Plans/mvp/README.md`](../Plans/mvp/README.md),

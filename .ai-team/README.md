@@ -29,7 +29,10 @@ account capacity.
 ## The repository and the live service
 
 - Development happens in the `dev` worktree (branch `dev`). The live checkout runs the memex agents;
-  its runner restarts them on any change there. Never edit, build or test in the live checkout.
+  its runner restarts them on any change there. Never edit, build or test code in the live checkout.
+- Plans are the exception: `Plans/mvp/` is edited and committed only in the live checkout, on `main`,
+  without switching its branch ([common rules](common.md#shared-work-rules)). `dev` merges `main` to
+  pick them up and does not edit `Plans/`.
 - memex is a public repository. Commits carry no host names, realm, personal paths, mail addresses
   or secrets; the pre-commit hook `scripts/check-private.sh` enforces it. Private settings live in
   `*.dist` twins or outside the repository.
