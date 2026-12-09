@@ -9,7 +9,7 @@ import { canonicalUrl } from '../core/url.js';
 import { addressAllowed } from './fetchguard.js';
 import { ingest } from '../ingest/ingest.js';
 
-export interface LinkAdd { url: string; research?: boolean; note?: string; surface: Surface; by: string }
+export interface LinkAdd { url: string; title?: string; research?: boolean; note?: string; surface: Surface; by: string }
 
 export const linkConnector: Connector = {
   info: {
@@ -22,10 +22,11 @@ export const linkConnector: Connector = {
     const ok = addressAllowed(a.url);
     if (!ok.ok) return [{ kind: 'skip', reason: `address refused: ${ok.reason}` }];
     const url = ok.url;
+    const customTitle = a.title?.trim() ? a.title.trim().slice(0, 300) : null;
     return [{ kind: 'candidate', candidate: {
-      kind: 'page', source: 'link', sourceKey: url, title: url, text: a.note ? a.note : '', url,
+      kind: 'page', source: 'link', sourceKey: url, title: customTitle ?? url, text: a.note ? a.note : '', url,
       original: new TextEncoder().encode(url), surface: a.surface, researchMarker: false, route: 'content', jobs: ['fetch'],
-      extra: { added_by: a.by, link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null } },
+      extra: { added_by: a.by, link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null, ...(customTitle ? { title: customTitle } : {}) } },
     } }];
   },
 };
@@ -72,7 +73,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
       // the fetched page enters through the generic ingest as an update of the link item (D38)
       await ingest(ctx.store, {
-        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (title || p.title || p.final_url || ctx.item.title).slice(0, 300),
+        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (link.title || title || p.title || p.final_url || ctx.item.title).slice(0, 300),
         text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
         originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url },
       }, policy, { maxOriginalBytes: o.maxOriginalBytes });
