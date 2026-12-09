@@ -10,8 +10,10 @@ import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { esc } from './rss.js';
+import { LocalNames } from '../bus/names.js';
+import { userBlock, meView, usersView, issuedView, auditView, statusView, type Who } from './admin.js';
 
-interface Session { hash: string; forms: Set<string>; expires: number }
+interface Session { hash: string; forms: Set<string>; expires: number; who: Who | null }
 
 const DAY = 864e5;
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
@@ -25,10 +27,13 @@ const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/config/categories', label: 'Categories' },
   { href: '/status', label: 'Status' },
 ];
+const ADMIN_NAV = [{ href: '/users', label: 'Users' }];
 
 export class WebUi {
   private sessions = new Map<string, Session>();
-  constructor(private relay: Relay, private secureCookie = false) {}
+  private readonly names: LocalNames;
+  /** `localRealm`: the bus realm memex runs in, for telling local names from another realm's (M27). */
+  constructor(private relay: Relay, private secureCookie = false, localRealm = '') { this.names = new LocalNames(localRealm); }
 
   readonly handle = async (req: Request, url: URL): Promise<Response | null> => {
     const path = url.pathname;
@@ -44,11 +49,14 @@ export class WebUi {
     if (!s || s.expires < Date.now()) { if (sid) this.sessions.delete(sid); return redirect('/login'); }
     const call = (op: string, args: Record<string, unknown> = {}) => this.relay(s.hash, 'web', op, args);
     const form = () => { const f = randomBytes(12).toString('hex'); s.forms.add(f); if (s.forms.size > 200) s.forms.delete(s.forms.values().next().value!); return f; };
+    // every page shows who is signed in (M26 T4); the Users entry is a hint only, the API's roles decide
+    const P = (title: string, body: string, status = 200, active = '') => page(title, body, status, active, s.who, form);
+    const err = (r: ApiResult) => this.err(r, P);
 
     if (req.method === 'POST') {
       const fd = await req.formData().catch(() => null);
       const f = String(fd?.get('_f') ?? '');
-      if (!fd || !s.forms.delete(f)) return page('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403);
+      if (!fd || !s.forms.delete(f)) return P('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403);
       const v = (k: string) => { const x = fd.get(k); return x === null ? undefined : String(x); };
       if (path === '/logout') { this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
       if (path === '/add') {
@@ -62,20 +70,20 @@ export class WebUi {
           if (!isUrl) {
             const cr = await call('categories');
             const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-            return page('Add', '<div class="alert alert-danger" role="alert">Link research requires a single http:// or https:// URL.</div>' + addView(form, { mode, text, title, note, category }, cats), 400, '/add');
+            return P('Add', '<div class="alert alert-danger" role="alert">Link research requires a single http:// or https:// URL.</div>' + addView(form, { mode, text, title, note, category }, cats), 400, '/add');
           }
           const r = await call('link', { url: text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
-          return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
+          return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
         }
         if (mode === 'topic-research') {
           const r = await call('add', { text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
-          return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
+          return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
         }
         const research = v('research') === 'on';
         const r = isUrl
           ? await call('link', { url: text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) })
           : await call('add', { text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
-        return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
+        return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
       }
       const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive)$/);
       if (im) {
@@ -85,13 +93,13 @@ export class WebUi {
         if (im[2] === 'route') args.route = v('route');
         if (im[2] === 'category') args.category = v('category');
         const r = await call(im[2], args);
-        return r.ok ? redirect(`/item/${id}`) : this.err(r);
+        return r.ok ? redirect(`/item/${id}`) : err(r);
       }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
         for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
         const r = await call('confirm', args);
-        return r.ok ? redirect('/confirm') : this.err(r);
+        return r.ok ? redirect('/confirm') : err(r);
       }
       if (path === '/config/categories') {
         const yaml = v('yaml') ?? '';
@@ -99,51 +107,69 @@ export class WebUi {
         if (action === 'save') {
           const r = await call('setcategories', { yaml });
           if (!r.ok) {
-            if (r.error === 'denied') return this.err(r);
-            return page('Categories', categoriesView(yaml, form, { error: r.message }), 400, '/config/categories');
+            if (r.error === 'denied') return err(r);
+            return P('Categories', categoriesView(yaml, form, { error: r.message }), 400, '/config/categories');
           }
           return redirect('/config/categories?saved=1');
         }
         const r = await call('categories', { preview: yaml });
         if (!r.ok) {
-          if (r.error === 'denied') return this.err(r);
-          return page('Categories', categoriesView(yaml, form, { error: r.message }), 400, '/config/categories');
+          if (r.error === 'denied') return err(r);
+          return P('Categories', categoriesView(yaml, form, { error: r.message }), 400, '/config/categories');
         }
         const d = r.data as any;
-        return page('Categories', categoriesView(yaml, form, { preview: d.preview, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
+        return P('Categories', categoriesView(yaml, form, { preview: d.preview, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
       }
       const sm = path.match(/^\/sources\/([^/]+)$/);
       if (sm) {
         let name: string;
-        try { name = decodeURIComponent(sm[1]); } catch { return page('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
+        try { name = decodeURIComponent(sm[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
         const args: Record<string, unknown> = { action: 'set', name };
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
         if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
         if (v('visibility')) args.visibility = v('visibility');
         if (v('priority')?.trim()) {
           const pr = Number(v('priority')!.trim());
-          if (!Number.isFinite(pr)) return page(`Edit source: ${name}`, '<div class="alert alert-danger" role="alert">Priority must be a number.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources');
+          if (!Number.isFinite(pr)) return P(`Edit source: ${name}`, '<div class="alert alert-danger" role="alert">Priority must be a number.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources');
           args.priority = pr;
         }
         if (v('settings')?.trim()) {
           try { args.settings = JSON.parse(v('settings')!); }
-          catch { return page(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources/${encodeURIComponent(name)}" class="btn btn-outline-secondary">Back</a>`, 400, '/sources'); }
+          catch { return P(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources/${encodeURIComponent(name)}" class="btn btn-outline-secondary">Back</a>`, 400, '/sources'); }
         }
         const r = await call('source', args);
-        return r.ok ? redirect('/sources') : this.err(r);
+        return r.ok ? redirect('/sources') : err(r);
+      }
+      if (path === '/users') {
+        const action = v('action');
+        if (action === 'issue') {
+          const name = (v('name') ?? '').trim();
+          const r = await call('token', { action: 'issue', name, role: v('role'), label: (v('label') ?? '').trim() });
+          // the token is shown on this answer only: no redirect, never in an address, never stored here
+          return r.ok ? P('Token issued', issuedView(r.data as any, name), 200, '/users') : err(r);
+        }
+        const r = action === 'revoke' ? await call('token', { action: 'revoke', id: v('id') })
+          : action === 'scope' ? await call('scope', { name: v('name'), ...(v('sees_private') ? { sees_private: v('sees_private') === 'yes' } : {}), ...(v('may_research') ? { may_research: v('may_research') === 'yes' } : {}) })
+          : null;
+        if (!r) return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
+        return r.ok ? redirect('/users') : err(r);
+      }
+      if (path === '/status' && v('action') === 'limit') {
+        const r = await call('limit', { usd: Number(v('usd')) });
+        return r.ok ? redirect('/status') : err(r);
       }
       if (path === '/sources') {
         const args: Record<string, unknown> = { action: v('action'), name: v('name') };
         if (v('connector')) args.connector = v('connector');
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
         if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
-        if (v('settings')?.trim()) { try { args.settings = JSON.parse(v('settings')!); } catch { return page('Sources', '<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources'); } }
+        if (v('settings')?.trim()) { try { args.settings = JSON.parse(v('settings')!); } catch { return P('Sources', '<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources'); } }
         const r = await call('source', args);
-        if (!r.ok) return this.err(r);
-        if (args.action === 'test') return page('Source test', `<div class="card mb-3"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, 200, '/sources');
+        if (!r.ok) return err(r);
+        if (args.action === 'test') return P('Source test', `<div class="card mb-3"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, 200, '/sources');
         return redirect('/sources');
       }
-      return page('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
+      return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
     }
 
     // ---- screens ----
@@ -153,34 +179,34 @@ export class WebUi {
       const args: Record<string, unknown> = { limit: pageSize + 1, offset: (pageNum - 1) * pageSize };
       for (const k of ['source', 'category', 'kind', 'order', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
       const [r, fac] = await Promise.all([call('feed', args), call('facets')]);
-      if (!r.ok) return this.err(r);
+      if (!r.ok) return err(r);
       const rows = r.data as any[];
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      return page('Feed', filterBar(url, '/', facets) + hits(items) + pager(url, '/', pageNum, hasNext), 200, '/');
+      return P('Feed', filterBar(url, '/', facets) + hits(items) + pager(url, '/', pageNum, hasNext), 200, '/');
     }
     if (path === '/search') {
       const q = url.searchParams.get('q') ?? '';
       const fac = await call('facets');
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      if (!q.trim()) return page('Search', searchBox(q, url, facets), 200, '/search');
+      if (!q.trim()) return P('Search', searchBox(q, url, facets), 200, '/search');
       const args: Record<string, unknown> = { q, limit: 50 };
       for (const k of ['source', 'category', 'kind']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
       const r = await call('search', args);
-      return r.ok ? page('Search', searchBox(q, url, facets) + hits(r.data as any[]), 200, '/search') : this.err(r);
+      return r.ok ? P('Search', searchBox(q, url, facets) + hits(r.data as any[]), 200, '/search') : err(r);
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
     if (it) {
       const id = Number(it[1]);
       if (it[2]) {
         const r = await call('original', { id });
-        if (!r.ok) return this.err(r);
+        if (!r.ok) return err(r);
         const d = r.data as any;
         return new Response(d.text ?? `(binary, ${d.size} bytes)`, { headers: { 'content-type': 'text/plain; charset=utf-8', 'content-security-policy': "sandbox; default-src 'none'", 'cache-control': 'no-store' } });
       }
       const r = await call('get', { id });
-      if (!r.ok) return this.err(r);
+      if (!r.ok) return err(r);
       const item = r.data as any;
       const rawCites: any[] = Array.isArray(item.extra?.citations) ? item.extra.citations : [];
       const citeIds: number[] = [...new Set(
@@ -207,41 +233,59 @@ export class WebUi {
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
       const cr = await call('categories');   // the stored list (admin); others see the defaults and the API refuses their change
       const catList = Object.keys(cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category);
-      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList), 200, '/');
+      return P(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList), 200, '/');
     }
     if (path === '/add') {
       const cr = await call('categories');
       const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-      return page('Add', addView(form, {}, cats), 200, '/add');
+      return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
       const [st, sug, held] = await Promise.all([call('status'), call('suggestions'), call('held')]);
-      if (!st.ok) return this.err(st);
-      return page('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form), 200, '/confirm');
+      if (!st.ok) return err(st);
+      return P('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form), 200, '/confirm');
     }
     if (path === '/sources') {
       const r = await call('sources');
-      return r.ok ? page('Sources', sourcesView(r.data as any, form), 200, '/sources') : this.err(r);
+      return r.ok ? P('Sources', sourcesView(r.data as any, form), 200, '/sources') : err(r);
     }
     const smGet = path.match(/^\/sources\/([^/]+)$/);
     if (smGet) {
       let name: string;
-      try { name = decodeURIComponent(smGet[1]); } catch { return page('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
+      try { name = decodeURIComponent(smGet[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
       const r = await call('sources');
-      if (!r.ok) return this.err(r);
+      if (!r.ok) return err(r);
       const src = ((r.data as any).sources ?? []).find((x: any) => x.name === name);
-      if (!src) return page('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
-      return page(`Edit source: ${src.name}`, sourceEditView(src, form), 200, '/sources');
+      if (!src) return P('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
+      return P(`Edit source: ${src.name}`, sourceEditView(src, form), 200, '/sources');
     }
     if (path === '/config/categories') {
       const r = await call('categories');
-      if (!r.ok) return this.err(r);
+      if (!r.ok) return err(r);
       const d = r.data as any;
-      return page('Categories', categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
+      return P('Categories', categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
     }
     if (path === '/status') {
       const r = await call('status');
-      return r.ok ? page('Status', `<div class="card"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div>`, 200, '/status') : this.err(r);
+      if (!r.ok) return err(r);
+      const admin = s.who?.role === 'admin';
+      const usage = admin ? await call('usage', { days: 7 }) : null;
+      return P('Status', statusView(r.data, usage?.ok ? usage.data : null, admin, form), 200, '/status');
+    }
+    if (path === '/me') {
+      const r = await call('help');
+      if (!r.ok) return err(r);
+      s.who = whoOf(r.data) ?? s.who;   // the shell refreshes here; elsewhere it shows what sign-in read
+      return P('Signed in', meView(r.data as any), 200, '/me');
+    }
+    if (path === '/users') {
+      const r = await call('principals');
+      return r.ok ? P('Users', usersView(r.data as any[], form, this.names), 200, '/users') : err(r);
+    }
+    if (path === '/users/audit') {
+      const before = Number(url.searchParams.get('before'));
+      const r = await call('audit', { limit: 50, ...(Number.isInteger(before) && before > 0 ? { before } : {}) });
+      return r.ok ? P('Audit log', auditView(r.data as any[], 50), 200, '/users') : err(r);
     }
     return null;
   };
@@ -254,14 +298,14 @@ export class WebUi {
     const r = await this.relay(hash, 'web', 'help', {});
     if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401);
     const sid = randomBytes(24).toString('base64url');
-    this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY });
+    this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY, who: whoOf(r.data) });
     return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 86400}${this.secureCookie ? '; Secure' : ''}`);
   }
 
-  private err(r: ApiResult): Response {
-    if (r.ok) return page('OK', '');
+  private err(r: ApiResult, P: (title: string, body: string, status?: number) => Response = page): Response {
+    if (r.ok) return P('OK', '');
     if (r.message === 'no valid token') return redirect('/login');
-    return page('Not possible', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>`, r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500);
+    return P('Not possible', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>`, r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500);
   }
 }
 
@@ -556,13 +600,20 @@ function authPage(title: string, body: string, status = 200): Response {
   return htmlResponse(html, status);
 }
 
-function page(title: string, body: string, status = 200, active = ''): Response {
-  const nav = NAV_ITEMS.map(n => `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('');
+/** The signed-in principal from a `help` answer. */
+function whoOf(d: unknown): Who | null {
+  const y = (d as any)?.you;
+  return y ? { name: String(y.name), role: String(y.role) } : null;
+}
+
+function page(title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string): Response {
+  const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('');
   const html = `${head(title)}<body><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
         <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold">memex</a>
+        ${form ? userBlock(who, form) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
       </div>
     </header>

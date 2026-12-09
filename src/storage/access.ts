@@ -1,6 +1,8 @@
 // Storage: principals, tokens (kept only as hashes), the audit log and backup records (Access.md, Ops.md).
 import type { PGlite } from '@electric-sql/pglite';
 
+export interface TokenInfo { id: string; label: string; created_at: string; last_used: string | null }
+
 export interface PrincipalRow { name: string; user_name: string; role: string; sees_private: boolean; may_research: boolean }
 
 export class AccessRepo {
@@ -23,10 +25,13 @@ export class AccessRepo {
     return (r.affectedRows ?? 0) > 0;
   }
 
-  async principals(): Promise<(PrincipalRow & { tokens: number })[]> {
+  /** Every principal with its active tokens (id, label, dates: never the hash). */
+  async principals(): Promise<(PrincipalRow & { tokens: number; token_list: TokenInfo[] })[]> {
     const r = await this.db.query<any>(`select p.name,p.user_name,p.role,p.sees_private,p.may_research,
       (select count(*)::int from tokens t where t.principal=p.name and t.revoked_at is null) tokens from principals p order by p.name`);
-    return r.rows;
+    const t = await this.db.query<TokenInfo & { principal: string }>(`select id, principal, label, created_at::text created_at, last_used::text last_used
+      from tokens where revoked_at is null order by created_at, id`);
+    return r.rows.map(p => ({ ...p, token_list: t.rows.filter(x => x.principal === p.name).map(({ principal: _, ...x }) => x) }));
   }
 
   async addToken(id: string, hash: string, principal: string, label: string): Promise<void> {
@@ -50,8 +55,10 @@ export class AccessRepo {
     await this.db.query(`insert into audit(principal,op,target,detail) values($1,$2,$3,$4)`, [principal, op, target, JSON.stringify(detail)]);
   }
 
-  async auditLog(limit = 50): Promise<{ at: string; principal: string; op: string; target: string | null; detail: unknown }[]> {
-    return (await this.db.query<any>(`select at,principal,op,target,detail from audit order by id desc limit $1`, [limit])).rows;
+  /** The newest audit lines first; `before` (an id) pages back. */
+  async auditLog(limit = 50, before: number | null = null): Promise<{ id: number; at: string; principal: string; op: string; target: string | null; detail: unknown }[]> {
+    return (await this.db.query<any>(`select id::int id,at,principal,op,target,detail from audit where ($2::bigint is null or id < $2) order by id desc limit $1`,
+      [Math.max(1, Math.min(limit, 500)), before])).rows;
   }
 
   async addBackup(path: string, size: number, items: number): Promise<number> {
