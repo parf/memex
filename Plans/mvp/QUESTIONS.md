@@ -70,7 +70,7 @@ The middle column is the hypothesis the plan runs on until parf answers. Each th
 | №Q10 | Which senders are trusted? | **Answered by parf** ([№D49](DECISIONS.md#D49)): "all incoming sources are responsible. not us, we are end guys". memex keeps no sender list; what a source delivers is trusted. The sender filter (accept-from) is the Agent Bus mail agent's part | [№M5](TODO.md#M5) |
 | №Q11 | Email: require a passing DKIM / SPF result? | **Answered by parf: no** ([№D48](DECISIONS.md#D48)): "mail server is RESPONSIBLE for spam & SPF - not us". The accept-from list is a filter in the Agent Bus mail agent ([№D49](DECISIONS.md#D49)) | [№M5](TODO.md#M5) |
 | №Q12 | Slack and Telegram: what feeds memex? | One dedicated chat or channel per source | [№M6](TODO.md#M6) |
-| №Q14 | Who writes the wiki pages? | Nobody in the MVP: items stay in memex ([№H7](DECISIONS.md#H7)) | [№M9.2](TODO.md#M9.2), with №Q88 |
+| №Q14 | Who writes the wiki pages? | Nobody in the MVP: items stay in memex ([№H7](DECISIONS.md#H7)) | [№M9.2](DONE.md#M9.2), with №Q88 |
 | №Q17 | Who may call the agent? | parf as owner and admin, plus the upstream agents that forward to it. Every other caller is a principal with its own scope, by default nothing private ([№H30](DECISIONS.md#H30)) | [№M12](TODO.md#M12) |
 | №Q19 | How does the Agent Bus runner serve the checkout? | The package directory is a link to the checkout | [№M1](TODO.md#M1) |
 | №Q20 | Use the field names of memex's original design (AI-K-DB, wiki page `ai-k-db`)? | Yes | [№M2](TODO.md#M2) |

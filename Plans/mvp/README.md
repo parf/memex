@@ -28,7 +28,7 @@ parf: "D3 + сквозной путь" ([№D33](DECISIONS.md#D33)). All subsyst
 4. **Paid enrichment behind the daily limit** ([№M22](TODO.md#M22), [№M17](TODO.md#M17), [№M9.1](TODO.md#M9.1), [№M10](TODO.md#M10)).
 5. **Finding** ([№M18](TODO.md#M18)): hybrid search measured by a golden set, and a trace per item.
 6. **Mail as the second connector, then the connector contract drawn from the two** ([№M5](TODO.md#M5), [№M4](TODO.md#M4)).
-7. **Link and research** ([№M8](TODO.md#M8), [№M9.2](TODO.md#M9.2)).
+7. **Link and research** ([№M8](TODO.md#M8), [№M9.2](DONE.md#M9.2)).
 8. **The web surface** ([№M15](TODO.md#M15)), then the remaining slices and the final soak.
 
 The plan carries no durations ([№D36](DECISIONS.md#D36)): it is built by AI coding agents, the whole is a few days of work and the spike a matter of hours. The order is there for early feedback and to catch a wrong hypothesis, not for the calendar.
@@ -159,7 +159,7 @@ Kept as product scope in [FUTURE.md](FUTURE.md), by subsystem; each page's "Not 
 None. [№Q102](RESOLVED.md#Q102) is answered: the database stays in `~/var/memex/` ([№D11](DECISIONS.md#D11)); the Agent Bus team is asked to make it writable for `#memex` only. After the AB expert review r1, §1 to §6 the Agent Bus questions were settled by the Agent Bus team (2026-12-01; [DECISIONS.md](DECISIONS.md#decided-by-the-agent-bus-team)): FileScan will deliver to an agent that confirms each change (ticket T-58, answers [№Q101](RESOLVED.md#Q101)); executor pools stay fixed, which is the gap with "on-demand" in [№D42](DECISIONS.md#D42); web search is for later ([№Q98](RESOLVED.md#Q98)). [№Q90](RESOLVED.md#Q90) is answered by fact: `#fetch` exists. Host configuration is asked of the Agent Bus team when a step needs it ([Bus.md](Bus.md#built-on-agent-bus)). With the walking skeleton ([№D33](DECISIONS.md#D33)) the two questions that would have blocked the start are decided from evidence:
 
 - [№Q45](QUESTIONS.md#Q45), the database engine, and [№Q89](QUESTIONS.md#Q89), where model calls and vectors live: from what [№M0](TODO.md#M0) finds, confirmed by parf.
-- [№Q88](RESOLVED.md#Q88), what a research run produces and who does the research, is needed before [№M9.2](TODO.md#M9.2) and is in "Tomorrow".
+- [№Q88](RESOLVED.md#Q88), what a research run produces and who does the research, is needed before [№M9.2](DONE.md#M9.2) and is in "Tomorrow".
 
 Everything else is sorted there into "Tomorrow" and "Later", with the hypothesis the plan runs on meanwhile ([№D6](DECISIONS.md#D6)).
 

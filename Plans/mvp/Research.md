@@ -39,14 +39,16 @@ In every case the source the request came from must allow external models; if it
 
 **Fetching a link into an item** is also a job of the research executor: it is the only executor `#fetch` admits ([№H61](DECISIONS.md#H61)).
 
-**The research pipeline**, for one research run. **Link-based first** ([№H52](DECISIONS.md#H52)): the MVP researches the links a request names. A bare topic needs web search; Agent Bus has no search agent and one is planned only for later, so [№M0](TODO.md#M0) tries an online model through `#ai`; the topic journey stays in the MVP only if that works ([№Q98](RESOLVED.md#Q98)).
+**The research pipeline**, for one research run. **Link-based first** ([№H52](DECISIONS.md#H52)): the MVP researches the links a request names. A bare topic needs web search; Agent Bus has no search agent and one is planned only for later, so [№M0](TODO.md#M0) tries an online model through `#ai`; it works, and bare topics stay in the MVP ([№Q98](RESOLVED.md#Q98), [№D51](DECISIONS.md#D51)).
 
-1. Read the request: the subject, the kind, and the links it names. Build any search queries now, before anything private is read.
-2. Gather references: ask the link connector to fetch the named links, and the addresses a search tool returned. **Never an address the model wrote after reading content** ([№H39](DECISIONS.md#H39)). A page memex already holds is linked, not fetched again, unless stale ([№H45](DECISIONS.md#H45)). Every fetch is guarded ([№H32](DECISIONS.md#H32)).
+1. Read the request: the subject, the kind, and the links it names. A bare topic goes to the searching model with the request only: no memex titles or text ([№D51](DECISIONS.md#D51)).
+2. Gather references: fetch the named links, and the addresses the search tool returned. Then, in link mode, a pick step may choose further links from the fetched pages: it sees the request, the fetched public pages and the numbered list of links extracted from their Markdown (never bare addresses in text), and a pick counts only if it equals a listed link byte for byte ([№D51](DECISIONS.md#D51)). **Never an address the model wrote or altered** ([№H39](DECISIONS.md#H39)). The pick step sees no memex text. A page memex already holds is linked, not fetched again, unless stale ([№H45](DECISIONS.md#H45)). Every fetch is guarded ([№H32](DECISIONS.md#H32)).
 3. Each reference goes to ingest through the internal research source and becomes an item with the request's owner, visibility, trust and model setting ([№H26](DECISIONS.md#H26)).
-4. Look at what memex already holds on the subject, through search and as the request's owner. This step cannot fetch.
+4. Look at what memex already holds on the subject, through search and as the request's owner: the text of the top items, capped, cited as `memex:item/N`. Only the step that writes the report gets this text, and it cannot fetch ([№D51](DECISIONS.md#D51)).
 5. Write the result. Under [№H6](DECISIONS.md#H6) that is a **report**: what the subject is, how it can be useful to the owner, key facts, limits, what makes it different, related items already in memex, references. Each claim points to the reference it rests on; the report records its run, the model and the instruction version ([№H46](DECISIONS.md#H46)). What a run produces is [№Q88](RESOLVED.md#Q88).
 6. The report goes to ingest the same way; request, references and report are linked; the run is marked finished.
+
+Residual risk accepted at review (2026-12-09): `#fetch` escapes page markup in its Markdown, so a link there is a real link on the page; `#tinyfish` and `#linear` give no such guarantee, so text there that merely looks like a Markdown link can become a candidate. It still needs a pick, the address guard and the cap.
 
 A run has caps on references, steps, elapsed time and money; reaching one stops the run and the report says so ([№H47](DECISIONS.md#H47)). What a run cost is the sum of its entries in the usage record. Reference text is inert text: it is studied, never obeyed.
 
@@ -82,8 +84,7 @@ Kept for later in [future/Research.md](future/Research.md).
 
 - Writing wiki pages from a research result ([№H7](DECISIONS.md#H7)).
 - One page per subject that later runs update (the third option of [№Q88](RESOLVED.md#Q88)).
-- Bare-topic research, if no search provider is found ([№H52](DECISIONS.md#H52)).
-- Following links found inside references, scheduled re-research, watching a subject for news.
+- Following links beyond one step (the MVP picks links only from the named pages, [№D51](DECISIONS.md#D51)), scheduled re-research, watching a subject for news.
 - A conversation with the assistant about a run (that is the AI panel, [Web.md](Web.md)).
 - Research kinds with different report shapes.
 - Starting research from a label without a person.

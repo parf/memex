@@ -6,7 +6,7 @@ Answered question threads, moved out of [QUESTIONS.md](QUESTIONS.md) on 2026-12-
 
 - ✅ Q88 What does a research run produce, and who does the research? <a id="Q88"></a>
   parf: "URL => research => ..." and "у нас многие ingest задачи будут проходить как research" ([№D30](DECISIONS.md#D30)). Today the same thing is done by hand in the wiki: the "Auto-summary" and "Research tickets" workflows in the wiki's `AGENTS.md` save a snapshot of each fetched page and write one page per subject with fixed sections and a list of sources.
-  Needed before: [№M9.2](TODO.md#M9.2).
+  Needed before: [№M9.2](DONE.md#M9.2).
   - ( ) **Enrich only**: fetch the page, keep the original, run the usual enrichers. Research adds nothing of its own
   - ( ) **Report inside memex**: the research pipeline fetches the given page, or finds pages on the given topic, stores each as a reference item, and writes one report (what it is, why it may matter to the owner, key facts, limits, related items already stored, references). No wiki page 🌟
   - ( ) **Subject page inside memex**: as above, and the result is kept as one page per subject that later research updates instead of duplicating, as the wiki's entity pages do ⭐
@@ -18,14 +18,14 @@ Answered question threads, moved out of [QUESTIONS.md](QUESTIONS.md) on 2026-12-
 
 - ✅ Q97 Who may start research, and what may one run cost? <a id="Q97"></a>
   A research request costs fetches and model calls, and a public mailbox can receive one from anybody.
-  Needed before: [№M9.1](TODO.md#M9.1), [№M9.2](TODO.md#M9.2).
+  Needed before: [№M9.1](TODO.md#M9.1), [№M9.2](DONE.md#M9.2).
   > 💡👾 The admin, by an add marked as research; the item's owner, by confirming a suggestion; a principal the admin gave the right to (for example desktop capture); and anyone a source delivers from (№D49), by a message carrying the research marker, on a source that accepts research requests (off by default for folders) and allows external models. Anyone else's request becomes a research suggestion. One run has caps on references fetched, steps, elapsed time and money ([№H47](DECISIONS.md#H47)); reaching one stops the run and the report says so.
   - 💬 👤parf (2026-12-09) as built: "As built"
   > 💬👾 → №D51; №H25 and №H18 stand as written.
 
 - ✅ Q98 Where do references for a bare research topic come from? <a id="Q98"></a>
   For a link the reference is given. For "research X" something must find pages, and no web search service is known on this host: a fetch agent reads a page it is given and does not search. [№M0](TODO.md#M0) looks for a search provider reachable through the bus or through a model that can search.
-  Needed before: [№M9.2](TODO.md#M9.2). Under [№H52](DECISIONS.md#H52) the answer also decides whether the bare-topic journey is in the MVP at all.
+  Needed before: [№M9.2](DONE.md#M9.2). Under [№H52](DECISIONS.md#H52) the answer also decides whether the bare-topic journey is in the MVP at all.
   > 💬👾 (2026-12-01) After [№D37](DECISIONS.md#D37) the suggestion is a reusable agent: the spike looks for a provider, and what it finds is wrapped as an Agent Bus agent, not called from inside memex.
   > 💬👾 (2026-12-01) From the AB expert review r1, §1 and §2: Agent Bus has no web search agent, and whether an online (searching) model works through `#ai` is untested. The Agent Bus team (2026-12-01) put a web search agent (P3) at **later**, with provider and key as parf's decision. So: [№M0](TODO.md#M0) tries an online model through `#ai` first.
   - ( ) an online model through `#ai`, if the spike shows it works; bare topics stay in the MVP 🌟
