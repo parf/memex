@@ -24,7 +24,7 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 
 **Shape** ([№D33](DECISIONS.md#D33)): a walking skeleton. Every subsystem keeps its MVP slice ([№D3](DECISIONS.md#D3)), and the order below is a path that works end to end from the skeleton on and is widened step by step. **No durations** ([№D36](DECISIONS.md#D36)): this is built by AI coding agents, the whole of it is a few days of work and the spike is a matter of hours; the order matters for early feedback and for catching a wrong hypothesis, not for the calendar.
 
-IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). Next free ID: **M28**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
+IDs are **M0, M1, …**, never reused or renumbered ([№H19](DECISIONS.md#H19)). №M9 was split into №M9.1 and №M9.2 (written M9a and M9b before [№D35](DECISIONS.md#D35)); the worker and job queue were taken out of №M10 as №M22; the spike №M0 was added by [№D33](DECISIONS.md#D33). №M23 was added by [№D44](DECISIONS.md#D44). №M28 was split out of №M26 by parf on 2026-12-09. Next free ID: **M29**. For what is built now this file replaces the older plan's TODO (in the owner's wiki), which stays where it is; the [map](#where-the-older-tasks-went) at the end says where each of its tasks A.1 to F.6 went. Work after the MVP: [FUTURE.md](FUTURE.md), one page per subsystem.
 
 Each outcome has **Builds** (what exists afterwards), **Includes** (what is inside the scope), **Acceptance** (how we know) and **Depends** (tasks and questions). No question blocks the start: [QUESTIONS.md](QUESTIONS.md#right-now) has nothing in "Right now" (two lines of №M0 still need parf to act, see there), and for every other question the stated hypothesis applies until parf answers.
 
@@ -173,7 +173,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
     - **T3a Entry** (W3): on Add, a clear choice of document, link research or topic research; an optional title, note and category; editing a source at `/sources/<name>` over the existing `set` operation. File upload only if an ingest operation for it exists; otherwise it stays open with a note.
     - **T3b Categories** (W3, gated: config write and storage): the categories move from code (`DEFAULT_LABELS`) to a stored setting with the code list as the default, then `/config/categories` shows them as YAML, validates before saving, and previews the items whose category would no longer exist. Triage reads the stored list.
     - **T4 Users and status** (W1 after №M27, gated: access and tokens): admin-only `/users` (principals, role, scope, tokens; issue a token shown once, revoke it, change scope) and `/users/audit`, over the existing operations; who is signed in and what they may do; `/status` as a readable page; setting the daily limit. A non-admin session gets a refusal on each of these pages and actions.
-    - **Groups**: not in №M26. Groups exist in no layer, and they need a data model and access rules (who sees what through a group) that belong with №M11. Proposed as a milestone of their own after №M11; owner decision through CEO.
+    - **Groups**: moved out of №M26 to [№M28](#M28), after №M11 (parf, 2026-12-09).
 
 ## The rest of the slices
 
@@ -186,6 +186,11 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Builds: on top of the skeleton's owner, filter and admin token: a principal with role and scope for every bus agent and token client; one token per client with fixed rights ([№H30](DECISIONS.md#H30), [№H54](DECISIONS.md#H54))
   - Acceptance: a newly made AI-client token sees nothing private until its scope is widened, and is refused every admin operation; a syndication token reads its feed and nothing else; an upstream agent can deliver to its source and nothing else; a "research this" from a client token without the right to start research leaves a suggestion and opens no run; the hidden-item test of №M1 still passes on search, feed, counts, similar and related items
   - Depends: №M1; №Q40, №Q67, №Q17, №Q37
+  - Home: [Access.md](Access.md)
+- [ ] M28 Groups of principals <a id="M28"></a>
+  - Builds: groups of principals and sharing an item or a source with a group: the data model, the access rules for what a member sees through a group, and the web page `/groups` ([WebPages.md](WebPages.md#groups-planned))
+  - Acceptance: a member sees what is shared with the group and nothing else of the owner's; leaving a group removes that view; the hidden-item tests of №M1 and №M11 extend to groups on search, feed, counts, similar and related items; only the admin creates groups and changes their members
+  - Depends: №M11. Split out of [№M26](#M26) by parf, 2026-12-09
   - Home: [Access.md](Access.md)
 - [ ] M12 One set of operations, mirrored on the bus <a id="M12"></a>
   - Builds: the full operation list of [Api.md](Api.md) with the principals allowed for each; the whole bus surface

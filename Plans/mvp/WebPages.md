@@ -91,7 +91,7 @@ Principals and their tokens.
 Groups of principals and what is shared with them.
 - [ ] Create a group, add and remove members
 - [ ] Share an item or a source with a group
-- [ ] Not built in any layer yet: needs the data model first (№M11, [future/Web.md](future/Web.md))
+- [ ] Not built in any layer yet: needs the data model first. Planned in [№M28](TODO.md#M28), after №M11, not in №M26
 
 ## `/feed.xml` ✅
 

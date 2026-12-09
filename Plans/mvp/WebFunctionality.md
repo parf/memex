@@ -70,7 +70,7 @@ What Memex Web supports, checked against the current web code ([`src/web/ui.ts`]
   - [ ] Change a principal's scope: sees private items, may start research (API only)
   - [ ] Audit log of access changes (API only)
 - Groups
-  - [ ] Groups of principals, and sharing items with a group (not built; [future/Web.md](future/Web.md), №M11)
+  - [ ] Groups of principals, and sharing items with a group (not built; [№M28](TODO.md#M28), after №M11)
 - Session
   - ✅ Sign in with a memex token, sign out
   - [ ] See who you are signed in as and what you may do
