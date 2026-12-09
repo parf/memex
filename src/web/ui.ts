@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
+import { DEFAULT_LABELS } from '../models/instructions.js';
 import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { esc } from './rss.js';
@@ -49,9 +50,25 @@ export class WebUi {
       const v = (k: string) => { const x = fd.get(k); return x === null ? undefined : String(x); };
       if (path === '/logout') { this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
       if (path === '/add') {
+        const mode = v('mode') ?? 'document';
         const text = (v('text') ?? '').trim();
+        const title = (v('title') ?? '').trim() || undefined;
+        const note = (v('note') ?? '').trim() || undefined;
+        const category = (v('category') ?? '').trim() || undefined;
+        const isUrl = /^https?:\/\/\S+$/i.test(text);
+        if (mode === 'link-research') {
+          if (!isUrl) return page('Add', '<div class="alert alert-danger" role="alert">Link research requires a single http:// or https:// URL.</div>' + addView(form, { mode, text, title, note, category }), 400, '/add');
+          const r = await call('link', { url: text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
+          return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
+        }
+        if (mode === 'topic-research') {
+          const r = await call('add', { text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
+          return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
+        }
         const research = v('research') === 'on';
-        const r = /^https?:\/\/\S+$/i.test(text) ? await call('link', { url: text, research }) : await call('add', { text, research });
+        const r = isUrl
+          ? await call('link', { url: text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) })
+          : await call('add', { text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
         return r.ok ? redirect(`/item/${(r.data as any).id}`) : this.err(r);
       }
       const im = path.match(/^\/item\/(\d+)\/(mark|research|route|archive)$/);
@@ -68,6 +85,26 @@ export class WebUi {
         for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
         const r = await call('confirm', args);
         return r.ok ? redirect('/confirm') : this.err(r);
+      }
+      const sm = path.match(/^\/sources\/([^/]+)$/);
+      if (sm) {
+        let name: string;
+        try { name = decodeURIComponent(sm[1]); } catch { return page('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
+        const args: Record<string, unknown> = { action: 'set', name };
+        if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
+        if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
+        if (v('visibility')) args.visibility = v('visibility');
+        if (v('priority')?.trim()) {
+          const pr = Number(v('priority')!.trim());
+          if (!Number.isFinite(pr)) return page(`Edit source: ${name}`, '<div class="alert alert-danger" role="alert">Priority must be a number.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources');
+          args.priority = pr;
+        }
+        if (v('settings')?.trim()) {
+          try { args.settings = JSON.parse(v('settings')!); }
+          catch { return page(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources/${encodeURIComponent(name)}" class="btn btn-outline-secondary">Back</a>`, 400, '/sources'); }
+        }
+        const r = await call('source', args);
+        return r.ok ? redirect('/sources') : this.err(r);
       }
       if (path === '/sources') {
         const args: Record<string, unknown> = { action: v('action'), name: v('name') };
@@ -118,12 +155,7 @@ export class WebUi {
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
       return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun), 200, '/');
     }
-    if (path === '/add') {
-      return page('Add', `<div class="card"><div class="card-body"><form method=post action="/add">${hidden(form())}
-        <div class="mb-3"><label class="form-label" for="add-text">Link or text</label><textarea id="add-text" name=text class="form-control" rows=6 placeholder="A link or a text" required></textarea></div>
-        <div class="mb-3"><label class="form-check"><input type=checkbox name=research class="form-check-input"><span class="form-check-label">research this</span></label></div>
-        <button class="btn btn-primary">Add</button></form></div></div>`, 200, '/add');
-    }
+    if (path === '/add') return page('Add', addView(form), 200, '/add');
     if (path === '/confirm') {
       const [st, sug, held] = await Promise.all([call('status'), call('suggestions'), call('held')]);
       if (!st.ok) return this.err(st);
@@ -132,6 +164,16 @@ export class WebUi {
     if (path === '/sources') {
       const r = await call('sources');
       return r.ok ? page('Sources', sourcesView(r.data as any, form), 200, '/sources') : this.err(r);
+    }
+    const smGet = path.match(/^\/sources\/([^/]+)$/);
+    if (smGet) {
+      let name: string;
+      try { name = decodeURIComponent(smGet[1]); } catch { return page('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
+      const r = await call('sources');
+      if (!r.ok) return this.err(r);
+      const src = ((r.data as any).sources ?? []).find((x: any) => x.name === name);
+      if (!src) return page('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
+      return page(`Edit source: ${src.name}`, sourceEditView(src, form), 200, '/sources');
     }
     if (path === '/status') {
       const r = await call('status');
@@ -245,17 +287,78 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string): stri
     card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);
 }
 
+function addView(form: () => string, vals: { mode?: string; text?: string; title?: string; note?: string; category?: string } = {}): string {
+  const mode = vals.mode ?? 'document';
+  const opt = (val: string, label: string, hint: string) => `<label class="form-selectgroup-item flex-fill">
+    <input type="radio" name="mode" value="${val}" class="form-selectgroup-input"${mode === val ? ' checked' : ''}>
+    <span class="form-selectgroup-label d-flex flex-column align-items-start text-start p-3">
+      <span class="fw-semibold">${label}</span>
+      <span class="text-secondary small">${hint}</span>
+    </span>
+  </label>`;
+  const cats = Object.entries(DEFAULT_LABELS.category)
+    .map(([k, desc]) => `<option value="${esc(k)}"${vals.category === k ? ' selected' : ''}>${esc(k)} — ${esc(desc)}</option>`).join('');
+  return `<div class="card"><div class="card-body"><form method=post action="/add">${hidden(form())}
+    <div class="mb-3">
+      <label class="form-label">What are you submitting?</label>
+      <div class="form-selectgroup form-selectgroup-boxes d-flex flex-column flex-md-row gap-2">
+        ${opt('document', 'Document', 'Save a note or fetch a web link')}
+        ${opt('link-research', 'Link research', 'Fetch a URL and run AI research on it')}
+        ${opt('topic-research', 'Topic research', 'Research a bare topic or question on the web + your KB')}
+      </div>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="add-text">Link, text, or research topic</label>
+      <textarea id="add-text" name="text" class="form-control" rows="6" placeholder="Paste a URL, write a note, or state a topic to research" required>${esc(vals.text ?? '')}</textarea>
+    </div>
+    <div class="row g-3 mb-3">
+      <div class="col-md-6">
+        <label class="form-label" for="add-title">Title <span class="text-secondary fw-normal">(optional)</span></label>
+        <input id="add-title" name="title" class="form-control" placeholder="Optional title" value="${esc(vals.title ?? '')}">
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="add-category">Category <span class="text-secondary fw-normal">(optional)</span></label>
+        <select id="add-category" name="category" class="form-select"><option value="">Auto (triage)</option>${cats}</select>
+      </div>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="add-note">Note <span class="text-secondary fw-normal">(optional)</span></label>
+      <textarea id="add-note" name="note" class="form-control" rows="2" placeholder="Optional context or why this matters">${esc(vals.note ?? '')}</textarea>
+    </div>
+    <button class="btn btn-primary">Add</button>
+  </form></div></div>`;
+}
+
+function sourceEditView(s: any, form: () => string): string {
+  const action = `/sources/${encodeURIComponent(s.name)}`;
+  const yesNo = (id: string, name: string, label: string, cur: boolean) =>
+    `<div class="col-md-6"><label class="form-label" for="${id}">${label}</label><select id="${id}" name="${name}" class="form-select"><option value="no"${!cur ? ' selected' : ''}>no</option><option value="yes"${cur ? ' selected' : ''}>yes</option></select></div>`;
+  return `<div class="card"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <h3 class="card-title mb-0">${esc(s.name)}</h3>
+    <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></div>
+  </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
+    <div class="row g-3 mb-3">
+      ${yesNo('edit-ext', 'external_models', 'External models allowed?', Boolean(s.external_models))}
+      ${yesNo('edit-res', 'accepts_research', 'Research requests accepted?', Boolean(s.accepts_research))}
+      <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${s.visibility !== 'public' ? ' selected' : ''}>private</option><option value="public"${s.visibility === 'public' ? ' selected' : ''}>public</option></select></div>
+      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control" value="${esc(s.priority ?? 0)}"></div>
+    </div>
+    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(JSON.stringify(s.settings ?? {}, null, 2))}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
+    <div class="btn-list"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
+  </form></div></div>`;
+}
+
 function sourcesView(d: any, form: () => string): string {
   const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class="memex-inline">${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button class="btn btn-outline-secondary btn-sm">${label}</button></form>`;
   const rows = (d.sources ?? []).map((s: any) => `<tr>
-    <td class="fw-medium">${esc(s.name)}</td>
+    <td class="fw-medium"><a href="/sources/${encodeURIComponent(s.name)}" class="text-reset">${esc(s.name)}</a></td>
     <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
     <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></td>
     <td>${s.external_models ? 'yes' : 'no'}</td>
     <td>${s.accepts_research ? 'yes' : 'no'}</td>
     <td class="text-secondary small">${esc(s.last_run ?? '')}</td>
     <td class="text-danger small">${esc(s.last_error ?? '')}</td>
-    <td class="text-end"><div class="btn-list flex-nowrap justify-content-end">${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
+    <td class="text-end"><div class="btn-list flex-nowrap justify-content-end"><a href="/sources/${encodeURIComponent(s.name)}" class="btn btn-outline-primary btn-sm">Edit</a>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
   </tr>`).join('');
   const conns = (d.connectors ?? []).map((c: any) => `<option>${esc(c.name)}</option>`).join('');
   return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">

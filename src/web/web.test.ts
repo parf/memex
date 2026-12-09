@@ -199,3 +199,114 @@ test('no web screen references an external host, CSP forbids inline style/script
   expect(orig.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'");
   await core.close();
 });
+
+test('M26 T3a /add: document, link research, topic research with optional title, note, and category', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const getForm = async () => {
+    const html = await (await req('/add', { headers: cookie })).text();
+    expect(html).toContain('value="document"');
+    expect(html).toContain('value="link-research"');
+    expect(html).toContain('value="topic-research"');
+    expect(html).toContain('name="title"');
+    expect(html).toContain('name="category"');
+    expect(html).toContain('name="note"');
+    return html.match(/name=_f value="([0-9a-f]+)"/)![1];
+  };
+  const postAdd = async (fields: Record<string, string>) => {
+    const _f = await getForm();
+    return req('/add', { method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f, ...fields }) });
+  };
+
+  // 1. Document with optional title, note, category
+  const docRes = await postAdd({ mode: 'document', text: 'gyokuro shade-grown notes', title: 'Gyokuro Guide', note: 'first harvest', category: 'science' });
+  expect(docRes.status).toBe(303);
+  const docId = Number(docRes.headers.get('location')!.split('/').pop());
+  const docItem = await core.store.items.internal(docId);
+  expect(docItem?.title).toBe('Gyokuro Guide');
+  expect(docItem?.body).toContain('gyokuro shade-grown notes');
+  expect(docItem?.body).toContain('first harvest');
+  expect((docItem?.extra as any)?.enrich?.categorize).toMatchObject({ category: 'science', by_person: 'boss' });
+
+  // 2. Topic research with optional title, note, category
+  const topRes = await postAdd({ mode: 'topic-research', text: 'Compare Taiwanese high mountain oolongs', title: 'Taiwan Oolong', note: 'focus on Alishan', category: 'other' });
+  expect(topRes.status).toBe(303);
+  const topId = Number(topRes.headers.get('location')!.split('/').pop());
+  const topItem = await core.store.items.internal(topId);
+  expect(topItem?.title).toBe('research: Taiwan Oolong');
+  expect(topItem?.research_marker).toBe(true);
+  expect((topItem?.extra as any)?.enrich?.categorize).toMatchObject({ category: 'other', by_person: 'boss' });
+  expect((await core.store.jobs.ofItem(topId)).map(j => j.step)).toContain('research');
+
+  // 3. Link research with non-URL rejected with 400
+  const badLink = await postAdd({ mode: 'link-research', text: 'not a url' });
+  expect(badLink.status).toBe(400);
+  expect(await badLink.text()).toContain('Link research requires a single http:// or https:// URL');
+
+  // 4. Link research with valid URL, title, note, category
+  const linkRes = await postAdd({ mode: 'link-research', text: 'https://tea.example.org/alishan', title: 'Alishan Article', note: 'check altitude', category: 'news' });
+  expect(linkRes.status).toBe(303);
+  const linkId = Number(linkRes.headers.get('location')!.split('/').pop());
+  const linkItem = await core.store.items.internal(linkId);
+  expect(linkItem?.kind).toBe('page');
+  expect(linkItem?.title).toBe('Alishan Article');
+  expect((linkItem?.extra as any)?.link).toMatchObject({ research: true, note: 'check altitude', title: 'Alishan Article' });
+  expect((linkItem?.extra as any)?.enrich?.categorize).toMatchObject({ category: 'news', by_person: 'boss' });
+
+  // 5. Invalid category rejected by API
+  const badCat = await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'x', category: 'bogus' }) });
+  expect(badCat.status).toBe(400);
+  await core.close();
+});
+
+test('M26 T3a /sources/<name>: edit source over set op, 404 unknown, 400 bad JSON, 403 non-admin', async () => {
+  const { core, req, admin, client } = await setup();
+  // Add a folder source first
+  await core.command({ from: 'parf', body: JSON.stringify({ op: 'source', action: 'add', name: 'notes', connector: 'folder', external_models: false, accepts_research: false, settings: { root: 'notes', filescan_agent: '#filescan/n@t' } }), message_id: 's1' });
+
+  const loginAdmin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: loginAdmin.headers.get('set-cookie')!.split(';')[0] };
+
+  const listHtml = await (await req('/sources', { headers: adminCookie })).text();
+  expect(listHtml).toContain('href="/sources/notes"');
+
+  const editRes = await req('/sources/notes', { headers: adminCookie });
+  expect(editRes.status).toBe(200);
+  const editHtml = await editRes.text();
+  expect(editHtml).toContain('Edit source: notes');
+  expect(editHtml).toContain('filescan_agent');
+  const f1 = editHtml.match(/name=_f value="([0-9a-f]+)"/)![1];
+
+  // Invalid JSON returns 400
+  const badJson = await req('/sources/notes', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f1, external_models: 'yes', accepts_research: 'yes', visibility: 'public', priority: '5', settings: '{bad' }),
+  });
+  expect(badJson.status).toBe(400);
+
+  // Valid update persists through `set`
+  const editHtml2 = await (await req('/sources/notes', { headers: adminCookie })).text();
+  const f2 = editHtml2.match(/name=_f value="([0-9a-f]+)"/)![1];
+  const saveRes = await req('/sources/notes', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f2, external_models: 'yes', accepts_research: 'yes', visibility: 'public', priority: '5', settings: '{"root":"notes-v2"}' }),
+  });
+  expect(saveRes.status).toBe(303);
+  expect(saveRes.headers.get('location')).toBe('/sources');
+
+  const updated = await core.store.sources.get('notes');
+  expect(updated).toMatchObject({ external_models: true, accepts_research: true, visibility: 'public', priority: 5 });
+  expect(updated?.settings).toMatchObject({ root: 'notes-v2', filescan_agent: '#filescan/n@t' });
+
+  // Unknown source -> 404
+  expect((await req('/sources/no-such-source', { headers: adminCookie })).status).toBe(404);
+
+  // Non-admin -> 403
+  const loginClient = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: loginClient.headers.get('set-cookie')!.split(';')[0] };
+  expect((await req('/sources/notes', { headers: clientCookie })).status).toBe(403);
+  await core.close();
+});

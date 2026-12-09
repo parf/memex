@@ -11,6 +11,7 @@ import type { Connectors } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
+import { knownCategories } from '../core/categories.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -122,12 +123,19 @@ export class Api {
       // ---- add ----
       case 'add': {
         const text = str(a, 'text')!;
-        const body = JSON.stringify({ text, research: bool(a, 'research') ?? false, surface, addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name });
-        return this.deliver('note', body, p);
+        const category = this.validCategory(str(a, 'category', false));
+        const body = JSON.stringify({
+          text, title: str(a, 'title', false), note: str(a, 'note', false),
+          research: bool(a, 'research') ?? false, surface,
+          addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name,
+        });
+        const r = await this.deliver('note', body, p);
+        if (category && r.id && r.status !== 'refused') await this.setCategory(r.id, category, p.name);
+        return r;
       }
-      case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface);
+      case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false));
       case 'research': {
-        if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface);
+        if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false));
         return this.researchItem(p, await this.item(p, a), str(a, 'how', false));
       }
       case 'held': return (await store.items.heldItems(p, num(a, 'limit', false) ?? 50)).map(it => ({ ...brief(it), scan_hits: (it.extra as any)?.ingest?.scan_hits ?? [] }));
@@ -297,10 +305,26 @@ export class Api {
     return { research: 'queued', id: it.id };
   }
 
+  private validCategory(cat: string | undefined): string | undefined {
+    const c = cat?.trim();
+    if (!c) return undefined;
+    const valid = knownCategories();
+    if (!valid.includes(c)) throw new Bad('bad-request', `category is one of ${valid.join(', ')}`);
+    return c;
+  }
+
+  private async setCategory(itemId: number, category: string, by: string): Promise<void> {
+    const it = await this.d.store.items.internal(itemId);
+    const enrich = { ...((it?.extra as any)?.enrich ?? {}), categorize: { category, by_person: by, at: new Date().toISOString() } };
+    await this.d.store.items.mergeExtra(itemId, { enrich });
+  }
+
   /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */
-  private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface) {
+  private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string) {
+    const cat = this.validCategory(category);
     const allowed = research && p.mayResearch;
-    const r = await this.deliver('link', JSON.stringify({ url, research: allowed, note, surface, by: p.name }), p);
+    const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, note, surface, by: p.name }), p);
+    if (cat && r.id && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);
     if (!research || !r.id || r.status === 'refused') return r;
     if (r.status === 'stored' && allowed) return { ...r, research: 'after-fetch' };
     const it = await this.d.store.items.get(p, r.id);

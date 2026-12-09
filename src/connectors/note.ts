@@ -5,7 +5,7 @@ import type { Connector } from './contract.js';
 import type { Surface } from '../core/model.js';
 import { hasResearchMarker } from '../research/marker.js';
 
-export interface NoteAdd { text: string; research?: boolean; surface: Surface; addId: string; by: string }
+export interface NoteAdd { text: string; title?: string; note?: string; research?: boolean; surface: Surface; addId: string; by: string }
 
 export const noteConnector: Connector = {
   info: {
@@ -15,15 +15,17 @@ export const noteConnector: Connector = {
   },
   async parse(_src, d) {
     const a = JSON.parse(d.body) as NoteAdd;
-    const text = a.text.trim();
-    if (!text) return [{ kind: 'skip', reason: 'empty note' }];
-    const first = text.split('\n')[0].slice(0, 200);
-    const marker = Boolean(a.research) || hasResearchMarker(first, text);
+    const rawText = a.text.trim();
+    if (!rawText) return [{ kind: 'skip', reason: 'empty note' }];
+    const note = a.note?.trim() || undefined;
+    const text = note ? `${rawText}\n\n${note}` : rawText;
+    const baseTitle = (a.title?.trim() || rawText.split('\n')[0]).slice(0, 200);
+    const marker = Boolean(a.research) || hasResearchMarker(baseTitle, rawText);
     return [{ kind: 'candidate', candidate: {
       kind: 'note', source: 'note', sourceKey: `${a.surface}:${a.addId}`,
-      title: a.research && !hasResearchMarker(first) ? `research: ${first}` : first,
+      title: a.research && !hasResearchMarker(baseTitle) ? `research: ${baseTitle}` : baseTitle,
       text, original: new TextEncoder().encode(text), surface: a.surface, researchMarker: marker,
-      extra: { added_by: a.by },
+      extra: { added_by: a.by, ...(note ? { note } : {}) },
     } }];
   },
 };
