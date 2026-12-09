@@ -8,7 +8,7 @@ Three kinds of statement, kept apart on purpose:
 
 Plan: [README.md](README.md). Questions: [QUESTIONS.md](QUESTIONS.md). Words: [Glossary.md](Glossary.md).
 
-This plan holds what is built now (№D32). The older plans (the older plan `Plans/memex/` and the brainstorm threads, in the owner's wiki, not in this repository) stay where they are and are cited below only as the place where a quote of parf is recorded. What is not MVP is in [FUTURE.md](FUTURE.md).
+This plan holds what is built now (№D32). The older plans (the older plan `Plans/memex/` and the brainstorm threads, removed from the owner's wiki on 2026-12-09; the owner keeps a backup) are cited below only as the place where a quote of parf is recorded. What is not MVP is in [FUTURE.md](FUTURE.md).
 
 ## Decisions
 
