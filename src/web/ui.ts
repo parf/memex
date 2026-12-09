@@ -1,16 +1,27 @@
 // The web surface (Web.md): seven server-made screens (Feed, Search, Item, Add, To confirm, Sources,
-// Status). No script, no remote content: item text is shown as inert text. A session starts from a
-// token; every write carries a one-time form token (H33). Everything goes through the API relay.
+// Status) plus Sign in, styled with Tabler (@tabler/core, MIT, D50). No inline script, no remote
+// content: item text is shown as inert text. A session starts from a token; every write carries a
+// one-time form token (H33). Everything goes through the API relay.
 import { randomBytes } from 'node:crypto';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
+import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { esc } from './rss.js';
 
 interface Session { hash: string; forms: Set<string>; expires: number }
 
 const DAY = 864e5;
-const CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; img-src 'self'";
+const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+const NAV_ITEMS: { href: string; label: string }[] = [
+  { href: '/', label: 'Feed' },
+  { href: '/search', label: 'Search' },
+  { href: '/add', label: 'Add' },
+  { href: '/confirm', label: 'To confirm' },
+  { href: '/sources', label: 'Sources' },
+  { href: '/status', label: 'Status' },
+];
 
 export class WebUi {
   private sessions = new Map<string, Session>();
@@ -18,7 +29,13 @@ export class WebUi {
 
   readonly handle = async (req: Request, url: URL): Promise<Response | null> => {
     const path = url.pathname;
-    if (path === '/login') return req.method === 'POST' ? this.login(req) : page('Sign in', loginForm());
+    // Static UI assets (Tabler CSS/JS + memex.css) are served before session auth so the
+    // unauthenticated /login screen renders with Tabler styling. Still gated by gateway hostAllowed.
+    if (path.startsWith('/assets/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
+      return serveAsset(path);
+    }
+    if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm());
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
     if (!s || s.expires < Date.now()) { if (sid) this.sessions.delete(sid); return redirect('/login'); }
@@ -28,7 +45,7 @@ export class WebUi {
     if (req.method === 'POST') {
       const fd = await req.formData().catch(() => null);
       const f = String(fd?.get('_f') ?? '');
-      if (!fd || !s.forms.delete(f)) return page('Expired', `<p>This form was already used or has expired. <a href="${esc(path)}">Back</a></p>`, 403);
+      if (!fd || !s.forms.delete(f)) return page('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403);
       const v = (k: string) => { const x = fd.get(k); return x === null ? undefined : String(x); };
       if (path === '/logout') { this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
       if (path === '/add') {
@@ -57,13 +74,13 @@ export class WebUi {
         if (v('connector')) args.connector = v('connector');
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
         if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
-        if (v('settings')?.trim()) { try { args.settings = JSON.parse(v('settings')!); } catch { return page('Sources', '<p class=err>Settings must be JSON.</p>', 400); } }
+        if (v('settings')?.trim()) { try { args.settings = JSON.parse(v('settings')!); } catch { return page('Sources', '<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources'); } }
         const r = await call('source', args);
         if (!r.ok) return this.err(r);
-        if (args.action === 'test') return page('Source test', `<pre>${esc(JSON.stringify(r.data, null, 2))}</pre><p><a href="/sources">Back</a></p>`);
+        if (args.action === 'test') return page('Source test', `<div class="card mb-3"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, 200, '/sources');
         return redirect('/sources');
       }
-      return page('Not found', '<p>Unknown action.</p>', 404);
+      return page('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
     }
 
     // ---- screens ----
@@ -71,15 +88,15 @@ export class WebUi {
       const args: Record<string, unknown> = { limit: 50 };
       for (const k of ['source', 'category', 'kind', 'order', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
       const r = await call('feed', args);
-      return r.ok ? page('Feed', filterBar(url, '/') + hits(r.data as any[])) : this.err(r);
+      return r.ok ? page('Feed', filterBar(url, '/') + hits(r.data as any[]), 200, '/') : this.err(r);
     }
     if (path === '/search') {
       const q = url.searchParams.get('q') ?? '';
-      if (!q.trim()) return page('Search', searchBox(''));
+      if (!q.trim()) return page('Search', searchBox(''), 200, '/search');
       const args: Record<string, unknown> = { q, limit: 50 };
       for (const k of ['source', 'category', 'kind']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
       const r = await call('search', args);
-      return r.ok ? page('Search', searchBox(q) + hits(r.data as any[])) : this.err(r);
+      return r.ok ? page('Search', searchBox(q) + hits(r.data as any[]), 200, '/search') : this.err(r);
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
     if (it) {
@@ -99,22 +116,26 @@ export class WebUi {
         item.kind === 'report' && item.parent_id ? call('runs', { id: item.parent_id }) : Promise.resolve(null),
       ]);
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
-      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun));
+      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun), 200, '/');
     }
-    if (path === '/add') return page('Add', `<form method=post action="/add">${hidden(form())}<textarea name=text rows=6 placeholder="A link or a text" required></textarea>
-      <label><input type=checkbox name=research> research this</label> <button>Add</button></form>`);
+    if (path === '/add') {
+      return page('Add', `<div class="card"><div class="card-body"><form method=post action="/add">${hidden(form())}
+        <div class="mb-3"><label class="form-label" for="add-text">Link or text</label><textarea id="add-text" name=text class="form-control" rows=6 placeholder="A link or a text" required></textarea></div>
+        <div class="mb-3"><label class="form-check"><input type=checkbox name=research class="form-check-input"><span class="form-check-label">research this</span></label></div>
+        <button class="btn btn-primary">Add</button></form></div></div>`, 200, '/add');
+    }
     if (path === '/confirm') {
       const [st, sug, held] = await Promise.all([call('status'), call('suggestions'), call('held')]);
       if (!st.ok) return this.err(st);
-      return page('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form));
+      return page('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form), 200, '/confirm');
     }
     if (path === '/sources') {
       const r = await call('sources');
-      return r.ok ? page('Sources', sourcesView(r.data as any, form)) : this.err(r);
+      return r.ok ? page('Sources', sourcesView(r.data as any, form), 200, '/sources') : this.err(r);
     }
     if (path === '/status') {
       const r = await call('status');
-      return r.ok ? page('Status', `<pre>${esc(JSON.stringify(r.data, null, 2))}</pre>`) : this.err(r);
+      return r.ok ? page('Status', `<div class="card"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div>`, 200, '/status') : this.err(r);
     }
     return null;
   };
@@ -122,10 +143,10 @@ export class WebUi {
   private async login(req: Request): Promise<Response> {
     const fd = await req.formData().catch(() => null);
     const token = String(fd?.get('token') ?? '').trim();
-    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return page('Sign in', '<p class=err>That is not a memex token.</p>' + loginForm(), 401);
+    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401);
     const hash = sha256(token);
     const r = await this.relay(hash, 'web', 'help', {});
-    if (!r.ok) return page('Sign in', '<p class=err>Token refused.</p>' + loginForm(), 401);
+    if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401);
     const sid = randomBytes(24).toString('base64url');
     this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY });
     return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 86400}${this.secureCookie ? '; Secure' : ''}`);
@@ -134,7 +155,7 @@ export class WebUi {
   private err(r: ApiResult): Response {
     if (r.ok) return page('OK', '');
     if (r.message === 'no valid token') return redirect('/login');
-    return page('Not possible', `<p class=err>${esc(r.message)}</p>`, r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500);
+    return page('Not possible', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>`, r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500);
   }
 }
 
@@ -146,20 +167,29 @@ function cookie(req: Request, name: string): string | null {
 }
 const redirect = (to: string, setCookie?: string) => new Response(null, { status: 303, headers: { location: to, ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
 const hidden = (f: string) => `<input type=hidden name=_f value="${f}">`;
-const loginForm = () => `<form method=post action="/login"><input name=token type=password placeholder="mx_… token" autocomplete=off required> <button>Sign in</button></form>`;
-const searchBox = (q: string) => `<form action="/search"><input name=q value="${esc(q)}" placeholder="Search" autofocus> <button>Search</button></form>`;
+const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
+const searchBox = (q: string) => `<div class="card mb-3"><div class="card-body"><form action="/search" class="input-group"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" autofocus><button class="btn btn-primary">Search</button></form></div></div>`;
 
 function filterBar(url: URL, action: string): string {
-  const sel = (name: string, opts: string[]) => `<select name=${name}><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select>`;
-  const src = `<input name=source size=8 placeholder=source value="${esc(url.searchParams.get('source') ?? '')}">`;
-  const cat = `<input name=category size=8 placeholder=category value="${esc(url.searchParams.get('category') ?? '')}">`;
-  return `<form action="${action}" class=filters>${src} ${cat} ${sel('kind', ['mail', 'message', 'file', 'page', 'note', 'report'])} ${sel('order', ['newest', 'important'])} ${sel('read', ['true', 'false'])} ${sel('starred', ['true'])} ${sel('route', ['content', 'research-suggested', 'ignore'])} <button>Filter</button></form>`;
+  const sel = (name: string, opts: string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}"><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
+  const src = `<div class="col-6 col-sm-auto"><input name=source class="form-control form-control-sm" placeholder=source value="${esc(url.searchParams.get('source') ?? '')}"></div>`;
+  const cat = `<div class="col-6 col-sm-auto"><input name=category class="form-control form-control-sm" placeholder=category value="${esc(url.searchParams.get('category') ?? '')}"></div>`;
+  return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}" class="row g-2 align-items-center">${src}${cat}${sel('kind', ['mail', 'message', 'file', 'page', 'note', 'report'])}${sel('order', ['newest', 'important'])}${sel('read', ['true', 'false'])}${sel('starred', ['true'])}${sel('route', ['content', 'research-suggested', 'ignore'])}<div class="col-auto"><button class="btn btn-primary btn-sm">Filter</button></div></form></div></div>`;
 }
 
 function hits(list: any[]): string {
-  if (!list.length) return '<p class=muted>Nothing here.</p>';
-  return `<ul class=hits>${list.map(h => `<li><a href="/item/${h.id}">${esc(h.title || '(no title)')}</a> <span class=muted>${esc(h.kind)} · ${esc(h.source)} · ${esc(String(h.created_at).slice(0, 10))}${h.category ? ' · ' + esc(h.category) : ''}</span>` +
-    `${h.summary || h.snippet ? `<div class=snip>${esc(String(h.summary ?? h.snippet).replace(/<\/?b>/g, ''))}</div>` : ''}</li>`).join('')}</ul>`;
+  if (!list.length) return '<div class="card"><div class="card-body text-secondary">Nothing here.</div></div>';
+  return `<div class="card"><div class="list-group list-group-flush">${list.map(h => `<div class="list-group-item">
+    <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2">
+      <a href="/item/${h.id}" class="text-reset fw-semibold">${esc(h.title || '(no title)')}</a>
+      <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
+        <span class="badge bg-azure-lt">${esc(h.kind)}</span>
+        ${h.category ? `<span class="badge bg-secondary-lt">${esc(h.category)}</span>` : ''}
+        <span>${esc(h.source)}</span> · <span>${esc(String(h.created_at).slice(0, 10))}</span>
+      </div>
+    </div>
+    ${h.summary || h.snippet ? `<div class="text-secondary small mt-1">${esc(String(h.summary ?? h.snippet).replace(/<\/?b>/g, ''))}</div>` : ''}
+  </div>`).join('')}</div></div>`;
 }
 
 const fmtCost = (c: unknown): string | null =>
@@ -168,60 +198,109 @@ const fmtCost = (c: unknown): string | null =>
 function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
-  const btn = (action: string, label: string, extra = '') => `<form method=post action="/item/${it.id}/${action}" class=inline>${hidden(form())}${extra}<button>${label}</button></form>`;
+  const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm') => `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}">${label}</button></form>`;
   const cites: { url: string; title?: string }[] = Array.isArray(e.citations) ? e.citations : [];
   const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
-  const parent = it.parent_id ? `<p><b>${it.kind === 'report' ? 'Research for' : 'Part of'}:</b> <a href="/item/${esc(it.parent_id)}">#${esc(it.parent_id)}</a>${e.mode ? ` <span class=muted>(${esc(e.mode)})</span>` : ''}${runCost ? ` · <span class=muted>cost: ${esc(runCost)}</span>` : ''}</p>` : '';
-  const sources = cites.length ? `<h3>Sources</h3><ol>${cites.map(c => (/^memex:item\/\d+$/.test(c.url) ? `<li><a href="/item/${esc(c.url.split('/')[1])}">${esc(c.title || c.url)}</a> <span class=muted>in memex</span></li>` : `<li><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a> <span class=muted>${esc(c.url)}</span></li>`)).join('')}</ol>` : '';
+  const parent = it.parent_id ? `<div class="alert alert-info mb-3" role="alert"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">#${esc(it.parent_id)}</a>${e.mode ? ` <span class="badge bg-azure-lt ms-1">${esc(e.mode)}</span>` : ''}${runCost ? ` · <span class="text-secondary">cost: ${esc(runCost)}</span>` : ''}</div>` : '';
+  const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map(c => (/^memex:item\/\d+$/.test(c.url) ? `<li class="mb-1"><a href="/item/${esc(c.url.split('/')[1])}">${esc(c.title || c.url)}</a> <span class="badge bg-secondary-lt">in memex</span></li>` : `<li class="mb-1"><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a> <span class="text-secondary small">${esc(c.url)}</span></li>`)).join('')}</ol></div></div>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
-  const failedList = fails.length ? `<h3 class=err>Failed to open</h3><ul>${fails.map(f => `<li class=err>${esc(f.url)}${f.reason ? ` <span class=muted>${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul>` : '';
-  const research = e.research ? `<p><b>Research:</b> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</p>` : '';
-  return `<p class=muted>${esc(it.kind)} from <b>${esc(it.source)}</b>${it.author ? ' by ' + esc(it.author) : ''} · ${esc(String(it.created_at).slice(0, 16))}${it.url ? ` · <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a>` : ''}${it.held ? ' · <b>held back</b>' : ''}</p>
-  ${sum ? `<div class=sum><b>${esc(sum.title)}</b><p>${esc(sum.summary)}</p>${(sum.tags ?? []).map((t: string) => `<span class=tag>${esc(t)}</span>`).join(' ')}</div>` : ''}
+  const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
+  const research = e.research ? `<div class="alert alert-secondary mb-3" role="alert"><strong>Research:</strong> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</div>` : '';
+  return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
+    <span class="badge bg-azure-lt">${esc(it.kind)}</span>
+    <span>from <strong>${esc(it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
+    <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
+    ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
+    ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
+  </div>
+  ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3><p class="mb-2">${esc(sum.summary)}</p>${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<span class="badge bg-secondary-lt">${esc(t)}</span>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${research}
-  ${it.held ? `<p class=err>Held back by the secret scan: not sent to any model. ${['release', 'purge'].map(a => `<form method=post action="/confirm" class=inline>${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button>${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join(' ')}</p>` : ''}
-  <p>${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)} ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)} ${btn('research', 'Research this')} ${btn('archive', 'Archive')} <a href="/item/${it.id}/original">Original</a></p>
-  <pre class=body>${esc(it.body)}</pre>
+  ${it.held ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
+  <div class="btn-list mb-3">
+    ${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)}
+    ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)}
+    ${btn('research', 'Research this', '', 'btn btn-outline-primary btn-sm')}
+    ${btn('archive', 'Archive')}
+    <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
+  </div>
+  <div class="card mb-3"><div class="card-body"><pre class="memex-body mb-0">${esc(it.body)}</pre></div></div>
   ${sources}
   ${failedList}
-  ${runs.length ? `<h3>Research runs</h3><ul>${runs.map(r => { const cost = fmtCost(r.cost_usd); return `<li>run ${esc(r.id)}: ${esc(r.state)}${cost ? `, ${esc(cost)}` : ''}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</li>`; }).join('')}</ul>` : ''}
-  ${related.length ? `<h3>Related</h3><ul>${related.map(r => `<li><a href="/item/${r.id}">${esc(r.title)}</a> <span class=muted>${esc(r.how)}</span></li>`).join('')}</ul>` : ''}`;
+  ${runs.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Research runs</h3></div><div class="list-group list-group-flush">${runs.map(r => { const cost = fmtCost(r.cost_usd); return `<div class="list-group-item">run ${esc(r.id)}: ${esc(r.state)}${cost ? `, ${esc(cost)}` : ''}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</div>`; }).join('')}</div></div>` : ''}
+  ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }
 
 function confirmView(st: any, sug: any[], held: any[], form: () => string): string {
-  const f = (fields: Record<string, string | number | boolean>, label: string) =>
-    `<form method=post action="/confirm" class=inline>${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button>${label}</button></form>`;
-  const est = (st.estimates ?? []).map((e: any) => `<li>${esc(e.source)}: ${esc(e.reason)} — ${esc(e.items)} items, about ${esc(Number(e.cost_usd).toFixed(2))} USD ${f({ estimate: e.id, yes: true }, 'Go')} ${f({ estimate: e.id, yes: false }, 'Decline')}</li>`).join('');
-  const parked = (st.parked ?? []).map((j: any) => `<li>job ${esc(j.id)} (${esc(j.step)}) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: ${esc(j.error ?? '')} ${f({ job: j.id, action: 'retry' }, 'Retry')} ${f({ job: j.id, action: 'drop' }, 'Drop')}</li>`).join('');
-  const s = sug.map(x => `<li><a href="/item/${x.id}">${esc(x.title)}</a> <span class=muted>${esc(x.reason ?? '')}</span> ${f({ suggestion: x.id }, 'Research')}</li>`).join('');
-  return `<h3>Research suggestions</h3>${s ? `<ul>${s}</ul>` : '<p class=muted>None.</p>'}
-  <h3>Estimates</h3>${est ? `<ul>${est}</ul>` : '<p class=muted>None.</p>'}
-  <h3>Parked jobs</h3>${parked ? `<ul>${parked}</ul>` : '<p class=muted>None.</p>'}
-  <h3>Held back by the secret scan</h3>${held.length ? `<ul>${held.map(x => `<li><a href="/item/${x.id}">${esc(x.title)}</a> <span class=muted>${esc((x.scan_hits ?? []).join(', '))}</span> ${f({ item: x.id, action: 'release' }, 'Release')} ${f({ item: x.id, action: 'purge' }, 'Purge')}</li>`).join('')}</ul>` : `<p class=muted>${esc(st.held_items ?? 0)} items.</p>`}`;
+  const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
+    `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
+  const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
+  const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`);
+  const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(e.source)}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, about ${esc(Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
+  const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
+  const heldRows = held.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${f({ item: x.id, action: 'purge' }, 'Purge', 'btn btn-danger btn-sm')}</div></div>`);
+  return card('Research suggestions', s, 'None.') +
+    card('Estimates', est, 'None.') +
+    card('Parked jobs', parked, 'None.') +
+    card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);
 }
 
 function sourcesView(d: any, form: () => string): string {
-  const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class=inline>${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button>${label}</button></form>`;
-  const rows = (d.sources ?? []).map((s: any) => `<tr><td>${esc(s.name)}</td><td>${esc(s.connector)}</td><td>${s.enabled ? 'on' : 'paused'}</td><td>${s.external_models ? 'yes' : 'no'}</td><td>${s.accepts_research ? 'yes' : 'no'}</td><td>${esc(s.last_run ?? '')}</td><td>${esc(s.last_error ?? '')}</td>` +
-    `<td>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')} ${act(s.name, 'sync', 'Sync')}</td></tr>`).join('');
+  const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class="memex-inline">${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button class="btn btn-outline-secondary btn-sm">${label}</button></form>`;
+  const rows = (d.sources ?? []).map((s: any) => `<tr>
+    <td class="fw-medium">${esc(s.name)}</td>
+    <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
+    <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></td>
+    <td>${s.external_models ? 'yes' : 'no'}</td>
+    <td>${s.accepts_research ? 'yes' : 'no'}</td>
+    <td class="text-secondary small">${esc(s.last_run ?? '')}</td>
+    <td class="text-danger small">${esc(s.last_error ?? '')}</td>
+    <td class="text-end"><div class="btn-list flex-nowrap justify-content-end">${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
+  </tr>`).join('');
   const conns = (d.connectors ?? []).map((c: any) => `<option>${esc(c.name)}</option>`).join('');
-  return `<table><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th><th>last run</th><th>last error</th><th></th></tr>${rows}</table>
-  <h3>Add a source</h3><form method=post action="/sources">${hidden(form())}
-  <input name=name placeholder=name required> <select name=connector>${conns}</select>
-  <label>External models allowed? <select name=external_models><option value=no>no</option><option value=yes>yes</option></select></label>
-  <label>Research requests accepted? <select name=accepts_research><option value=no>no</option><option value=yes>yes</option></select></label>
-  <textarea name=settings rows=3 placeholder='settings as JSON, e.g. {"filescan_agent":"#filescan/notes@…","root":"notes"} — names only, never a secret'></textarea>
-  <button name=action value=test>Test</button> <button name=action value=add>Add</button></form>`;
+  return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th><th>last run</th><th>last error</th><th class="w-1"></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="8" class="text-secondary">No sources configured.</td></tr>'}</tbody>
+  </table></div></div>
+  <div class="card"><div class="card-header"><h3 class="card-title">Add a source</h3></div><div class="card-body"><form method=post action="/sources">${hidden(form())}
+    <div class="row g-3 mb-3">
+      <div class="col-md-6"><label class="form-label" for="src-name">Name</label><input id="src-name" name=name class="form-control" placeholder=name required></div>
+      <div class="col-md-6"><label class="form-label" for="src-conn">Connector</label><select id="src-conn" name=connector class="form-select">${conns}</select></div>
+      <div class="col-md-6"><label class="form-label" for="src-ext">External models allowed?</label><select id="src-ext" name=external_models class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
+      <div class="col-md-6"><label class="form-label" for="src-res">Research requests accepted?</label><select id="src-res" name=accepts_research class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
+    </div>
+    <div class="mb-3"><label class="form-label" for="src-settings">Settings (JSON)</label><textarea id="src-settings" name=settings class="form-control font-monospace" rows=3 placeholder='settings as JSON, e.g. {"filescan_agent":"#filescan/notes@…","root":"notes"} — names only, never a secret'></textarea></div>
+    <div class="btn-list"><button name=action value=test class="btn btn-outline-secondary">Test</button><button name=action value=add class="btn btn-primary">Add</button></div>
+  </form></div></div>`;
 }
 
-function page(title: string, body: string, status = 200): Response {
-  const html = `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title>
-<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;max-width:60rem;margin:0 auto;padding:0 16px}nav{display:flex;gap:1rem;flex-wrap:wrap;padding:.8rem 0;border-bottom:1px solid #8884}
-nav a{text-decoration:none}.muted{opacity:.65;font-size:.9em}.hits{list-style:none;padding:0}.hits li{margin:.7rem 0}.snip{opacity:.8;font-size:.92em}.err{color:#c33}
-pre{white-space:pre-wrap;word-break:break-word}.body{border-left:3px solid #8884;padding-left:1rem}.inline{display:inline}.tag{border:1px solid #8886;border-radius:3px;padding:0 .3em;font-size:.85em}
-textarea,input[name=q]{width:100%;box-sizing:border-box}table{border-collapse:collapse;width:100%;font-size:.9em}td,th{border-bottom:1px solid #8883;padding:.3rem;text-align:left}.filters{margin:.5rem 0}</style></head>
-<body><nav><a href="/">Feed</a><a href="/search">Search</a><a href="/add">Add</a><a href="/confirm">To confirm</a><a href="/sources">Sources</a><a href="/status">Status</a></nav>
-<h2>${esc(title)}</h2>${body}</body></html>`;
+function head(title: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="stylesheet" href="/assets/tabler.min.css"><link rel="stylesheet" href="/assets/memex.css"><script src="/assets/tabler.min.js" defer></script></head>`;
+}
+
+function htmlResponse(html: string, status = 200): Response {
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' } });
+}
+
+function authPage(title: string, body: string, status = 200): Response {
+  const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-tight py-4"><div class="text-center mb-4"><a href="/" class="navbar-brand navbar-brand-autodark fs-2 fw-bold text-reset text-decoration-none">memex</a></div><div class="card card-md"><div class="card-body"><h2 class="h2 text-center mb-4">${esc(title)}</h2>${body}</div></div></div></div></body></html>`;
+  return htmlResponse(html, status);
+}
+
+function page(title: string, body: string, status = 200, active = ''): Response {
+  const nav = NAV_ITEMS.map(n => `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('');
+  const html = `${head(title)}<body><div class="page">
+    <header class="navbar navbar-expand-md d-print-none">
+      <div class="container-xl">
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
+        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold">memex</a>
+        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
+      </div>
+    </header>
+    <div class="page-wrapper">
+      <div class="page-header d-print-none"><div class="container-xl"><h2 class="page-title">${esc(title)}</h2></div></div>
+      <div class="page-body"><div class="container-xl">${body}</div></div>
+    </div>
+  </div></body></html>`;
+  return htmlResponse(html, status);
 }

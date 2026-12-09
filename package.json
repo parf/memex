@@ -11,11 +11,12 @@
   "scripts": {
     "test": "bun test",
     "check": "tsc --noEmit",
-    "build:web": "bun build bin/memex-web.ts --target=bun --outfile=packages/memex-web/dist/web.js && cp LICENSE.md packages/memex-web/LICENSE.md"
+    "build:web": "bun build bin/memex-web.ts --target=bun --outfile=packages/memex-web/dist/web.js && mkdir -p packages/memex-web/dist/assets && cp node_modules/@tabler/core/dist/css/tabler.min.css node_modules/@tabler/core/dist/js/tabler.min.js packages/memex-web/dist/assets/ && cp LICENSE.md packages/memex-web/LICENSE.md && cp THIRD-PARTY-LICENSES.md packages/memex-web/THIRD-PARTY-LICENSES.md"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.1",
     "@electric-sql/pglite-pgvector": "^0.1.1",
+    "@tabler/core": "^1.8.2",
     "ai-agent-bus-sdk": "^1.0.59",
     "postal-mime": "^4.2.1"
   },

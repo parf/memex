@@ -47,6 +47,7 @@ config/memex.json
 # the web package is built on the host (bun run build:web)
 packages/memex-web/dist/
 packages/memex-web/LICENSE.md
+packages/memex-web/THIRD-PARTY-LICENSES.md
 
 # licensed Tabler downloads for local web development
 /.local/tabler/
