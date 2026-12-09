@@ -52,4 +52,5 @@ packages/memex-web/LICENSE.md
 /.local/tabler/
 
 # start-agents.sh --hold list, local to this checkout
-.ai-team/holds.local
+.ai-team/hold
+.ai-team/hold.*

@@ -70,6 +70,19 @@ task/plan, checkout/branch, last commit, owned uncommitted changes, checks, rema
 step. Role directories are not committed beyond their `AGENTS.md`/`CLAUDE.md`; keep handoffs free of
 secrets. On resume, read it first, verify state, then retire it.
 
+**Account switch.** Each role's account is set in [roster](roster). `start-agents.sh --switch <role> <account>`
+asks the agent on the bus (topic `account-switch-<role>`) to stop at a safe boundary, commit owned work and
+write `<role dir>/HANDOFF.md`, waits for the reply `HANDOFF-READY <path>`, closes the tab, updates the roster
+and starts the role on the new account. The new session starts **without** the old conversation: the handoff
+file is all it gets. Asked for an account switch: start nothing new, write the file (also list open bus
+threads with topic/tag), reply exactly `HANDOFF-READY <path>` and wait; do not close your own tab.
+
+**Hold.** A role that must not run for a while (out of credit or usage, parked) is held, not removed:
+`start-agents.sh --hold <role|account> [YYYY-MM-DD[THH:MM]|3h|-] [reason]` writes `.ai-team/hold` and closes a
+running tab; `--run` skips it until the time passes or `--unhold`; `--soft` only marks it (the role keeps
+running and takes no new work); `--stop-held` closes held roles that still run. `w-api` is API-only: it is
+held, never switched to a subscription account.
+
 ## Agent availability and recovery
 
 When a peer is silent, inspect its Kitty screen first: `kitty @ --to "$KITTY_LISTEN_ON" ls` to find

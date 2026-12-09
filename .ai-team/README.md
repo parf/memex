@@ -67,20 +67,27 @@ CTO also owns [usage and workload control](cto.md#usage-and-workload-control).
 ## Start and status
 
 ```bash
-.ai-team/start-agents.sh            # help, roster and status only
-.ai-team/start-agents.sh -r         # roster only: each role's account, its usage and state
-.ai-team/start-agents.sh --run      # open tabs for missing roles
-.ai-team/start-agents.sh --run w1   # open only w1's tab, if missing
-.ai-team/start-agents.sh --roles    # tell active roles to re-read their instructions
-.ai-team/start-agents.sh --stop     # close the team's windows except ceo's
-.ai-team/start-agents.sh --stop w2 --dry-run   # show what would close; change nothing
-.ai-team/start-agents.sh --hold w2       # --run skips w2 until --unhold w2 (list in .ai-team/holds.local, untracked)
-.ai-team/start-agents.sh --run --hold-full     # also skip roles whose account is at its cap
+.ai-team/start-agents.sh                 # help, roster and status only
+.ai-team/start-agents.sh -r              # roster only: each role's account, its usage and state
+.ai-team/start-agents.sh --run           # open tabs for missing roles (held roles are skipped)
+.ai-team/start-agents.sh --run w1        # open only w1's tab, if missing
+.ai-team/start-agents.sh --run --as w2=claude-4   # this run only: w2 on claude-4, roster unchanged
+.ai-team/start-agents.sh --switch w2 claude-4     # for good: handoff, close, roster, restart on claude-4
+.ai-team/start-agents.sh --roles         # tell active roles to re-read their instructions
+.ai-team/start-agents.sh --stop          # close the team's windows except ceo's
+.ai-team/start-agents.sh --stop w2 --dry-run      # show what would close; change nothing
+.ai-team/start-agents.sh --hold w2 3h "reason"    # --run skips w2 for 3 hours (or a date, or - = until --unhold)
+.ai-team/start-agents.sh --hold claude-2          # hold an account: every role on it
+.ai-team/start-agents.sh --hold w2 --soft         # mark only; --stop-held closes held roles that still run
+.ai-team/start-agents.sh --unhold w2
+.ai-team/start-agents.sh --hold-full     # soft-hold workers whose account's week is at its cap (P X)
 ```
 
-Each role's account is named once, in the `TEAM` table at the top of the script; the launcher, the
-`AB_ACCOUNT` environment variable and the description's ", account X" come from it. Roster usage comes
-from `~/bin/ai-usage -c` when it is installed; without it the usage columns stay blank.
+Each role's account is named once, in [roster](roster) (role · account · tab title · description; its
+order is the start order). The launcher, the `AB_ACCOUNT` environment variable and the description's
+", account X" come from it. Holds are temporary state in `.ai-team/hold` (untracked): role or account,
+until, reason. Roster usage comes from `~/bin/ai-usage -c` when it is installed; without it the usage
+columns stay blank. Every started session is told to read its role and then its `HANDOFF.md`, if any.
 
 The script never invokes raw `codex`, `claude` or `opencode`; identity, resume and Agent Bus
 integration go through the `ab-*` launchers. Kitty with remote control is required.

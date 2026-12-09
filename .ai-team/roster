@@ -1,0 +1,18 @@
+# memex team roster — the ONE place that says which account each role runs on.
+# Switch an account for good: start-agents.sh --switch <role> <account> (handoff, restart);
+# for one run only: start-agents.sh --run --as w2=claude-4. Pause a role: --hold (see README).
+# Order = start order. Lines starting with # are ignored. The bus name is #mx/<role>.
+#
+# Accounts (start-agents.sh maps them to launchers):
+#   claude-1 ab-claude    · claude-2 ab-claude -2 · claude-3 ab-claude -3 · claude-4 ab-claude -4 · claude-5 ab-claude -5
+#   codex    ab-codex     · glm      ab-opencode  · api      ab-opencode-claude (Claude Platform API, paid)
+#   agy      ab-agy       (Antigravity CLI, Google AI Pro: Gemini pool)
+#
+# role   account   title      description
+ceo      claude-5  mx/ceo     memex CEO — product and coordination
+cto      claude-5  MX-CTO     memex CTO — technical direction
+w1       claude-3  MX-W1      memex worker 1 — implementation
+w2       agy       MX-W2      memex worker 2 — implementation (Antigravity, Gemini)
+w3       agy       MX-W3      memex worker 3 — implementation (Antigravity, Gemini)
+w-api    api       MX-W-API   memex API worker — implementation, Claude Platform API (paid credit)
+review   glm       MX-Review  memex independent code review
