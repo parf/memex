@@ -40,7 +40,7 @@ export class Runs {
   async cost(id: number): Promise<number> {
     const r = await this.db.query<{ s: number }>(
       `select coalesce(sum(u.cost_usd),0)::float8 s from usage u join research_runs rr on rr.id=$1
-       where u.item_id = rr.item_id and u.purpose in ('research','research-link','fetch') and u.at >= rr.created_at
+       where u.item_id = rr.item_id and u.purpose in ('research','research-link','research-pick','fetch') and u.at >= rr.created_at
          and (rr.finished_at is null or u.at <= rr.finished_at + interval '5 seconds')`, [id]);
     return Number(r.rows[0].s);
   }

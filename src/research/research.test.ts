@@ -5,7 +5,7 @@ import { Budget } from '../models/budget';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
 import { researchSteps, requestResearch } from './steps';
-import { runTriage, runResearch, runFetch, type ResearchDoors } from './work';
+import { runTriage, runResearch, runFetch, extractMarkdownLinks, type ResearchDoors } from './work';
 import { hasResearchMarker, researchSubject } from './marker';
 import { addressAllowed } from '../connectors/fetchguard';
 import { adminPrincipal, type SourcePolicy } from '../core/model';
@@ -111,7 +111,7 @@ test('research on a topic: a report with sources, cited pages stored with the re
   expect(fetched).not.toContain('https://evil.example.org/steal'); // H39
   const page = await s.items.internal(runs[0].refs[0].item_id);
   expect(page).toMatchObject({ owner: 'owner', route: 'content', source: 'research', parent_id: rep!.id });
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.01, 6);
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.02, 6);
   // made by the run: no triage, no research
   expect((await s.jobs.ofItem(page!.id)).map(j => j.step).sort()).toEqual(['enrich', 'free']);
   await s.close();
@@ -173,5 +173,167 @@ test('research on a folder page: the pages it links ([[name]]) are read first, t
   expect(r.refs.map((x: any) => x.item_id)).toContain(page.id);
   expect(await s.items.byWikilink('wiki', 'Ant-CLI')).toBe(page.id!);
   expect(await s.items.byWikilink('wiki', 'ant_cli')).toBeNull();
+  await s.close();
+});
+
+test('extractMarkdownLinks: markdown inline links and autolinks only; never bare URLs, escaped links, or plain text', () => {
+  const md = [
+    'See [Good](https://a.example/p) and [Rel](/docs/next?utm_source=1#top) and <https://auto.example/q>.',
+    'Bare https://b.example/q is plain text.',
+    'Escaped \\[x\\](https://c.example/1) and \\[y](https://c.example/2) and \\<https://c.example/3>.',
+    'Image ![alt](https://img.example/a.png) and code `[z](https://code.example/1)`.',
+    '```md\n[fenced](https://fenced.example/1)\n```',
+  ].join('\n');
+  expect(extractMarkdownLinks({ url: 'https://origin.example/post', final_url: 'https://origin.example/post', text: md, content_type: 'text/markdown' }))
+    .toEqual(['https://a.example/p', 'https://origin.example/docs/next', 'https://auto.example/q']);
+  expect(extractMarkdownLinks({ url: 'https://origin.example/post', final_url: 'https://origin.example/post', text: md, content_type: 'text/plain' }))
+    .toEqual([]);
+});
+
+test('D51 link mode: picks only exact markdown candidates within cap; pick sees no private/have text; cost sums all calls', async () => {
+  const { s, t, w } = await setup();
+  const wiki: SourcePolicy = { ...note, name: 'wiki' };
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  const personal = await ingest(s, {
+    kind: 'note', source: 'note', sourceKey: 'p-oolong', title: 'My oolong notes',
+    text: 'oolong SECRET-PERSONAL-TEXT from my private notebook.', original: enc('p'),
+  }, note, by);
+  const held = await ingest(s, {
+    kind: 'file', source: 'wiki', sourceKey: 'wiki/oolong-ref.md', title: 'Oolong wiki',
+    text: 'Existing folder page with SECRET-HAVE-TEXT about oolong.', original: enc('h'),
+  }, wiki, by);
+  const req = await ingest(s, {
+    kind: 'note', source: 'wiki', sourceKey: 'req-oolong', title: 'research: oolong https://start.example.org/post',
+    text: 'research: oolong https://start.example.org/post see [[oolong-ref]]', original: enc('r'),
+    researchMarker: true, extra: { wikilinks: ['oolong-ref'] },
+  }, wiki, by);
+  await s.db.query(`delete from jobs where step='triage'`);
+
+  // refsCap = 3: 1 held (have) + 1 named page + 1 picked page = 3 (second picked hits cap)
+  const w3 = new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, researchSteps({ ...S, refsCap: 3 }));
+  const fetched: { url: string; format?: string }[] = [];
+  const chats: { model: string; sys: string; user: string }[] = [];
+  const doors: ResearchDoors = {
+    async decide(model) { return { answers: {}, cost: 0, model, messageId: 'd' }; },
+    async chat(model, sys, user) {
+      chats.push({ model, sys, user });
+      if (sys.includes('Candidate links')) {
+        return {
+          text: JSON.stringify({
+            urls: [
+              'https://picked.example.org/article',          // exact candidate -> fetch
+              'https://picked.example.org/article?extra=1',  // altered -> refuse
+              'https://picked.example.org/articl',           // 1 char off -> refuse
+              'https://invented.example.org/new',            // invented -> refuse
+              'https://bare.example.org/text-only',          // bare text URL -> refuse
+              'https://escaped.example.org/no',              // escaped -> refuse
+              'https://second.example.org/more',             // exact candidate, but over refsCap -> cap
+            ],
+          }),
+          citations: [], cost: 0.002, model, messageId: 'pick-1',
+        };
+      }
+      return { text: '## Summary\nOolong report [1][2][3][4].', citations: [], cost: 0.005, model, messageId: 'write-1' };
+    },
+    async fetch(url, cond) {
+      fetched.push({ url, format: cond?.format });
+      if (url === 'https://start.example.org/post') {
+        const text = [
+          'Start page about oolong with enough text to pass the thin page check cleanly.',
+          'Read [Good](https://picked.example.org/article) and [More](https://second.example.org/more).',
+          'Bare URL https://bare.example.org/text-only and escaped \\[No\\](https://escaped.example.org/no).',
+        ].join('\n');
+        return { page: { url, final_url: url, status: 200, title: 'Start', text, fetched_at: '2026-12-09T00:00:00Z', etag: null, last_modified: null, content_type: 'text/markdown' }, messageId: 'f1' };
+      }
+      const text = `Picked page ${url} with detailed oolong facts and enough text to pass the thin page check.`;
+      return { page: { url, final_url: url, status: 200, title: 'Picked', text, fetched_at: '2026-12-09T00:00:00Z', etag: null, last_modified: null, content_type: 'text/markdown' }, messageId: 'f2' };
+    },
+  };
+
+  await run(s, w3, t, doors);
+  // Only named + 1 exact picked link fetched; bare, escaped, invented, altered, and over-cap are NOT fetched
+  expect(fetched).toEqual([
+    { url: 'https://start.example.org/post', format: 'markdown' },
+    { url: 'https://picked.example.org/article', format: 'markdown' },
+  ]);
+  // Two chat calls: pick then write
+  expect(chats).toHaveLength(2);
+  // Pick call gets NO personal item text and NO have text
+  expect(chats[0].user).not.toContain('SECRET-PERSONAL-TEXT');
+  expect(chats[0].user).not.toContain('SECRET-HAVE-TEXT');
+  expect(chats[0].user).toContain('https://picked.example.org/article');
+  // Writer call gets personal item text, have text, and picked page text
+  expect(chats[1].user).toContain('SECRET-PERSONAL-TEXT');
+  expect(chats[1].user).toContain('SECRET-HAVE-TEXT');
+  expect(chats[1].user).toContain('Picked page https://picked.example.org/article');
+
+  const runs = await s.runs.ofItem(req.id!);
+  expect(runs[0]).toMatchObject({ state: 'capped', mode: 'link' });
+  const rep = await s.items.get(admin, runs[0].report_item!);
+  expect(rep?.body).toContain('https://picked.example.org/article');
+  expect(rep?.body).toContain(`memex:item/${personal.id}`);
+  expect(rep?.body).toContain(`memex:item/${held.id}`);
+  // Personal & held items are linked in run.refs, NOT duplicated as new research page items
+  const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
+  expect(researchPages.rows).toHaveLength(2);
+  // Run cost = pick (0.002) + write (0.005) + fetch (0) = 0.007
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.007, 6);
+  await s.close();
+});
+
+test('D51 topic mode: search sees no memex titles/text; writer gets owner personal items text and cites memex:item/N', async () => {
+  const { s, t, w } = await setup();
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  const ownNote = await ingest(s, {
+    kind: 'note', source: 'note', sourceKey: 'own-w', title: 'Private Widgets Title',
+    text: 'widgets SECRET-OWNER-EXCERPT in my notes.', original: enc('o'),
+  }, { ...note, owner: 'owner' }, by);
+  await ingest(s, {
+    kind: 'note', source: 'note', sourceKey: 'other-w', title: 'Other User Widgets',
+    text: 'widgets SECRET-OTHER-USER-EXCERPT private to someone else.', original: enc('x'),
+  }, { ...note, owner: 'alice' }, by);
+  const req = await ingest(s, {
+    kind: 'note', source: 'note', sourceKey: 'req-w', title: 'research: widgets',
+    text: 'research: widgets', original: enc('r'), researchMarker: true,
+  }, { ...note, owner: 'owner' }, by);
+  await s.db.query(`delete from jobs where step='triage'`);
+
+  const chats: { model: string; user: string }[] = [];
+  const { doors } = makeDoors();
+  const spy: ResearchDoors = {
+    ...doors,
+    async chat(model, sys, user) {
+      chats.push({ model, user });
+      const cost = model === S.searchModel ? 0.003 : 0.004;
+      return {
+        text: model === S.searchModel ? 'search draft' : '## Summary\nWidgets with personal context [1][2][3].',
+        citations: model === S.searchModel ? [{ url: 'https://a.example.org/w', title: 'A' }] : [],
+        cost, model, messageId: 'c-' + chats.length,
+      };
+    },
+  };
+
+  await run(s, w, t, spy);
+  expect(chats).toHaveLength(2);
+  // Call 1 (search): no memex titles or text
+  expect(chats[0].model).toBe(S.searchModel);
+  expect(chats[0].user).not.toContain('Private Widgets Title');
+  expect(chats[0].user).not.toContain('SECRET-OWNER-EXCERPT');
+  expect(chats[0].user).not.toContain('SECRET-OTHER-USER-EXCERPT');
+  // Call 2 (writer): gets owner's personal item text + fetched page, never other user's private item
+  expect(chats[1].model).toBe(S.textModel);
+  expect(chats[1].user).toContain('SECRET-OWNER-EXCERPT');
+  expect(chats[1].user).toContain(`memex:item/${ownNote.id}`);
+  expect(chats[1].user).not.toContain('SECRET-OTHER-USER-EXCERPT');
+
+  const runs = await s.runs.ofItem(req.id!);
+  const rep = await s.items.get(admin, runs[0].report_item!);
+  expect(rep?.body).toContain(`memex:item/${ownNote.id}`);
+  expect(runs[0].refs.map(x => x.item_id)).toContain(ownNote.id!);
+  // Only the 1 fetched web page is stored as a new research page item
+  const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
+  expect(researchPages.rows).toHaveLength(1);
+  // Run cost = search (0.003) + writer (0.004) = 0.007
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.007, 6);
   await s.close();
 });
