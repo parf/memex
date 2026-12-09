@@ -44,4 +44,8 @@ test('parseCategoriesYaml rejects every invalid form', () => {
   const tooMany = Array.from({ length: 101 }, (_, i) => `c${i}: desc ${i}`).join('\n');
   expect(parseCategoriesYaml(tooMany).ok).toBe(false);                   // > 100 categories
   expect(parseCategoriesYaml('a: [unclosed').ok).toBe(false);             // invalid YAML
+  expect(parseCategoriesYaml('a: &bomb [lol, lol]\nb: [*bomb, *bomb]\n').ok).toBe(false); // alias bomb rejected before parse
+  expect(parseCategoriesYaml('a: |\n  line1\n  line2\n').ok).toBe(false); // multi-line description rejected
+  expect(parseCategoriesYaml('a: "hello\\nworld"\n').ok).toBe(false);     // newline control char rejected
+  expect(parseCategoriesYaml('ai: AI & models\n').ok).toBe(true);         // plain ampersand with space is fine
 });

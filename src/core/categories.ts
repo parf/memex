@@ -72,6 +72,39 @@ function findDuplicateTopLevelKey(yamlText: string): string | null {
   return null;
 }
 
+/** Reject YAML anchors (&name) and aliases (*name) outside quoted strings and comments before parsing. */
+function hasYamlAnchorOrAlias(yamlText: string): boolean {
+  for (const line of yamlText.split(/\r?\n/)) {
+    let unquoted = '';
+    let i = 0;
+    while (i < line.length) {
+      const ch = line[i];
+      if (ch === '#') break;
+      if (ch === '"') {
+        i++;
+        while (i < line.length && line[i] !== '"') i += line[i] === '\\' ? 2 : 1;
+        i++;
+        unquoted += ' ';
+        continue;
+      }
+      if (ch === "'") {
+        i++;
+        while (i < line.length) {
+          if (line[i] === "'" && line[i + 1] === "'") { i += 2; continue; }
+          if (line[i] === "'") { i++; break; }
+          i++;
+        }
+        unquoted += ' ';
+        continue;
+      }
+      unquoted += ch;
+      i++;
+    }
+    if (/(?:^|[\s:\[,{])[&*][^\s,\[\]{}#]+/.test(unquoted)) return true;
+  }
+  return false;
+}
+
 export type ParseCategoriesResult =
   | { ok: true; categories: CategoryMap }
   | { ok: false; error: string };
@@ -80,6 +113,7 @@ export type ParseCategoriesResult =
 export function parseCategoriesYaml(yamlText: string): ParseCategoriesResult {
   if (typeof yamlText !== 'string' || !yamlText.trim()) return { ok: false, error: 'categories YAML cannot be empty' };
   if (yamlText.length > MAX_YAML_CHARS) return { ok: false, error: `categories YAML is too large (max ${MAX_YAML_CHARS} characters)` };
+  if (hasYamlAnchorOrAlias(yamlText)) return { ok: false, error: 'YAML anchors and aliases are not allowed' };
 
   const dup = findDuplicateTopLevelKey(yamlText);
   if (dup !== null) return { ok: false, error: `duplicate category "${dup}"` };
@@ -112,6 +146,7 @@ export function parseCategoriesYaml(yamlText: string): ParseCategoriesResult {
     const desc = rawVal.trim();
     if (!desc) return { ok: false, error: `description for "${key}" must be non-empty` };
     if (desc.length > MAX_DESC_CHARS) return { ok: false, error: `description for "${key}" is too long (max ${MAX_DESC_CHARS} characters)` };
+    if (/[\x00-\x1f\x7f]/.test(desc)) return { ok: false, error: `description for "${key}" must be a single line of plain text` };
     out[key] = desc;
   }
 
