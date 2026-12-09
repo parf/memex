@@ -177,7 +177,7 @@ test('no web screen references an external host, CSP forbids inline style/script
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  const screens = ['/login', '/', '/search', '/search?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/status'];
+  const screens = ['/login', '/', '/search', '/search?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/config/categories', '/status'];
   for (const p of screens) {
     const res = await req(p, { headers: p === '/login' ? {} : cookie });
     expect(res.status).toBe(200);
@@ -308,5 +308,74 @@ test('M26 T3a /sources/<name>: edit source over set op, 404 unknown, 400 bad JSO
   const loginClient = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const clientCookie = { cookie: loginClient.headers.get('set-cookie')!.split(';')[0] };
   expect((await req('/sources/notes', { headers: clientCookie })).status).toBe(403);
+  await core.close();
+});
+
+test('M26 T3b /config/categories: preview impact, validation, save + audit, non-admin refused', async () => {
+  const { core, req, admin, client } = await setup();
+  // Seed two items in category `science` and one in `ai`
+  await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'paper 1', category: 'science' }) });
+  await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'paper 2', category: 'science' }) });
+  await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'llm 1', category: 'ai' }) });
+
+  // Non-admin refused on API ops and web page
+  expect((await req('/api/categories', { method: 'POST', token: client, body: '{}' })).status).toBe(403);
+  expect((await req('/api/setcategories', { method: 'POST', token: client, body: JSON.stringify({ yaml: 'tea: Tea\n' }) })).status).toBe(403);
+  const loginClient = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: loginClient.headers.get('set-cookie')!.split(';')[0] };
+  expect((await req('/config/categories', { headers: clientCookie })).status).toBe(403);
+
+  const loginAdmin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: loginAdmin.headers.get('set-cookie')!.split(';')[0] };
+
+  // Default YAML shown when unset
+  const getRes = await req('/config/categories', { headers: adminCookie });
+  expect(getRes.status).toBe(200);
+  const html0 = await getRes.text();
+  expect(html0).toContain('default');
+  expect(html0).toContain('science:');
+  const f1 = html0.match(/name=_f value="([0-9a-f]+)"/)![1];
+
+  // Invalid YAML -> 400 with error message
+  const badRes = await req('/config/categories', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f1, action: 'preview', yaml: 'a: one\na: two\n' }),
+  });
+  expect(badRes.status).toBe(400);
+  expect(await badRes.text()).toContain('duplicate category');
+
+  // Preview removing `science` -> reports 2 affected items, does NOT save yet
+  const html1 = await (await req('/config/categories', { headers: adminCookie })).text();
+  const f2 = html1.match(/name=_f value="([0-9a-f]+)"/)![1];
+  const nextYaml = 'ai: AI and models\ntea: Tea and brewing\n';
+  const prevRes = await req('/config/categories', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f2, action: 'preview', yaml: nextYaml }),
+  });
+  expect(prevRes.status).toBe(200);
+  const prevHtml = await prevRes.text();
+  expect(prevHtml).toContain('<strong>2</strong> existing items carry a category that would no longer exist');
+  expect(prevHtml).toContain('<strong>science</strong>: 2 items');
+  expect(await core.store.getMeta('categories')).toBeNull();
+
+  // Confirm and save -> persists, writes audit log, /add uses updated categories
+  const f3 = prevHtml.match(/name=_f value="([0-9a-f]+)"/)![1];
+  const saveRes = await req('/config/categories', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f3, action: 'save', yaml: nextYaml }),
+  });
+  expect(saveRes.status).toBe(303);
+  expect(saveRes.headers.get('location')).toBe('/config/categories?saved=1');
+  const audit = await core.store.access.auditLog(20);
+  expect(audit.some(a => a.op === 'setcategories')).toBe(true);
+
+  const addHtml = await (await req('/add', { headers: adminCookie })).text();
+  expect(addHtml).toContain('value="tea"');
+  expect(addHtml).not.toContain('value="science"');
+  expect((await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'gyokuro', category: 'tea' }) })).status).toBe(200);
+  expect((await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'old cat', category: 'science' }) })).status).toBe(400);
   await core.close();
 });
