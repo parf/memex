@@ -159,14 +159,30 @@ export class WebUi {
       const r = await call('get', { id });
       if (!r.ok) return this.err(r);
       const item = r.data as any;
-      const [rel, runs, dups, parentRuns] = await Promise.all([
+      const rawCites: any[] = Array.isArray(item.extra?.citations) ? item.extra.citations : [];
+      const citeIds: number[] = [...new Set(
+        rawCites
+          .map(c => typeof c?.url === 'string' ? /^memex:item\/(\d+)$/.exec(c.url)?.[1] : null)
+          .filter((x): x is string => Boolean(x))
+          .map(Number)
+      )].slice(0, 20);
+      const [rel, runs, dups, parentRuns, citedRes] = await Promise.all([
         call('related', { id }),
         call('runs', { id }),
         call('duplicates', { id }),
         item.kind === 'report' && item.parent_id ? call('runs', { id: item.parent_id }) : Promise.resolve(null),
+        Promise.all(citeIds.map(async cid => [cid, await call('get', { id: cid })] as const)),
       ]);
+      const citedItems = new Map<number, { title: string; excerpt: string } | null>();
+      for (const [cid, res] of citedRes) {
+        if (!res.ok) { citedItems.set(cid, null); continue; }
+        const d = res.data as any;
+        const rawText = String(d.extra?.enrich?.summarize?.summary || d.body || '').replace(/\s+/g, ' ').trim();
+        const excerpt = rawText.length > 240 ? `${rawText.slice(0, 239)}…` : rawText;
+        citedItems.set(cid, { title: String(d.title || `#${cid}`), excerpt });
+      }
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
-      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : []), 200, '/');
+      return page(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems), 200, '/');
     }
     if (path === '/add') return page('Add', addView(form), 200, '/add');
     if (path === '/confirm') {
@@ -289,17 +305,32 @@ function hits(list: any[]): string {
 const fmtCost = (c: unknown): string | null =>
   typeof c === 'number' && Number.isFinite(c) ? `${(c > 0 && c < 0.0001 ? c.toFixed(6) : c.toFixed(4))} USD` : null;
 
-function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null, duplicates: any[] = []): string {
+function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null, duplicates: any[] = [], citedItems: Map<number, { title: string; excerpt: string } | null> = new Map()): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
   const curCategory: string = e.enrich?.categorize?.category ?? '';
   const curRoute: string = it.route ?? '';
   const cats = knownCategories();
   const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm') => `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}">${label}</button></form>`;
-  const cites: { url: string; title?: string }[] = Array.isArray(e.citations) ? e.citations : [];
+  const cites: { url: string; title?: string; picked_from?: string }[] = Array.isArray(e.citations) ? e.citations : [];
+  const citeTitleByUrl = new Map<string, string>();
+  for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
   const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
   const parent = it.parent_id ? `<div class="alert alert-info mb-3" role="alert"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">#${esc(it.parent_id)}</a>${e.mode ? ` <span class="badge bg-azure-lt ms-1">${esc(e.mode)}</span>` : ''}${runCost ? ` · <span class="text-secondary">cost: ${esc(runCost)}</span>` : ''}</div>` : '';
-  const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map(c => (/^memex:item\/\d+$/.test(c.url) ? `<li class="mb-1"><a href="/item/${esc(c.url.split('/')[1])}">${esc(c.title || c.url)}</a> <span class="badge bg-secondary-lt">in memex</span></li>` : `<li class="mb-1"><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a> <span class="text-secondary small">${esc(c.url)}</span></li>`)).join('')}</ol></div></div>` : '';
+  const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map(c => {
+    const m = /^memex:item\/(\d+)$/.exec(c.url);
+    if (m) {
+      const cid = Number(m[1]);
+      const resolved = citedItems.get(cid);
+      if (resolved === null) return `<li class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
+      const title = resolved?.title || c.title || c.url;
+      const excerpt = resolved?.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
+      return `<li class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}</li>`;
+    }
+    const pickedFromLabel = c.picked_from ? (citeTitleByUrl.get(c.picked_from) || c.picked_from) : '';
+    const picked = pickedFromLabel ? ` <span class="badge bg-azure-lt">picked from ${esc(pickedFromLabel)}</span>` : '';
+    return `<li class="mb-2"><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a>${picked} <span class="text-secondary small">${esc(c.url)}</span></li>`;
+  }).join('')}</ol></div></div>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
   const research = e.research ? `<div class="alert alert-secondary mb-3" role="alert"><strong>Research:</strong> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</div>` : '';

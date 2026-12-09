@@ -386,3 +386,55 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   expect((updated.extra as any).enrich.categorize).toMatchObject({ category: 'software', by_person: 'boss' });
   await core.close();
 });
+
+test('research display (M26 T2b): cited memex items show visibility-checked excerpts and picked links show picked-from label', async () => {
+  const { core, req, admin, client } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const pubNote = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'pub-ref', title: 'Public Tea Ref', text: 'Raw body with <script>x</script> ignored when summary exists',
+    original: new TextEncoder().encode('raw'),
+    extra: { enrich: { summarize: { title: 'Public Tea Ref', summary: 'Escaped <b>oolong</b> summary excerpt.' } } },
+  }, { name: 'note', owner: 'owner', visibility: 'public', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  const privNote = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'priv-ref', title: 'Top Secret Recipe', text: 'Confidential secret blend details',
+    original: new TextEncoder().encode('secret'),
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  const rep = await ingest(core.store, {
+    kind: 'report', source: 'research', sourceKey: 'run:99:report', title: 'Research: tea', text: 'Report body',
+    original: new TextEncoder().encode('Report body'),
+    extra: {
+      mode: 'link',
+      citations: [
+        { url: 'https://example.org/seed', title: 'Seed Page' },
+        { url: 'https://example.org/deep', title: 'Deep Link', picked_from: 'https://example.org/seed' },
+        { url: 'https://example.org/orphan', title: 'Orphan Link', picked_from: 'https://example.org/unlisted' },
+        { url: `memex:item/${pubNote.id}`, title: 'Public Tea Ref' },
+        { url: `memex:item/${privNote.id}`, title: 'Top Secret Recipe' },
+      ],
+    },
+  }, { name: 'research', owner: 'owner', visibility: 'public', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  // Admin sees both cited excerpts and picked-from badges (title when cited, URL fallback otherwise)
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const adminHtml = await (await req(`/item/${rep.id}`, { headers: adminCookie })).text();
+  expect(adminHtml).toContain('picked from Seed Page');
+  expect(adminHtml).toContain('picked from https://example.org/unlisted');
+  expect(adminHtml).toContain('Escaped &lt;b&gt;oolong&lt;/b&gt; summary excerpt.');
+  expect(adminHtml).toContain('Confidential secret blend details');
+  expect(adminHtml).not.toContain('(not visible)');
+
+  // Non-private client sees the public excerpt and picked-from badges, but NOT the private item's title or body
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientHtml = await (await req(`/item/${rep.id}`, { headers: clientCookie })).text();
+  expect(clientHtml).toContain('picked from Seed Page');
+  expect(clientHtml).toContain('picked from https://example.org/unlisted');
+  expect(clientHtml).toContain('Escaped &lt;b&gt;oolong&lt;/b&gt; summary excerpt.');
+  expect(clientHtml).toContain(`#${privNote.id} (not visible)`);
+  expect(clientHtml).not.toContain('Top Secret Recipe');
+  expect(clientHtml).not.toContain('Confidential secret blend details');
+  await core.close();
+});
