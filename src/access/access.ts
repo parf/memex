@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Principal, Role } from '../core/model.js';
 import { adminPrincipal } from '../core/model.js';
 import type { Store } from '../storage/db.js';
+import { LocalNames } from '../bus/names.js';
 
 /** Which roles may call each operation. Admin operations are for the admin only. */
 export const OPS: Record<string, Role[]> = {
@@ -52,7 +53,7 @@ export function may(p: Principal, op: string): boolean {
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export class Access {
-  constructor(private store: Store, private owner: string) {}
+  constructor(private store: Store, private owner: string, private names: LocalNames = new LocalNames('')) {}
 
   /**
    * A bus sender: a person (no #) on the bus is the admin in person (the bus admits only who the
@@ -60,7 +61,9 @@ export class Access {
    */
   async ofBusSender(from: string): Promise<Principal> {
     if (!from.startsWith('#')) return adminPrincipal(this.owner);
-    const row = await this.store.access.principal(from);
+    // a grant saved under either local spelling of the sender applies; the spelling it came in wins (M27)
+    let row = null;
+    for (const name of this.names.spellings(from)) if ((row = await this.store.access.principal(name))) break;
     if (row) return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
     return { name: from, user: this.owner, role: 'agent', seesPrivate: false, mayResearch: false };
   }

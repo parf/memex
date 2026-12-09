@@ -8,6 +8,7 @@ import { runTriage, runFetch, runResearch, type ResearchDoors, type FetchedPage 
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { chunk } from '../enrichment/text.js';
 import { jobIdOf } from '../enrichment/worker.js';
+import { LocalNames, realmOf } from './names.js';
 
 export type ExecutorRole = Exclude<InstanceRole, 'core' | 'web'>;
 
@@ -28,11 +29,16 @@ const HELP: Record<ExecutorRole, string> = {
 
 export interface InMessage { from: string; body: string; topic?: string; tag?: string; message_id: string; ask?: string; re?: string }
 
-/** One message in an executor's inbox; the returned text is the answer on the same route. */
-export async function handleExecutorMessage(role: ExecutorRole, core: string, doors: Doors, m: InMessage, embedModel: string): Promise<string | null> {
+/**
+ * One message in an executor's inbox; the returned text is the answer on the same route. Jobs come
+ * from the core under either local spelling (M27); `names` carries the local realm (by default the
+ * one in `core`'s name), so a #memex of another realm is refused.
+ */
+export async function handleExecutorMessage(role: ExecutorRole, core: string, doors: Doors, m: InMessage, embedModel: string,
+  names: LocalNames = new LocalNames(realmOf(core))): Promise<string | null> {
   if (m.ask === 'help') return HELP[role];
   if (m.ask) return null;
-  if (m.from !== core) return 'error: only #memex sends jobs here';
+  if (!names.same(m.from, core)) return 'error: only #memex sends jobs here';
   let msg: any;
   try { msg = JSON.parse(m.body); } catch { return JSON.stringify({ ok: false, error: 'job is not JSON' }); }
   // a query vector for search: a call, not a job (the core has no #ai access)

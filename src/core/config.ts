@@ -1,11 +1,13 @@
 // Settings, read once at start (Core.md: "one settings model, read once").
 // Names come from the bus (AGENT_BUS_NAME), never from the repository.
+import { parseName, realmOf } from '../bus/names.js';
 
 export type InstanceRole = 'core' | 'triage' | 'enrich' | 'research' | 'web';
 
 export interface Settings {
-  name: string;            // this process's bus name, e.g. #memex@example
-  realm: string;           // the part after @
+  name: string;            // this process's bus name, e.g. #memex@example or bare #memex (M27)
+  realm: string;           // the part after @ in `name`, '' for a bare name: the spelling of the names below
+  localRealm: string;      // the local realm for comparing names (bus/names.ts); from `name`, or from the daemon at start for a bare name
   role: InstanceRole;
   owner: string;           // the user who owns this installation's items (one user in the MVP, H8)
   core: string;            // #memex@<realm>
@@ -46,19 +48,44 @@ export interface Settings {
   askPerDay: number;       // at most this many questions a day (asked in one round an hour)
 }
 
+const ROLES: Record<string, InstanceRole> = {
+  '#memex': 'core', '#memex/triage': 'triage', '#memex/research': 'research', '#memex/enrich': 'enrich', '#memex/web': 'web',
+};
+
+/** The role from the bus name, bare (`#memex`) or qualified (`#memex@<realm>`) (M27). */
 function roleOf(name: string): InstanceRole {
-  if (/^#memex\/enrich@/.test(name)) return 'enrich';
-  if (/^#memex\/web@/.test(name)) return 'web';
-  if (/^#memex\/triage@/.test(name)) return 'triage';
-  if (/^#memex\/research@/.test(name)) return 'research';
-  if (/^#memex@/.test(name)) return 'core';
-  throw new Error(`memex: unknown instance name ${name}`);
+  const { base, realm } = parseName(name);
+  const role = ROLES[base];
+  if (!role || realm === '') throw new Error(`memex: unknown instance name ${name}`);
+  return role;
+}
+
+/**
+ * The settings with the local realm learnt from the daemon (`status` answers `realm`), for a process
+ * started under a bare name. A qualified name already says its realm; the daemon is not asked to
+ * override it. The spelling of the derived names does not change.
+ */
+export function withLocalRealm(s: Settings, realm: unknown): Settings {
+  if (s.localRealm || typeof realm !== 'string' || !realm.trim()) return s;
+  return { ...s, localRealm: realm.trim().toLowerCase() };
+}
+
+/**
+ * The settings of a process ready to serve: its local realm must be known. A bare-named process
+ * whose daemon did not answer `realm` in its status stops at start (M27), rather than run and refuse
+ * every qualified sender; `why` says what the status call gave.
+ */
+export function requireLocalRealm(s: Settings, realm: unknown, why = ''): Settings {
+  const out = withLocalRealm(s, realm);
+  if (!out.localRealm) throw new Error(`memex: started as ${s.name} but the bus status has no realm (status.realm${why ? `: ${why}` : ' is missing'}); a bare name needs it to tell local names from another realm's`);
+  return out;
 }
 
 export function loadSettings(env: Record<string, string | undefined> = process.env): Settings {
   const name = env.AGENT_BUS_NAME ?? env.MEMEX_NAME;
   if (!name) throw new Error('memex: AGENT_BUS_NAME is not set');
   const realm = name.includes('@') ? name.slice(name.indexOf('@') + 1) : '';
+  const role = roleOf(name);
   const at = (n: string) => (realm ? `${n}@${realm}` : n);
   let cfg: Record<string, unknown> = {};
   if (env.AGENT_BUS_CONFIG) {
@@ -68,7 +95,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   const str = (k: string, d: string) => (typeof cfg[k] === 'string' ? (cfg[k] as string) : d);
   const work = env.AGENT_BUS_WORK ?? env.MEMEX_DATA ?? '';
   return {
-    name, realm, role: roleOf(name),
+    name, realm, localRealm: realmOf(name), role,
     owner: str('owner', 'owner'),
     core: at('#memex'), triage: at('#memex/triage'), research: at('#memex/research'), enrich: at('#memex/enrich'), web: at('#memex/web'),
     listen: str('listen', '127.0.0.1:7377'),

@@ -3,17 +3,24 @@
 // (`bun run build:web`), because a runner package sees only its own directory. No database here:
 // every request is relayed to #memex with the token's hash.
 import { Bus } from 'ai-agent-bus-sdk';
-import { loadSettings } from '../src/core/config.js';
+import { loadSettings, requireLocalRealm } from '../src/core/config.js';
 import { callAgent } from '../src/models/ai.js';
 import { makeLogger } from '../src/secrets/scan.js';
 import { gateway, type Relay } from '../src/web/gateway.js';
 import { WebUi } from '../src/web/ui.js';
 import type { ApiResult } from '../src/api/api.js';
 
-const s = loadSettings();
-if (s.role !== 'web') throw new Error(`memex-web: started as ${s.name}; expected #memex/web@<realm>`);
+let s = loadSettings();
+if (s.role !== 'web') throw new Error(`memex-web: started as ${s.name}; expected #memex/web or #memex/web@<realm>`);
 const log = makeLogger('memex/web');
+// TODO(M27 SDK): expectName is compared by exact string in ai-agent-bus-sdk 1.0.59; see connect() in bin/memex.ts
 const bus = Bus.connect({ expectName: s.name });
+// a bare-named endpoint needs its realm like every memex process (M27): without it, stop here
+if (!s.localRealm) {
+  let realm: unknown, why = '';
+  try { realm = (await bus.status())?.realm; } catch (e) { why = `status failed: ${(e as Error).message.slice(0, 120)}`; }
+  try { s = requireLocalRealm(s, realm, why); } catch (e) { log((e as Error).message); bus.stop(); process.exit(1); }
+}
 const relay: Relay = async (token_hash, surface, op, args) => {
   try {
     const r = await callAgent(bus, s.core, JSON.stringify({ token_hash, surface, op, args }), 120000);

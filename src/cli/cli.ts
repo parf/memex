@@ -21,7 +21,12 @@ export const CLI_HELP = `memex <command> [options]
   usage | status | audit | principals | limit <usd> | backup [check]
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
-Environment: MEMEX_CORE (default #memex@<your realm>).`;
+Environment: MEMEX_CORE (default #memex).`;
+
+/** The core the command talks to: MEMEX_CORE when set, else the bare local name #memex (M27). */
+export function coreName(env: Record<string, string | undefined> = process.env): string {
+  return env.MEMEX_CORE?.trim() || '#memex';
+}
 
 const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how']);
 const BOOL_FLAGS = new Set(['research', 'json']);
