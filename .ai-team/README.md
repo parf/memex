@@ -9,18 +9,19 @@ sessions; each agent also needs these role instructions in its working context.
 Role instructions: [CEO](ceo.md), [CTO](cto.md), [W1](w1.md), [W2](w2.md), [W3](w3.md),
 [W-API](w-api.md), [Review](review.md). Every role follows [shared instructions](common.md).
 
-| Agent | Launcher | Account | Responsibility |
-|---|---|---|---|
-| `#mx/ceo` | `ab-codex` | codex | Owner contact, product goals, priorities, decisions and progress reporting. Handles simple tasks directly; delegates larger technical work to CTO. |
-| `#mx/cto` | `ab-claude -2` | claude-2 | Technical direction, work split, worker assignments, acceptance and review coordination. Keeps plans synchronized with actual work. |
-| `#mx/w1` | `ab-claude -3` | claude-3 | Implementation worker. |
-| `#mx/w2` | `ab-claude -2` | claude-2 | Implementation worker. |
-| `#mx/w3` | `ab-claude` | claude | Implementation worker on the main Claude account. |
-| `#mx/w-api` | `ab-opencode-claude` | claude-api | Implementation worker on OpenCode with the Claude Platform API: paid credit, for well-scoped tasks. |
-| `#mx/review` | `ab-opencode` | glm | Independent read-only review of a specified revision, on OpenCode with the GLM coding plan. |
+Each role's account is set in [roster](roster); `start-agents.sh -r` shows it with usage and holds.
 
-Accounts follow the shared usage policy: claude-2 and claude-3 carry more work; the main `claude`
-account and `codex` carry less. GLM is used for review only, never for implementation. `claude-api` is paid per token from a shared monthly credit,
+| Agent | Responsibility |
+|---|---|
+| `#mx/ceo` | Owner contact, product goals, priorities, decisions and progress reporting. Handles simple tasks directly; delegates larger technical work to CTO. |
+| `#mx/cto` | Technical direction, work split, worker assignments, acceptance and review coordination. Keeps plans synchronized with actual work. |
+| `#mx/w1` | Implementation worker. |
+| `#mx/w2` | Implementation worker. |
+| `#mx/w3` | Implementation worker. |
+| `#mx/w-api` | Implementation worker on OpenCode with the Claude Platform API: paid credit, for well-scoped tasks. |
+| `#mx/review` | Independent read-only review of a specified revision, on OpenCode with the GLM coding plan. |
+
+Accounts follow the shared usage policy in [cto.md](cto.md#usage-and-workload-control). GLM is used for review only, never for implementation. `claude-api` is paid per token from a shared monthly credit,
 outside the subscription weights: CTO gives it bounded, well-specified tasks, mainly when subscription
 capacity is short or a task is urgent. Workers have no fixed domain; CTO assigns by context and
 account capacity.
