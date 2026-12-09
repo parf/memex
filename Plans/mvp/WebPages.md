@@ -44,9 +44,9 @@ The stored original, as plain text in a sandbox with no script.
 
 Submit a document or a research request.
 - ✅ One field for a link or a text; "research this" switch
-- [ ] A clear choice between document, link research and topic research
-- [ ] Optional title, note and category
-- [ ] File upload
+- ✅ A clear choice between document, link research and topic research
+- ✅ Optional title, note and category
+- [ ] File upload (no ingest operation for files yet)
 
 ## `/confirm` ✅
 
@@ -62,7 +62,7 @@ Where documents come from.
 - ✅ Table: name, connector, state, external models, research, last run, last error
 - ✅ Pause or resume, sync
 - ✅ Add a source with a test step and the two questions
-- [ ] Edit a source's settings (*planned* `/sources/<name>`)
+- ✅ Edit a source's settings (`/sources/<name>`)
 
 ## `/status` ✅
 

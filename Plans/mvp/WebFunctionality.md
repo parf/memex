@@ -36,18 +36,18 @@ What Memex Web supports, checked against the current web code ([`src/web/ui.ts`]
 
 - Submit a document
   - ✅ Paste a link or a text; a link becomes a fetched page item
-  - [ ] Upload a file
-  - [ ] Add a title, a note or a category when submitting
+  - [ ] Upload a file (no ingest operation for files yet)
+  - ✅ Add a title, a note or a category when submitting
 - Submit a research request
   - ✅ "Research this" switch when adding a link or a text
   - ✅ "Research this" button on any item
   - ✅ A caller without the right leaves a suggestion; the owner confirms it on To confirm
-  - [ ] A bare topic or question, without a link, as a clear choice on Add ([№D51](DECISIONS.md#D51))
+  - ✅ A bare topic or question, without a link, as a clear choice on Add ([№D51](DECISIONS.md#D51))
 - Sources (documents that arrive by themselves)
   - ✅ A list of sources with state, external models, research, last run and last error
   - ✅ Pause, resume and sync a source
   - ✅ Add a source with a test step, asking "external models allowed?" and "research requests accepted?"
-  - [ ] Edit a source's settings after it is added
+  - ✅ Edit a source's settings after it is added (`/sources/<name>`)
 - Review queue (To confirm)
   - ✅ Research suggestions, cost estimates, parked jobs, items held by the secret scan, each with its actions
 
