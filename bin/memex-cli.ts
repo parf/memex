@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // memex CLI (Cli.md): a thin client of #memex over the bus, using the caller's own bus identity
 // (`agent-bus call`). It never opens the database. Run `memex help` for the commands.
-// The core's name: MEMEX_CORE, else #memex@<realm> (the realm from `agent-bus status`; a person's name has none).
+// The core's name: MEMEX_CORE, else the bare local name #memex (M27).
 import { spawnSync } from 'node:child_process';
-import { cliRequest, captureCommand, format, CLI_HELP } from '../src/cli/cli.js';
+import { cliRequest, captureCommand, format, coreName, CLI_HELP } from '../src/cli/cli.js';
 import type { Command } from '../src/bus/commands.js';
 
 function busJson(args: string[]): any {
@@ -30,8 +30,7 @@ try {
 } catch (e) { console.error(`memex: ${(e as Error).message}`); process.exit(2); }
 if (cmd.op === 'help') { console.log(CLI_HELP); process.exit(0); }
 
-const st = process.env.MEMEX_CORE ? null : busJson(['status']);
-const core = process.env.MEMEX_CORE ?? `#memex@${st.realm ?? String(st.you ?? '').split('@')[1] ?? ''}`;
+const core = coreName();
 const wait = ['add', 'link', 'research', 'backup', 'source', 'purge'].includes(cmd.op) ? '120s' : '60s';
 const reply = busJson(['call', core, '--wait', wait, JSON.stringify({ op: cmd.op, ...cmd.args })]);
 const body: string = reply.body ?? '';

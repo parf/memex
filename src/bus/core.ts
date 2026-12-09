@@ -24,6 +24,7 @@ import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
+import { LocalNames } from './names.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 
 /** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
@@ -51,16 +52,19 @@ export class Core {
   readonly budget: Budget;
   readonly io: ConnectorIO;
   private limitUsd: number;
-  private readonly executors: Set<string>;
+  /** Bus names compared by identity: bare and local-qualified spellings are one name (M27). */
+  readonly names: LocalNames;
+  private readonly executors: { has(name: string): boolean };
   private readonly eventlog: string;
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
     this.limitUsd = s.dailyUsd;
-    this.executors = new Set([s.triage, s.enrich, s.research]);
+    this.names = new LocalNames(s.localRealm);
+    this.executors = this.names.set([s.triage, s.enrich, s.research]);
     this.eventlog = s.realm ? `#eventlog@${s.realm}` : '#eventlog';
     this.budget = new Budget(store, () => this.limitUsd);
     this.connectors = new Connectors(store, [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector]);
-    this.access = new Access(store, s.owner);
+    this.access = new Access(store, s.owner, this.names);
     this.io = { call: (to, text, t) => bus.call(to, text, t ?? 60000), bigfileGet: (r, n) => bus.bigfileGet(r, n), realm: s.realm };
     const transport: JobTransport = {
       send: async (to, topic, body) => {
@@ -120,13 +124,13 @@ export class Core {
   /** A message in #memex's inbox: a schedule firing, or a command. The returned text is the answer. */
   async command(m: InMessage): Promise<string | null> {
     if (m.topic === 'schedule') {
-      if (!/^#bus(@|$)/.test(m.from)) return null;   // only the bus fires schedules
+      if (!this.names.same(m.from, '#bus')) return null;   // only the local bus fires schedules
       await this.schedule(m.body.trim());
       return null;
     }
     if (this.executors.has(m.from)) return null;      // executors answer on job topics, never command
-    if (m.from === this.s.web) return m.ask ? null : JSON.stringify(await this.relay(m.body));
-    if (this.s.askAgent && m.from === this.s.askAgent && !m.ask) return this.askReply(m);
+    if (this.names.same(m.from, this.s.web)) return m.ask ? null : JSON.stringify(await this.relay(m.body));
+    if (this.isAskAgent(m.from) && !m.ask) return this.askReply(m);
     if (m.ask === 'help') return HELP;
     if (m.ask === 'status') return this.answer(await this.api.call(await this.access.ofBusSender(m.from), 'status', {}, 'bus'));
     if (m.ask) return null;
@@ -167,6 +171,28 @@ export class Core {
     return true;
   }
 
+  /**
+   * Whether an answer in the core's inbox goes to onReply: a job answer (topic job:<id>) from anyone
+   * but the core itself, under either spelling of its name (M27).
+   */
+  matchesReply(m: Pick<InMessage, 'from' | 'topic'>): boolean {
+    return m.topic?.startsWith('job:') === true && !this.names.same(m.from, this.s.name);
+  }
+
+  /**
+   * An answer the SDK hands over: a job result, or the owner's reply to a question or digest memex
+   * posted (it carries `re`). Returns the text to answer the owner with, or null. `ignored` is true
+   * when it was neither.
+   */
+  async onReply(m: InMessage): Promise<{ answer: string | null; ignored: boolean }> {
+    if (await this.result(m)) return { answer: null, ignored: false };
+    if (this.isAskAgent(m.from)) {
+      const answer = await this.command(m).catch(e => `error: ${(e as Error).message.slice(0, 200)}`);
+      return { answer, ignored: false };
+    }
+    return { answer: null, ignored: true };
+  }
+
   /** A connector inbox message. folder.in answers FileScan only after storing (H29). */
   async inbox(kind: InboxKind, m: InMessage): Promise<string | null> {
     if (m.ask === 'help') return `memex ${kind} inbox: ${this.connectors.connector(kind)?.info.help ?? ''}`;
@@ -182,12 +208,16 @@ export class Core {
     return kind === 'folder' ? FOLDER_OK : null;
   }
 
+  /** Whether a sender is the chat agent memex asks the owner through (either local spelling). */
+  isAskAgent(from: string): boolean { return Boolean(this.s.askAgent) && this.names.same(from, this.s.askAgent); }
+
   private async sourceFor(kind: InboxKind, m: InMessage): Promise<string | null> {
     const all = (await this.store.sources.list()).filter(x => x.connector === kind);
     const st = (x: { settings: Record<string, unknown> }, k: string) => String(x.settings?.[k] ?? '');
-    if (kind === 'mail') return (all.find(x => st(x, 'imap_agent') === m.from) ?? (all.length === 1 && !st(all[0], 'imap_agent') ? all[0] : null))?.name ?? null;
-    if (kind === 'folder') return all.find(x => st(x, 'filescan_agent') === m.from)?.name ?? null;
-    return all.find(x => st(x, 'agent') === m.from && (!st(x, 'channel') || st(x, 'channel') === m.tag))?.name ?? null;
+    const from = (x: { settings: Record<string, unknown> }, k: string) => this.names.same(st(x, k), m.from);
+    if (kind === 'mail') return (all.find(x => from(x, 'imap_agent')) ?? (all.length === 1 && !st(all[0], 'imap_agent') ? all[0] : null))?.name ?? null;
+    if (kind === 'folder') return all.find(x => from(x, 'filescan_agent'))?.name ?? null;
+    return all.find(x => from(x, 'agent') && (!st(x, 'channel') || st(x, 'channel') === m.tag))?.name ?? null;
   }
 
   // ---- asking the owner in a chat: Unclear items, the daily digest (ask.ts) ----

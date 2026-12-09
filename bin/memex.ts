@@ -2,13 +2,15 @@
 // memex agent entry. The runner starts one package as several instances; AGENT_BUS_NAME says which:
 // #memex (core: database, API, worker, connector inboxes) or an executor (#memex/triage, /enrich, /research).
 import { Bus, type Message } from 'ai-agent-bus-sdk';
-import { loadSettings } from '../src/core/config.js';
+import { loadSettings, requireLocalRealm, type Settings } from '../src/core/config.js';
 import { Core, SCHEDULES, type CoreBus, type InboxKind } from '../src/bus/core.js';
 import { handleExecutorMessage, busDoors, type InMessage } from '../src/bus/executor.js';
 import { callAgent } from '../src/models/ai.js';
 import { makeLogger } from '../src/secrets/scan.js';
+import { LocalNames } from '../src/bus/names.js';
+import { reconcileSchedules } from '../src/bus/schedules.js';
 
-const s = loadSettings();
+let s: Settings = loadSettings();
 const log = makeLogger(`memex/${s.role}`);
 const toIn = (m: Message): InMessage => ({ from: m.from, body: m.body, topic: m.topic, tag: m.tag, message_id: m.message_id, ask: m.ask, re: m.re });
 
@@ -25,19 +27,37 @@ const WANTED: Record<(typeof SCHEDULES)[number], string> = {
 
 async function ensureSchedules(bus: Bus): Promise<void> {
   try {
-    const have = await bus.record(s.name).schedules.list();
-    for (const [body, expr] of Object.entries(WANTED)) {
-      const cur = have.find(x => x.target === s.name && x.body === body);
-      if (cur && (cur as any).expr === expr) continue;
-      if (cur) { await bus.record(s.name).schedules.edit((cur as any).id, { expr, target: s.name, body } as any); log(`schedule changed: ${body} ${expr}`); continue; }
-      await bus.record(s.name).schedules.add({ expr, target: s.name, body } as any);
-      log(`schedule added: ${body} ${expr}`);
-    }
+    // TODO(M27 SDK): bus.record(<bare name>) relies on the daemon resolving a bare local record name
+    const rec = bus.record(s.name).schedules;
+    await reconcileSchedules({
+      list: () => rec.list() as any, add: spec => rec.add(spec as any), edit: (id, spec) => rec.edit(id, spec as any),
+    }, s.name, WANTED, new LocalNames(s.localRealm), log);
   } catch (e) { log(`schedules not set: ${(e as Error).message.slice(0, 160)}`); }
 }
 
+/**
+ * Connect under this process's name. TODO(M27 SDK): the SDK in use (ai-agent-bus-sdk 1.0.59) checks
+ * `expectName` against the daemon's `you` by exact string, and drops its own echoes by exact string;
+ * a start whose AGENT_BUS_NAME spelling differs from the daemon's answer fails with IdentityMismatch
+ * until the Agent Bus release that compares both spellings. Bump the SDK here; keep expectName.
+ */
+function connect(): Bus { return Bus.connect({ expectName: s.name }); }
+
+/**
+ * A bare-named process asks the daemon for its realm, so a foreign realm stays distinct (bus/names.ts).
+ * Without it the process stops here, so the runner shows the failure (M27).
+ */
+async function learnRealm(bus: Bus): Promise<void> {
+  if (s.localRealm) return;
+  let realm: unknown, why = '';
+  try { realm = (await bus.status())?.realm; } catch (e) { why = `status failed: ${(e as Error).message.slice(0, 120)}`; }
+  try { s = requireLocalRealm(s, realm, why); }
+  catch (e) { log((e as Error).message); bus.stop(); process.exit(1); }
+}
+
 if (s.role === 'core') {
-  const bus = Bus.connect({ expectName: s.name });
+  const bus = connect();
+  await learnRealm(bus);
   const coreBus: CoreBus = {
     send: (to, body, o) => bus.send(to, body, o),
     call: (to, body, t) => callAgent(bus, to, body, t),
@@ -46,7 +66,7 @@ if (s.role === 'core') {
   const core = await Core.open(s, coreBus, log);
   // one Bus per inbox: each serves its own reader
   const inboxes: [InboxKind, string][] = [['mail', s.mailIn], ['folder', s.folderIn], ['chat', s.chatIn]];
-  const extra = inboxes.map(([kind, inbox]) => ({ kind, inbox, bus: Bus.connect({ expectName: s.name }) }));
+  const extra = inboxes.map(([kind, inbox]) => ({ kind, inbox, bus: connect() }));
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
@@ -61,17 +81,13 @@ if (s.role === 'core') {
   const tasks: Promise<unknown>[] = [
     bus.serve(m => core.command(toIn(m)), {
       workers: 4,
+      // a job result, or the owner's reply to a question or digest memex posted (it carries `re`)
       onReply: async m => {
-        if (await core.result(toIn(m))) return;
-        // the owner's reply to a question or digest memex posted carries `re`, so the SDK hands it over as an answer
-        if (s.askAgent && m.from === s.askAgent) {
-          const a = await core.command(toIn(m)).catch(e => `error: ${(e as Error).message.slice(0, 200)}`);
-          if (a) await m.reply(a).catch(e => log(`ask reply not posted: ${(e as Error).message.slice(0, 120)}`));
-          return;
-        }
-        log(`answer ignored from ${m.from}`);
+        const r = await core.onReply(toIn(m));
+        if (r.answer) await m.reply(r.answer).catch(e => log(`ask reply not posted: ${(e as Error).message.slice(0, 120)}`));
+        if (r.ignored) log(`answer ignored from ${m.from}`);
       },
-      matchesReply: m => m.topic?.startsWith('job:') === true && m.from !== s.name,
+      matchesReply: m => core.matchesReply(m),
     }),
     ...extra.map(x => x.bus.serve(m => core.inbox(x.kind, toIn(m)), { inbox: x.inbox, workers: 1 })
       .catch(e => log(`${x.kind} inbox not served: ${(e as Error).message.slice(0, 160)}`))),
@@ -85,12 +101,14 @@ if (s.role === 'core') {
   throw new Error('memex: #memex/web runs from the memex-web package (bin/memex-web.ts), not this entry');
 } else {
   const role = s.role;
-  const bus = Bus.connect({ expectName: s.name });
+  const bus = connect();
+  await learnRealm(bus);
+  const names = new LocalNames(s.localRealm);
   const doors = busDoors(bus, s);
   const stop = () => bus.stop();
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   log(`started as ${s.name}`);
-  await bus.serve(m => handleExecutorMessage(role, s.core, doors, toIn(m), s.embedModel), { share: true, workers: role === 'enrich' ? 4 : 2 });
+  await bus.serve(m => handleExecutorMessage(role, s.core, doors, toIn(m), s.embedModel, names), { share: true, workers: role === 'enrich' ? 4 : 2 });
   await bus.close();
 }
