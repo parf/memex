@@ -1,12 +1,15 @@
 # Setting up memex
 
+For day-to-day web and CLI usage, see the [User Guide](docs/README.md).
+
 memex runs as Agent Bus agents under an Agent Bus runner on one host. You need: a running Agent Bus with
 a runner, Bun, and the bus agents `#ai` (model calls) and `#fetch` (web pages). Mail, chat and folder
 sources each need their own bus agent (`#imap/<account>`, `#slack` or `#telegram/<owner>`, `#filescan/<name>`).
 memex never holds a provider key or a password: every model call goes through `#ai`.
 
-`<realm>` below is your Agent Bus realm (the part after `@` in your bus names). Names are written here
-with `@<realm>`; the spelling changes to bare local names (`#memex`) at the M27 cutover.
+`<realm>` below is your Agent Bus realm (the part after `@` in a qualified bus name). Names are given
+with `@<realm>`; memex accepts both the qualified and the bare local spelling, and a deployment switches
+to bare names (`#memex`) only at the cutover coordinated with Agent Bus.
 
 ## 1. The checkout and the agents
 
@@ -43,7 +46,9 @@ agent-bus call '<your runner>' --wait 15s status
 ```
 
 The core keeps its database under `db/` in the work directory the runner gives it and creates it on the
-first start. The executors need no network of their own: they reach the web only through `#ai` and `#fetch`.
+first start. `#memex/web` keeps sign-in sessions in its work directory (`web-sessions.json`) so restarts
+do not sign users out. The executors need no network of their own: they reach the web only through `#ai`
+and `#fetch`.
 
 Give the `#memex` entry more room than the runner's defaults in its
 [limits](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/configuration.md#limits): `limits.memory`
@@ -78,6 +83,9 @@ and every agent as a principal with its own scope.
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
 | `backup_keep` | daily backups kept | 7 |
 | `workers` | concurrent jobs in the core | 4 |
+| `recategorize_confirm_above_usd` | one-click re-categorize limit in USD; larger runs wait in To confirm | 1 |
+| `recategorize_parallel`, `recategorize_pack` | concurrent bulk categorize calls and items packed per call | 8, 20 |
+| `max_model_chars`, `max_original_bytes` | max characters sent to a model; max stored original size in bytes | 12000, 5242880 |
 | `fetch_sources` | cited pages read per research run | 3 |
 | `unclear_below`, `junk_days`, `merge_minutes` | folders: triage less sure than this goes to Unclear; Junk is purged after so many days; chat messages of one author this close become one item | 0.6, 30, 5 |
 | `ask_buttons` | questions come with buttons (Note, Task, Junk, Research, Purge); needs a chat agent with buttons | false |
@@ -87,8 +95,10 @@ and every agent as a principal with its own scope.
 
 Settings may name a secret; they never hold one. memex refuses a setting that looks like a key.
 
-The web package takes `listen` (default `127.0.0.1:7377`) and `allowed_hosts`. Keep it on localhost or a
-Tailscale address, never on a public one.
+The web package takes `listen` (default `127.0.0.1:7377`) and `allowed_hosts` (default
+`localhost,127.0.0.1`). Keep it on localhost or a Tailscale address, never on a public one. The web UI
+defaults to **Auto** theme (follows the OS; switchable to Light/Dark/Auto in the account menu) and links
+**Help → Documentation** to [docs/README.md](docs/README.md).
 
 ## 3. First steps
 
@@ -138,7 +148,16 @@ to it. Turn this off with `"short_research": false` in the source settings.
 Then subscribe `#memex/folder.in@<realm>` to that FileScan agent. A first load of many items waits for
 your go: `memex confirm estimate <id> yes` (see `memex status`).
 
-## 5. Backups
+## 5. Backups and maintenance
 
-`#memex` makes a daily backup into its work directory (readable by its user only), checks that it
-restores, and reports the check in `memex status`. Keep backups out of Git and synced folders.
+`#memex` makes a daily backup into `backups/` inside its work directory (readable by its user only),
+checks that it restores, and reports the check in `memex status` (you can also run `memex backup` or
+`memex backup check` on demand). Keep backups out of Git and synced folders.
+
+If fetched web pages were stored with broken or empty text, inspect and re-fetch them with:
+
+```sh
+memex pages repair                 # count affected pages and estimate re-summarize cost
+memex pages repair go              # re-fetch affected pages
+memex pages repair go --item <id>  # re-fetch one page by id
+```
