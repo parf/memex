@@ -60,7 +60,32 @@ export function resplit(line: string): string {
   if (split.length === 2) s = s.replace(/(^- [^\n]*(?:\n(?:  )?\* [^\n]*)*)/gm, block => block.replace(/\n\* /g, '\n  * '));
   if ((s.match(/ \d{1,2}\. (?=[A-Z[*])/g) ?? []).length >= 3) s = s.replace(/ (\d{1,2})\. (?=[A-Z[*])/g, '\n$1. ');
   // a heading's own line ends where its list starts
-  return s.replace(/^(#{1,6} [^\n]*?) (?=\n[-*] )/gm, '$1');
+  s = s.replace(/^(#{1,6} [^\n]*?) (?=\n[-*] )/gm, '$1');
+  // and where its paragraph starts (a heading is short; one this long swallowed its paragraph)
+  return s.replace(/^(#{1,6}) ([^\n]{81,})$/gm, (line, h: string, rest: string) => {
+    const at = headingEnd(rest);
+    return at > 0 ? `${h} ${rest.slice(0, at).trimEnd()}\n\n${rest.slice(at).trimStart()}` : line;
+  });
+}
+
+/**
+ * Where a run-on heading's own words end: after a "?" early on ("Where do I get support? If you…"),
+ * before bold or a link ("Features **Stalwart** is…"), or before the capitalised word that starts the
+ * sentence ("Presentation Whether you…": Title-case words, the last one is the sentence's). 0: unsure.
+ */
+function headingEnd(t: string): number {
+  const q = t.indexOf('? ');
+  if (q > 0 && q < 80) return q + 1;
+  const b = t.search(/ (\*\*|\[)/);
+  if (b > 0 && b < 60) return b;
+  const words = t.split(' ');
+  let n = 0, at = 0;
+  while (n < words.length && n < 8 && /^[A-Z][\w'’-]*[:]?$/.test(words[n])) n++;
+  if (n >= 2 && n < words.length && /^[a-z]/.test(words[n])) {
+    for (let i = 0; i < n - 1; i++) at += words[i].length + 1;
+    return at - 1;
+  }
+  return 0;
 }
 
 /**

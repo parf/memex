@@ -154,7 +154,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         const ref = await ingest(ctx.store, {
           kind: 'page', source: 'research', sourceKey: url, title: (p.title || page.title || url).slice(0, 300), text: page.text.slice(0, 200000), url,
           original: bytes, parentId: rep.id, inheritFrom: it.id,
-          originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, requested_url: p.url },
+          originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, requested_url: p.url },
           extra: { cited_by_report: rep.id, research_run: run.id },
         }, policy, opts);
         if (ref.id !== null) refs.push({ item_id: ref.id, url });

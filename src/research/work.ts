@@ -10,6 +10,8 @@ import { RESEARCH_PICK } from '../models/instructions.js';
 export interface FetchedPage {
   url: string; final_url: string; status: number; title: string; text: string; fetched_at: string | null;
   etag: string | null; last_modified: string | null; content_type: string | null; not_modified?: boolean;
+  /** what the site said it served, when content_type describes the text we hold instead (#fetch's text) */
+  server_content_type?: string | null;
 }
 
 export interface ResearchDoors {

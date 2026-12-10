@@ -675,12 +675,15 @@ export class Api {
       }
       case 'repairpages': {
         // fetch-text: pages stored with the old fetch damage (escaped Markdown, tag fragments, one long line)
+        // item: one page by id, whatever its text or mark (admin's explicit pick); still one refetch at a time
+        const one = num(a, 'item', false);
         const rows = (await store.db.query<{ id: number; source: string; queued: boolean }>(
           `select i.id, i.source, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'refetch' and j.state in ('ready','running')) queued
-           from items i where ${BROKEN_PAGE_SQL} and i.archived_at is null and coalesce(i.url, '') ~ '^https?://'
-             -- fetched again once already: a page may hold a literal \\* of its own; no second round
-             and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = '${REPAIR_MARK}')
-           order by i.id`)).rows;
+           from items i where i.archived_at is null and coalesce(i.url, '') ~ '^https?://' and ${one === undefined ? `${BROKEN_PAGE_SQL}
+             -- fetched again once already by this converter: a page may hold a literal \\* of its own; no second round
+             and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = '${REPAIR_MARK}')` : `i.kind = 'page' and i.id = $1`}
+           order by i.id`, one === undefined ? [] : [one])).rows;
+        if (one !== undefined && !rows.length) throw new Bad('not-found', `no page ${one} to fetch again (a page with an http(s) address, not archived)`);
         const by: Record<string, number> = {};
         for (const r of rows) by[r.source] = (by[r.source] ?? 0) + 1;
         const ids = rows.filter(r => !r.queued).map(r => Number(r.id));

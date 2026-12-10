@@ -176,12 +176,13 @@ test('the mail source is made at start with the owner\'s external-models answer'
   await off.close();
 });
 
-test('pages: #fetch first, its raw page converted here; #tinyfish (cleaned) only when #fetch fails or gives a thin page', async () => {
+test('pages: #fetch first, its text (never raw HTML) cleaned as Markdown; #tinyfish (cleaned) only when #fetch fails or gives a thin page', async () => {
   const { busDoors } = await import('./executor');
   const at = (cfg: object) => loadSettings({ AGENT_BUS_NAME: '#memex/research@t', AGENT_BUS_CONFIG: JSON.stringify(cfg) });
   expect(at({}).tinyfish).toBe('');
   expect(at({ tinyfish: true }).tinyfish).toBe('#tinyfish@t');
-  const LONG = '<html><head><title>F</title></head><body><h2>Features</h2><ul><li>JMAP</li><li>IMAP4</li></ul><p>' + 'Stalwart is a mail server. '.repeat(4) + '</p></body></html>';
+  // #fetch's get answers its own readable text under the site's content type (text/html), never the page
+  const LONG = 'F\n\nFeatures\n\nJMAP\n\nIMAP4\n\n' + 'Stalwart is a mail server. '.repeat(4).trim();
   const make = (tf: 'ok' | 'fail', f: 'good' | 'thin' | 'fail') => {
     const calls: { to: string; body: any }[] = [];
     const bus = {
@@ -190,23 +191,27 @@ test('pages: #fetch first, its raw page converted here; #tinyfish (cleaned) only
         const b = to === '#tinyfish@t'
           ? (tf === 'ok' ? JSON.stringify({ results: [{ url: 'https://a.example.org/', final_url: 'https://a.example.org/x', title: 'A', text: '</a </p> # A \\*\\*bold\\*\\*' }], errors: [] }) : 'error: TinyFish HTTP 429')
           : f === 'fail' ? 'error: fetch failed'
-          : JSON.stringify({ url: 'https://a.example.org/', status: 200, title: 'F', content_type: 'text/html', text: f === 'good' ? LONG : '<p>Loading…</p>' });
+          : JSON.stringify({ url: 'https://a.example.org/', status: 200, title: 'F', content_type: 'text/html; charset=utf-8', text: f === 'good' ? LONG : 'Loading…' });
         return { kind: 'answer', message: { body: b, message_id: 'm' + calls.length } };
       },
     } as any;
     return { calls, bus, to: () => calls.map(c => c.to) };
   };
-  // no tinyfish: #fetch; research asks Markdown and gets our conversion of the raw page (never the agent's)
+  // no tinyfish: #fetch; research asks Markdown: #fetch's text cleaned here (the agent's markdown format escapes)
   let m = make('ok', 'good');
   let r = await busDoors(m.bus, at({})).fetch('https://a.example.org/', { format: 'markdown' });
   expect(m.to()).toEqual(['#fetch@t']);
   expect(m.calls[0].body).not.toHaveProperty('format');
-  expect(r.page).toMatchObject({ title: 'F', content_type: 'text/markdown' });
-  expect(r.page.text).toStartWith('## Features\n\n- JMAP\n- IMAP4\n\nStalwart is');
-  // the link path asks no format: the raw page, converted in the core
+  expect(r.page).toMatchObject({ title: 'F', content_type: 'text/markdown', server_content_type: 'text/html; charset=utf-8' });
+  expect(r.page.text).toBe(LONG);
+  // the link path asks no format: #fetch's text as it came, recorded as Markdown (the core cleans it), with
+  // the validators under #fetch's own names
   m = make('ok', 'good');
-  r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/');
+  r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/', { etag: '"e1"', last_modified: 'Mon, 07 Dec 2026 12:06:44 GMT' });
   expect(m.to()).toEqual(['#fetch@t']); expect(r.page.text).toBe(LONG);
+  expect(r.page).toMatchObject({ content_type: 'text/markdown', server_content_type: 'text/html; charset=utf-8' });
+  expect(m.calls[0].body).toMatchObject({ method: 'get', meta: true, if_none_match: '"e1"', if_modified_since: 'Mon, 07 Dec 2026 12:06:44 GMT' });
+  expect(m.calls[0].body).not.toHaveProperty('headers');
   // a thin page or a failed #fetch: #tinyfish, its Markdown cleaned
   for (const f of ['thin', 'fail'] as const) {
     m = make('ok', f);

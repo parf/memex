@@ -66,7 +66,9 @@ test('HTML: headings, nested lists, numbered lists, code, links and line breaks 
 test('Markdown from a fetch agent: escapes and tag fragments go, line breaks come back where the structure is clear (item 317)', () => {
   const md = cleanMarkdown(LINE_317);
   expect(md).toBe([
-    '## Features **Stalwart** is an open-source mail and collaboration server with JMAP, IMAP4, POP3 and SMTP support and a wide range of modern features. It is written in Rust and designed to be secure, fast, robust and scalable.',
+    '## Features',
+    '',
+    '**Stalwart** is an open-source mail and collaboration server with JMAP, IMAP4, POP3 and SMTP support and a wide range of modern features. It is written in Rust and designed to be secure, fast, robust and scalable.',
     '- JMAP:',
     '  * [JMAP for Mail](https://jmap.io/spec-mail.html)',
     '  * [JMAP for Sieve Scripts](https://jmap.io/x)',
@@ -252,11 +254,117 @@ test('pages repair, round 2: a page an older repair marked (flattened README) is
   const t: JobTransport = { async send(_to, topic, body) { sent.push({ topic, body: JSON.parse(body) }); return { ok: true }; } };
   const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 1, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
   await w.tick(); await until(() => sent.length >= 1);
-  // #fetch's raw answer: the README as text/html
+  // a raw source's answer (not #fetch, whose get gives its own text): the README as text/html
   await w.onResult(jobIdOf(sent[0].topic)!, JSON.stringify({ ok: true, result: { page: { url: 'https://get.example.org/', final_url: 'https://get.example.org/', status: 200, title: '', text: README, fetched_at: 'now', etag: null, last_modified: null, content_type: 'text/html; charset=utf-8' } }, usage: [] }));
   const it = await s.items.internal(id);
   expect(it!.body).toContain('\n\n## Features\n\n**Widget** is an open-source mail & collaboration server.\n\nKey features:\n\n- **Email** server with JMAP.\n- JMAP:\n  - [JMAP for Mail](https://example.org/jmap)');
   const marks = (await s.db.query<{ m: string }>(`select meta->>'repaired' m from originals where item_id=$1 order by id`, [id])).rows.map(r => r.m);
   expect(marks).toEqual(['fetch-text', REPAIR_MARK]);
   expect(((await api.call(admin, 'repairpages', {})) as any).data.items).toBe(0);              // no third round
+});
+
+// #fetch's get answer for a README served as text/html (hand-made, shaped like item 317's): the agent's own
+// text, block breaks kept, the README flattened to one line, a stray "</a </p>", under the site's content type
+const FLAT = 'widget\n\nSecure & fast mail server 🛡️\n\n(IMAP, JMAP, SMTP)\n\n</a </p>\n\n## Features **Widget** is an open-source mail & collaboration server with JMAP, IMAP4 and SMTP support. Key features: - **Email** server with complete protocol support: - JMAP: * [JMAP for Mail](https://example.org/jmap-mail) server. * [JMAP for Sieve Scripts](https://example.org/jmap-sieve). * [WebSocket](https://example.org/ws) extensions. - IMAP: * [IMAP4rev2](https://example.org/imap) server. * Numerous extensions supported. - **Collaboration** server: - Calendars. ## Presentation Whether you are evaluating options or just curious, the slides walk you through it. ## Where do I get support? If you run into a problem, find a bug or have a question, head to the support portal; it is free for everyone.';
+// a normal article as #fetch gives it: paragraphs, a long one with a dash or two and an issue number
+const ARTICLE = 'How we test\n\nWe run the suite on every change - all of it - and keep the slow tier for the nightly build, which is where the flaky ones show up first; issue #42 tracks the worst of them, and the fix in 2.3 made the retry rule stricter so that a test that passes only on its third attempt counts as failed and gets a ticket of its own before the release goes out.\n\nThat is all.';
+
+/** A research executor in process: the real executor handler over busDoors, with a fake #fetch on the bus. */
+async function researchTransport(answer: () => string) {
+  const { busDoors, handleExecutorMessage } = await import('../bus/executor');
+  const { loadSettings } = await import('../core/config');
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const fetchCalls: any[] = [];
+  const bus = { async call(_to: string, body: string) { fetchCalls.push(JSON.parse(body)); return { kind: 'answer', message: { body: answer(), message_id: 'f' + fetchCalls.length } }; } } as any;
+  const doors = busDoors(bus, { ...S, fetch: '#fetch@t', tinyfish: '' });
+  const pending: Promise<void>[] = [];
+  let worker!: Worker;
+  const t: JobTransport = {
+    async send(_to, topic, body) {
+      pending.push((async () => {
+        const a = await handleExecutorMessage('research', S.core, doors, { from: S.core, body, topic, message_id: 'j' + pending.length }, S.embedModel);
+        if (a !== null) await worker.onResult(jobIdOf(topic)!, a);
+      })());
+      return { ok: true };
+    },
+  };
+  return { t, fetchCalls, bind: (w: Worker) => { worker = w; }, settle: async () => { while (pending.length) await Promise.all(pending.splice(0)); } };
+}
+
+test("item 317's shape: a research page that #fetch gave as flattened text is fixed by one refetch through the executor; --item targets it; unchanged text is marked, not counted again", async () => {
+  const s = await db.open();
+  const cs = new Connectors(s, [noteConnector]);
+  const pol: SourcePolicy = { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
+  const url = 'https://get.example.org/';
+  // as round 1 stored it: #fetch's text taken for HTML (whitespace collapsed), the original #fetch's text
+  const round1 = (await pageText(FLAT, 'text/html; charset=utf-8')).text;
+  expect(round1).toContain('## Features **Widget** is');                        // the live symptom
+  const id = (await ingest(s, { kind: 'page', source: 'research', sourceKey: url, title: 'widget', text: round1, url,
+    original: enc(FLAT), originalMeta: { content_type: 'text/html; charset=utf-8', repaired: 'fetch-text' } }, pol, { maxOriginalBytes: 1e6 })).id!;
+  await s.db.query(`update items set route='content' where id=$1`, [id]);
+  await s.db.query(`delete from jobs where item_id=$1`, [id]);
+  const api = new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: cs, budget: new Budget(s, () => 1), maxOriginalBytes: 1 << 20 });
+  const rt = await researchTransport(() => JSON.stringify({ url, status: 200, content_type: 'text/html; charset=utf-8', text: FLAT, fetched_at: 'now', etag: null, last_modified: 'Mon, 07 Dec 2026 12:06:44 GMT' }));
+  const w = new Worker(s, new Budget(s, () => 1), rt.t, { concurrency: 1, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [refetchStep({ researchExecutor: '#memex/research@t', maxOriginalBytes: 1e6 })]);
+  rt.bind(w);
+  const run = async () => { await w.tick(); await until(async () => (await s.db.query(`select 1 from jobs where item_id=$1 and step='refetch' and state in ('ready','running')`, [id])).rows.length === 0); await rt.settle(); };
+
+  // the admin's pick: --item, whatever the mark says; one refetch even when asked twice
+  expect(((await api.call(admin, 'repairpages', { item: id })) as any).data).toMatchObject({ items: 1, ids: [id] });
+  expect(((await api.call(admin, 'repairpages', { item: id, go: true })) as any).data.queued_now).toBe(1);
+  expect(((await api.call(admin, 'repairpages', { item: id, go: true })) as any).data.queued_now).toBe(0);
+  expect(await api.call(admin, 'repairpages', { item: 999999 })).toMatchObject({ ok: false, error: 'not-found' });
+  await run();
+  expect(rt.fetchCalls).toHaveLength(1);
+  const body = (await s.items.internal(id))!.body;
+  expect(body).toContain('(IMAP, JMAP, SMTP)\n\n## Features\n\n**Widget** is an open-source mail & collaboration server');
+  expect(body).toContain('Key features:\n- **Email** server with complete protocol support:\n- JMAP:\n  * [JMAP for Mail](https://example.org/jmap-mail) server.\n  * [JMAP for Sieve Scripts]');
+  expect(body).toContain('\n\n## Presentation\n\nWhether you are');
+  expect(body).toContain('\n\n## Where do I get support?\n\nIf you run');
+  expect(body).not.toContain('</a');
+  const origs = (await s.db.query<{ m: any }>(`select meta m from originals where item_id=$1 order by id`, [id])).rows.map(r => r.m);
+  expect(origs.map(m => m.repaired)).toEqual(['fetch-text', REPAIR_MARK]);
+  expect(origs[1]).toMatchObject({ content_type: 'text/markdown', server_content_type: 'text/html; charset=utf-8' });
+  expect(((await api.call(admin, 'repairpages', {})) as any).data.items).toBe(0);
+
+  // the same text again (nothing better to derive): no new original, its newest original marked (meta only)
+  const flat2 = FLAT + ' Thanks.';
+  const fixed = (await pageText(flat2, 'text/markdown')).text;
+  const same = (await ingest(s, { kind: 'page', source: 'research', sourceKey: 'https://same.example.org/', title: 's', text: fixed,
+    url: 'https://same.example.org/', original: enc(flat2), originalMeta: { repaired: 'fetch-text' } }, pol, { maxOriginalBytes: 1e6 })).id!;
+  await s.db.query(`delete from jobs where item_id=$1`, [same]);
+  const rt2 = await researchTransport(() => JSON.stringify({ url: 'https://same.example.org/', status: 200, content_type: 'text/html', text: flat2, fetched_at: 'now', etag: null, last_modified: null }));
+  const w2 = new Worker(s, new Budget(s, () => 1), rt2.t, { concurrency: 1, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [refetchStep({ researchExecutor: '#memex/research@t', maxOriginalBytes: 1e6 })]);
+  rt2.bind(w2);
+  await api.call(admin, 'repairpages', { item: same, go: true });
+  await w2.tick(); await until(async () => (await s.db.query(`select 1 from jobs where item_id=$1 and step='refetch' and state in ('ready','running')`, [same])).rows.length === 0); await rt2.settle();
+  expect(rt2.fetchCalls).toHaveLength(1);
+  const o2 = (await s.db.query<{ m: any }>(`select meta m from originals where item_id=$1 order by id`, [same])).rows.map(r => r.m.repaired);
+  expect(o2).toEqual([REPAIR_MARK]);
+  expect((await s.items.internal(same))!.body).toBe(fixed);
+
+});
+
+test("a normal article as #fetch gives it stays as it is: no false split of a dash, an issue number or a version", async () => {
+  expect(ARTICLE.split('\n')[2].length).toBeGreaterThan(300);                    // long enough for resplit to look
+  expect(cleanMarkdown(ARTICLE)).toBe(ARTICLE);
+  // a run-on heading is split only where it is clear: one capitalised word then lowercase is not enough
+  const notes = '## Notes on the release process, and why the nightly build now keeps the slow tier apart from the quick one';
+  const intro = 'Intro text here, and plenty of it. '.repeat(6).trim();
+  expect(cleanMarkdown(intro + ' ' + notes + ' for good.')).toBe(intro + '\n\n' + notes + ' for good.');
+  const { parseCommand } = await import('../bus/commands');
+  expect(parseCommand('pages repair go --item 317')).toEqual({ op: 'repairpages', args: { go: true, item: 317 } });
+  expect(parseCommand('pages repair --item 317')).toEqual({ op: 'repairpages', args: { item: 317 } });
+  expect(() => parseCommand('pages repair --item x')).toThrow('usage: pages repair');
+  const rt = await researchTransport(() => JSON.stringify({ url: 'https://blog.example.org/t', status: 200, content_type: 'text/html', text: ARTICLE }));
+  const s = await db.open();
+  const pol: SourcePolicy = { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
+  const id = (await ingest(s, { kind: 'page', source: 'research', sourceKey: 'https://blog.example.org/t', title: 't', text: 'old', url: 'https://blog.example.org/t',
+    original: enc('old page'), originalMeta: {} }, pol, { maxOriginalBytes: 1e6 })).id!;
+  await s.db.query(`delete from jobs where item_id=$1`, [id]);
+  const w = new Worker(s, new Budget(s, () => 1), rt.t, { concurrency: 1, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [refetchStep({ researchExecutor: '#memex/research@t', maxOriginalBytes: 1e6 })]);
+  rt.bind(w);
+  await s.jobs.add(id, 'refetch');
+  await w.tick(); await until(async () => (await s.db.query(`select 1 from jobs where item_id=$1 and step='refetch' and state in ('ready','running')`, [id])).rows.length === 0); await rt.settle();
+  expect((await s.items.internal(id))!.body).toBe(ARTICLE);
 });
