@@ -1829,7 +1829,7 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   // Every facet link preserves other filters (category=science) and shows source title + status dot (admin)
   expect(openHtml).toContain('href="/?category=science&amp;source=note"');
   expect(openHtml).toContain('Quick Notes');
-  expect(openHtml).toContain('mx-src-dot');
+  // healthy sources show no status dot (dots only when not ok)
   expect(openHtml).toContain('href="/?category=__uncategorized__"');
   expect(openHtml).toContain('Uncategorized');
   // Card hooks, Report · N sources badge, <=2 tags + +1, day header
@@ -2250,5 +2250,22 @@ test('M33 web: panel Top tags & New tags (10 + Show more via cookie/link fallbac
   const feedClient = await (await req('/', { headers: { cookie: clientSid } })).text();
   expect(feedClient).not.toContain('secret-tag');
 
+  await core.close();
+});
+
+test('panel-toggle-fix: SVGElement click handled via Element, capture-phase window keydown, matchMedia xl, icon swap', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  const html = await (await req('/', { headers: { cookie: sidCookie } })).text();
+  expect(html).toContain('mx-panel-btn');
+  expect(html).toContain('mx-icon-collapse');
+  expect(html).toContain('mx-icon-expand');
+
+  const mjs = await (await req('/assets/memex.js')).text();
+  expect(mjs).toContain('if (!(t instanceof Element)) return;');
+  expect(mjs).toContain("window.addEventListener('keydown'");
+  expect(mjs).toContain("window.matchMedia('(min-width: 1200px)')");
   await core.close();
 });
