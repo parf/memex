@@ -259,3 +259,42 @@ test('duplicates op: finds exact-hash duplicates respecting visibility (D40)', a
   expect(clientDups.data.map((d: any) => d.id)).toEqual([second.id]);
   await store.close();
 });
+
+test('runs op: hides unviewable report_item and refs from callers without private access', async () => {
+  const { api, admin, store } = await setup();
+  const raw = new TextEncoder().encode('x');
+  const req = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'pub-req', contentHash: 'h-req', title: 'Public request', body: 'research: tea',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const privRep = await store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'priv-rep', contentHash: 'h-rep', title: 'Private report', body: 'secret findings',
+    owner: 'owner', visibility: 'private', trust: 'trusted', parentId: req.id, original: { bytes: raw, truncated: false },
+  });
+  const privRef = await store.items.store({
+    kind: 'page', source: 'research', sourceKey: 'priv-ref', contentHash: 'h-pref', title: 'Private ref', body: 'secret page',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const pubRef = await store.items.store({
+    kind: 'page', source: 'research', sourceKey: 'pub-ref', contentHash: 'h-pubref', title: 'Public ref', body: 'public page',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const runId = await store.runs.start(req.id, 'owner', 'manual', 'tea', 'link');
+  await store.runs.finish(runId, 'done', privRep.id, [
+    { item_id: privRef.id, url: 'https://priv.example/a' },
+    { item_id: pubRef.id, url: 'https://pub.example/b' },
+  ]);
+
+  const c = client({ seesPrivate: false });
+  const clientRuns: any = await api.call(c, 'runs', { id: req.id });
+  expect(clientRuns.ok).toBe(true);
+  expect(clientRuns.data).toHaveLength(1);
+  expect(clientRuns.data[0].report_item).toBeNull();
+  expect(clientRuns.data[0].refs).toEqual([{ item_id: pubRef.id, url: 'https://pub.example/b' }]);
+
+  const adminRuns: any = await api.call(admin, 'runs', { id: req.id });
+  expect(adminRuns.ok).toBe(true);
+  expect(adminRuns.data[0].report_item).toBe(privRep.id);
+  expect(adminRuns.data[0].refs.map((r: any) => r.item_id)).toEqual([privRef.id, pubRef.id]);
+  await store.close();
+});

@@ -172,7 +172,19 @@ export class Api {
       case 'runs': {
         const it = await this.item(p, a);
         const rows = await store.runs.ofItem(it.id);
-        return Promise.all(rows.map(async r => ({ ...r, cost_usd: Math.round((await store.runs.cost(r.id)) * 1e6) / 1e6 })));
+        return Promise.all(rows.map(async r => {
+          const [cost, reportVisible, refs] = await Promise.all([
+            store.runs.cost(r.id),
+            r.report_item !== null ? store.items.get(p, r.report_item).then(Boolean) : Promise.resolve(false),
+            Promise.all((r.refs ?? []).map(async ref => (await store.items.get(p, ref.item_id)) ? ref : null)),
+          ]);
+          return {
+            ...r,
+            report_item: reportVisible ? r.report_item : null,
+            refs: refs.filter((x): x is { item_id: number; url: string } => x !== null),
+            cost_usd: Math.round(cost * 1e6) / 1e6,
+          };
+        }));
       }
       case 'status': return status(store, this.d.budget, p);
 

@@ -55,6 +55,7 @@ export class Core {
   /** Bus names compared by identity: bare and local-qualified spellings are one name (M27). */
   readonly names: LocalNames;
   private readonly executors: { has(name: string): boolean };
+  private readonly dispatched = new Map<number, string>();
   private readonly eventlog: string;
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
@@ -68,8 +69,16 @@ export class Core {
     this.io = { call: (to, text, t) => bus.call(to, text, t ?? 60000), bigfileGet: (r, n) => bus.bigfileGet(r, n), realm: s.realm };
     const transport: JobTransport = {
       send: async (to, topic, body) => {
+        const jid = jobIdOf(topic);
+        if (jid !== null) {
+          this.dispatched.set(jid, to);
+          if (this.dispatched.size > 1000) this.dispatched.delete(this.dispatched.keys().next().value!);
+        }
         try { return { ok: true, messageId: await bus.send(to, body, { topic }) }; }
-        catch (e) { return isBusy(e) ? { ok: false, busy: true } : { ok: false, error: (e as Error).message }; }
+        catch (e) {
+          if (jid !== null) this.dispatched.delete(jid);
+          return isBusy(e) ? { ok: false, busy: true } : { ok: false, error: (e as Error).message };
+        }
       },
     };
     const steps = [
@@ -163,10 +172,20 @@ export class Core {
     return r.ok ? JSON.stringify(r.data) : `error: ${r.message}`;
   }
 
-  /** An answer from an executor on topic job:<id>. Returns false if it is not a job result. */
+  /** An answer from the dispatched executor on topic job:<id>. Returns false if it is not an expected job result. */
   async result(m: InMessage): Promise<boolean> {
     const id = jobIdOf(m.topic);
-    if (id === null || !this.executors.has(m.from)) return false;
+    if (id === null) return false;
+    let expected = this.dispatched.get(id);
+    if (!expected) {
+      const job = await this.store.jobs.get(id);
+      if (job) expected = this.worker.executorOf(job.step);
+    }
+    if (!expected || !this.names.same(m.from, expected)) {
+      this.log(`job ${id}: result from unexpected sender ${m.from}${expected ? ` (expected ${expected})` : ''}, dropped`);
+      return false;
+    }
+    this.dispatched.delete(id);
     await this.worker.onResult(id, m.body, m.message_id);
     return true;
   }
