@@ -23,9 +23,19 @@ export const CLI_HELP = `memex <command> [options]
   resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
   categories recategorize [all|uncategorized|low] [--source s|--category c] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
+  categories suggest [go] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
+
+function proposalsText(p: any): string {
+  if (!p) return '(no proposals)';
+  const lines = [`proposals from ${p.sent?.length ?? 0} items (${p.model}, ${Number(p.cost_usd ?? 0).toFixed(4)} USD):`];
+  for (const x of p.proposals ?? []) lines.push(`  ${x.id}  [${x.state}] ${x.name}: ${x.description}${x.estimated_count !== null ? ` (~${x.estimated_count})` : ''}${x.examples?.length ? ` e.g. #${x.examples.join(' #')}` : ''}`);
+  for (const x of p.renames ?? []) lines.push(`  ${x.id}  [${x.state}] ${x.kind} ${x.from.join(' + ')} → ${x.to}`);
+  for (const d of p.dropped ?? []) lines.push(`  dropped: ${d}`);
+  return lines.join('\n');
+}
 
 /** The core the command talks to: MEMEX_CORE when set, else the bare local name #memex (M27). */
 export function coreName(env: Record<string, string | undefined> = process.env): string {
@@ -185,6 +195,16 @@ export function format(op: string, data: any): string {
     return data.state === 'confirmed'
       ? `run #${data.run}: ${data.items} items (${data.scope}), ~${usd(data.cost_usd)}: started — "memex categories status ${data.run}"`
       : `run #${data.run}: ${data.items} items (${data.scope}), ~${usd(data.cost_usd)}, ${data.reason} — run "memex ${data.confirm}" to start`;
+  }
+  if (op === 'categorysuggest') {
+    const head = `${data.uncategorized} uncategorized, ${data.low} weakly categorized; ${data.with_summary} with an AI summary (${data.not_summarized} not summarized yet)`;
+    if (data.state === 'nothing') return `${head}: nothing to suggest from`;
+    if (data.state === 'can-suggest') return `${head}: ${data.selected} would be sent (AI title and first summary sentence only), ~${Number(data.cost_usd).toFixed(2)} USD — run "memex categories suggest go"`;
+    return `${head}\n${proposalsText(data.proposals)}`;
+  }
+  if (op === 'categoryproposals') {
+    if (data?.added || data?.renamed) return `added: ${(data.added ?? []).join(', ') || 'none'}; renamed: ${(data.renamed ?? []).join(', ') || 'none'}\nnext: ${data.next.items} uncategorized items, ~${Number(data.next.cost_usd).toFixed(4)} USD — run "memex categories recategorize uncategorized"`;
+    return proposalsText(data);
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'resummarize') {
