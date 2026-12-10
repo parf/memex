@@ -21,9 +21,9 @@ export const CLI_HELP = `memex <command> [options]
   confirm item <id> release|purge | confirm suggestion <id>
   usage | status | audit | principals | limit <usd> | backup [check]
   resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
-  categories recategorize [all|uncategorized|low] [--source s|--category c] | categories status [run] | categories stop <run>
+  categories recategorize [all|uncategorized|low] [--source s|--category c|--filter '<feed query>' --limit N] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
-  categories suggest [go] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none
+  categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
@@ -33,6 +33,7 @@ function proposalsText(p: any): string {
   const lines = [`proposals from ${p.sent?.length ?? 0} items (${p.model}, ${Number(p.cost_usd ?? 0).toFixed(4)} USD):`];
   for (const x of p.proposals ?? []) lines.push(`  ${x.id}  [${x.state}] ${x.name}: ${x.description}${x.estimated_count !== null ? ` (~${x.estimated_count})` : ''}${x.examples?.length ? ` e.g. #${x.examples.join(' #')}` : ''}`);
   for (const x of p.renames ?? []) lines.push(`  ${x.id}  [${x.state}] ${x.kind} ${x.from.join(' + ')} → ${x.to}`);
+  for (const x of p.splits ?? []) lines.push(`  ${x.id}  [${x.state}] split ${x.category} into ${x.into.map((y: any) => `${y.name} (${y.description})`).join('; ')}`);
   for (const d of p.dropped ?? []) lines.push(`  dropped: ${d}`);
   return lines.join('\n');
 }
@@ -42,7 +43,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample']);
+const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample']);
 const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -112,6 +113,11 @@ export function cliRequest(argv: string[]): CliRequest {
     if (flags.low) a.scope = 'low';
     if (typeof flags.source === 'string') { a.source = flags.source; delete a.scope; }
     if (typeof flags.category === 'string') { a.category = flags.category; delete a.scope; }
+  }
+  if (cmd.op === 'recategorize' || cmd.op === 'categorysuggest') {
+    // review N filtered items: the feed's query string, the first N of it
+    if (typeof flags.filter === 'string') { a.filter = flags.filter; delete a.scope; }
+    if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
   }
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
@@ -200,12 +206,15 @@ export function format(op: string, data: any): string {
   }
   if (op === 'categorysuggest') {
     const head = `${data.uncategorized} uncategorized, ${data.low} weakly categorized; ${data.with_summary} with an AI summary (${data.not_summarized} not summarized yet)`;
-    if (data.state === 'nothing') return `${head}: nothing to suggest from`;
-    if (data.state === 'can-suggest') return `${head}: ${data.selected} would be sent (AI title and first summary sentence only), ~${Number(data.cost_usd).toFixed(2)} USD — run "memex categories suggest go"`;
+    const big = data.mode === 'expand' ? `\nover 30%: ${(data.over_share ?? []).join(', ') || 'none'}` : '';
+    const scope = data.scope ? ` (${data.scope}: ${data.filtered} found)` : '';
+    if (data.state === 'nothing') return `${head}${scope}: nothing to suggest from${big}`;
+    if (data.state === 'can-suggest') return `${head}${scope}: ${data.selected} would be sent (AI title and first summary sentence only), ~${Number(data.cost_usd).toFixed(2)} USD — run again with go${big}`;
     return `${head}\n${proposalsText(data.proposals)}`;
   }
   if (op === 'categoryproposals') {
     if (data?.added || data?.renamed) return `added: ${(data.added ?? []).join(', ') || 'none'}; renamed: ${(data.renamed ?? []).join(', ') || 'none'}\nnext: ${data.next.items} uncategorized items, ~${Number(data.next.cost_usd).toFixed(4)} USD — run "memex categories recategorize uncategorized"`;
+    if (data?.split_offers) return `added: ${(data.added ?? []).join(', ')}` + data.split_offers.map((o: any) => `\nsplit offer: re-categorize ${o.items} items of ${o.recategorize.slice(9)}, ${o.cost_label} — run "memex categories recategorize --category ${o.recategorize.slice(9)}"`).join('');
     return proposalsText(data);
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;

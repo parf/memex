@@ -23,15 +23,20 @@ export function serially<T>(fn: () => Promise<T>): Promise<T> {
 /** Top weight below this (and not a person's pick) is "low" (CTO, 2026-12-09). */
 export const LOW_WEIGHT = 0.5;
 
-export type RecatScope = { kind: 'all' | 'uncategorized' | 'low' } | { kind: 'source'; source: string } | { kind: 'category'; category: string };
+export type RecatScope = { kind: 'all' | 'uncategorized' | 'low' } | { kind: 'source'; source: string } | { kind: 'category'; category: string }
+  /** the first `limit` items of a feed query, in the feed's order (ids resolved by the API through the feed) */
+  | { kind: 'filter'; filter: string; limit: number; ids: number[] };
 
 export function scopeOf(text: string): RecatScope {
+  const f = /^filter: (.*), (\d+) items$/.exec(text);
+  if (f) return { kind: 'filter', filter: f[1] === '(none)' ? '' : f[1], limit: Number(f[2]), ids: [] };   // ids are not kept: status shows no breakdown
   if (text.startsWith('source:')) return { kind: 'source', source: text.slice(7) };
   if (text.startsWith('category:')) return { kind: 'category', category: text.slice(9) };
   return { kind: (['uncategorized', 'low'].includes(text) ? text : 'all') as 'all' | 'uncategorized' | 'low' };
 }
 
-export const scopeText = (s: RecatScope) => s.kind === 'source' ? `source:${s.source}` : s.kind === 'category' ? `category:${s.category}` : s.kind;
+export const scopeText = (s: RecatScope) => s.kind === 'source' ? `source:${s.source}` : s.kind === 'category' ? `category:${s.category}`
+  : s.kind === 'filter' ? `filter: ${s.filter.slice(0, 300) || '(none)'}, ${s.limit} items` : s.kind;
 
 const LIST = `(i.extra #> '{enrich,categorize,list}')`;
 /** The feed's own "uncategorized" (items.ts buildWhere), so the counts agree. */
@@ -70,13 +75,17 @@ function scopeWhere(scope: RecatScope, params: unknown[]): string {
   if (scope.kind === 'low') return LOW_SQL;
   if (scope.kind === 'source') { params.push(scope.source); return `i.source = $${params.length}`; }
   if (scope.kind === 'category') { params.push(scope.category); return `${LIST} @> jsonb_build_array(jsonb_build_object('category', $${params.length}::text))`; }
+  if (scope.kind === 'filter') { params.push(scope.ids); return `i.id = any($${params.length}::bigint[])`; }
   return 'true';
 }
 
 export async function scopeIds(store: Store, scope: RecatScope): Promise<number[]> {
   const params: unknown[] = [];
   const r = await store.db.query<{ id: number }>(`select i.id from items i join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${scopeWhere(scope, params)} order by i.id`, params);
-  return r.rows.map(x => Number(x.id));
+  const ids = r.rows.map(x => Number(x.id));
+  if (scope.kind !== 'filter') return ids;
+  const keep = new Set(ids);
+  return scope.ids.filter(id => keep.has(id));                       // the feed's order
 }
 
 /**
