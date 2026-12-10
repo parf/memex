@@ -4,7 +4,7 @@ Subsystem 15 of [the MVP plan](README.md). Decisions (№D…) and hypotheses (�
 
 ## Purpose
 
-Everything that makes memex installable and keeps it running: installation, settings files, backup, the audit log, status, and the project site and documentation.
+Everything that makes memex installable and keeps it running: installation, settings files, backup, the audit log, status, and the project site and documentation. The install steps are in [SETUP.md](../../SETUP.md).
 
 ## MVP slice
 

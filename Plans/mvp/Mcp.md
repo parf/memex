@@ -8,7 +8,7 @@ The surface for AI clients that speak MCP (Claude Code and others): "deep integr
 
 ## MVP slice
 
-Five tools, each one API operation (proposed names): memex_add, memex_research, memex_search, memex_get, memex_status.
+Five tools, each built only on client operations (proposed names): memex_add, memex_research, memex_search, memex_get, memex_status. `memex_add` uses `link` or `add`, `memex_get` also asks for related items, and `memex_research` on a topic adds it marked for research.
 
 - Results carry where each item came from, and item text is returned as inert text.
 - Each AI client has a token of its own ([№H30](DECISIONS.md#H30)). It reads within its scope (by default nothing private, until the admin widens it) and adds. It can never do an admin operation.
