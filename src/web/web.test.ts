@@ -2172,3 +2172,83 @@ test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, so
 
   await core.close();
 });
+
+test('M33 web: panel Top tags & New tags (10 + Show more via cookie/link fallback, quiet active style) and /tags page', async () => {
+  const { core, req, admin, client } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminSid = adminLogin.headers.get('set-cookie')!.split(';')[0];
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientSid = clientLogin.headers.get('set-cookie')!.split(';')[0];
+  const raw = new TextEncoder().encode('x');
+
+  // Seed 12 tags on recent public items + 1 private-only tag
+  for (let i = 1; i <= 12; i++) {
+    const tag = `tag-${String(i).padStart(2, '0')}`;
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `m33-${i}`, contentHash: `h-m33-${i}`,
+      title: `Tagged ${i}`, body: `Body ${i}`, owner: 'owner', visibility: 'public', trust: 'trusted',
+      extra: { enrich: { categorize: { category: 'science', list: [{ category: 'science', weight: 0.9 }] }, summarize: { title: `Tagged ${i}`, summary: `Sum ${i}`, tags: [tag, 'common'] } } },
+      original: { bytes: raw, truncated: false },
+    });
+  }
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm33-priv', contentHash: 'h-m33-priv',
+    title: 'Private Tagged', body: 'Secret body', owner: 'owner', visibility: 'private', trust: 'trusted',
+    extra: { enrich: { summarize: { title: 'Private Tagged', summary: 'Secret', tags: ['secret-tag'] } } },
+    original: { bytes: raw, truncated: false },
+  });
+
+  // 1. Panel sections order: Category -> Top tags -> New tags -> Source; 10 visible + Show more (4)
+  const html = await (await req('/?category=science&tag=common', { headers: { cookie: adminSid } })).text();
+  const posCat = html.indexOf('data-mx-sec="category"');
+  const posTop = html.indexOf('data-mx-sec="topTags"');
+  const posNew = html.indexOf('data-mx-sec="newTags"');
+  const posSrc = html.indexOf('data-mx-sec="source"');
+  expect(posCat).toBeGreaterThan(0);
+  expect(posTop).toBeGreaterThan(posCat);
+  expect(posNew).toBeGreaterThan(posTop);
+  expect(posSrc).toBeGreaterThan(posNew);
+
+  // Active tag uses quiet active class + aria-current, link toggles it off while keeping category=science
+  expect(html).toContain('href="/?category=science" class="mx-facet-link active" aria-current="true"><span class="mx-facet-label">#common</span>');
+  // Unselected tag link keeps category=science + common
+  expect(html).toContain('href="/?category=science&amp;tag=common&amp;tag=tag-01"');
+  // Items past 10 are hidden by default with Show more link fallback
+  expect(html).toContain('data-mx-more="topTags"');
+  expect(html).toContain('Show more (');
+  expect(html).toContain('class="d-none" data-mx-more-item="topTags"');
+  expect(html).toContain('href="/tags"');
+
+  // Cookie mx_panel_sec=more:topTags expands server-side (no d-none, shows "Show less")
+  const cookieExpanded = await (await req('/', { headers: { cookie: `${adminSid}; mx_panel_sec=more%3AtopTags` } })).text();
+  expect(cookieExpanded).toContain('Show less</a>');
+  expect(cookieExpanded).not.toContain('class="d-none" data-mx-more-item="topTags"');
+
+  // Query param fallback ?more_tags=top also expands server-side without JS
+  const linkExpanded = await (await req('/?more_tags=top', { headers: { cookie: adminSid } })).text();
+  expect(linkExpanded).toContain('Show less</a>');
+  expect(linkExpanded).not.toContain('class="d-none" data-mx-more-item="topTags"');
+
+  // 2. /tags page: lists visible tags with count + first seen, sort switches, prefix search, visibility enforced
+  const tagsAdmin = await (await req('/tags', { headers: { cookie: adminSid } })).text();
+  expect(tagsAdmin).toContain('href="/?tag=common"');
+  expect(tagsAdmin).toContain('#common');
+  expect(tagsAdmin).toContain('#secret-tag');
+  expect(tagsAdmin).toContain('aria-current="true">Count</a>');
+  expect(tagsAdmin).toContain('href="/tags?sort=name"');
+  expect(tagsAdmin).toContain('href="/tags?sort=newest"');
+
+  const tagsPrefix = await (await req('/tags?prefix=tag-0&sort=name', { headers: { cookie: adminSid } })).text();
+  expect(tagsPrefix).toContain('#tag-01');
+  expect(tagsPrefix).not.toContain('#common');
+  expect(tagsPrefix).toContain('aria-current="true">Name</a>');
+
+  // Non-private client never sees private-only tag on /tags or in feed panel
+  const tagsClient = await (await req('/tags', { headers: { cookie: clientSid } })).text();
+  expect(tagsClient).toContain('#common');
+  expect(tagsClient).not.toContain('secret-tag');
+  const feedClient = await (await req('/', { headers: { cookie: clientSid } })).text();
+  expect(feedClient).not.toContain('secret-tag');
+
+  await core.close();
+});

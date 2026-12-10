@@ -24,6 +24,7 @@ import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { userBlock, SETTINGS_NAV, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
+import { tagsView } from './tags.js';
 
 import { Sessions, SESSION_DAYS } from './sessions.js';
 
@@ -418,8 +419,8 @@ export class WebUi {
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok
-        ? { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0, ...(fac.data as Partial<Facets>) }
-        : { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0 };
+        ? { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], topTags: [], newTags: [], total: 0, ...(fac.data as Partial<Facets>) }
+        : { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], topTags: [], newTags: [], total: 0 };
       const sourceStatus = new Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>();
       if (isAdmin && srcsRes.ok) {
         for (const src of ((srcsRes.data as any)?.sources ?? [])) {
@@ -463,6 +464,19 @@ export class WebUi {
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
       return new Response(null, { status: 302, headers: { location: to } });
+    }
+    if (path === '/tags') {
+      const sortParam = url.searchParams.get('sort') ?? 'count';
+      const sort: 'count' | 'name' | 'newest' = sortParam === 'name' || sortParam === 'newest' ? sortParam : 'count';
+      const prefix = (url.searchParams.get('prefix') ?? '').trim();
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const pageSize = 50;
+      const r = await call('tags', { sort, ...(prefix ? { prefix } : {}), limit: pageSize, offset: (pageNum - 1) * pageSize });
+      if (!r.ok) return err(r);
+      const d = r.data as { tags: { name: string; count: number; first_seen: string }[]; total: number };
+      const hasNext = (pageNum - 1) * pageSize + d.tags.length < d.total;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/tags', { page: pageNum, pageSize, count: d.tags.length, hasNext, total: d.total }, pos);
+      return P('Tags', tagsView(url, d, { sort, prefix, pager, relativeDate }), 200, '/tags', true);
     }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
@@ -686,13 +700,15 @@ function deleteConfirmView(it: any, form: () => string, backUrl: string): string
   </div></div>`;
 }
 
-interface FacetBucket { name: string; title?: string; count: number }
+interface FacetBucket { name: string; title?: string; count: number; first_seen?: string }
 interface Facets {
   sources: FacetBucket[];
   categories: FacetBucket[];
   uncategorized: number;
   kinds: FacetBucket[];
   routes: FacetBucket[];
+  topTags?: FacetBucket[];
+  newTags?: FacetBucket[];
   total: number;
 }
 
@@ -825,10 +841,45 @@ function facetPanel(
     return { value: b.name, label: displaySourceTitle(b.name, b.title), count: b.count, prefixHtml: dot };
   });
 
+  const activeTags = normTags(url.searchParams.getAll('tag'));
+  const activeTagSet = new Set(activeTags);
+  const moreParam = new Set((url.searchParams.get('more_tags') ?? '').split(',').filter(Boolean));
+  const moreToggleHref = (key: 'top' | 'new', currentlyExpanded: boolean) => {
+    const q = new URLSearchParams(url.searchParams);
+    q.delete('page');
+    const next = new Set(moreParam);
+    if (currentlyExpanded) next.delete(key); else next.add(key);
+    if (next.size) q.set('more_tags', [...next].join(',')); else q.delete('more_tags');
+    const s = q.toString();
+    return s ? `${basePath}?${s}` : basePath;
+  };
+  const renderTagSection = (secKey: 'topTags' | 'newTags', paramToken: 'top' | 'new', title: string, items: FacetBucket[], footerLink = '') => {
+    if (!items.length) return '';
+    const openAttr = opts.closedSections.has(secKey) ? '' : ' open';
+    const expanded = opts.closedSections.has(`more:${secKey}`) || moreParam.has(paramToken);
+    const extraCount = Math.max(0, items.length - 10);
+    const rows = items.slice(0, 50).map((it, idx) => {
+      const active = activeTagSet.has(it.name);
+      const hiddenCls = idx >= 10 && !expanded ? ' class="d-none"' : '';
+      const extraAttr = idx >= 10 ? ` data-mx-more-item="${secKey}"` : '';
+      const href = tagHref(url, basePath, it.name, active ? 'remove' : 'add');
+      const tip = secKey === 'newTags' && it.first_seen ? ` data-tip="First seen ${esc(relativeDate(it.first_seen))}"` : '';
+      const tipCls = tip ? ' mx-tip' : '';
+      return `<li${hiddenCls}${extraAttr}><a href="${esc(href)}" class="mx-facet-link${active ? ' active' : ''}${tipCls}"${active ? ' aria-current="true"' : ''}${tip}><span class="mx-facet-label">#${esc(it.name)}</span><span class="mx-facet-count">${it.count}</span></a></li>`;
+    }).join('');
+    const moreLink = extraCount > 0
+      ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mx-facet-link text-secondary small" data-mx-more="${secKey}" data-mx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
+      : '';
+    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
+  };
+
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
   const routeItems = facets.routes.map(b => ({ value: b.name, label: b.name, count: b.count }));
+  const allTagsFooter = `<li><a href="/tags" class="mx-facet-link text-secondary small mx-tip" data-tip="Browse all tags">All tags →</a></li>`;
 
   const body = renderSection('category', 'Category', 'category', catItems) +
+    renderTagSection('topTags', 'top', 'Top tags', facets.topTags ?? [], allTagsFooter) +
+    renderTagSection('newTags', 'new', 'New tags', facets.newTags ?? []) +
     renderSection('source', 'Source', 'source', srcItems) +
     renderSection('kind', 'Kind', 'kind', kindItems) +
     renderSection('route', 'Route', 'route', routeItems);
