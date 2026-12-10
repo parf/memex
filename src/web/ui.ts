@@ -688,14 +688,17 @@ function facetPanel(
       list.unshift({ value: selected, label: selected === '__uncategorized__' ? 'Uncategorized' : selected, count: 0 });
     }
     const allActive = !selected;
+    const reserveDot = secKey === 'source' && list.some(i => Boolean(i.prefixHtml));
+    const dotSlot = reserveDot ? '<span class="mx-src-dot-slot" aria-hidden="true"></span>' : '';
     const rows = [
-      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link${allActive ? ' active' : ''}"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">All</span></a></li>`,
+      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link mx-facet-all"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">${dotSlot}All</span></a></li>`,
       ...list.map(it => {
         const active = selected === it.value;
-        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mx-facet-label">${it.prefixHtml ?? ''}${esc(it.label)}</span><span class="badge bg-secondary-lt">${it.count}</span></a></li>`;
+        const prefix = it.prefixHtml || dotSlot;
+        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mx-facet-label">${prefix}${esc(it.label)}</span><span class="mx-facet-count">${it.count}</span></a></li>`;
       }),
     ].join('');
-    return `<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}</ul></details>`;
+    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}</ul></details>`;
   };
 
   const catItems = facets.categories.map(b => ({ value: b.name, label: b.name, count: b.count }));

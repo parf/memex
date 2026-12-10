@@ -451,7 +451,7 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   expect(p1).not.toContain('Duplicate Alpha');
   expect(p1).toContain('href="/?page=2"');
   expect(p1).toContain('href="/?source=note"');
-  expect(p1).toContain('<span class="badge bg-secondary-lt">52</span>');
+  expect(p1).toContain('<span class="mx-facet-count">52</span>');
   expect(p1).toContain('href="/?category=ai"');
   expect(p1).toContain('<span class="visually-hidden">Unread </span>');
   expect(p1).not.toContain('class="status-dot bg-primary" title="Unread"');
@@ -1844,8 +1844,8 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
 
   const collapsedHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_panel=0; mx_panel_sec=route` } })).text();
   expect(collapsedHtml).toContain('<div class="mx-feed-shell mx-panel-collapsed">');
-  expect(collapsedHtml).toContain('<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="route"><summary>');
-  expect(collapsedHtml).toContain('<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="category" open>');
+  expect(collapsedHtml).toContain('<details class="mx-facet-sec" data-mx-sec="route"><summary>');
+  expect(collapsedHtml).toContain('<details class="mx-facet-sec" data-mx-sec="category" open>');
 
   // 3. Search highlights escaped <mark> and Relevant default order
   const qHtml = await (await req('/?q=matcha', { headers: { cookie: sidCookie } })).text();

@@ -193,14 +193,24 @@ const MEMEX_CSS = `.memex-body {
     display: none;
   }
 }
+.mx-facet-sec {
+  border-top: 1px solid var(--tblr-border-color);
+  padding-top: 0.75rem;
+  margin-top: 0.75rem;
+}
+.mx-facet-sec:first-child {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
+}
 .mx-facet-sec > summary {
   cursor: pointer;
   list-style: none;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--tblr-secondary);
+  letter-spacing: 0.05em;
+  color: var(--tblr-body-color);
   padding: 0.375rem 0.5rem;
   display: flex;
   align-items: center;
@@ -212,7 +222,7 @@ const MEMEX_CSS = `.memex-body {
 .mx-facet-list {
   list-style: none;
   margin: 0;
-  padding: 0 0 0.5rem;
+  padding: 0 0 0.25rem;
 }
 .mx-facet-link {
   display: flex;
@@ -221,18 +231,24 @@ const MEMEX_CSS = `.memex-body {
   gap: 0.5rem;
   padding: 0.3rem 0.5rem;
   border-radius: var(--tblr-border-radius);
+  border-inline-start: 3px solid transparent;
   color: var(--tblr-body-color);
   text-decoration: none;
   font-size: 0.875rem;
+  font-weight: 400;
 }
 .mx-facet-link:hover {
   background: var(--tblr-bg-surface-secondary);
   text-decoration: none;
 }
+.mx-facet-link.mx-facet-all {
+  color: var(--tblr-secondary);
+}
 .mx-facet-link.active {
-  background: var(--tblr-primary-lt);
+  background: var(--tblr-active-bg, rgba(var(--tblr-primary-rgb), 0.06));
   color: var(--tblr-primary);
-  font-weight: 600;
+  font-weight: 500;
+  border-inline-start-color: var(--tblr-primary);
 }
 .mx-facet-label {
   display: inline-flex;
@@ -243,7 +259,17 @@ const MEMEX_CSS = `.memex-body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mx-src-dot {
+.mx-facet-count {
+  font-size: 0.75rem;
+  color: var(--tblr-secondary);
+  font-variant-numeric: tabular-nums;
+  padding: 0.1rem 0.35rem;
+  border: 0;
+  background: transparent;
+}
+.mx-src-dot,
+.mx-src-dot-slot {
+  display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
