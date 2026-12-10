@@ -530,17 +530,23 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
   const c = client({ seesPrivate: true });
   const raw = new TextEncoder().encode('body');
 
-  // 1) Stale v1 item (should be selected)
+  // 1a) Stale v1 item (should be selected)
   const stale = await store.items.store({
     kind: 'note', source: 'note', sourceKey: 'st-1', contentHash: 'h-st-1', title: 'Cache Tuning', body: 'Cuts latency 40%',
     owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
     extra: { enrich: { summarize: { title: 'Cache Tuning', summary: 'Notes on cache tuning.', tags: ['cache'], instruction: 'summarize@1' } } },
   });
-  // 2) Already v2 (skipped)
+  // 1b) Stale v2 item (should ALSO be selected now that current is summarize@3)
+  const staleV2 = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'st-1b', contentHash: 'h-st-1b', title: 'Tool Benchmark', body: 'Single binary toolkit.',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { enrich: { summarize: { title: 'Tool Benchmark', summary: 'Benchmarks report 0.42 s.', tags: ['tools'], instruction: 'summarize@2' } } },
+  });
+  // 2) Already v3 (skipped)
   await store.items.store({
     kind: 'note', source: 'note', sourceKey: 'st-2', contentHash: 'h-st-2', title: 'Fresh Item', body: 'Fresh body',
     owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
-    extra: { enrich: { summarize: { title: 'Fresh Item', summary: 'Already updated.', tags: [], instruction: 'summarize@2' } } },
+    extra: { enrich: { summarize: { title: 'Fresh Item', summary: 'Already updated.', tags: [], instruction: 'summarize@3' } } },
   });
   // 3) Person-edited v1 summary (skipped)
   await store.items.store({
@@ -565,13 +571,21 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
   expect(sampleRes.ok).toBe(true);
   expect(sampleRes.data.mode).toBe('sample');
   expect(sampleRes.data.stored).toBe(false);
-  expect(sampleRes.data.count).toBe(1);
-  expect(sampleCalls).toBe(1);
-  expect(sampleRes.data.samples[0]).toMatchObject({
+  expect(sampleRes.data.count).toBe(2);
+  expect(sampleCalls).toBe(2);
+  expect(sampleRes.data.samples.map((x: any) => x.id).sort()).toEqual([stale.id, staleV2.id].sort());
+  const sampleV1 = sampleRes.data.samples.find((x: any) => x.id === stale.id);
+  expect(sampleV1).toMatchObject({
     id: stale.id,
     old_instruction: 'summarize@1',
     old_summary: 'Notes on cache tuning.',
     new_first_sentence: 'Cuts latency by 40% in benchmarks.',
+  });
+  const sampleV2 = sampleRes.data.samples.find((x: any) => x.id === staleV2.id);
+  expect(sampleV2).toMatchObject({
+    id: staleV2.id,
+    old_instruction: 'summarize@2',
+    old_summary: 'Benchmarks report 0.42 s.',
   });
   // Verify DB completely unchanged after sample mode
   const afterSample = await store.items.get(admin, stale.id);
@@ -582,7 +596,7 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
   // Queue mode creates an estimate and holds jobs (zero ready jobs before confirm)
   const qRes: any = await api.call(admin, 'resummarize', { stale: true });
   expect(qRes.ok).toBe(true);
-  expect(qRes.data).toMatchObject({ items: 1, calls: 1, state: 'waiting', instruction: 'summarize@2' });
+  expect(qRes.data).toMatchObject({ items: 2, calls: 2, state: 'waiting', instruction: 'summarize@3' });
   expect(qRes.data.estimate).toBeGreaterThan(0);
   const jobsBefore = await store.jobs.ofItem(stale.id);
   expect(jobsBefore).toHaveLength(1);
@@ -592,8 +606,9 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
   // Confirming the estimate releases the held job to ready
   const conf: any = await api.call(admin, 'confirm', { estimate: qRes.data.estimate, yes: true });
   expect(conf.ok).toBe(true);
-  expect(conf.data).toMatchObject({ jobs: 1, state: 'confirmed' });
+  expect(conf.data).toMatchObject({ jobs: 2, state: 'confirmed' });
   expect((await store.jobs.ofItem(stale.id))[0].state).toBe('ready');
+  expect((await store.jobs.ofItem(staleV2.id))[0].state).toBe('ready');
 
   // Bad sample arguments -> 400 bad-request (never fall through to queue mode)
   for (const bad of ['abc', 0, -3, 21, 1.5]) {

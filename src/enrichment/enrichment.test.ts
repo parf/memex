@@ -73,7 +73,7 @@ test('a new item is usable at once and gains summary, vectors, rank and related 
   await drain(w, t);
   const it = await s.items.get(admin, b.id!);
   const e = (it!.extra as any).enrich;
-  expect(e.summarize).toMatchObject({ summary: 'A summary.', model: 'text-m', instruction: 'summarize@2' });
+  expect(e.summarize).toMatchObject({ summary: 'A summary.', model: 'text-m', instruction: 'summarize@3' });
   expect(e.rank.importance).toBeGreaterThanOrEqual(1);
   expect((await s.vectors.chunkInfo(b.id!))[0]).toMatchObject({ model: 'emb-m' });
   expect((await s.vectors.related(admin, b.id!)).map(r => r.id)).toContain(a.id!);
