@@ -293,6 +293,9 @@ create table if not exists source_shares(
   primary key (source_name, group_name)
 );
 create index if not exists source_shares_group on source_shares(group_name, source_name);`,
+  // v10: an item's category is a list with weights (M30), kept in extra; the filter's membership test
+  // uses this index. The lists themselves are filled in code at start (Items.backfillCategoryLists).
+  `create index if not exists items_cat_list on items using gin ((extra #> '{enrich,categorize,list}') jsonb_path_ops);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

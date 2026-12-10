@@ -59,7 +59,7 @@ test('impact preview counts only items the caller may see', async () => {
       kind: 'note', source: `${owner}-src`, sourceKey: key, title: key, text: `note ${key}`,
       original: new TextEncoder().encode(`note ${key}`),
     }, { name: `${owner}-src`, owner, visibility: 'private', externalModels: false, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
-    await store.db.query(`update items set extra = jsonb_set(extra, '{enrich}', '{"categorize":{"category":"tea"}}') where id=$1`, [r.id]);
+    await store.db.query(`update items set extra = jsonb_set(extra, '{enrich}', '{"categorize":{"category":"tea","list":[{"category":"tea","weight":0.5}]}}') where id=$1`, [r.id]);
   };
   await add('owner', 'mine');
   await add('other', 'theirs');   // another user's private item: the owner's admin does not see it

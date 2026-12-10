@@ -17,6 +17,7 @@ import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
+import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 
 import { Sessions, SESSION_DAYS } from './sessions.js';
@@ -696,6 +697,18 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}<span>${up}</span></button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" title="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}<span>${down}</span></button></form>`;
 }
 
+/**
+ * M30: one chip per category of an item, with a Harvey ball for its weight (classes from memex.css; the
+ * page allows no inline style). A person's choice is the full ball, "chosen by you".
+ */
+export function catChips(list: readonly CatEntry[]): string {
+  return list.map(c => {
+    const p = Math.min(100, Math.max(30, Math.round(c.weight * 20) * 5));
+    const label = c.by_person ? `${c.category}, chosen by you` : `${c.category}, ${Math.round(c.weight * 100)}% confidence`;
+    return `<span class="badge bg-secondary-lt cat" title="${esc(label)}" aria-label="${esc(label)}"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
+  }).join(' ');
+}
+
 function displayHitTitle(h: any): string {
   const typed = Boolean(h.title_by_person);
   return (typed ? h.title : (h.ai_title || h.title)) || '(no title)';
@@ -734,7 +747,7 @@ function hits(list: any[], form?: () => string, backUrl: string | null = null, p
       <div class="d-flex flex-wrap align-items-center gap-2 text-secondary small">
         <div class="d-flex flex-wrap align-items-center gap-1">
           <span class="badge bg-azure-lt">${esc(h.kind)}</span>
-          ${h.category ? `<span class="badge bg-secondary-lt">${esc(h.category)}</span>` : ''}
+          ${catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : [])}
           <span>${esc(h.source)}</span> · <span>${esc(String(h.created_at).slice(0, 10))}</span>
         </div>
         ${actionsHtml}
@@ -797,7 +810,7 @@ function itemView(
   const delHref = `/item/${it.id}/delete?back=${encodeURIComponent(backUrl)}`;
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="badge bg-azure-lt">${esc(it.kind)}</span>
-    ${curCategory ? `<span class="badge bg-secondary-lt">${esc(curCategory)}</span>` : ''}
+    ${catChips(listOf(e.enrich?.categorize))}
     ${curRoute ? `<span class="badge bg-purple-lt">${esc(curRoute)}</span>` : ''}
     <span>from <strong>${esc(it.source_title || it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>

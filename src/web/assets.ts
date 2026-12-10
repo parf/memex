@@ -153,6 +153,25 @@ const MEMEX_CSS = `.memex-body {
     opacity: 1;
   }
 }
+/* M30: a category chip's Harvey ball; its share is a class, never an inline style (CSP) */
+.cat { display: inline-flex; align-items: center; gap: .3em; }
+.hb { display: inline-block; width: .8em; height: .8em; border-radius: 50%; border: 1px solid currentColor;
+  background: conic-gradient(currentColor var(--p, 0%), transparent 0); flex: none; }
+.hb.p30 { --p: 30%; }
+.hb.p35 { --p: 35%; }
+.hb.p40 { --p: 40%; }
+.hb.p45 { --p: 45%; }
+.hb.p50 { --p: 50%; }
+.hb.p55 { --p: 55%; }
+.hb.p60 { --p: 60%; }
+.hb.p65 { --p: 65%; }
+.hb.p70 { --p: 70%; }
+.hb.p75 { --p: 75%; }
+.hb.p80 { --p: 80%; }
+.hb.p85 { --p: 85%; }
+.hb.p90 { --p: 90%; }
+.hb.p95 { --p: 95%; }
+.hb.p100 { --p: 100%; }
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).

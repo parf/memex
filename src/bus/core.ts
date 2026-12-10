@@ -18,6 +18,7 @@ import { Access } from '../access/access.js';
 import { Api, type ApiResult } from '../api/api.js';
 import { SURFACES, type Surface } from '../core/model.js';
 import { rescan } from '../ingest/ingest.js';
+import { knownCategories } from '../core/categories.js';
 import { PATTERNS_VERSION, scanText } from '../secrets/scan.js';
 import { backup, checkBackup, alertText } from '../ops/ops.js';
 import type { EmbedQuery } from '../search/search.js';
@@ -115,6 +116,9 @@ export class Core {
     await this.connectors.ensureSource('note', 'note', this.s.owner);
     await this.connectors.ensureSource('link', 'link', this.s.owner);
     if (this.s.imapAgent && this.s.mailFolder) await this.connectors.ensureSource('mail', 'mail', this.s.owner, { imap_agent: this.s.imapAgent, folder: this.s.mailFolder }, { external_models: this.s.mailExternalModels });
+    // M30: stored categories without a weighted list get one (no model call); a no-op once done
+    const lists = await this.store.items.backfillCategoryLists(await knownCategories(this.store));
+    if (lists) this.log(`categories: ${lists} items given a weighted list`);
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
   }
