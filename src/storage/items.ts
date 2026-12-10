@@ -4,6 +4,7 @@ import { normTag, normTags } from '../core/tags.js';
 import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
+import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import { demotedSql } from './votes.js';
 
 type Q = PGlite | Transaction;
@@ -307,7 +308,10 @@ export class Items {
       `select i.source as name, nullif(s.settings->>'title', '') as title, count(*)::int as count
        from items i left join sources s on s.name = i.source
        where ${sWhere} group by i.source, s.settings->>'title' order by count desc, name asc`, sp);
-    const sources = sourcesRes.rows.map(r => (r.title ? { name: r.name, title: r.title, count: r.count } : { name: r.name, count: r.count }));
+    const sources = sourcesRes.rows.map(r => {
+      const title = r.title || BUILTIN_SOURCE_TITLES[r.name];
+      return title ? { name: r.name, title, count: r.count } : { name: r.name, count: r.count };
+    });
 
     // Categories + uncategorized (excluding category filter)
     const cp: unknown[] = [];

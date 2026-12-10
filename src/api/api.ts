@@ -13,6 +13,7 @@ import { Access, OPS, AUDITED, may } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
+import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { normTags } from '../core/tags.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
@@ -192,7 +193,7 @@ export class Api {
       case 'get': {
         const it = await this.item(p, a);
         const [votes, src] = await Promise.all([store.votes.tally(p.user, it.id), store.sources.get(it.source)]);
-        const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : null;
+        const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         return { ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize), state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
       }
       case 'original': {
@@ -675,6 +676,9 @@ export class Api {
       if (vis && vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public');
       if (explicitTitle !== undefined) {
         if (explicitTitle) settings.title = explicitTitle; else delete settings.title;
+      } else if (!settings.title) {
+        const defTitle = defaultSourceTitle(connector, settings);
+        if (defTitle) settings.title = defTitle;
       }
       await connectors.ensureSource(name, connector, p.user, settings, {
         ...(vis ? { visibility: vis } : {}),
