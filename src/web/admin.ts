@@ -39,7 +39,8 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
     </details>`
     : '';
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
-    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn" title="Add (a)">${icon('plus')}Add</a>
+    <button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" data-shortcuts-open aria-haspopup="dialog" aria-controls="memex-shortcuts-modal" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" data-tip="Keyboard shortcuts (?)">${icon('help')}</button>
+    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn mx-tip" title="Add (a)" data-tip="Add (a)">${icon('plus')}Add</a>
     ${wideBtn}
     ${gearMenu}
     <details class="memex-user-menu">

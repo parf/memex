@@ -1720,7 +1720,10 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
   const feedHtml = await feedRes.text();
   expect(feedRes.headers.get('content-security-policy')).toContain("default-src 'none'");
   expect(feedRes.headers.get('content-security-policy')).toContain("script-src 'self'");
-  expect(feedHtml).toContain('? shortcuts</button>');
+  expect(feedHtml).toContain('data-shortcuts-open');
+  expect(feedHtml).toContain('data-tip="Keyboard shortcuts (?)"');
+  expect(feedHtml).toContain('icon-tabler-help');
+  expect(feedHtml).not.toContain('? shortcuts</button>');
   expect(feedHtml).toContain('id="memex-shortcuts-modal"');
   expect(feedHtml).toContain('Keyboard shortcuts</h3>');
   expect(feedHtml).toContain('data-shortcut-card');

@@ -1518,7 +1518,6 @@ function page(
     <div class="page-wrapper">
       ${header}
       <div class="page-body"><div class="${ctr}" data-mx-container>${body}</div></div>
-      <footer class="footer footer-transparent d-print-none py-3"><div class="${ctr} text-center text-secondary small" data-mx-container><button type="button" class="btn btn-link btn-sm p-0 text-secondary" data-shortcuts-open aria-haspopup="dialog" aria-controls="memex-shortcuts-modal">? shortcuts</button></div></footer>
     </div>
   </div>${SHORTCUTS_MODAL}</body></html>`;
   return htmlResponse(html, status);
