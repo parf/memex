@@ -432,3 +432,100 @@ test('unarchive op + Archive soft-delete: hidden everywhere when off, shown+mark
 
   await store.close();
 });
+
+test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until confirmed, and sample mode stores nothing', async () => {
+  const store = await Store.open(':memory:');
+  const connectors = new Connectors(store, [noteConnector, linkConnector]);
+  await connectors.ensureSource('note', 'note', 'owner', {}, { external_models: true });
+  await connectors.ensureSource('priv', 'note', 'owner', {}, { external_models: false });
+  const access = new Access(store, 'owner');
+  let sampleCalls = 0;
+  const api = new Api({
+    store, owner: 'owner', access, connectors, budget: new Budget(store, () => 1), maxOriginalBytes: 1 << 20,
+    sampleSummarize: async item => {
+      sampleCalls++;
+      return {
+        title: item.title,
+        summary: 'Cuts latency by 40% in benchmarks. Verified across three nodes.',
+        tags: ['perf'],
+        model: 'test-model',
+      };
+    },
+  });
+  const admin = adminPrincipal('owner');
+  const c = client({ seesPrivate: true });
+  const raw = new TextEncoder().encode('body');
+
+  // 1) Stale v1 item (should be selected)
+  const stale = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'st-1', contentHash: 'h-st-1', title: 'Cache Tuning', body: 'Cuts latency 40%',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { enrich: { summarize: { title: 'Cache Tuning', summary: 'Notes on cache tuning.', tags: ['cache'], instruction: 'summarize@1' } } },
+  });
+  // 2) Already v2 (skipped)
+  await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'st-2', contentHash: 'h-st-2', title: 'Fresh Item', body: 'Fresh body',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { enrich: { summarize: { title: 'Fresh Item', summary: 'Already updated.', tags: [], instruction: 'summarize@2' } } },
+  });
+  // 3) Person-edited v1 summary (skipped)
+  await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'st-3', contentHash: 'h-st-3', title: 'Human Edited', body: 'Body',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { enrich: { summarize: { title: 'Human Edited', summary: 'Handwritten.', tags: [], instruction: 'summarize@1', by_person: true } } },
+  });
+  // 4) Source with external_models=false (skipped)
+  await store.items.store({
+    kind: 'note', source: 'priv', sourceKey: 'st-4', contentHash: 'h-st-4', title: 'Local Only', body: 'Secret',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { enrich: { summarize: { title: 'Local Only', summary: 'Old.', tags: [], instruction: 'summarize@1' } } },
+  });
+
+  // Non-admin refused
+  const denied: any = await api.call(c, 'resummarize', { stale: true });
+  expect(denied.ok).toBe(false);
+  expect(denied.error).toBe('denied');
+
+  // Sample mode previews without storing anything
+  const sampleRes: any = await api.call(admin, 'resummarize', { sample: 20 });
+  expect(sampleRes.ok).toBe(true);
+  expect(sampleRes.data.mode).toBe('sample');
+  expect(sampleRes.data.stored).toBe(false);
+  expect(sampleRes.data.count).toBe(1);
+  expect(sampleCalls).toBe(1);
+  expect(sampleRes.data.samples[0]).toMatchObject({
+    id: stale.id,
+    old_instruction: 'summarize@1',
+    old_summary: 'Notes on cache tuning.',
+    new_first_sentence: 'Cuts latency by 40% in benchmarks.',
+  });
+  // Verify DB completely unchanged after sample mode
+  const afterSample = await store.items.get(admin, stale.id);
+  expect((afterSample!.extra as any).enrich.summarize.instruction).toBe('summarize@1');
+  expect(await store.jobs.ofItem(stale.id)).toHaveLength(0);
+  expect(await store.sources.estimates('waiting')).toHaveLength(0);
+
+  // Queue mode creates an estimate and holds jobs (zero ready jobs before confirm)
+  const qRes: any = await api.call(admin, 'resummarize', { stale: true });
+  expect(qRes.ok).toBe(true);
+  expect(qRes.data).toMatchObject({ items: 1, calls: 1, state: 'waiting', instruction: 'summarize@2' });
+  expect(qRes.data.estimate).toBeGreaterThan(0);
+  const jobsBefore = await store.jobs.ofItem(stale.id);
+  expect(jobsBefore).toHaveLength(1);
+  expect(jobsBefore[0]).toMatchObject({ step: 'enrich', state: 'held' });
+  expect((await store.jobs.counts()).ready).toBe(0);
+
+  // Confirming the estimate releases the held job to ready
+  const conf: any = await api.call(admin, 'confirm', { estimate: qRes.data.estimate, yes: true });
+  expect(conf.ok).toBe(true);
+  expect(conf.data).toMatchObject({ jobs: 1, state: 'confirmed' });
+  expect((await store.jobs.ofItem(stale.id))[0].state).toBe('ready');
+
+  // Bad sample arguments -> 400 bad-request (never fall through to queue mode)
+  for (const bad of ['abc', 0, -3, 21, 1.5]) {
+    const rBad: any = await api.call(admin, 'resummarize', { sample: bad });
+    expect(rBad.ok).toBe(false);
+    expect(rBad.error).toBe('bad-request');
+  }
+  await store.close();
+});

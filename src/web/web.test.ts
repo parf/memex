@@ -1760,3 +1760,30 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
 
   await core.close();
 });
+
+test('M32 UI fallback: empty summary shows body snippet (never duplicate title) on Feed, /item/N, and /feed.xml', async () => {
+  const { core, req, admin } = await setup();
+  const body = '# Oolong Notes\n\nSteep at 90C for 45 seconds using a gaiwan.';
+  const it = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm32-ui-1', contentHash: 'h-m32-ui-1',
+    title: 'Oolong Notes', body, owner: 'owner', visibility: 'private', trust: 'trusted',
+    extra: { enrich: { summarize: { title: 'Oolong Notes', summary: '', tags: ['tea'], instruction: 'summarize@2' } } },
+    original: { bytes: new TextEncoder().encode(body), truncated: false },
+  });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Feed card falls back to body snippet without repeating heading
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  expect(feedHtml).toContain('Steep at 90C for 45 seconds using a gaiwan.');
+
+  // Item page summary card falls back to body snippet
+  const itemHtml = await (await req(`/item/${it.id}`, { headers: cookie })).text();
+  expect(itemHtml).toContain('<p class="mb-2">Steep at 90C for 45 seconds using a gaiwan.</p>');
+
+  // RSS description falls back to snippet
+  const feedXml = await (await req('/feed.xml', { token: admin })).text();
+  expect(feedXml).toContain('<description>Steep at 90C for 45 seconds using a gaiwan.</description>');
+  await core.close();
+});

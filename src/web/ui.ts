@@ -9,6 +9,7 @@ import { resolve } from 'node:path';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
+import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { isShortRequest } from '../research/marker.js';
 import { assetUrl, serveAsset } from './assets.js';
@@ -759,6 +760,7 @@ function itemView(
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
+  const sumText = sum ? String(sum.summary || bodySnippet(it.body, sum.title || it.title, 240)).trim() : '';
   const curCategory: string = e.enrich?.categorize?.category ?? '';
   const curRoute: string = it.route ?? '';
   const archived = Boolean(it.archived_at);
@@ -806,7 +808,7 @@ function itemView(
     ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
   </div>
-  ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3><p class="mb-2">${esc(sum.summary)}</p>${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<span class="badge bg-secondary-lt">${esc(t)}</span>`).join('')}</div>` : ''}</div></div>` : ''}
+  ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<span class="badge bg-secondary-lt">${esc(t)}</span>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${research}
   ${it.held && perms.isAdmin ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}

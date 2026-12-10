@@ -6,6 +6,7 @@ import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
 import { runTriage, runFetch, runResearch, type ResearchDoors, type FetchedPage } from '../research/work.js';
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
+import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
 import { jobIdOf } from '../enrichment/worker.js';
 import { LocalNames, realmOf } from './names.js';
@@ -48,6 +49,20 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
       const model = typeof msg.model === 'string' && msg.model ? msg.model : embedModel;
       const r = await doors.embed(model, [msg.embed_query.slice(0, 2000)]);
       return JSON.stringify({ ok: true, model, vector: r.vectors[0], usage: [{ purpose: 'embed-query', model: r.model, cost: r.cost, messageId: r.messageId }] });
+    } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
+  }
+  // dry-run summary preview for M32: runs the summarize instruction and returns the cleaned result without storing
+  if (role === 'enrich' && msg.sample_summarize && typeof msg.text === 'string' && msg.instruction?.text) {
+    try {
+      const model = typeof msg.model === 'string' && msg.model ? msg.model : 'default';
+      const kind = typeof msg.kind === 'string' ? msg.kind : 'note';
+      const r = await doors.chat(model, String(msg.instruction.text), `<item kind="${kind}">\n${msg.text}\n</item>`);
+      const summary = checkSummary(r.text, typeof msg.item_title === 'string' ? msg.item_title : undefined);
+      const instr = `${msg.instruction.name ?? 'summarize'}@${msg.instruction.version ?? 2}`;
+      return JSON.stringify({
+        ok: true, model: r.model, summary,
+        usage: [{ purpose: 'summarize-sample', model: r.model, cost: r.cost, inputChars: msg.text.length, cut: Boolean(msg.cut), messageId: r.messageId, instruction: instr }],
+      });
     } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
   }
   const id = jobIdOf(m.topic);

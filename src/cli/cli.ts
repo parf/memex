@@ -20,6 +20,7 @@ export const CLI_HELP = `memex <command> [options]
   junk | unclear | proposals             folders: Junk (purged after 30 days), Unclear (decide), Proposals
   confirm item <id> release|purge | confirm suggestion <id>
   usage | status | audit | principals | limit <usd> | backup [check]
+  resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
@@ -29,8 +30,8 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title']);
-const BOOL_FLAGS = new Set(['research', 'json']);
+const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -84,6 +85,16 @@ export function cliRequest(argv: string[]): CliRequest {
   }
   if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
   if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
+  if (cmd.op === 'resummarize') {
+    if (flags.stale) a.stale = true;
+    if (typeof flags.sample === 'string') {
+      const n = Number(flags.sample);
+      a.sample = Number.isFinite(n) ? n : flags.sample;
+      delete a.stale;
+    }
+    if (typeof flags.source === 'string') a.source = flags.source;
+    if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
+  }
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
@@ -155,6 +166,19 @@ export function format(op: string, data: any): string {
         ? `  ${(r.cost_usd > 0 && r.cost_usd < 0.0001 ? r.cost_usd.toFixed(6) : r.cost_usd.toFixed(4))} USD` : '';
       return `${String(r.id).padStart(6)}  ${String(r.state ?? '').padEnd(7)}${cost}${r.report_item ? `  report #${r.report_item}` : ''}${r.note ? `  (${one(r.note)})` : ''}`;
     }).join('\n');
+  }
+  if (op === 'resummarize') {
+    if (data?.mode === 'sample') {
+      if (!Array.isArray(data.samples) || !data.samples.length) return '(no stale items to sample)';
+      return data.samples.map((s: any) => [
+        `#${s.id} (${s.source}) ${one(s.title)}`,
+        `  old (${s.old_instruction ?? 'none'}): ${one(s.old_summary) || '(empty)'}`,
+        `  first sentence: ${one(s.new_first_sentence) || '(empty)'}`,
+        `  new (${data.instruction}): ${one(s.new_summary) || '(empty)'}`,
+      ].join('\n')).join('\n\n');
+    }
+    if (!data?.estimate) return `nothing stale (${data?.instruction ?? ''})`;
+    return `estimate #${data.estimate}: ${data.items} stale items (~${Number(data.cost_usd).toFixed(4)} USD, ${data.instruction}) — run "memex confirm estimate ${data.estimate} yes" to start`;
   }
   if (op === 'get') {
     const sum = data.extra?.enrich?.summarize;

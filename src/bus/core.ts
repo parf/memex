@@ -19,6 +19,8 @@ import { Api, type ApiResult } from '../api/api.js';
 import { SURFACES, type Surface } from '../core/model.js';
 import { rescan } from '../ingest/ingest.js';
 import { PATTERNS_VERSION, scanText } from '../secrets/scan.js';
+import { SUMMARIZE } from '../models/instructions.js';
+import { cut } from '../models/guard.js';
 import { backup, checkBackup, alertText } from '../ops/ops.js';
 import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
@@ -94,7 +96,7 @@ export class Core {
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
-      embedQuery: this.embedQuery, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
+      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), log,
@@ -129,6 +131,24 @@ export class Core {
       for (const u of d.usage ?? []) await this.store.usage.record({ ...u, messageId: u.messageId ?? r.messageId });
       return { model: String(d.model), vector: d.vector };
     } catch (e) { this.log(`query vector: ${(e as Error).message.slice(0, 120)}`); return null; }
+  };
+
+  /** Dry-run summary preview (M32): runs SUMMARIZE on the enrich executor and returns the result without storing. */
+  readonly sampleSummarize = async (item: { id: number; kind: string; title: string; body: string }) => {
+    if ((await this.budget.state()).left_usd <= 0) throw new Error('daily budget reached');
+    const c = cut(`${item.title}\n\n${item.body}`, this.s.maxModelChars);
+    const r = await this.bus.call(
+      this.s.enrich,
+      JSON.stringify({
+        sample_summarize: true, kind: item.kind, item_title: item.title, text: c.text, cut: c.cut,
+        model: this.s.textModel, instruction: SUMMARIZE,
+      }),
+      45000,
+    );
+    const d = JSON.parse(r.body);
+    if (!d.ok || !d.summary) throw new Error(String(d.error ?? 'sample summarize failed'));
+    for (const u of d.usage ?? []) await this.store.usage.record({ ...u, itemId: item.id, messageId: u.messageId ?? r.messageId });
+    return { ...d.summary, model: String(d.model ?? this.s.textModel) };
   };
 
   /** A message in #memex's inbox: a schedule firing, or a command. The returned text is the answer. */

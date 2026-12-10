@@ -1,15 +1,17 @@
 // Syndication (Syndication.md): the owner's newest items as RSS 2.0. Each entry carries the AI title
 // and summary and a link to the Item screen; no item body, no remote content.
 
+import { bodySnippet } from '../models/guard.js';
+
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-interface FeedHit { id: number; title: string; ai_title?: string | null; title_by_person?: boolean; kind: string; source: string; created_at: string; summary?: string | null; extra?: any; snippet?: string }
+interface FeedHit { id: number; title: string; ai_title?: string | null; title_by_person?: boolean; kind: string; source: string; created_at: string; summary?: string | null; extra?: any; snippet?: string; body?: string }
 
 export function rss(title: string, base: string, items: FeedHit[]): string {
   const entries = items.map(it => {
-    const sum = it.summary ?? it.extra?.enrich?.summarize?.summary ?? '';
     const typed = Boolean(it.title_by_person || it.extra?.title_by_person || it.extra?.link?.title);
     const t = (typed ? it.title : (it.ai_title ?? it.extra?.enrich?.summarize?.title ?? it.title)) || '(no title)';
+    const sum = (it.summary || it.extra?.enrich?.summarize?.summary || it.snippet || bodySnippet(it.body, t, 240)).trim();
     const link = `${base}/item/${it.id}`;
     return `<item><title>${esc(t)}</title><link>${esc(link)}</link><guid isPermaLink="false">memex-${it.id}</guid>` +
       `<pubDate>${new Date(it.created_at).toUTCString()}</pubDate><category>${esc(it.kind)}</category><category>${esc(it.source)}</category>` +

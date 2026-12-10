@@ -5,6 +5,7 @@ import type { Principal } from '../core/model.js';
 import type { Store } from '../storage/db.js';
 import type { ListOptions, ItemRow } from '../storage/items.js';
 import { isDemoted, type Tally, type VoteValue } from '../storage/votes.js';
+import { bodySnippet } from '../models/guard.js';
 
 export interface QueryVector { model: string; vector: number[] }
 export type EmbedQuery = (q: string) => Promise<QueryVector | null>;
@@ -36,7 +37,7 @@ function toHit(r: ItemRow, snippet: string, score: number, via: string[], state?
   const titleByPerson = Boolean(extra.title_by_person || extra.link?.title);
   return {
     id: r.id, kind: r.kind, title: r.title, ai_title: e.summarize?.title ?? null, ...(titleByPerson ? { title_by_person: true } : {}), url: r.url, source: r.source,
-    created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary ?? null, category: e.categorize?.category ?? null,
+    created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary || null, category: e.categorize?.category ?? null,
     read: state?.read ?? false, starred: state?.starred ?? false,
     ...(r.archived_at ? { archived: true } : {}),
     ...(tally !== null ? { votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
@@ -87,7 +88,10 @@ export async function search(store: Store, p: Principal, q: string, o: ListOptio
 export async function feed(store: Store, p: Principal, o: ListOptions & { order?: 'newest' | 'important' } = {}): Promise<Hit[]> {
   const limit = o.limit ?? 30;
   const offset = o.offset ?? 0;
-  const summary = (r: ItemRow) => (ex(r).enrich?.summarize?.summary ?? r.body ?? '').slice(0, 240);
+  const summary = (r: ItemRow) => {
+    const e = ex(r).enrich?.summarize;
+    return (e?.summary || bodySnippet(r.body, e?.title || r.title, 240)).slice(0, 240);
+  };
   const importance = (r: ItemRow) => Number(ex(r).enrich?.rank?.importance ?? 1);
   if (o.order === 'important') {
     // the pool comes newest first with demoted items last (storage), then is ranked here
@@ -110,7 +114,11 @@ export async function similar(store: Store, p: Principal, id: number, k = 10): P
   const out: Hit[] = [];
   for (const n of await store.vectors.similar(p, id, k)) {
     const r = await store.items.get(p, n.id);
-    if (r) out.push(toHit(r, (ex(r).enrich?.summarize?.summary ?? r.body).slice(0, 240), Math.round((1 - n.distance) * 1e4) / 1e4, ['vector'], undefined, null));
+    if (r) {
+      const e = ex(r).enrich?.summarize;
+      const snip = (e?.summary || bodySnippet(r.body, e?.title || r.title, 240)).slice(0, 240);
+      out.push(toHit(r, snip, Math.round((1 - n.distance) * 1e4) / 1e4, ['vector'], undefined, null));
+    }
   }
   return out;
 }
