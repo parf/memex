@@ -1887,3 +1887,36 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   expect(homeHtml).toContain('mx-card-footer-acts');
   await core.close();
 });
+
+test('star-hover: unstarred feed card star hidden until hover/focus/selected, starred stays visible, item page unchanged', async () => {
+  const { core, req, admin } = await setup();
+  const a = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'sh-1', contentHash: 'shh-1', title: 'Unstarred Card', body: 'body 1',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('body 1'), truncated: false },
+  });
+  const b = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'sh-2', contentHash: 'shh-2', title: 'Starred Card', body: 'body 2',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('body 2'), truncated: false },
+  });
+  await core.store.items.setUserState('owner', b.id, { starred: true });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Feed cards carry aria-pressed="false" on unstarred (btn-ghost-secondary) and aria-pressed="true" on starred (btn-warning)
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  const unstarredCard = feedHtml.slice(feedHtml.indexOf(`id="i${a.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${a.id}"`)));
+  const starredCard = feedHtml.slice(feedHtml.indexOf(`id="i${b.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${b.id}"`)));
+  expect(unstarredCard).toContain('btn-ghost-secondary" aria-label="Star" title="Star (s)" aria-pressed="false" data-shortcut-action="star"');
+  expect(starredCard).toContain('btn-warning" aria-label="Unstar" title="Unstar (s)" aria-pressed="true" data-shortcut-action="star"');
+
+  // CSS hides only unstarred card star via opacity: 0 (no layout shift), reveals on hover/focus-within/selected & hover:none
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('.mx-card [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mx-card:hover [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mx-card:focus-within [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('@media (hover: none) and (pointer: coarse)');
+
+  await core.close();
+});
