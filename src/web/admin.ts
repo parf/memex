@@ -151,7 +151,9 @@ export function groupSpellings(list: any[], names: LocalNames): { row: any; pair
 }
 
 /** /users: principals with role, scope and tokens; issue, revoke, change scope. */
-export function usersView(list: any[], form: () => string, names: LocalNames = new LocalNames('')): string {
+export function usersView(list: any[], form: () => string, names: LocalNames = new LocalNames(''), bus?: { grants: any[]; groups: string[] }): string {
+  // with the bus agents' section shown, the grants live there; hand-made rows stay here, as before
+  if (bus) list = list.filter(p => !p.granted_at);
   const post = (fields: Record<string, string>, label: string, cls: string) =>
     `<form method=post action="/users" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const scopeBtn = (p: any, key: 'sees_private' | 'may_research', label: string) =>
@@ -183,7 +185,47 @@ export function usersView(list: any[], form: () => string, names: LocalNames = n
       <div class="col-md-4"><label class="form-label" for="u-label">Label</label><input id="u-label" name=label class="form-control" placeholder="laptop"></div>
     </div>
     <div class="form-hint mb-3">A new client sees nothing private and may not start research until its scope is widened. The token is shown once.</div>
-    <button class="btn btn-primary">Issue</button></form></div>`, '')}`;
+    <button class="btn btn-primary">Issue</button></form></div>`, '')}
+  ${bus ? busAgentsView(bus.grants, bus.groups, form) : ''}`;
+}
+
+/**
+ * Bus agents (D57): an agent may do nothing without a grant. Each grant: what it may read (its groups), add,
+ * research, when it was last seen and what it spent; revoke. The form makes or replaces a grant.
+ */
+export function busAgentsView(grants: any[], groups: string[], form: () => string): string {
+  const post = (fields: Record<string, string>, label: string, cls: string) =>
+    `<form method=post action="/users" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
+  const rows = grants.filter(g => g.role !== 'admin').map(g => {
+    const u = g.usage ?? {};
+    const spent = Number(u.query_usd ?? 0) + Number(u.items_usd ?? 0);
+    const rights = [g.may_add && 'add', g.may_research && 'research'].filter(Boolean).join(', ') || (g.groups?.length ? 'read' : 'status only');
+    return `<tr>
+      <td class="fw-medium"><code>${esc(g.name)}</code></td>
+      <td>${esc(rights)}</td>
+      <td>${(g.groups ?? []).map((x: string) => `<span class="badge bg-azure-lt me-1">${esc(x)}</span>`).join('') || '<span class="text-secondary small">none</span>'}</td>
+      <td class="text-secondary small">${g.last_seen ? day(g.last_seen) : 'never'}</td>
+      <td class="text-secondary small" title="query vectors ${esc(String(u.queries ?? 0))}, items added ${esc(String(u.items_added ?? 0))}">${spent.toFixed(4)} USD</td>
+      <td class="text-end">${post({ action: 'agentrevoke', name: g.name }, 'Revoke', 'btn btn-outline-danger btn-sm')}</td>
+    </tr>`;
+  }).join('');
+  const admins = grants.filter(g => g.role === 'admin').map(g => `<div class="text-secondary small"><code>${esc(g.name)}</code> is an admin principal (made by hand, not a grant)</div>`).join('');
+  const boxes = groups.map((g, i) => `<label class="form-check form-check-inline"><input class="form-check-input" type=checkbox name=groups value="${esc(g)}" id="ag-g${i}"><span class="form-check-label">${esc(g)}</span></label>`).join('')
+    || '<span class="text-secondary small">no groups yet: make one on <a href="/groups">Groups</a> to let an agent read</span>';
+  return card('Bus agents', `<div class="card-body pb-0"><div class="form-hint mb-2">A bus agent may do nothing in memex without a grant: it reads only what its groups are shared, adds notes and links only with "add", starts research only with "research". A grant with neither lets it ask for status and see nothing. Never an admin.</div>${admins}</div>
+    <div class="table-responsive"><table class="table table-vcenter card-table">
+      <thead><tr><th>agent</th><th>may</th><th>reads groups</th><th>last seen</th><th>spent</th><th class="w-1"></th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6" class="text-secondary">No bus agent has a grant.</td></tr>'}</tbody>
+    </table></div>
+    <div class="card-body border-top"><form method=post action="/users">${hidden(form())}<input type=hidden name=action value=agentgrant>
+      <div class="row g-3 mb-3">
+        <div class="col-md-4"><label class="form-label" for="ag-name">Agent</label><input id="ag-name" name=name class="form-control" placeholder="#team/helper" pattern="#[A-Za-z0-9][A-Za-z0-9._/\-]*(@[A-Za-z0-9.\-]+)?" required></div>
+        <div class="col-md-8"><div class="form-label">Reads the groups</div>${boxes}</div>
+      </div>
+      <div class="mb-3"><label class="form-check form-check-inline"><input class="form-check-input" type=checkbox name=add value=yes><span class="form-check-label">may add notes and links (paid work, within the daily limit)</span></label>
+        <label class="form-check form-check-inline"><input class="form-check-input" type=checkbox name=research value=yes><span class="form-check-label">may start research (paid)</span></label></div>
+      <div class="form-hint mb-3">Granting again replaces the agent's grant.</div>
+      <button class="btn btn-primary">Grant</button></form></div>`, 'mb-3');
 }
 
 /** The answer page of an issue: the token, once. Never stored, never in an address. */

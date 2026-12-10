@@ -107,11 +107,11 @@ test('executors take jobs from #memex only, on a matching job topic', async () =
   expect(await handleExecutorMessage('research', S.core, doors, msg('#x', '', { ask: 'help' }), 'e')).toContain('memex research');
 });
 
-test('an unknown agent sees nothing private; a result from a stranger is not applied', async () => {
+test('an agent with no grant may do nothing (D57); a result from a stranger is not applied', async () => {
   const { core } = await start();
   const r = JSON.parse((await core.command(msg('parf', 'add my private plan')))!);
-  expect(await core.command(msg('#other@t', `get ${r.id}`))).toMatch(/^error: no item/);
-  expect(await core.command(msg('#other@t', `purge ${r.id}`))).toMatch(/^error: purge is not allowed/);
+  expect(await core.command(msg('#other@t', `get ${r.id}`))).toMatch(/^error: get needs a grant/);
+  expect(await core.command(msg('#other@t', `purge ${r.id}`))).toMatch(/^error: purge needs a grant/);
   expect(await core.result(msg('#other@t', '{"ok":true}', { topic: 'job:1' }))).toBe(false);
   await core.close();
 });
@@ -161,8 +161,8 @@ test('relay from the local endpoint: the token decides, same answers as the bus;
   const denied = JSON.parse((await core.command(msg(S.web, JSON.stringify({ token_hash: sha256(cli.token), op: 'purge', args: { id: 1 } }))))!);
   expect(denied).toMatchObject({ ok: false, error: 'denied' });
   expect(JSON.parse((await core.command(msg(S.web, JSON.stringify({ op: 'status' }))))!)).toMatchObject({ ok: false, error: 'denied' });
-  // a stranger sending a token hash is just an agent: no admin
-  expect(await core.command(msg('#stranger@t', JSON.stringify({ op: 'purge', id: 1, token_hash: sha256(boss.token) })))).toMatch(/^error: purge is not allowed/);
+  // a stranger sending a token hash is just an agent with no grant: nothing
+  expect(await core.command(msg('#stranger@t', JSON.stringify({ op: 'purge', id: 1, token_hash: sha256(boss.token) })))).toMatch(/^error: purge needs a grant/);
   await core.close();
 });
 

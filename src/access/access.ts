@@ -57,12 +57,36 @@ export const OPS: Record<string, Role[]> = {
   recatstop: ['admin'],
   renamecategory: ['admin'],
   repairpages: ['admin'],
+  agent: ['admin'],      // D57: grant, revoke, list, migrate bus-agent grants
   categorysuggest: ['admin'],
   categoryproposals: ['admin'],
 };
 
+/**
+ * D57 switches Parf may change (each one place):
+ * - a hand-made '#' row with role admin stays an admin (kept and listed on /users as "admin, not a grant");
+ * - a grant with no group and no flag lets the agent ask status and see nothing (status-only grant).
+ * (`ask: help` stays open to every sender: it is answered in the core before any principal is made.)
+ */
+export const KEEP_AGENT_ADMIN_ROWS = true;
+export const STATUS_ONLY_GRANT = true;
+
+/** A bus agent's name as a grant takes it: '#', a path, an optional @realm (M27 spellings). */
+export const AGENT_NAME = /^#[A-Za-z0-9][A-Za-z0-9._\/-]{0,80}(@[A-Za-z0-9.-]{1,80})?$/;
+
+/** What a granted agent's flags allow beyond reading through its groups (D57). */
+export function grantRefusal(p: Principal, op: string, args: Record<string, unknown>): string | null {
+  if (!p.grant) return null;
+  if ((op === 'add' || op === 'link' || (op === 'research' && args.url !== undefined)) && !p.mayAdd)
+    return `${op} needs a grant with --add`;
+  if (op === 'research' && !p.mayAdd && !p.mayResearch) return 'research needs a grant with --add or --research';
+  if (!STATUS_ONLY_GRANT && op === 'status' && !p.mayAdd && !p.mayResearch) return 'status needs a grant with a group or a flag';
+  return null;
+}
+
 /** Operations that write an audit line (Ops.md). */
 export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals', 'repairpages']);
+// 'agent' writes its own lines (grant, revoke, migrate go, with before and after); a listing writes none
 
 export function may(p: Principal, op: string): boolean {
   const roles = OPS[op];
@@ -79,17 +103,31 @@ export class Access {
 
   /**
    * A bus sender: a person (no #) on the bus is the admin in person (the bus admits only who the
-   * Owner allowed); an agent is its own principal, by default reading nothing private (H30).
+   * Owner allowed). An agent acts only by an explicit grant (D57): its groups to read, --add, --research;
+   * with no grant it is role 'none' and may do nothing (only the bus's `ask: help` is answered, before this).
    */
   async ofBusSender(from: string): Promise<Principal> {
     if (!from.startsWith('#')) return adminPrincipal(this.owner);
     // a grant saved under either local spelling of the sender applies; the spelling it came in wins (M27)
     let row = null;
     for (const name of this.names.spellings(from)) if ((row = await this.store.access.principal(name))) break;
-    if (row) return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
+    if (row && row.role === 'admin' && KEEP_AGENT_ADMIN_ROWS)
+      return { name: row.name, user: row.user_name, role: 'admin', seesPrivate: true, mayResearch: true };
+    if (row && row.role === 'agent') {
+      await this.store.access.seen(row.name).catch(() => {});
+      return { name: row.name, user: row.user_name, role: 'agent', seesPrivate: false, mayResearch: row.may_research, mayAdd: Boolean(row.may_add), grant: true };
+    }
+    // a hand-made row with another role (client, reader, capture) stays what it says, as before D57; listed on /users
+    if (row && row.role !== 'admin') return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
     // an upstream agent delivers to its source's inbox and nothing else (Access.md): a command from it is refused
-    const role: Role = (await this.isUpstream(from)) ? 'upstream' : 'agent';
+    const role: Role = (await this.isUpstream(from)) ? 'upstream' : 'none';
     return { name: from, user: this.owner, role, seesPrivate: false, mayResearch: false };
+  }
+
+  /** The principals row saved under either local spelling of a bus name (M27), with the spelling it has. */
+  async rowOf(name: string): Promise<{ name: string; row: import('../storage/access.js').PrincipalRow } | null> {
+    for (const n of this.names.spellings(name)) { const row = await this.store.access.principal(n); if (row) return { name: n, row }; }
+    return null;
   }
 
   /** Whether a bus name is some source's upstream agent (either local spelling; another realm's is not). */

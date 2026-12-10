@@ -10,7 +10,8 @@ import { isDemoted, type Tally, type VoteValue } from '../storage/votes.js';
 import { bodySnippet } from '../models/guard.js';
 
 export interface QueryVector { model: string; vector: number[] }
-export type EmbedQuery = (q: string) => Promise<QueryVector | null>;
+/** A query vector; `principal` names who searched, so its cost is shown per principal (D57). */
+export type EmbedQuery = (q: string, principal?: string) => Promise<QueryVector | null>;
 
 export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number }
 export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75 };

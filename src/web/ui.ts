@@ -416,6 +416,14 @@ export class WebUi {
           // the token is shown on this answer only: no redirect, never in an address, never stored here
           return r.ok ? P('Token issued', issuedView(r.data as any, name), 200, '/users') : err(r);
         }
+        if (action === 'agentgrant') {
+          const r = await call('agent', { action: 'grant', name: (v('name') ?? '').trim(), groups: fd.getAll('groups').map(String), add: v('add') === 'yes', research: v('research') === 'yes' });
+          return r.ok ? redirect('/users') : err(r);
+        }
+        if (action === 'agentrevoke') {
+          const r = await call('agent', { action: 'revoke', name: (v('name') ?? '').trim() });
+          return r.ok ? redirect('/users') : err(r);
+        }
         const r = action === 'revoke' ? await call('token', { action: 'revoke', id: v('id') })
           : action === 'scope' ? await call('scope', { name: v('name'), ...(v('sees_private') ? { sees_private: v('sees_private') === 'yes' } : {}), ...(v('may_research') ? { may_research: v('may_research') === 'yes' } : {}) })
           : null;
@@ -690,8 +698,9 @@ export class WebUi {
       return P('Groups', groupsView(gr.data as any[], pr.ok ? pr.data as any[] : [], sr.ok ? ((sr.data as any).sources ?? []) : [], form), 200, '/groups');
     }
     if (path === '/users') {
-      const r = await call('principals');
-      return r.ok ? P('Users', usersView(r.data as any[], form, this.names), 200, '/users') : err(r);
+      const [r, ag, gr] = await Promise.all([call('principals'), call('agent', { action: 'list' }), call('groups')]);
+      const bus = ag.ok ? { grants: ag.data as any[], groups: gr.ok ? (gr.data as any[]).map(g => String(g.name)) : [] } : undefined;
+      return r.ok ? P('Users', usersView(r.data as any[], form, this.names, bus), 200, '/users') : err(r);
     }
     if (path === '/users/audit') {
       const before = Number(url.searchParams.get('before'));

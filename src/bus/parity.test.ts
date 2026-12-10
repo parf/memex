@@ -20,7 +20,7 @@ const PRIVATE_MARK = 'obsidian-walrus';
 type Who = 'admin' | 'client' | 'agent';
 const WHO: Who[] = ['admin', 'client', 'agent'];
 /** The bus senders: a person is the admin; an agent with a client grant; an agent nobody granted anything. */
-const SENDER: Record<Who, string> = { admin: 'parf', client: '#cli@t', agent: '#bot@t' };
+const SENDER: Record<Who, string> = { admin: 'parf', client: '#cli@t', agent: '#bot@t' };   // #bot@t: a D57 grant (below)
 
 type Outcome = 'ok' | 'denied' | 'not-found' | 'bad-request';
 const STATUS: Record<Outcome, number> = { ok: 200, denied: 403, 'not-found': 404, 'bad-request': 400 };
@@ -56,6 +56,10 @@ async function world() {
   const ref = await seed('ref', 'public', `${PUBLIC_MARK} reference page`);
   const run = await core.store.runs.start(pub, 'owner', 'manual', 'tea', 'link');
   await core.store.runs.finish(run, 'done', priv, [{ item_id: ref, url: 'https://a.example.org/tea' }, { item_id: priv, url: 'https://b.example.org/ledger' }]);
+  // the bus agent acts by a grant (D57): --add, and a group with the two public items, which the token agent sees as public
+  await core.store.groups.create('readers', '', 'owner');
+  for (const id of [pub, ref]) await core.store.groups.shareItem(id, 'readers', 'owner');
+  await core.store.access.setGrant(SENDER.agent, 'owner', { groups: ['readers'], add: true, research: false }, 'owner');
   sent.length = 0;
 
   /** One request through both doors, the surface pinned so nothing differs but the path. */

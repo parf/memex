@@ -3,13 +3,20 @@ import type { PGlite } from '@electric-sql/pglite';
 
 export interface TokenInfo { id: string; label: string; created_at: string; last_used: string | null }
 
-export interface PrincipalRow { name: string; user_name: string; role: string; sees_private: boolean; may_research: boolean }
+export interface PrincipalRow { name: string; user_name: string; role: string; sees_private: boolean; may_research: boolean; may_add?: boolean; granted_at?: string | null }
+
+/** A bus agent's grant as listed (D57): its rights, groups, when it was made and seen, and what it spent. */
+export interface AgentGrant {
+  name: string; role: string; may_add: boolean; may_research: boolean; sees_private: boolean; groups: string[];
+  granted_by: string | null; granted_at: string | null; last_seen: string | null;
+  usage: { query_usd: number; queries: number; items_added: number; items_usd: number };
+}
 
 export class AccessRepo {
   constructor(private db: PGlite) {}
 
   async principal(name: string): Promise<PrincipalRow | null> {
-    const r = await this.db.query<PrincipalRow>(`select name,user_name,role,sees_private,may_research from principals where name=$1`, [name]);
+    const r = await this.db.query<PrincipalRow>(`select name,user_name,role,sees_private,may_research,may_add,granted_at::text granted_at from principals where name=$1`, [name]);
     return r.rows[0] ?? null;
   }
 
@@ -27,7 +34,7 @@ export class AccessRepo {
 
   /** Every principal with its active tokens (id, label, dates: never the hash). */
   async principals(): Promise<(PrincipalRow & { tokens: number; token_list: TokenInfo[] })[]> {
-    const r = await this.db.query<any>(`select p.name,p.user_name,p.role,p.sees_private,p.may_research,
+    const r = await this.db.query<any>(`select p.name,p.user_name,p.role,p.sees_private,p.may_research,p.granted_at::text granted_at,
       (select count(*)::int from tokens t where t.principal=p.name and t.revoked_at is null) tokens from principals p order by p.name`);
     const t = await this.db.query<TokenInfo & { principal: string }>(`select id, principal, label, created_at::text created_at, last_used::text last_used
       from tokens where revoked_at is null order by created_at, id`);
@@ -49,6 +56,68 @@ export class AccessRepo {
   async revoke(id: string): Promise<boolean> {
     const r = await this.db.query(`update tokens set revoked_at=now() where id=$1 and revoked_at is null`, [id]);
     return (r.affectedRows ?? 0) > 0;
+  }
+
+  /**
+   * Make or replace a bus agent's grant (D57) in one step: the row (role agent, never private, never admin)
+   * and exactly the given group memberships. Returns the grant as it was before, or null.
+   */
+  async setGrant(name: string, user: string, g: { groups: string[]; add: boolean; research: boolean }, by: string): Promise<AgentGrant | null> {
+    const before = (await this.agentGrants(name))[0] ?? null;
+    await this.db.transaction(async tx => {
+      await tx.query(`insert into principals(name,user_name,role,sees_private,may_research,may_add,granted_by,granted_at)
+        values($1,$2,'agent',false,$3,$4,$5,now())
+        on conflict(name) do update set role='agent', sees_private=false, may_research=excluded.may_research, may_add=excluded.may_add,
+          granted_by=excluded.granted_by, granted_at=excluded.granted_at, updated_at=now()`, [name, user, g.research, g.add, by]);
+      await tx.query(`delete from group_members where principal=$1 and not (group_name = any($2::text[]))`, [name, g.groups]);
+      for (const group of g.groups)
+        await tx.query(`insert into group_members(group_name,principal,added_by) values($1,$2,$3) on conflict do nothing`, [group, name, by]);
+    });
+    return before;
+  }
+
+  /** Remove a principal row and its memberships (a revoked grant). */
+  async dropPrincipal(name: string): Promise<boolean> {
+    return this.db.transaction(async tx => {
+      await tx.query(`delete from group_members where principal=$1`, [name]);
+      const r = await tx.query(`delete from principals where name=$1`, [name]);
+      return (r.affectedRows ?? 0) > 0;
+    });
+  }
+
+  /** The agent was seen now (at most one write a minute). */
+  async seen(name: string): Promise<void> {
+    await this.db.query(`update principals set last_seen=now() where name=$1 and (last_seen is null or last_seen < now() - interval '1 minute')`, [name]);
+  }
+
+  /** Bus-agent principals ('#' names), or one by name, with groups and usage: query vectors and the items it added. */
+  async agentGrants(name?: string): Promise<AgentGrant[]> {
+    const r = await this.db.query<any>(`select p.name, p.role, p.may_add, p.may_research, p.sees_private, p.granted_by,
+        p.granted_at::text granted_at, p.last_seen::text last_seen,
+        coalesce((select array_agg(gm.group_name order by gm.group_name) from group_members gm where gm.principal = p.name), '{}') groups,
+        coalesce((select sum(u.cost_usd) from usage u where u.principal = p.name), 0)::float8 query_usd,
+        (select count(*) from usage u where u.principal = p.name)::int queries,
+        (select count(*) from items i where i.extra #>> '{ingest,by}' = p.name)::int items_added,
+        coalesce((select sum(u.cost_usd) from usage u join items i on i.id = u.item_id where i.extra #>> '{ingest,by}' = p.name), 0)::float8 items_usd
+      from principals p where p.name like '#%' and ($1::text is null or p.name = $1) order by p.name`, [name ?? null]);
+    return r.rows.map((x: any) => ({
+      name: x.name, role: x.role, may_add: Boolean(x.may_add), may_research: Boolean(x.may_research), sees_private: Boolean(x.sees_private),
+      groups: x.groups ?? [], granted_by: x.granted_by, granted_at: x.granted_at, last_seen: x.last_seen,
+      usage: { query_usd: Number(x.query_usd), queries: Number(x.queries), items_added: Number(x.items_added), items_usd: Number(x.items_usd) },
+    }));
+  }
+
+  /**
+   * The evidence for the D57 migration: every '#' name that added items (ingest.by), asked for research, or was
+   * refused (audit), with counts and when it was last seen doing so.
+   */
+  async agentEvidence(): Promise<{ name: string; adds: number; research: number; refused: number; last: string | null }[]> {
+    const r = await this.db.query<any>(`with e as (
+        select extra #>> '{ingest,by}' name, 1 adds, 0 research, 0 refused, created_at at from items where extra #>> '{ingest,by}' like '#%'
+        union all select principal, 0, 1, 0, at from audit where principal like '#%' and op = 'research'
+        union all select principal, 0, 0, 1, at from audit where principal like '#%' and op = 'denied')
+      select name, sum(adds)::int adds, sum(research)::int research, sum(refused)::int refused, max(at)::text last from e group by name order by name`);
+    return r.rows.map((x: any) => ({ name: x.name, adds: Number(x.adds), research: Number(x.research), refused: Number(x.refused), last: x.last }));
   }
 
   async audit(principal: string, op: string, target: string | null, detail: Record<string, unknown> = {}): Promise<void> {

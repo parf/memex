@@ -43,15 +43,17 @@ test('a wrong or revoked token is refused; tokens are stored only as hashes', as
   await s.close();
 });
 
-test('bus senders: a person is the admin; an unknown agent reads nothing private; a known agent has its scope', async () => {
+test('bus senders (D57): a person is the admin; an agent with no grant is role none; a grant reads through groups only, never private', async () => {
   const s = await db.open();
   const a = new Access(s, 'owner');
   expect(await a.ofBusSender('parf')).toMatchObject({ role: 'admin', user: 'owner' });
   const ag = await a.ofBusSender('#claude/x@realm');
-  expect(ag).toMatchObject({ role: 'agent', seesPrivate: false, mayResearch: false });
+  expect(ag).toMatchObject({ role: 'none', seesPrivate: false, mayResearch: false });
+  expect(may(ag, 'search')).toBe(false);
   expect(may(ag, 'purge')).toBe(false);
+  // a hand-made row asking for private reads becomes a grant: never private (no read-all in D57), its flags kept
   await s.access.upsertPrincipal({ name: '#claude/x@realm', user_name: 'owner', role: 'agent', sees_private: true, may_research: true });
-  expect(await a.ofBusSender('#claude/x@realm')).toMatchObject({ seesPrivate: true, mayResearch: true });
+  expect(await a.ofBusSender('#claude/x@realm')).toMatchObject({ role: 'agent', grant: true, seesPrivate: false, mayResearch: true, mayAdd: false });
   await s.close();
 });
 

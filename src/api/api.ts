@@ -10,7 +10,7 @@ import type { Store } from '../storage/db.js';
 import type { ListOptions } from '../storage/items.js';
 import type { Connectors } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
-import { Access, OPS, AUDITED, may } from '../access/access.js';
+import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
@@ -140,9 +140,19 @@ export class Api {
 
   async call(p: Principal, op: string, args: Record<string, unknown> = {}, surface: Surface = 'api'): Promise<ApiResult> {
     if (!OPS[op]) return { ok: false, error: 'bad-request', message: `unknown operation ${op.slice(0, 40)}; try help` };
+    if (p.role === 'none') {
+      // D57: an agent with no grant may do nothing; every refusal is audited so the owner sees who asked
+      await this.d.store.access.audit(p.name, 'denied', op, { why: 'no grant' }).catch(() => {});
+      return { ok: false, error: 'denied', message: `${op} needs a grant: memex agent grant '${p.name}' [group:<g>] [--add] [--research]` };
+    }
     if (!may(p, op)) {
-      if (OPS[op].length === 1) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
+      if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
       return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+    }
+    const refused = grantRefusal(p, op, args ?? {});
+    if (refused) {
+      await this.d.store.access.audit(p.name, 'denied', op, { why: refused }).catch(() => {});
+      return { ok: false, error: 'denied', message: refused };
     }
     try {
       const data = await this.run(p, op, args ?? {}, surface);
@@ -177,7 +187,7 @@ export class Api {
     const ids: number[] = [];
     for (let off = 0; ids.length < limit; off += 100) {
       const page = Math.min(100, limit - ids.length);
-      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.d.embedQuery ?? null)
+      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.embedFor(p))
         : await feed(this.d.store, p, { ...o, order: order as 'newest' | 'important', limit: page, offset: off });
       for (const h of hits) if (!ids.includes(h.id)) ids.push(h.id);
       if (hits.length < page) break;
@@ -229,7 +239,7 @@ export class Api {
       case 'search': {
         const order = str(a, 'order', false);
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
-        return search(store, p, str(a, 'q')!, { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' }, this.d.embedQuery ?? null);
+        return search(store, p, str(a, 'q')!, { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' }, this.embedFor(p));
       }
       case 'feed': {
         const order = str(a, 'order', false);
@@ -441,6 +451,7 @@ export class Api {
         return store.groups.list();
       }
       case 'group': return this.groupOp(p, a);
+      case 'agent': return this.agentOp(p, a);
       case 'share': return this.shareOp(p, a);
 
       // ---- resummarize (M32, admin only) ----
@@ -517,7 +528,7 @@ export class Api {
       case 'golden': {
         const set = a.set as GoldenQuery[];
         if (!Array.isArray(set) || !set.every(g => g && typeof g.q === 'string' && Array.isArray(g.expect))) throw new Bad('bad-request', 'set is [{q, expect:[source keys]}]');
-        return scoreGolden(store, p, set, this.d.embedQuery ?? null);
+        return scoreGolden(store, p, set, this.embedFor(p));
       }
       case 'categories': {
         const previewYaml = str(a, 'preview', false);
@@ -838,6 +849,80 @@ export class Api {
       }
     }
     throw new Bad('bad-request', 'action is add, test, pause, resume, set, sync or reset');
+  }
+
+  /**
+   * D57: a bus agent acts only by an explicit grant. grant (groups to read, --add, --research; never admin,
+   * never read-all), revoke, list, and migrate: the grants the agents that used memex before D57 need,
+   * from the stored evidence (a dry run; go makes them, once). Grants, revocations and migrated grants
+   * write their own audit lines with what was there before.
+   */
+  /** The query-vector call for this principal: its cost is recorded under its name, inside the daily limit. */
+  private embedFor(p: Principal): EmbedQuery | null {
+    const e = this.d.embedQuery;
+    return e ? (q: string) => e(q, p.name) : null;
+  }
+
+  private async agentOp(p: Principal, a: Record<string, unknown>) {
+    const { store, access } = this.d;
+    const action = str(a, 'action', false) ?? 'list';
+    if (action === 'list') return store.access.agentGrants();
+    if (action === 'grant' || action === 'revoke') {
+      const name = str(a, 'name')!.trim();
+      if (!AGENT_NAME.test(name)) throw new Bad('bad-request', 'name is a bus agent name: #path or #path@realm');
+      const found = await access.rowOf(name);
+      if (found?.row.role === 'admin') throw new Bad('denied', `${found.name} is an admin principal: it is changed by hand, not by a grant`);
+      const target = found?.name ?? name;
+      if (action === 'revoke') {
+        if (!found) throw new Bad('not-found', `no grant for ${name}`);
+        const before = (await store.access.agentGrants(target))[0] ?? null;
+        await store.access.dropPrincipal(target);
+        await store.access.audit(p.name, 'agent', target, { action: 'revoke', before });
+        return { revoked: target };
+      }
+      const raw = a.groups ?? a.group;
+      const groups = [...new Set((Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map(x => String(x).trim()).filter(Boolean))];
+      const known = new Set((await store.groups.list()).map(g => g.name));
+      const unknown = groups.filter(g => !known.has(g));
+      if (unknown.length) throw new Bad('not-found', `no group ${unknown.join(', ')} (make it on /groups first)`);
+      const g = { groups, add: bool(a, 'add') ?? false, research: bool(a, 'research') ?? false };
+      if (!STATUS_ONLY_GRANT && !groups.length && !g.add && !g.research) throw new Bad('bad-request', 'a grant names a group, --add or --research');
+      const before = await store.access.setGrant(target, this.d.owner, g, p.name);
+      const after = (await store.access.agentGrants(target))[0];
+      await store.access.audit(p.name, 'agent', target, { action: 'grant', before, after: { groups: after.groups, add: after.may_add, research: after.may_research } });
+      return after;
+    }
+    if (action === 'migrate') {
+      const evidence = await store.access.agentEvidence();
+      const rows = await store.access.agentGrants();
+      const names = [...new Set([...evidence.map(e => e.name), ...rows.map(r => r.name)])].sort();
+      const out: Record<string, unknown>[] = [];
+      for (const name of names) {
+        const ev = evidence.find(e => e.name === name) ?? { name, adds: 0, research: 0, refused: 0, last: null };
+        const row = rows.find(r => r.name === name);
+        const evid = { adds: ev.adds, research: ev.research, refused: ev.refused, last_seen: ev.last };
+        if (row?.role === 'admin') { out.push({ name, state: 'admin row, kept (not a grant)', evidence: evid }); continue; }
+        if (row?.granted_at) { out.push({ name, state: 'granted', evidence: evid }); continue; }
+        // what it did before D57 is what it keeps: an add or a research request (a suggestion) needs --add;
+        // a hand-made row keeps its groups; never admin, --research or read-all
+        const add = ev.adds > 0 || ev.research > 0;
+        const groups = row?.groups ?? [];
+        if (!add && !row) { out.push({ name, state: 'seen, refused, no grant proposed', evidence: evid }); continue; }
+        out.push({ name, state: 'proposed', grant: { groups, add, research: false }, evidence: evid,
+          ...(row?.sees_private ? { note: 'it read every private item before; D57 has no read-all: pick its groups' } : {}) });
+      }
+      if (!bool(a, 'go')) return { go: false, agents: out };
+      let created = 0;
+      for (const x of out) {
+        if (x.state !== 'proposed') continue;
+        const g = x.grant as { groups: string[]; add: boolean; research: boolean };
+        await store.access.setGrant(String(x.name), this.d.owner, g, p.name);
+        await store.access.audit(p.name, 'agent', String(x.name), { action: 'grant', migrated: true, grant: g, evidence: x.evidence });
+        x.state = 'granted now'; created++;
+      }
+      return { go: true, created, agents: out };
+    }
+    throw new Bad('bad-request', 'action is grant, revoke, list or migrate');
   }
 
   private async groupOp(p: Principal, a: Record<string, unknown>) {
