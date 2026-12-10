@@ -23,7 +23,6 @@ const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 's
 
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
-  { href: '/search', label: 'Search' },
   { href: '/add', label: 'Add' },
   { href: '/confirm', label: 'To confirm' },
   { href: '/sources', label: 'Sources' },
@@ -240,27 +239,24 @@ export class WebUi {
     const isAdmin = s.who?.role === 'admin';
     const currentUrl = `${url.pathname}${url.search}`;
     if (path === '/' || path === '/feed') {
+      const q = (url.searchParams.get('q') ?? '').trim();
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
       const args: Record<string, unknown> = { limit: pageSize + 1, offset: (pageNum - 1) * pageSize };
-      for (const k of ['source', 'category', 'kind', 'order', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
-      const [r, fac] = await Promise.all([call('feed', args), call('facets')]);
+      for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
+      if (q) args.q = q;
+      else { const order = url.searchParams.get('order'); if (order) args.order = order; }
+      const [r, fac] = await Promise.all([call(q ? 'search' : 'feed', args), call('facets')]);
       if (!r.ok) return err(r);
       const rows = r.data as any[];
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      return P('Feed', filterBar(url, '/', facets) + hits(items, form, currentUrl, canVote) + pager(url, '/', pageNum, hasNext), 200, '/');
+      return P('Feed', filterBar(url, '/', facets, q) + hits(items, form, currentUrl, canVote) + pager(url, '/', pageNum, hasNext), 200, '/');
     }
     if (path === '/search') {
-      const q = url.searchParams.get('q') ?? '';
-      const fac = await call('facets');
-      const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      if (!q.trim()) return P('Search', searchBox(q, url, facets), 200, '/search');
-      const args: Record<string, unknown> = { q, limit: 50 };
-      for (const k of ['source', 'category', 'kind', 'starred']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
-      const r = await call('search', args);
-      return r.ok ? P('Search', searchBox(q, url, facets) + hits(r.data as any[], form, currentUrl, canVote), 200, '/search') : err(r);
+      const to = url.search ? `/${url.search}` : '/';
+      return new Response(null, { status: 302, headers: { location: to } });
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
     if (it) {
@@ -411,18 +407,39 @@ function facetSelect(name: string, label: string, buckets: FacetBucket[], select
   return `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${label}"><option value="">${label}</option>${opts.join('')}</select></div>`;
 }
 
-const searchBox = (q: string, url: URL, facets: Facets) => {
-  const kindSel = `<div class="col-6 col-sm-auto"><select name=kind class="form-select form-select-sm" aria-label="kind"><option value="">kind</option>${ITEM_KINDS.map(o => `<option${url.searchParams.get('kind') === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
-  const starSel = `<div class="col-6 col-sm-auto"><select name=starred class="form-select form-select-sm" aria-label="starred"><option value="">starred</option><option value="true"${url.searchParams.get('starred') === 'true' ? ' selected' : ''}>true</option></select></div>`;
-  return `<div class="card mb-3"><div class="card-body"><form action="/search">
-    <div class="input-group mb-2"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" autofocus><button class="btn btn-primary">Search</button></div>
-    <div class="row g-2 align-items-center">${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${kindSel}${starSel}</div>
-  </form></div></div>`;
-};
+function toggleHref(url: URL, basePath: string, key: string, val: string | null): string {
+  const q = new URLSearchParams(url.searchParams);
+  q.delete('page');
+  if (val === null) q.delete(key); else q.set(key, val);
+  const s = q.toString();
+  return s ? `${basePath}?${s}` : basePath;
+}
 
-function filterBar(url: URL, action: string, facets: Facets): string {
+function filterBar(url: URL, action: string, facets: Facets, q = ''): string {
   const sel = (name: string, opts: readonly string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}"><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
-  return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}" class="row g-2 align-items-center">${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${sel('kind', ITEM_KINDS)}${sel('order', ['newest', 'important'])}${sel('read', ['true', 'false'])}${sel('starred', ['true'])}${sel('route', ROUTES)}<div class="col-auto"><button class="btn btn-primary btn-sm">Filter</button></div></form></div></div>`;
+  const orderParam = url.searchParams.get('order') ?? '';
+  const readParam = url.searchParams.get('read') ?? '';
+  const starredParam = url.searchParams.get('starred') ?? '';
+  const isImportant = orderParam === 'important';
+  const isUnread = readParam === 'false';
+  const isStarred = starredParam === 'true';
+  const hasFilters = Boolean(q || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route'].some(k => url.searchParams.get(k)));
+
+  const orderToggle = q ? '' : `<div class="col-auto"><div class="btn-group btn-group-sm" role="group" aria-label="Order">` +
+    `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${!isImportant ? 'btn-primary' : 'btn-outline-secondary'}"${!isImportant ? ' aria-current="true"' : ''}>Newest</a>` +
+    `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${isImportant ? 'btn-primary' : 'btn-outline-secondary'}"${isImportant ? ' aria-current="true"' : ''}>Important</a>` +
+    `</div></div>`;
+  const readToggle = `<div class="col-auto"><div class="btn-group btn-group-sm" role="group" aria-label="Read">` +
+    `<a href="${esc(toggleHref(url, action, 'read', null))}" class="btn ${!isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${!isUnread ? ' aria-current="true"' : ''}>All</a>` +
+    `<a href="${esc(toggleHref(url, action, 'read', 'false'))}" class="btn ${isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${isUnread ? ' aria-current="true"' : ''}>Unread</a>` +
+    `</div></div>`;
+  const starSwitch = `<div class="col-auto"><a href="${esc(toggleHref(url, action, 'starred', isStarred ? null : 'true'))}" class="btn btn-sm ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">★ Starred</a></div>`;
+  const keepHidden = `${!q && isImportant ? '<input type=hidden name=order value="important">' : ''}${readParam ? `<input type=hidden name=read value="${esc(readParam)}">` : ''}${isStarred ? '<input type=hidden name=starred value="true">' : ''}`;
+
+  return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}">${keepHidden}
+    <div class="input-group mb-2"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" aria-label="Search"><button class="btn btn-primary">Search</button>${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary">Clear</a>` : ''}</div>
+    <div class="row g-2 align-items-center">${orderToggle}${readToggle}${starSwitch}${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${sel('kind', ITEM_KINDS)}${sel('route', ROUTES)}<div class="col-auto"><button class="btn btn-outline-primary btn-sm">Filter</button></div></div>
+  </form></div></div>`;
 }
 
 function pager(url: URL, basePath: string, pageNum: number, hasNext: boolean): string {
