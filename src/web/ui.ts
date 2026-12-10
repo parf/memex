@@ -1093,7 +1093,10 @@ function filterBar(
   let reviewMenu = '';
   if (isAdmin && form) {
     const rf = reviewFilterQuery(url);
-    const recatCost = upTo(runCost(50, recatPerItemUsd ?? ESTIMATE_USD.categorize));
+    const per = recatPerItemUsd ?? ESTIMATE_USD.categorize;
+    const limitOpts = ([25, 50, 100, 200] as const).map(n =>
+      `<option value="${n}"${n === 50 ? ' selected' : ''}>${n} items · ${esc(upTo(runCost(n, per)))}</option>`,
+    ).join('');
     const sugCost = upTo(ESTIMATE_USD.suggest ?? 0.02);
     reviewMenu = `<details class="mx-more-menu" data-mx-review-menu>` +
       `<summary class="btn btn-sm btn-icon btn-outline-secondary mx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
@@ -1101,8 +1104,8 @@ function filterBar(
         `<div class="dropdown-header px-1 py-1">Review filtered items</div>` +
         `<form method=post action="/feed/review" class="d-flex flex-column gap-2 px-1">` +
           `${hidden(form())}<input type=hidden name=filter value="${esc(rf)}">` +
-          `<div class="d-flex align-items-center gap-2"><label class="form-label mb-0 small text-secondary" for="mx-review-limit">Items</label><select id="mx-review-limit" name=limit class="form-select form-select-sm w-auto"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option></select></div>` +
-          `<button name=op value=recategorize class="btn btn-primary btn-sm text-nowrap">Re-categorize (${esc(recatCost)})</button>` +
+          `<div class="d-flex align-items-center gap-2"><label class="form-label mb-0 small text-secondary" for="mx-review-limit">Items</label><select id="mx-review-limit" name=limit class="form-select form-select-sm w-auto">${limitOpts}</select></div>` +
+          `<button name=op value=recategorize class="btn btn-primary btn-sm text-nowrap">Re-categorize</button>` +
           `<button name=op value=suggest class="btn btn-outline-primary btn-sm text-nowrap">Suggest categories (${esc(sugCost)})</button>` +
         `</form>` +
       `</div></details>`;

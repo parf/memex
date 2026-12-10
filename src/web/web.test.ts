@@ -2949,8 +2949,11 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
   expect(adminHtml).toContain('data-mx-review-menu');
   expect(adminHtml).toContain('action="/feed/review"');
   expect(adminHtml).toContain('name=filter value="source=note&amp;order=important"');
-  expect(adminHtml).toContain('<option value="25">25</option><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option>');
-  expect(adminHtml).toContain('Re-categorize (up to ');
+  expect(adminHtml).toContain('<option value="25">25 items · up to ');
+  expect(adminHtml).toContain('<option value="50" selected>50 items · up to ');
+  expect(adminHtml).toContain('<option value="100">100 items · up to ');
+  expect(adminHtml).toContain('<option value="200">200 items · up to ');
+  expect(adminHtml).toContain('>Re-categorize</button>');
   expect(adminHtml).toContain('Suggest categories (up to ');
 
   // Non-admin does NOT see Review… menu and is refused on POST /feed/review
@@ -3057,16 +3060,28 @@ test('M31 feed Review… label uses live server costPerItem (7-day mean) matchin
     await core.store.usage.record({ purpose: 'categorize', model: 'm', instruction: 'categorize@1+pack', cost: 0.01, itemId: itemIds[i] });
   }
 
-  // Feed Review… menu label for default 50 items matches recategorize op's cost_label for 50 items
+  // Feed Review… menu options each show their own ceiling from live costPerItem, matching recategorize op's cost_label
   const feedHtml = await (await req('/', { headers: adminCookie })).text();
-  const opRes = await req('/api/recategorize', {
+  expect(feedHtml).toContain('<option value="25">25 items · up to 0.30 USD</option>');
+  expect(feedHtml).toContain('<option value="50" selected>50 items · up to 0.60 USD</option>');
+  expect(feedHtml).toContain('<option value="100">100 items · up to 1.20 USD</option>');
+  expect(feedHtml).toContain('<option value="200">200 items · up to 2.40 USD</option>');
+  expect(feedHtml).toContain('>Re-categorize</button>');
+
+  const op25 = (await (await req('/api/recategorize', {
+    method: 'POST', token: admin,
+    body: JSON.stringify({ filter: '', limit: 25 }),
+  })).json()).data;
+  expect(op25.cost_label).toBe('up to 0.30 USD');
+  expect(feedHtml).toContain(`<option value="25">25 items · ${op25.cost_label}</option>`);
+  await req('/api/recatstop', { method: 'POST', token: admin, body: JSON.stringify({ run: op25.run }) });
+
+  const op50 = (await (await req('/api/recategorize', {
     method: 'POST', token: admin,
     body: JSON.stringify({ filter: '', limit: 50 }),
-  });
-  expect(opRes.status).toBe(200);
-  const opData = (await opRes.json()).data;
-  expect(opData.cost_label).toBe('up to 0.60 USD');
-  expect(feedHtml).toContain(`Re-categorize (${opData.cost_label})`);
+  })).json()).data;
+  expect(op50.cost_label).toBe('up to 0.60 USD');
+  expect(feedHtml).toContain(`<option value="50" selected>50 items · ${op50.cost_label}</option>`);
 
   await core.close();
 });
