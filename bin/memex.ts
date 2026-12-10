@@ -27,7 +27,6 @@ const WANTED: Record<(typeof SCHEDULES)[number], string> = {
 
 async function ensureSchedules(bus: Bus): Promise<void> {
   try {
-    // TODO(M27 SDK): bus.record(<bare name>) relies on the daemon resolving a bare local record name
     const rec = bus.record(s.name).schedules;
     await reconcileSchedules({
       list: () => rec.list() as any, add: spec => rec.add(spec as any), edit: (id, spec) => rec.edit(id, spec as any),
@@ -35,12 +34,7 @@ async function ensureSchedules(bus: Bus): Promise<void> {
   } catch (e) { log(`schedules not set: ${(e as Error).message.slice(0, 160)}`); }
 }
 
-/**
- * Connect under this process's name. TODO(M27 SDK): the SDK in use (ai-agent-bus-sdk 1.0.59) checks
- * `expectName` against the daemon's `you` by exact string, and drops its own echoes by exact string;
- * a start whose AGENT_BUS_NAME spelling differs from the daemon's answer fails with IdentityMismatch
- * until the Agent Bus release that compares both spellings. Bump the SDK here; keep expectName.
- */
+/** Connect under this process's name; ai-agent-bus-sdk >= 1.1.9 resolves bare/qualified own-realm spellings via /lookup. */
 function connect(): Bus { return Bus.connect({ expectName: s.name }); }
 
 /**

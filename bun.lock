@@ -8,7 +8,7 @@
         "@electric-sql/pglite": "0.6.1",
         "@electric-sql/pglite-pgvector": "^0.1.1",
         "@tabler/core": "^1.8.2",
-        "ai-agent-bus-sdk": "^1.0.59",
+        "ai-agent-bus-sdk": "^1.1.9",
         "postal-mime": "^4.2.1",
       },
       "devDependencies": {
@@ -70,7 +70,7 @@
 
     "@typescript/typescript-win32-x64": ["@typescript/typescript-win32-x64@7.0.2", "", { "os": "win32", "cpu": "x64" }, "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="],
 
-    "ai-agent-bus-sdk": ["ai-agent-bus-sdk@1.0.59", "", {}, "sha512-DCJOzrbA8TjF+1yiRBwHkV7ygooXoP6gn9L+EMrHKLav+qM3gwUjKp4Z4P9khMJj+RQM82u7CiO7jMxCZnGGug=="],
+    "ai-agent-bus-sdk": ["ai-agent-bus-sdk@1.1.9", "", {}, "sha512-yFe21vCRJMWNgk9MGPU4pmSvUe95o4OS/y7L61l01Hg4N1C+A6RNSl229YbH0s9cTN3tUM4dlJ2J73i2UD/0tw=="],
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 

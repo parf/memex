@@ -14,7 +14,6 @@ import type { ApiResult } from '../src/api/api.js';
 let s = loadSettings();
 if (s.role !== 'web') throw new Error(`memex-web: started as ${s.name}; expected #memex/web or #memex/web@<realm>`);
 const log = makeLogger('memex/web');
-// TODO(M27 SDK): expectName is compared by exact string in ai-agent-bus-sdk 1.0.59; see connect() in bin/memex.ts
 const bus = Bus.connect({ expectName: s.name });
 // a bare-named endpoint needs its realm like every memex process (M27): without it, stop here
 if (!s.localRealm) {
