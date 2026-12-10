@@ -982,15 +982,15 @@ function hits(
         </div>
         <h3 class="mx-title mx-clamp-2 mb-2"><a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
         ${summaryHtml}
-        <div class="mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
-          <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
+        <div class="mx-card-footer mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
             <span>${esc(sourceLabel)}</span>
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
             ${catsHtml}
             ${shownTags}${moreTags}
           </div>
-          <div class="d-flex flex-wrap align-items-center gap-1">${votesHtml}${adminActions}</div>
+          <div class="mx-card-footer-acts d-flex flex-wrap align-items-center gap-1">${votesHtml}${adminActions}</div>
         </div>
       </div>
     </article>`;
