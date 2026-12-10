@@ -960,7 +960,7 @@ function filterBar(
   const isStarred = starredParam === 'true';
   const isArchived = archivedParam === 'true';
   const activeTags = normTags(url.searchParams.getAll('tag'));
-  const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+  const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
   const primaryScopes = TIME_SCOPES.filter(s => s.primary);
   const moreScopes = TIME_SCOPES.filter(s => !s.primary);
@@ -978,11 +978,11 @@ function filterBar(
   const scopeSwitch = `<div class="d-inline-flex align-items-center gap-1" data-mx-scope-switch role="group" aria-label="Time scope"><div class="btn-group btn-group-sm">${scopeButtons}</div>${scopeDropdown}</div>`;
 
   const orderButtons = q
-    ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
-      `<a href="${esc(toggleHref(url, action, 'order', 'newest'))}" class="btn ${order === 'newest' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'newest' ? ' aria-current="true"' : ''}>Newest</a>` +
-      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`
-    : `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order !== 'important' ? 'btn-primary' : 'btn-outline-secondary'}"${order !== 'important' ? ' aria-current="true"' : ''}>Newest</a>` +
-      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`;
+    ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Best match first"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'newest'))}" class="btn ${order === 'newest' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Newest first"${order === 'newest' ? ' aria-current="true"' : ''}>New</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Upvoted and recent first"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`
+    : `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order !== 'important' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Newest first"${order !== 'important' ? ' aria-current="true"' : ''}>New</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Upvoted and recent first"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`;
   const orderToggle = `<div class="btn-group btn-group-sm" role="group" aria-label="Order">${orderButtons}</div>`;
   const readToggle = `<div class="btn-group btn-group-sm" role="group" aria-label="Read">` +
     `<a href="${esc(toggleHref(url, action, 'read', null))}" class="btn ${!isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${!isUnread ? ' aria-current="true"' : ''}>All</a>` +
@@ -1011,7 +1011,13 @@ function filterBar(
   const activeTagChips = activeTags.map(t =>
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
-  const clearHref = scope !== DEFAULT_WEB_SCOPE ? `${action}?since=${DEFAULT_WEB_SCOPE}` : action;
+  const clearParams = new URLSearchParams();
+  for (const k of ['since', 'order', 'view'] as const) {
+    const v = url.searchParams.get(k);
+    if (v) clearParams.set(k, v);
+  }
+  const clearQs = clearParams.toString();
+  const clearHref = clearQs ? `${action}?${clearQs}` : action;
   const viewSwitch = `<div class="btn-group btn-group-sm ms-auto" role="group" aria-label="View" data-mx-view-switch>` +
     `<a href="${esc(toggleHref(url, action, 'view', 'cards'))}" class="btn ${view === 'cards' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="cards" aria-label="Cards view" data-tip="Cards view (v)"${view === 'cards' ? ' aria-current="true"' : ''}>${icon('layout-grid')}</a>` +
     `<a href="${esc(toggleHref(url, action, 'view', 'list'))}" class="btn ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="list" aria-label="List view" data-tip="List view (v)"${view === 'list' ? ' aria-current="true"' : ''}>${icon('list')}</a>` +
