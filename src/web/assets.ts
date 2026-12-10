@@ -725,6 +725,21 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   function togglePanel() {
     var shell = document.querySelector('.mx-feed-shell');
     if (!shell) return;
+    if (window.innerWidth < 1200) {
+      var drawer = document.getElementById('mx-facets-drawer');
+      if (!drawer) return;
+      var bs = window.bootstrap && window.bootstrap.Offcanvas;
+      if (bs) {
+        bs.getOrCreateInstance(drawer).toggle();
+      } else {
+        var open = drawer.classList.toggle('show');
+        drawer.setAttribute('aria-modal', open ? 'true' : 'false');
+        document.querySelectorAll('[data-mx-panel-toggle]').forEach(function (b) {
+          b.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+      }
+      return;
+    }
     var collapsed = shell.classList.toggle('mx-panel-collapsed');
     document.cookie = 'mx_panel=' + (collapsed ? '0' : '1') + '; Path=/; Max-Age=31536000; SameSite=Lax';
     document.querySelectorAll('[data-mx-panel-toggle]').forEach(function (b) {

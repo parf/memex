@@ -144,8 +144,8 @@ export class WebUi {
         return null;
       }
     };
-    const P = async (title: string, body: string, status = 200, active = '', showHeader = false) =>
-      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount() });
+    const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean } = {}) =>
+      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), ...extraOpts });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
     if (req.method === 'POST') {
@@ -443,12 +443,12 @@ export class WebUi {
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, panelCollapsed, order) +
+        filterBar(url, '/', q, isAdmin, order) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters }) +
         pagerWrap(bottomPager, 'bottom') +
         `</div></div>`;
-      return P('Feed', shell, 200, '/');
+      return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed });
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
@@ -828,7 +828,6 @@ function filterBar(
   action: string,
   q = '',
   isAdmin = false,
-  panelCollapsed = false,
   order: 'relevant' | 'newest' | 'important' = 'newest',
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
@@ -839,9 +838,6 @@ function filterBar(
   const isArchived = archivedParam === 'true';
   const activeTags = normTags(url.searchParams.getAll('tag'));
   const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
-
-  const mobilePanelBtn = `<button type="button" class="btn btn-outline-secondary btn-sm btn-icon d-xl-none" data-bs-toggle="offcanvas" data-bs-target="#mx-facets-drawer" aria-controls="mx-facets-drawer" aria-label="Open filters" title="Open filters">${icon('menu-2')}</button>`;
-  const desktopPanelBtn = `<button type="button" class="btn btn-outline-secondary btn-sm btn-icon d-none d-xl-inline-flex" data-mx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-label="Toggle filter panel" title="Toggle panel (Ctrl+B or \\)">${icon(panelCollapsed ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse')}</button>`;
 
   const orderButtons = q
     ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
@@ -878,8 +874,7 @@ function filterBar(
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
 
-  return `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
-    ${mobilePanelBtn}${desktopPanelBtn}
+  return `<div class="card mb-2"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
@@ -1449,7 +1444,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean } = {},
 ): Response {
   const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => {
     let badge = '';
@@ -1463,12 +1458,18 @@ function page(
     ? `<li class="nav-item d-md-none mt-2"><span class="dropdown-header px-0">Settings</span></li>` +
       SETTINGS_NAV.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
     : '';
+  const panelToggleBtn = opts.hasPanel
+    ? `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon me-2" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Toggle panel" title="Toggle panel (Ctrl+B)">${icon(opts.panelCollapsed ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse')}</button>`
+    : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const html = `${head(title)}<body><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
-        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
+        <div class="d-flex align-items-center">
+          ${panelToggleBtn}
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
+          <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
+        </div>
         ${form ? userBlock(who, form, active) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileSettings}</ul></div>
       </div>
