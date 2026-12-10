@@ -1,7 +1,7 @@
 // Storage: the job queue (Enrichment.md, H42). One row per item and step; finished attempts are kept
 // as the item's history (H55).
 import type { PGlite } from '@electric-sql/pglite';
-import { requeue } from './items.js';
+import { requeue, WAITING_ESTIMATE } from './items.js';
 
 export interface Job { id: number; item_id: number; step: string; attempts: number }
 
@@ -32,7 +32,11 @@ export class Jobs {
   async finish(id: number, result: unknown): Promise<boolean> {
     return this.db.transaction(async tx => {
       const r = await tx.query<any>(
-        `update jobs set state = case when coalesce(result->>'rerun','') = 'true' then 'ready' else 'done' end,
+        // a rerun asked while running: held again while its estimate waits, not run when it was declined (H24)
+        `update jobs set state = case when coalesce(result->>'rerun','') <> 'true' then 'done'
+             when ${WAITING_ESTIMATE} then 'held'
+             when exists (select 1 from estimates e where e.id = jobs.estimate_id and e.state = 'declined') then 'done'
+             else 'ready' end,
            result=$2, lease_until=null, error=null, wait_reason=null, updated_at=now()
          where id=$1 and state='running' returning item_id, step, attempts`, [id, JSON.stringify(result ?? null)]);
       if (!r.rows.length) return false;
