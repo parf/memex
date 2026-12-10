@@ -4,6 +4,8 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 
 ## Build status (2026-12-02)
 
+**Deploys on 2026-12-09** (CEO, each after a backup; the commit is shown in the login page footer): 47c866d (№M26 web refresh), 7f53de4 (login page, №M29 votes, schema 8), b22b9cb (Agent Bus SDK 1.1.9, №M28 groups, schema 9, upstream agents refused commands), da7b38b (one page for feed and search, the new add page, sessions that last 30 days, FileScan status check, №M7 and №M16 fixes), cdadf8d (source titles, Markdown shown as formatted text), c559333 (archive with undo, unarchive, delete with confirmation, icons, asset addresses that change with each build, the pager, the logo) and 97e4567 (keyboard shortcuts).
+
 💬👾 Code for every outcome except №M6's chat choice, №M23 and №M20 is written, one directory per subsystem under `src/`, each with its own tests (100 tests pass). **Deployed 2026-12-02** (0.2, five agents on the runner; the v1→v7 migration ran on the live database, owners kept). Nothing below is ticked yet: an outcome is done when its whole acceptance holds **on this host**; the last column says what is still open.
 
 | Outcome | Code | Tests | Still open for acceptance |
