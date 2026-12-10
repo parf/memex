@@ -1080,6 +1080,74 @@ test('M16 desktop capture: capture token adds link/note with surface=desktop, re
   await core.close();
 });
 
+test('md-render: reports, notes, and .md files render safe Markdown with #cite-n anchors; mail stays preformatted; /original stays text/plain', async () => {
+  const { core, req, admin } = await setup();
+  const reportBody = [
+    '# Tea Findings',
+    '',
+    'Sencha is steamed [1]. <script>alert(1)</script>',
+    '',
+    '![Leaf](https://cdn.example/leaf.png)',
+    '',
+    '| Tea | Grade |',
+    '| --- | --- |',
+    '| Gyokuro | Ceremonial |',
+  ].join('\n');
+  const rep = await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'rep-md-1', contentHash: 'h-rep-md-1',
+    title: 'Tea Report', body: reportBody, owner: 'owner', visibility: 'private', trust: 'trusted',
+    extra: { citations: [{ url: 'https://tea.example/sencha', title: 'Sencha Guide' }] },
+    original: { bytes: new TextEncoder().encode(reportBody), truncated: false },
+  });
+  const mdFile = await core.store.items.store({
+    kind: 'file', source: 'folder', sourceKey: 'wiki/oolong.md', contentHash: 'h-md-file',
+    title: 'Oolong', body: '## Oolong\n\nSee [guide](https://tea.example/oolong).',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('## Oolong'), truncated: false },
+  });
+  const mailItem = await core.store.items.store({
+    kind: 'mail', source: 'mail', sourceKey: 'mail-plain-1', contentHash: 'h-mail-1',
+    title: 'Plain Mail', body: '# Not a heading\n\n**not bold**',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('# Not a heading'), truncated: false },
+  });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Report renders Markdown safely with #cite-1 anchor and Sources id="cite-1"
+  const repRes = await req(`/item/${rep.id}`, { headers: cookie });
+  expect(repRes.status).toBe(200);
+  expect(repRes.headers.get('content-security-policy')).toContain("img-src 'self'");
+  const repHtml = await repRes.text();
+  expect(repHtml).toContain('<div class="memex-md">');
+  expect(repHtml).toContain('<h1>Tea Findings</h1>');
+  expect(repHtml).toContain('<a href="#cite-1" class="memex-cite">[1]</a>');
+  expect(repHtml).toContain('<li id="cite-1" class="mb-2">');
+  expect(repHtml).toContain('<a href="https://cdn.example/leaf.png" rel="noopener noreferrer">[image: Leaf]</a>');
+  expect(repHtml).toContain('<table class="table table-vcenter table-sm card-table">');
+  expect(repHtml).not.toContain('<script>alert(1)</script>');
+  expect(repHtml).not.toContain('<img');
+
+  // /original stays raw text/plain
+  const origRes = await req(`/item/${rep.id}/original`, { headers: cookie });
+  expect(origRes.status).toBe(200);
+  expect(origRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+  expect(await origRes.text()).toBe(reportBody);
+
+  // .md file renders Markdown
+  const fileHtml = await (await req(`/item/${mdFile.id}`, { headers: cookie })).text();
+  expect(fileHtml).toContain('<div class="memex-md">');
+  expect(fileHtml).toContain('<h2>Oolong</h2>');
+  expect(fileHtml).toContain('<a href="https://tea.example/oolong" rel="noopener noreferrer">guide</a>');
+
+  // mail stays preformatted plain text
+  const mailHtml = await (await req(`/item/${mailItem.id}`, { headers: cookie })).text();
+  expect(mailHtml).toContain('<pre class="memex-body mb-0"># Not a heading');
+  expect(mailHtml).not.toContain('<h1>Not a heading</h1>');
+  await core.close();
+});
+
 test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, paging, /search 302 redirect, nav, escaping', async () => {
   const { core, req, admin } = await setup();
   const { ingest } = await import('../ingest/ingest');

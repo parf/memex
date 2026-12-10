@@ -9,6 +9,7 @@
         "@electric-sql/pglite-pgvector": "^0.1.1",
         "@tabler/core": "^1.8.2",
         "ai-agent-bus-sdk": "^1.1.9",
+        "marked": "18.4.1",
         "postal-mime": "^4.2.1",
       },
       "devDependencies": {
@@ -73,6 +74,8 @@
     "ai-agent-bus-sdk": ["ai-agent-bus-sdk@1.1.9", "", {}, "sha512-yFe21vCRJMWNgk9MGPU4pmSvUe95o4OS/y7L61l01Hg4N1C+A6RNSl229YbH0s9cTN3tUM4dlJ2J73i2UD/0tw=="],
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+
+    "marked": ["marked@18.4.1", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA=="],
 
     "postal-mime": ["postal-mime@4.2.1", "", {}, "sha512-uFQnu6TPJe5IGzj3ZIjzAYCk7qnVYM3KFvo0JpRFftJKtxJcUSMgTaWsIXDakTKfN71fUULhjNNVbNonim5f0Q=="],
 
