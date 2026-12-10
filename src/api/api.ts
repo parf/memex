@@ -79,7 +79,7 @@ function filters(a: Record<string, unknown>): ListOptions {
 
 /** Only names and decisions go into the audit log: never text, notes or tokens. */
 function auditDetail(op: string, a: Record<string, unknown>): Record<string, unknown> {
-  const keep = ['id', 'name', 'action', 'route', 'category', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
+  const keep = ['id', 'name', 'action', 'route', 'category', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'group', 'principal', 'source', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
   const d: Record<string, unknown> = {};
   for (const k of keep) if (a[k] !== undefined && (typeof a[k] !== 'string' || (a[k] as string).length <= 80)) d[k] = a[k];
   if (op === 'research' && typeof a.url === 'string') d.url = true;   // that a link was given, not which
@@ -296,6 +296,15 @@ export class Api {
       }
       case 'audit': return store.access.auditLog(num(a, 'limit', false) ?? 50, num(a, 'before', false) ?? null);
 
+      // ---- groups (M28, admin only) ----
+      case 'groups': {
+        if (a.item !== undefined) return { groups: await store.groups.groupsOfItem(num(a, 'item')!), all: await store.groups.list() };
+        if (a.source !== undefined) return { groups: await store.groups.groupsOfSource(str(a, 'source')!), all: await store.groups.list() };
+        return store.groups.list();
+      }
+      case 'group': return this.groupOp(p, a);
+      case 'share': return this.shareOp(p, a);
+
       // ---- ops ----
       case 'limit': {
         const usd = num(a, 'usd')!;
@@ -446,6 +455,93 @@ export class Api {
       }
     }
     throw new Bad('bad-request', 'action is add, test, pause, resume, set, sync or reset');
+  }
+
+  private async groupOp(p: Principal, a: Record<string, unknown>) {
+    const { store } = this.d;
+    const action = str(a, 'action')!;
+    const name = str(a, 'name')!.trim();
+    if (!/^[a-z0-9][a-z0-9_-]{0,49}$/.test(name)) {
+      throw new Bad('bad-request', 'group name must be 1–50 lowercase letters, digits, - or _');
+    }
+    switch (action) {
+      case 'create': {
+        const desc = (str(a, 'description', false) ?? '').trim();
+        if (desc.length > 300) throw new Bad('bad-request', 'description is at most 300 characters');
+        const created = await store.groups.create(name, desc, p.name);
+        if (!created) throw new Bad('bad-request', `group ${name} already exists`);
+        return store.groups.get(name);
+      }
+      case 'delete': {
+        if (!(await store.groups.delete(name))) throw new Bad('not-found', `no group ${name}`);
+        return { name, deleted: true };
+      }
+      case 'addmember': {
+        if (!(await store.groups.exists(name))) throw new Bad('not-found', `no group ${name}`);
+        const principal = str(a, 'principal')!.trim();
+        if (!(await store.access.principal(principal))) throw new Bad('not-found', `no principal ${principal}`);
+        await store.groups.addMember(name, principal, p.name);
+        return store.groups.get(name);
+      }
+      case 'removemember': {
+        if (!(await store.groups.exists(name))) throw new Bad('not-found', `no group ${name}`);
+        const principal = str(a, 'principal')!.trim();
+        await store.groups.removeMember(name, principal);
+        return store.groups.get(name);
+      }
+    }
+    throw new Bad('bad-request', 'action is create, delete, addmember or removemember');
+  }
+
+  private async shareOp(p: Principal, a: Record<string, unknown>) {
+    const { store } = this.d;
+    const action = str(a, 'action')!;
+    if (action !== 'add' && action !== 'remove') throw new Bad('bad-request', 'action is add or remove');
+    const group = str(a, 'group')!.trim();
+    if (!(await store.groups.exists(group))) throw new Bad('not-found', `no group ${group}`);
+    const hasItem = a.item !== undefined && a.item !== null && a.item !== '';
+    const hasSource = a.source !== undefined && a.source !== null && a.source !== '';
+    if (hasItem === hasSource) throw new Bad('bad-request', 'give item or source (not both)');
+
+    if (hasItem) {
+      const it = await this.item(p, { id: a.item });
+      if (action === 'remove') {
+        await store.groups.unshareItem(it.id, group);
+        return { item: it.id, group, shared: false, groups: await store.groups.groupsOfItem(it.id) };
+      }
+      await store.groups.shareItem(it.id, group, p.name);
+      // Warn when sharing a research report that cites unshared private memex items (M28 Q3)
+      let unsharedPrivate = 0;
+      if (it.kind === 'report') {
+        const cites: any[] = Array.isArray((it.extra as any)?.citations) ? (it.extra as any).citations : [];
+        const citeIds = [...new Set(
+          cites.map(c => typeof c?.url === 'string' ? /^memex:item\/(\d+)$/.exec(c.url)?.[1] : null)
+            .filter((x): x is string => Boolean(x)).map(Number),
+        )];
+        for (const cid of citeIds) {
+          const cited = await store.items.internal(cid);
+          if (cited && cited.visibility === 'private' && !(await store.groups.isItemSharedWithGroup(cited.id, cited.source, group))) {
+            unsharedPrivate++;
+          }
+        }
+      }
+      const warning = unsharedPrivate > 0
+        ? `This report cites ${unsharedPrivate} private item${unsharedPrivate === 1 ? '' : 's'} not shared with group ${group}; their excerpts stay hidden, but the report text may summarize them.`
+        : undefined;
+      return {
+        item: it.id, group, shared: true, groups: await store.groups.groupsOfItem(it.id),
+        ...(warning ? { warning, unshared_private_citations: unsharedPrivate } : {}),
+      };
+    }
+
+    const source = str(a, 'source')!.trim();
+    if (!(await store.sources.get(source))) throw new Bad('not-found', `no source ${source}`);
+    if (action === 'remove') {
+      await store.groups.unshareSource(source, group);
+      return { source, group, shared: false, groups: await store.groups.groupsOfSource(source) };
+    }
+    await store.groups.shareSource(source, group, p.name);
+    return { source, group, shared: true, groups: await store.groups.groupsOfSource(source) };
   }
 }
 

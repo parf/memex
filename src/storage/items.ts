@@ -37,15 +37,21 @@ const COLS = `i.id,i.kind,i.source,i.source_key,i.title,i.body,i.url,i.author,i.
   i.owner,i.visibility,i.trust,i.surface,i.held,i.archived_at,i.research_marker,i.created_at,i.updated_at`;
 
 /**
- * The visibility filter (Access.md): a principal sees its user's items (private ones only with a
- * private scope) and public items; held-back items only the admin. Returns SQL using params from $start.
+ * The visibility filter (Access.md, M28): a principal sees its user's items (private ones only with a
+ * private scope), public items, and items shared with a group the principal belongs to (directly or
+ * via the item's source); held-back items only the admin. Returns SQL using params from $start.
  */
 export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string {
   params.push(p.user);
   const u = `$${params.length}`;
+  params.push(p.name);
+  const pn = `$${params.length}`;
   const own = p.seesPrivate ? `${alias}.owner = ${u}` : `(${alias}.owner = ${u} and ${alias}.visibility <> 'private')`;
+  const shared = `exists (select 1 from group_members gm where gm.principal = ${pn} and (` +
+    `exists (select 1 from item_shares s where s.group_name = gm.group_name and s.item_id = ${alias}.id) or ` +
+    `exists (select 1 from source_shares ss where ss.group_name = gm.group_name and ss.source_name = ${alias}.source)))`;
   const held = p.role === 'admin' ? '' : ` and not ${alias}.held`;
-  return `((${own}) or ${alias}.visibility = 'public')${held}`;
+  return `((${own}) or ${alias}.visibility = 'public' or (${shared}))${held}`;
 }
 
 /** Filters shared by the feed, search and counts. */
