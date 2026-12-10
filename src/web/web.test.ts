@@ -3036,3 +3036,37 @@ test('M31 suggest expansion mode: Suggest splits button, splits proposals UI wit
   expect(afterCat).toContain('category:software');
   await core.close();
 });
+
+test('M31 feed Review… label uses live server costPerItem (7-day mean) matching recategorize op cost_label', async () => {
+  const { core, req, admin } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  // Seed 50 eligible items and 5 recent categorize usage entries at $0.01 each (mean * 1.2 = $0.012/item > $0.002 flat)
+  const itemIds: number[] = [];
+  for (let i = 0; i < 50; i++) {
+    const it = await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `cm-${i}`, contentHash: `h-cm-${i}`,
+      title: `Cost item ${i}`, body: `Cost body ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted',
+      original: { bytes: new TextEncoder().encode(`cm-${i}`), truncated: false },
+    });
+    itemIds.push(it.id);
+  }
+  for (let i = 0; i < 5; i++) {
+    await core.store.usage.record({ purpose: 'categorize', model: 'm', instruction: 'categorize@1+pack', cost: 0.01, itemId: itemIds[i] });
+  }
+
+  // Feed Review… menu label for default 50 items matches recategorize op's cost_label for 50 items
+  const feedHtml = await (await req('/', { headers: adminCookie })).text();
+  const opRes = await req('/api/recategorize', {
+    method: 'POST', token: admin,
+    body: JSON.stringify({ filter: '', limit: 50 }),
+  });
+  expect(opRes.status).toBe(200);
+  const opData = (await opRes.json()).data;
+  expect(opData.cost_label).toBe('up to 0.60 USD');
+  expect(feedHtml).toContain(`Re-categorize (${opData.cost_label})`);
+
+  await core.close();
+});

@@ -301,7 +301,12 @@ export class Api {
           };
         }));
       }
-      case 'status': return status(store, this.d.budget, p);
+      case 'status': {
+        const st = await status(store, this.d.budget, p);
+        if (p.role !== 'admin') return st;
+        const recat_per_item_usd = await costPerItem(store, this.d.recategorizePack ?? 1);
+        return { ...st, recat_per_item_usd };
+      }
 
       // ---- votes (M29): one per person on the document; `none` takes it back ----
       case 'vote': {

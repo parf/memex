@@ -467,11 +467,15 @@ export class WebUi {
       const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
       if (q) args.q = q;
       const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}) };
-      const [r, fac, srcsRes] = await Promise.all([
+      const [r, fac, srcsRes, stRes] = await Promise.all([
         call(q ? 'search' : 'feed', args),
         call('facets', facetArgs),
         isAdmin ? call('sources') : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
+      const recatPerItemUsd = stRes.ok && typeof (stRes.data as any)?.recat_per_item_usd === 'number'
+        ? (stRes.data as any).recat_per_item_usd as number
+        : undefined;
       if (!r.ok) return err(r);
       const rows = r.data as any[];
       const hasNext = rows.length > pageSize;
@@ -514,7 +518,7 @@ export class WebUi {
         expandBtn +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view, form) +
+        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         pagerWrap(bottomPager, 'bottom') +
@@ -1015,6 +1019,7 @@ function filterBar(
   scope: TimeScope = DEFAULT_WEB_SCOPE,
   view: FeedView = 'cards',
   form?: () => string,
+  recatPerItemUsd?: number,
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -1088,7 +1093,7 @@ function filterBar(
   let reviewMenu = '';
   if (isAdmin && form) {
     const rf = reviewFilterQuery(url);
-    const recatCost = upTo(runCost(50, ESTIMATE_USD.categorize));
+    const recatCost = upTo(runCost(50, recatPerItemUsd ?? ESTIMATE_USD.categorize));
     const sugCost = upTo(ESTIMATE_USD.suggest ?? 0.02);
     reviewMenu = `<details class="mx-more-menu" data-mx-review-menu>` +
       `<summary class="btn btn-sm btn-icon btn-outline-secondary mx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
