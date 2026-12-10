@@ -24,7 +24,7 @@ import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, SUGGEST_CATEGORIES, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
 import { selectForSuggest, suggestInput, checkProposals, storedProposals, saveProposals, checkCategory, type SuggestMode } from '../core/suggest.js';
-import { RECAT_SOURCE, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
+import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -561,7 +561,7 @@ export class Api {
         const not_eligible = await notEligible(store, scope);
         if (!ids.length) return { run: null, scope: scopeText(scope), ...(scope.kind === 'filter' ? { selected: scope.ids.length } : {}), items: 0, cost_usd: 0, state: 'nothing', not_eligible, inherited };
         const per = await costPerItem(store, this.d.recategorizePack ?? 1);
-        const cost = Number((ids.length * per).toFixed(6));
+        const cost = runCost(ids.length, per);
         const run = await store.sources.openEstimate(RECAT_SOURCE, reason);
         await store.items.holdJobs(ids, 'categorize', run, -1);
         await store.sources.addToEstimate(run, ids.length, ids.length, cost);
@@ -664,11 +664,11 @@ export class Api {
           const split_offers = [];
           for (const x of splits) {
             const n = (await scopeIds(store, { kind: 'category', category: x.category })).length;
-            const c = Number((n * per).toFixed(6));
+            const c = runCost(n, per);
             split_offers.push({ recategorize: `category:${x.category}`, into: x.into.map(y => y.name), items: n, cost_usd: c, cost_label: upTo(c) });
           }
           return { added: newCats.map(x => x.name), renamed, ...(stopped ? { stopped_run: stopped } : {}),
-            next: { recategorize: 'uncategorized', items: offer.length, cost_usd: Number((offer.length * per).toFixed(6)) },
+            next: { recategorize: 'uncategorized', items: offer.length, cost_usd: runCost(offer.length, per), cost_label: upTo(runCost(offer.length, per)) },
             ...(split_offers.length ? { split_offers } : {}), proposals: pr };
         }
         throw new Bad('bad-request', 'action is accept, reject or apply');
