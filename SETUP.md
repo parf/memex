@@ -5,9 +5,20 @@ a runner, Bun, and the bus agents `#ai` (model calls) and `#fetch` (web pages). 
 sources each need their own bus agent (`#imap/<account>`, `#slack` or `#telegram/<owner>`, `#filescan/<name>`).
 memex never holds a provider key or a password: every model call goes through `#ai`.
 
-`<realm>` below is your Agent Bus realm (the part after `@` in your bus names).
+`<realm>` below is your Agent Bus realm (the part after `@` in your bus names). Names are written here
+with `@<realm>`; the spelling changes to bare local names (`#memex`) at the M27 cutover.
 
-## 1. The agents
+## 1. The checkout and the agents
+
+You also need Bun 1.4.5 or newer and the `agent-bus` command on the PATH of whoever runs `memex`.
+
+1. Get the code: `git clone https://github.com/parf/memex && cd memex`. The checkout itself is the
+   runner package of the core and the three executors (`agent.json`, command `./bin/memex.ts`), so keep
+   it where your runner can read it.
+2. `bun install`
+3. `bun run build:web` builds the web package: a runner package sees only its own directory, so
+   `packages/memex-web` holds one built bundle and its assets. Rebuild it after every update.
+4. Optional: `bun test` (a few minutes; it needs no bus).
 
 | Bus name | What it does | Package |
 | --- | --- | --- |
@@ -18,16 +29,31 @@ memex never holds a provider key or a password: every model call goes through `#
 | `#memex/web@<realm>` | the local endpoint: web screens, HTTP API, feed | `packages/memex-web` (needs host network) |
 | `#memex/mail.in`, `#memex/folder.in`, `#memex/chat.in` | inboxes the connector agents send into | (records only) |
 
-Build the web package first: `bun install && bun run build:web` (a runner package sees only its own
-directory, so `packages/memex-web` holds one built file). Rebuild it after every update.
+Install the two packages (the checkout and `packages/memex-web`) into your runner under the names above
+and register the inbox records. The steps are the runner's own: see
+[one package under several names](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/agents.md#give-one-package-several-configurations)
+and "Registering things" in the [command-line guide](https://github.com/parf/ai-agent-bus/blob/main/docs/user/cli.md).
+After a change, reload the runner and read what it loaded:
 
-Install the packages into your runner and register the names. The core needs about 2 GB of memory. The
-executors need no network of their own: they reach the web only through `#ai` and `#fetch`.
+```sh
+agent-bus call '<your runner>' --wait 15s reload
+agent-bus call '<your runner>' --wait 15s status
+```
+
+The core needs about 2 GB of memory. It keeps its database under `db/` in the work directory the runner
+gives it and creates it on the first start. The executors need no network of their own: they reach the
+web only through `#ai` and `#fetch`.
 
 Allow sends:
 - the executors may send to `#ai` (and research to `#fetch`); the core may send to the executors;
 - each connector agent may send to its memex inbox, and `#memex` may read from it;
 - `#memex` may write to `#eventlog` (alerts) if you use it.
+
+Each is one edit of the receiving record's access list ("Changing a record" in the same guide), for example:
+
+```sh
+agent-bus manage '#ai@<realm>' --add-to-set-allow '#memex/triage@<realm>'
+```
 
 Admin commands are listed in `agent.json` with the role `memex_admin`, so bus help shows them only to
 the Owner, Maintainers and holders of that role. memex itself treats a person on the bus as the owner
@@ -43,6 +69,8 @@ and every agent as a principal with its own scope.
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
 | `backup_keep` | daily backups kept | 7 |
+| `workers` | concurrent jobs in the core | 4 |
+| `fetch_sources` | cited pages read per research run | 3 |
 | `unclear_below`, `junk_days`, `merge_minutes` | folders: triage less sure than this goes to Unclear; Junk is purged after so many days; chat messages of one author this close become one item | 0.6, 30, 5 |
 | `ask_buttons` | questions come with buttons (Note, Task, Junk, Research, Purge); needs a chat agent with buttons | false |
 | `ask_agent`, `ask_chat`, `ask_per_day` | memex asks you about Unclear items in this chat (one round an hour at most) and posts a daily digest there; reply to a post with note, task, junk, research or purge (allow `#memex` to send to the chat agent) | none, none, 10 |
@@ -56,6 +84,14 @@ Tailscale address, never on a public one.
 
 ## 3. First steps
 
+Put the `memex` command on your PATH with a link to `bin/memex-cli.ts`, for example
+`ln -s "$PWD/bin/memex-cli.ts" ~/.local/bin/memex` from the checkout. With more than one checkout, make
+sure `memex` on PATH points at the checkout you mean.
+
+`memex` is a thin client: it runs `agent-bus call` under your own bus identity, so you must be a user on
+the bus (the owner) or an agent that `#memex` allows. It talks to `#memex`; set `MEMEX_CORE` to name
+another core, for example `MEMEX_CORE='#memex@<realm>'`.
+
 ```sh
 memex status                          # the core answers
 memex token issue me admin --label web  # a token for the web screens (shown once)
@@ -66,11 +102,14 @@ memex search note
 ```
 
 MCP (e.g. Claude Code): `claude mcp add memex -e MEMEX_TOKEN=<client token> -- bun <checkout>/bin/memex-mcp.ts`.
+If you changed `listen`, add `-e MEMEX_URL=http://<listen>` (default `http://127.0.0.1:7377`).
 
 Private feed: `memex token issue feeds reader`, then `memex scope feeds private`; give the token to your
 feed reader as the password of basic authentication for `http://<listen>/feed.xml`.
 
 Desktop capture: bind `memex capture` (or `memex capture --research`) to a keyboard shortcut.
+It reads the clipboard with the first of `wl-paste`, `xclip`, `xsel` or `pbpaste` that works, and shows the
+result with `notify-send` when that is installed.
 
 ## 4. Sources
 
