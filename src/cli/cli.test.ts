@@ -1,11 +1,13 @@
 // CLI tests (M13): the words become the core's commands; options carry what text cannot; the M13
 // journey (source add/test/pause, link, research and confirm, estimate, find, trace, purge) runs
 // through the core's bus door, never the database.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { test, expect } from 'bun:test';
 import { Store } from '../storage/db';
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
-import { cliRequest, captureCommand, format, splitArgs } from './cli';
+import { cliRequest, captureCommand, coreName, format, splitArgs } from './cli';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
@@ -53,5 +55,59 @@ test('the M13 journey from the terminal, through the bus door only', async () =>
   expect(await run('purge', String(link.id))).toEqual({ id: link.id, purged: true });
   expect(await run('search', 'sencha')).toEqual([]);
   expect((await run('audit')).map((x: any) => x.op)).toEqual(expect.arrayContaining(['purge', 'confirm', 'source']));
+  await core.close();
+});
+
+test('M13 CLI completeness: research asked via CLI, suggestion→confirm without DB writes, sources/resume/show/status/usage/held, coreName, no DB import', async () => {
+  // Default core name #memex and MEMEX_CORE override (M27)
+  expect(coreName({})).toBe('#memex');
+  expect(coreName({ MEMEX_CORE: '  ' })).toBe('#memex');
+  expect(coreName({ MEMEX_CORE: '#memex@host' })).toBe('#memex@host');
+
+  // CLI never opens or imports the database
+  for (const rel of ['../../bin/memex-cli.ts', './cli.ts']) {
+    const src = readFileSync(resolve(import.meta.dir, rel), 'utf8');
+    expect(src).not.toMatch(/from\s+['"][^'"]*(?:storage\/|pglite)/);
+  }
+
+  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const runAs = async (from: string, ...argv: string[]) => {
+    const { cmd } = cliRequest(argv);
+    const out = await core.command({ from, body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: String(Math.random()) });
+    if (out!.startsWith('error:')) throw new Error(out!);
+    return JSON.parse(out!);
+  };
+  const run = (...argv: string[]) => runAs('parf', ...argv);
+
+  // Source lifecycle: add, test, pause, resume, list
+  await run('source', 'add', 'wiki', 'folder', '--external-models', 'no', '--accepts-research', 'no', '--settings', '{"filescan_agent":"#filescan/w@t","root":"wiki"}');
+  expect(await run('source', 'test', 'wiki')).toMatchObject({ ok: true });
+  expect(await run('source', 'pause', 'wiki')).toEqual({ name: 'wiki', enabled: false });
+  expect(await run('source', 'resume', 'wiki')).toEqual({ name: 'wiki', enabled: true });
+  expect((await run('sources')).sources.map((s: any) => s.name)).toContain('wiki');
+
+  // Research asked for via CLI: (a) topic research, (b) research <id>, (c) link --research
+  const topicRes = await run('research', 'oolong', 'roasting', 'techniques');
+  expect(topicRes).toMatchObject({ status: 'stored', research: 'queued' });
+  const plain = await run('add', 'matcha', 'cultivars');
+  expect(await run('research', String(plain.id))).toMatchObject({ id: plain.id, research: 'queued' });
+  const linkRes = await run('link', 'https://tea.example.org/oolong', '--research');
+  expect(linkRes).toMatchObject({ status: 'stored', research: 'after-fetch' });
+
+  // Non-research caller asks for research via CLI -> leaves suggestion -> admin confirms via CLI
+  const pubNote = await run('add', 'gyokuro', 'harvest');
+  await core.store.db.query(`update items set visibility = 'public' where id = $1`, [pubNote.id]);
+  expect(await runAs('#helper@t', 'research', String(pubNote.id))).toMatchObject({ id: pubNote.id, research: 'suggested' });
+  expect((await run('suggestions')).map((x: any) => x.id)).toContain(pubNote.id);
+  expect(await run('confirm', 'suggestion', String(pubNote.id))).toMatchObject({ id: pubNote.id, research: 'queued' });
+
+  // Show, status, usage, and held-back item confirm release
+  expect((await run('show', String(plain.id))).id).toBe(plain.id);
+  expect((await run('status')).items).toBeGreaterThanOrEqual(4);
+  expect(await run('usage')).toHaveProperty('daily_limit_usd');
+  const held = await run('add', 'secret', 'AKIA' + 'ABCDEFGHIJKLMNOP');
+  expect(held.held).toBe(true);
+  expect(await run('confirm', 'item', String(held.id), 'release')).toEqual({ item: held.id, held: false });
+
   await core.close();
 });

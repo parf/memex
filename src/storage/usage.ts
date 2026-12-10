@@ -49,7 +49,7 @@ export class Usage {
   }
 
   async summary(days = 7): Promise<{ day: string; purpose: string; calls: number; cost_usd: number }[]> {
-    const r = await this.db.query<any>(`select at::date::text day, purpose, count(*)::int calls, sum(cost_usd)::float8 cost_usd from usage
+    const r = await this.db.query<any>(`select at::date::text as day, purpose, count(*)::int calls, sum(cost_usd)::float8 cost_usd from usage
       where at > now() - make_interval(days=>$1) group by 1,2 order by 1 desc, 2`, [days]);
     return r.rows;
   }
