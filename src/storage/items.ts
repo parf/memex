@@ -110,7 +110,7 @@ export class Items {
     await this.db.transaction(async tx => {
       await insertOriginal(tx, id, u.contentHash, u.original);
       await tx.query(`update items set content_hash=$2, title=$3, body=$4, held=coalesce($5, held), patterns_version=coalesce($6, patterns_version),
-        extra = extra || $7::jsonb, archived_at=null, updated_at=now() where id=$1`,
+        extra = (extra || $7::jsonb) - 'removed_upstream', archived_at=null, updated_at=now() where id=$1`,
         [id, u.contentHash, u.title, u.body, u.held ?? null, u.patternsVersion ?? null, JSON.stringify(u.extra ?? {})]);
       for (const j of jobs) await requeue(tx, id, j.step, j.priority ?? 0, j.heldBy ?? null);
     });
@@ -322,6 +322,49 @@ export class Items {
 
   async mergeExtra(id: number, patch: Record<string, unknown>): Promise<void> {
     await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(patch)]);
+  }
+
+  /**
+   * A key went away upstream (H13). Only that key goes: a sighting is forgotten; an item whose own key
+   * went moves to another sighting of it in the same source; an item with no key left is archived and
+   * marked `removed_upstream`, so the same content arriving again can bring it back (restoreRemoved).
+   * While only another source still holds the content the item stays, under its old key.
+   */
+  async removeKey(source: string, key: string): Promise<{ id: number; archived: boolean } | null> {
+    return this.db.transaction(async tx => {
+      const gone = await tx.query<{ item_id: number }>(`delete from sightings where source=$1 and source_key=$2 returning item_id`, [source, key]);
+      if (gone.rows.length) return { id: Number(gone.rows[0].item_id), archived: false };
+      const own = await tx.query<{ id: number; archived_at: string | null }>(`select id, archived_at from items where source=$1 and source_key=$2`, [source, key]);
+      if (!own.rows.length) return null;
+      const id = Number(own.rows[0].id);
+      const next = await tx.query<{ id: number; source: string; source_key: string }>(
+        `select id, source, source_key from sightings where item_id=$1 order by (source=$2) desc, id limit 1`, [id, source]);
+      if (next.rows.length) {
+        if (next.rows[0].source === source) {
+          await tx.query(`delete from sightings where id=$1`, [next.rows[0].id]);
+          await tx.query(`update items set source_key=$2, updated_at=now() where id=$1`, [id, next.rows[0].source_key]);
+        }
+        return { id, archived: false };
+      }
+      if (own.rows[0].archived_at === null) {
+        await tx.query(`update items set archived_at=now(), updated_at=now(), extra = extra || jsonb_build_object('removed_upstream', now()) where id=$1`, [id]);
+      }
+      return { id, archived: true };
+    });
+  }
+
+  /**
+   * Bring back an item archived by removeKey when the content it holds now arrives again; with `key`,
+   * under that key of its own source (the file moved). False when there is nothing to bring back: an
+   * item the owner archived stays archived.
+   */
+  async restoreRemoved(id: number, hash: string, key?: { source: string; key: string }): Promise<boolean> {
+    const r = await this.db.query<{ id: number }>(
+      `update items set archived_at=null, updated_at=now(), source_key=coalesce($4, source_key),
+         extra = (extra - 'removed_upstream') || jsonb_build_object('restored_upstream', now())
+       where id=$1 and content_hash=$2 and archived_at is not null and extra->>'removed_upstream' is not null
+         and ($3::text is null or source=$3) returning id`, [id, hash, key?.source ?? null, key?.key ?? null]);
+    return r.rows.length > 0;
   }
 
   async archive(id: number): Promise<void> {
