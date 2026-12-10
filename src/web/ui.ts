@@ -419,10 +419,17 @@ export class WebUi {
       const facets: Facets = fac.ok
         ? { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0, ...(fac.data as Partial<Facets>) }
         : { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0 };
-      const sourceStatus = new Map<string, 'ok' | 'paused' | 'error'>();
+      const sourceStatus = new Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>();
       if (isAdmin && srcsRes.ok) {
         for (const src of ((srcsRes.data as any)?.sources ?? [])) {
-          sourceStatus.set(src.name, src.last_error ? 'error' : !src.enabled ? 'paused' : 'ok');
+          if (src.last_error) {
+            const shortErr = String(src.last_error).replace(/\s+/g, ' ').trim().slice(0, 60);
+            const when = src.last_run ? `, ${relativeDate(src.last_run)}` : '';
+            sourceStatus.set(src.name, { state: 'error', tip: `Last run failed: ${shortErr}${when}` });
+          } else if (!src.enabled) {
+            const since = src.last_run ? ` since ${String(src.last_run).slice(11, 16) || relativeDate(src.last_run)}` : '';
+            sourceStatus.set(src.name, { state: 'paused', tip: `Paused${since}` });
+          }
         }
       }
       const total = typeof facets.total === 'number' ? facets.total : null;
@@ -771,7 +778,7 @@ function facetPanel(
   url: URL,
   basePath: string,
   facets: Facets,
-  opts: { isAdmin: boolean; sourceStatus: Map<string, 'ok' | 'paused' | 'error'>; closedSections: Set<string> },
+  opts: { isAdmin: boolean; sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>; closedSections: Set<string> },
 ): string {
   const renderSection = (
     secKey: string,
@@ -787,7 +794,7 @@ function facetPanel(
       list.unshift({ value: selected, label: selected === '__uncategorized__' ? 'Uncategorized' : selected, count: 0 });
     }
     const allActive = !selected;
-    const reserveDot = secKey === 'source' && list.some(i => Boolean(i.prefixHtml));
+    const reserveDot = secKey === 'source' && opts.isAdmin;
     const dotSlot = reserveDot ? '<span class="mx-src-dot-slot" aria-hidden="true"></span>' : '';
     const rows = [
       `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link mx-facet-all"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">${dotSlot}All</span></a></li>`,
@@ -810,9 +817,8 @@ function facetPanel(
     if (opts.isAdmin) {
       const st = opts.sourceStatus.get(b.name);
       if (st) {
-        const cls = st === 'error' ? 'bg-danger' : st === 'paused' ? 'bg-warning' : 'bg-green';
-        const lbl = st === 'error' ? 'error' : st === 'paused' ? 'paused' : 'ok';
-        dot = `<span class="mx-src-dot ${cls}" title="Source ${lbl}" aria-label="Source ${lbl}"></span>`;
+        const cls = st.state === 'error' ? 'bg-danger' : st.state === 'paused' ? 'bg-warning' : 'bg-secondary';
+        dot = `<span class="mx-src-dot mx-tip ${cls}" data-tip="${esc(st.tip)}" aria-label="${esc(st.tip)}"></span>`;
       }
     }
     return { value: b.name, label: displaySourceTitle(b.name, b.title), count: b.count, prefixHtml: dot };
