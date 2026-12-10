@@ -193,14 +193,24 @@ const MEMEX_CSS = `.memex-body {
     display: none;
   }
 }
+.mx-facet-sec {
+  border-top: 1px solid var(--tblr-border-color);
+  padding-top: 0.75rem;
+  margin-top: 0.75rem;
+}
+.mx-facet-sec:first-child {
+  border-top: 0;
+  padding-top: 0;
+  margin-top: 0;
+}
 .mx-facet-sec > summary {
   cursor: pointer;
   list-style: none;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--tblr-secondary);
+  letter-spacing: 0.05em;
+  color: var(--tblr-body-color);
   padding: 0.375rem 0.5rem;
   display: flex;
   align-items: center;
@@ -212,7 +222,7 @@ const MEMEX_CSS = `.memex-body {
 .mx-facet-list {
   list-style: none;
   margin: 0;
-  padding: 0 0 0.5rem;
+  padding: 0 0 0.25rem;
 }
 .mx-facet-link {
   display: flex;
@@ -221,18 +231,24 @@ const MEMEX_CSS = `.memex-body {
   gap: 0.5rem;
   padding: 0.3rem 0.5rem;
   border-radius: var(--tblr-border-radius);
+  border-inline-start: 3px solid transparent;
   color: var(--tblr-body-color);
   text-decoration: none;
   font-size: 0.875rem;
+  font-weight: 400;
 }
 .mx-facet-link:hover {
   background: var(--tblr-bg-surface-secondary);
   text-decoration: none;
 }
+.mx-facet-link.mx-facet-all {
+  color: var(--tblr-secondary);
+}
 .mx-facet-link.active {
-  background: var(--tblr-primary-lt);
+  background: var(--tblr-active-bg, rgba(var(--tblr-primary-rgb), 0.06));
   color: var(--tblr-primary);
-  font-weight: 600;
+  font-weight: 500;
+  border-inline-start-color: var(--tblr-primary);
 }
 .mx-facet-label {
   display: inline-flex;
@@ -243,7 +259,17 @@ const MEMEX_CSS = `.memex-body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mx-src-dot {
+.mx-facet-count {
+  font-size: 0.75rem;
+  color: var(--tblr-secondary);
+  font-variant-numeric: tabular-nums;
+  padding: 0.1rem 0.35rem;
+  border: 0;
+  background: transparent;
+}
+.mx-src-dot,
+.mx-src-dot-slot {
+  display: inline-block;
   width: 0.5rem;
   height: 0.5rem;
   border-radius: 50%;
@@ -312,14 +338,32 @@ const MEMEX_CSS = `.memex-body {
 .mx-card.mx-archived {
   border-style: dashed;
 }
+:root {
+  --mx-title-read: #596574;
+}
+[data-bs-theme="dark"] {
+  --mx-title-read: #9aa7b8;
+}
+.mx-card-head {
+  position: relative;
+  padding-right: 2.5rem;
+}
+.mx-kind-icon {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+}
 .mx-title {
   font-size: 1.0625rem;
   line-height: 1.35;
-  font-weight: 500;
+  font-weight: 400;
+  color: var(--mx-title-read, var(--tblr-secondary));
   margin: 0;
+  min-width: 0;
+  flex: 1 1 0%;
 }
 .mx-card.mx-unread .mx-title {
   font-weight: 600;
+  color: var(--tblr-body-color);
 }
 .mx-summary {
   font-size: 0.9375rem;
@@ -348,25 +392,24 @@ const MEMEX_CSS = `.memex-body {
   min-inline-size: 36px;
   min-block-size: 36px;
 }
-.mx-card-footer {
-  position: relative;
-}
-.mx-card-footer-acts {
+.mx-card-head-acts {
   position: absolute;
   right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  top: -0.25rem;
   padding-left: 0.75rem;
   pointer-events: none;
+  z-index: 2;
 }
-.mx-card-footer-acts .mx-act-pressed {
+.mx-card-head-acts .mx-act-pressed,
+.mx-card-head-acts [data-shortcut-action="star"][aria-pressed="true"] {
   pointer-events: auto;
 }
-.mx-card:hover .mx-card-footer-acts,
-.mx-card:focus-within .mx-card-footer-acts,
-.mx-card.memex-card-selected .mx-card-footer-acts {
+.mx-card:hover .mx-card-head-acts,
+.mx-card:focus-within .mx-card-head-acts,
+.mx-card.memex-card-selected .mx-card-head-acts {
   pointer-events: auto;
   background: var(--tblr-card-bg, var(--tblr-bg-surface));
+  border-radius: var(--tblr-border-radius);
 }
 .mx-card .mx-vote-idle,
 .mx-card [data-shortcut-action="star"][aria-pressed="false"] {
@@ -382,12 +425,18 @@ const MEMEX_CSS = `.memex-body {
   opacity: 1;
 }
 @media (hover: none) and (pointer: coarse) {
-  .mx-card-footer-acts {
+  .mx-card-head {
+    padding-right: 0;
+    flex-wrap: wrap;
+  }
+  .mx-card-head-acts {
     position: static;
-    transform: none;
     padding-left: 0;
     pointer-events: auto;
     background: transparent;
+    flex-wrap: wrap;
+    width: 100%;
+    margin-top: 0.25rem;
   }
   .memex-card-actions,
   .mx-card .mx-vote-idle,
@@ -587,7 +636,7 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
 
     if (gPending) {
       clearG();
-      var dest = key === 'f' ? '/' : key === 'c' ? '/confirm' : key === 's' ? '/sources' : key === 't' ? '/status' : null;
+      var dest = key === 'f' ? '/' : key === 'c' ? '/confirm' : key === 's' ? '/sources' : key === 't' ? '/status' : key === ',' ? '/config/categories' : null;
       if (dest) {
         e.preventDefault();
         window.location.assign(dest);

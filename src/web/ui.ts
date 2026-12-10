@@ -11,6 +11,7 @@ import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
+import { normTag, normTags } from '../core/tags.js';
 import { isShortRequest } from '../research/marker.js';
 import { assetUrl, serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
@@ -19,7 +20,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
+import { userBlock, SETTINGS_NAV, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 
 import { Sessions, SESSION_DAYS } from './sessions.js';
@@ -34,13 +35,10 @@ const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 's
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
   { href: '/sources', label: 'Sources' },
-  { href: '/config/categories', label: 'Categories' },
   { href: '/status', label: 'Status' },
 ];
 const ADMIN_NAV = [
   { href: '/confirm', label: 'To confirm' },
-  { href: '/users', label: 'Users' },
-  { href: '/groups', label: 'Groups' },
 ];
 
 /** Classify a /add submission into an API call (link vs add, research true vs false). */
@@ -401,6 +399,8 @@ export class WebUi {
         : (orderParam === 'important' ? 'important' : 'newest');
       const filterArgs: Record<string, unknown> = {};
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
+      const activeTags = normTags(url.searchParams.getAll('tag'));
+      if (activeTags.length) filterArgs.tag = activeTags;
       if (showArchived) filterArgs.archived = true;
       const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
       if (q) args.q = q;
@@ -438,7 +438,7 @@ export class WebUi {
         if (!bar && !mr) return '';
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
-      const hasFilters = Boolean(q || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+      const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
       const shell = `<div class="mx-feed-shell${panelCollapsed ? ' mx-panel-collapsed' : ''}">` +
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
         `<div class="mx-feed-main">` +
@@ -739,6 +739,20 @@ function toggleHref(url: URL, basePath: string, key: string, val: string | null)
   return s ? `${basePath}?${s}` : basePath;
 }
 
+function tagHref(url: URL | null, basePath: string, tag: string, mode: 'add' | 'remove' = 'add'): string {
+  const n = normTag(tag);
+  const q = url ? new URLSearchParams(url.searchParams) : new URLSearchParams();
+  q.delete('page');
+  const existing = normTags(q.getAll('tag'));
+  q.delete('tag');
+  const next = mode === 'remove'
+    ? existing.filter(t => t !== n)
+    : (n && !existing.includes(n) ? [...existing, n] : existing);
+  for (const t of next) q.append('tag', t);
+  const s = q.toString();
+  return s ? `${basePath}?${s}` : basePath;
+}
+
 function facetPanel(
   url: URL,
   basePath: string,
@@ -759,14 +773,17 @@ function facetPanel(
       list.unshift({ value: selected, label: selected === '__uncategorized__' ? 'Uncategorized' : selected, count: 0 });
     }
     const allActive = !selected;
+    const reserveDot = secKey === 'source' && list.some(i => Boolean(i.prefixHtml));
+    const dotSlot = reserveDot ? '<span class="mx-src-dot-slot" aria-hidden="true"></span>' : '';
     const rows = [
-      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link${allActive ? ' active' : ''}"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">All</span></a></li>`,
+      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link mx-facet-all"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">${dotSlot}All</span></a></li>`,
       ...list.map(it => {
         const active = selected === it.value;
-        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mx-facet-label">${it.prefixHtml ?? ''}${esc(it.label)}</span><span class="badge bg-secondary-lt">${it.count}</span></a></li>`;
+        const prefix = it.prefixHtml || dotSlot;
+        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mx-facet-label">${prefix}${esc(it.label)}</span><span class="mx-facet-count">${it.count}</span></a></li>`;
       }),
     ].join('');
-    return `<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}</ul></details>`;
+    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}</ul></details>`;
   };
 
   const catItems = facets.categories.map(b => ({ value: b.name, label: b.name, count: b.count }));
@@ -820,7 +837,8 @@ function filterBar(
   const isUnread = readParam === 'false';
   const isStarred = starredParam === 'true';
   const isArchived = archivedParam === 'true';
-  const hasFilters = Boolean(q || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+  const activeTags = normTags(url.searchParams.getAll('tag'));
+  const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
   const mobilePanelBtn = `<button type="button" class="btn btn-outline-secondary btn-sm btn-icon d-xl-none" data-bs-toggle="offcanvas" data-bs-target="#mx-facets-drawer" aria-controls="mx-facets-drawer" aria-label="Open filters" title="Open filters">${icon('menu-2')}</button>`;
   const desktopPanelBtn = `<button type="button" class="btn btn-outline-secondary btn-sm btn-icon d-none d-xl-inline-flex" data-mx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-label="Toggle filter panel" title="Toggle panel (Ctrl+B or \\)">${icon(panelCollapsed ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse')}</button>`;
@@ -853,12 +871,17 @@ function filterBar(
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
     return val ? `<input type=hidden name=${k} value="${esc(val)}">` : '';
-  }).join('') + (url.searchParams.get('order') ? `<input type=hidden name=order value="${esc(url.searchParams.get('order')!)}">` : '');
+  }).join('') +
+    activeTags.map(t => `<input type=hidden name=tag value="${esc(t)}">`).join('') +
+    (url.searchParams.get('order') ? `<input type=hidden name=order value="${esc(url.searchParams.get('order')!)}">` : '');
+  const activeTagChips = activeTags.map(t =>
+    `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
+  ).join('');
 
   return `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${mobilePanelBtn}${desktopPanelBtn}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
+    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
   </div></div></div>`;
 }
@@ -1033,7 +1056,7 @@ function hits(
       : (h.summary || h.snippet ? `<p class="mx-summary mx-clamp-3 mb-2">${esc(String(h.summary || h.snippet).replace(/<\/?b>/g, ''))}</p>` : '');
 
     const tags: string[] = Array.isArray(h.tags) ? h.tags : [];
-    const shownTags = tags.slice(0, 2).map(t => `<span class="badge bg-secondary-lt">#${esc(t)}</span>`).join('');
+    const shownTags = tags.slice(0, 2).map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('');
     const moreTags = tags.length > 2 ? `<span class="badge bg-secondary-lt">+${tags.length - 2}</span>` : '';
     const catsHtml = catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : []);
     const sourceLabel = h.source_title || h.source;
@@ -1042,26 +1065,22 @@ function hits(
 
     return `<article id="i${h.id}" class="card mx-card${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
       <div class="card-body d-flex flex-column p-3">
-        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
-          <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
-            <span class="d-inline-flex align-items-center" title="${esc(h.kind)}">${kindIcon(h.kind)}</span>
-            ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span><span class="fw-medium text-primary">Unread</span>' : ''}
-            ${isReport ? `<span class="badge bg-purple-lt">Report${citeCount !== null ? ` · ${citeCount} source${citeCount === 1 ? '' : 's'}` : ''}</span>` : ''}
-            ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
-          </div>
-          ${starBtn}
+        <div class="mx-card-head d-flex align-items-start gap-2 mb-2">
+          <span class="mx-kind-icon text-secondary d-inline-flex align-items-center" title="${esc(h.kind)}">${kindIcon(h.kind)}</span>
+          <h3 class="mx-title mx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
+          <div class="mx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${adminActions}${starBtn}</div>
         </div>
-        <h3 class="mx-title mx-clamp-2 mb-2"><a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
         ${summaryHtml}
-        <div class="mx-card-footer mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="mx-card-footer mt-auto pt-2 border-top">
           <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
             <span>${esc(sourceLabel)}</span>
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
+            ${isReport ? `<span class="badge bg-purple-lt">Report${citeCount !== null ? ` · ${citeCount} source${citeCount === 1 ? '' : 's'}` : ''}</span>` : ''}
+            ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
             ${shownTags}${moreTags}
           </div>
-          <div class="mx-card-footer-acts d-flex flex-wrap align-items-center gap-1">${votesHtml}${adminActions}</div>
         </div>
       </div>
     </article>`;
@@ -1142,7 +1161,7 @@ function itemView(
     ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
   </div>
-  ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<span class="badge bg-secondary-lt">${esc(t)}</span>`).join('')}</div>` : ''}</div></div>` : ''}
+  ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${research}
   ${it.held && perms.isAdmin ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
@@ -1407,6 +1426,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
               <dt class="col-4"><kbd>g</kbd> <kbd>c</kbd></dt><dd class="col-8 mb-1">To confirm</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>s</kbd></dt><dd class="col-8 mb-1">Sources</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>t</kbd></dt><dd class="col-8 mb-1">Status</dd>
+              <dt class="col-4"><kbd>g</kbd> <kbd>,</kbd></dt><dd class="col-8 mb-1">Categories</dd>
             </dl>
           </div>
           <div class="col-sm-6">
@@ -1439,14 +1459,18 @@ function page(
     }
     return `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
   }).join('');
+  const mobileSettings = who?.role === 'admin'
+    ? `<li class="nav-item d-md-none mt-2"><span class="dropdown-header px-0">Settings</span></li>` +
+      SETTINGS_NAV.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
+    : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const html = `${head(title)}<body><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
         <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
-        ${form ? userBlock(who, form) : ''}
-        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
+        ${form ? userBlock(who, form, active) : ''}
+        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileSettings}</ul></div>
       </div>
     </header>
     <div class="page-wrapper">

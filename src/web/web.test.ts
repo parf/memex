@@ -451,9 +451,10 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   expect(p1).not.toContain('Duplicate Alpha');
   expect(p1).toContain('href="/?page=2"');
   expect(p1).toContain('href="/?source=note"');
-  expect(p1).toContain('<span class="badge bg-secondary-lt">52</span>');
+  expect(p1).toContain('<span class="mx-facet-count">52</span>');
   expect(p1).toContain('href="/?category=ai"');
-  expect(p1).toContain('aria-label="Unread"');
+  expect(p1).toContain('<span class="visually-hidden">Unread </span>');
+  expect(p1).not.toContain('class="status-dot bg-primary" title="Unread"');
 
   // Feed page 2: remaining 2 items, starred button on Duplicate Alpha, Previous link
   const p2 = await (await req('/?page=2', { headers: cookie })).text();
@@ -1843,8 +1844,8 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
 
   const collapsedHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_panel=0; mx_panel_sec=route` } })).text();
   expect(collapsedHtml).toContain('<div class="mx-feed-shell mx-panel-collapsed">');
-  expect(collapsedHtml).toContain('<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="route"><summary>');
-  expect(collapsedHtml).toContain('<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="category" open>');
+  expect(collapsedHtml).toContain('<details class="mx-facet-sec" data-mx-sec="route"><summary>');
+  expect(collapsedHtml).toContain('<details class="mx-facet-sec" data-mx-sec="category" open>');
 
   // 3. Search highlights escaped <mark> and Relevant default order
   const qHtml = await (await req('/?q=matcha', { headers: { cookie: sidCookie } })).text();
@@ -1883,8 +1884,9 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   expect(homeHtml).toContain('aria-label="More filters"');
   const css = await (await req('/assets/memex.css')).text();
   expect(css).toContain('align-items: start;');
-  expect(css).toContain('.mx-card-footer-acts');
-  expect(homeHtml).toContain('mx-card-footer-acts');
+  expect(css).toContain('.mx-card-head-acts');
+  expect(homeHtml).toContain('mx-card-head-acts');
+  expect(homeHtml).not.toContain('mx-card-footer-acts');
   await core.close();
 });
 
@@ -2025,4 +2027,72 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
   expect(propHtml).toContain('href="/item/42">#42</a>');
   expect(propHtml).toContain('Apply accepted');
   expect(propHtml).toContain('Re-categorize 12 uncategorized (up to $0.02)');
+});
+
+test('ui-batch (A-E): compact card title row, top hover overlay, left panel styling, admin gear menu, clickable tag chips & removable active tags', async () => {
+  const { core, req, admin, client } = await setup();
+  const a = await core.store.items.store({
+    kind: 'report', source: 'note', sourceKey: 'ub-1', contentHash: 'ubh-1', title: 'Unread Report Item', body: 'matcha report body',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('matcha report body'), truncated: false },
+  });
+  const b = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ub-2', contentHash: 'ubh-2', title: 'Read Note Item', body: 'sencha note body',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('sencha note body'), truncated: false },
+  });
+  await core.store.items.setUserState('owner', b.id, { read: true });
+  await core.store.items.mergeExtra(a.id, {
+    citations: [{ url: 'https://example.org/1' }, { url: 'https://example.org/2' }],
+    enrich: { summarize: { title: 'Unread Report Item', summary: 'Summary A', tags: ['Machine Learning', 'Tea'] } },
+  });
+  await core.store.items.mergeExtra(b.id, {
+    enrich: { summarize: { title: 'Read Note Item', summary: 'Summary B', tags: ['Tea'] } },
+  });
+
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
+
+  // (A) & (B): first row has kind icon + title + .mx-card-head-acts; Report badge in footer meta; visually-hidden Unread only on unread card
+  const cardA = feedHtml.slice(feedHtml.indexOf(`id="i${a.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${a.id}"`)));
+  const cardB = feedHtml.slice(feedHtml.indexOf(`id="i${b.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${b.id}"`)));
+  expect(cardA).toContain('mx-card-head');
+  expect(cardA).toContain('mx-card-head-acts');
+  expect(cardA).toContain('mx-kind-icon');
+  expect(cardA).toContain('<span class="visually-hidden">Unread </span>');
+  expect(cardB).not.toContain('visually-hidden">Unread');
+  expect(cardA.indexOf('Report · 2 sources')).toBeGreaterThan(cardA.indexOf('mx-card-footer'));
+
+  // (C): default "All" is NOT .active; count pills use .mx-facet-count; dot slot reserved
+  expect(feedHtml).toContain('class="mx-facet-link mx-facet-all"');
+  expect(feedHtml).not.toContain('class="mx-facet-link mx-facet-all active"');
+  expect(feedHtml).toContain('class="mx-facet-count"');
+
+  // (D): gear menu for admin (not in main desktop nav), hidden for client; highlighted on /config/categories; shortcut g ,
+  expect(feedHtml).toContain('aria-label="Settings" title="Settings (g ,)"');
+  expect(feedHtml).toContain('icon-tabler-settings');
+  expect(feedHtml).toContain('<kbd>g</kbd> <kbd>,</kbd>');
+  const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1" aria-label="Settings"');
+  const clientFeed = await (await req('/', { headers: clientCookie })).text();
+  expect(clientFeed).not.toContain('aria-label="Settings"');
+
+  // (E): clickable tag chips on card and item page, preserving other filters, repeatable AND, removable chip in top row
+  expect(cardA).toContain('href="/?source=note&amp;tag=machine-learning"');
+  expect(cardA).toContain('href="/?source=note&amp;tag=tea"');
+  const itemA = await (await req(`/item/${a.id}`, { headers: adminCookie })).text();
+  expect(itemA).toContain('href="/?tag=machine-learning"');
+  expect(itemA).toContain('href="/?tag=tea"');
+
+  const tagFiltered = await (await req('/?source=note&tag=machine-learning&tag=tea', { headers: adminCookie })).text();
+  expect(tagFiltered).toContain('Unread Report Item');
+  expect(tagFiltered).not.toContain('Read Note Item');
+  expect(tagFiltered).toContain('aria-label="Remove tag machine-learning"');
+  expect(tagFiltered).toContain('href="/?source=note&amp;tag=tea"'); // removing machine-learning keeps source & tea
+  expect(tagFiltered).toContain('aria-label="Remove tag tea"');
+  expect(tagFiltered).toContain('href="/?source=note&amp;tag=machine-learning"'); // removing tea keeps source & machine-learning
+
+  await core.close();
 });

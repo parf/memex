@@ -52,7 +52,7 @@ export interface ListOptions {
   kind?: string; source?: string; route?: string; trust?: string;
   since?: string; until?: string; read?: boolean; starred?: boolean;
   parentId?: number; includeArchived?: boolean; limit?: number; offset?: number;
-  category?: string; minImportance?: number;
+  category?: string; tags?: string[]; minImportance?: number;
   includeJunk?: boolean;   // Junk (route ignore) is left out unless asked for or a route is named
 }
 
@@ -95,6 +95,16 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
     w.push(`(jsonb_typeof(coalesce(${alias}.extra #> '{enrich,categorize,list}', 'null'::jsonb)) <> 'array' or (${alias}.extra #> '{enrich,categorize,list}') = '[]'::jsonb)`);
   } else if (o.category) {
     add(`${alias}.extra #> '{enrich,categorize,list}' @> jsonb_build_array(jsonb_build_object('category', ?::text))`, o.category);
+  }
+  if (o.tags?.length) {
+    for (const raw of o.tags) {
+      const t = normTag(raw);
+      if (!t) continue;
+      params.push(t);
+      const idx = `$${params.length}`;
+      // Match normalised JSONB array (served by M33's GIN index) plus lower/trim fallback for un-backfilled rows
+      w.push(`((${alias}.extra #> '{enrich,summarize,tags}') @> jsonb_build_array(${idx}::text) or exists (select 1 from jsonb_array_elements_text(coalesce(${alias}.extra->'enrich'->'summarize'->'tags', '[]'::jsonb)) jt where trim(both '-' from regexp_replace(ltrim(lower(btrim(jt)), '#'), '[[:space:]_-]+', '-', 'g')) = ${idx}))`);
+    }
   }
   if (o.minImportance !== undefined) add(`coalesce((${alias}.extra->'enrich'->'rank'->>'importance')::int, 0) >= ?`, o.minImportance);
   if (o.read !== undefined || o.starred !== undefined) {
