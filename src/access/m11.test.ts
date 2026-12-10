@@ -129,6 +129,42 @@ test('clause 3: an upstream agent delivers to its own source and nothing else', 
   await core.close();
 });
 
+test('clause 3: a command from an upstream agent to #memex itself is refused; a grant wins; owner replies through the ask agent still decide', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100' }) });
+  const sent: string[] = [];
+  const bus: CoreBus = { send: async () => { sent.push('m'); return `m${sent.length}`; }, call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const core = await Core.open(S, bus, () => {}, await Store.open(':memory:'));
+  await core.connectors.ensureSource('notes', 'folder', 'owner', { filescan_agent: '#filescan/notes@t', root: 'notes' });
+  await core.connectors.ensureSource('team', 'chat', 'owner', { agent: '#telegram/o', channel: '-100' });
+  const cmd = (from: string, body: string, extra: Record<string, unknown> = {}) => core.command({ from, body, message_id: 'c' + Math.random(), ...extra });
+  const items = async () => (await core.store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n;
+  // both local spellings of an upstream: every command refused, nothing stored
+  for (const from of ['#filescan/notes@t', '#filescan/notes']) {
+    for (const body of ['add hello', 'search hello', 'status', 'research a topic']) expect(await cmd(from, body)).toMatch(/^error: \w+ is not allowed for upstream/);
+    expect(await cmd(from, '', { ask: 'status' })).toMatch(/not allowed for upstream/);
+  }
+  // the chat agent is also the ask agent: its plain messages are only ever replies (nothing runs), its status ask is refused
+  for (const from of ['#telegram/o@t', '#telegram/o']) {
+    for (const body of ['add hello', 'research a topic']) expect(await cmd(from, body)).toBeNull();
+    expect(await cmd(from, '', { ask: 'status' })).toMatch(/not allowed for upstream/);
+  }
+  const chatOnly = '#slack@t';
+  await core.connectors.ensureSource('slack', 'chat', 'owner', { agent: chatOnly, channel: 'C1' });
+  expect(await cmd(chatOnly, 'add hello')).toMatch(/^error: add is not allowed for upstream/);
+  expect(await items()).toBe(0);
+  // another realm's agent of the same name is not our upstream: an ordinary agent (nothing private)
+  expect(await cmd('#filescan/notes@elsewhere.example', 'add hello')).toContain('"status":"stored"');
+  // an explicit principal row still wins
+  await core.store.access.upsertPrincipal({ name: '#filescan/notes@t', user_name: 'owner', role: 'agent', sees_private: false, may_research: false });
+  expect(await cmd('#filescan/notes', 'add granted')).toContain('"status":"stored"');
+  // the owner's reply through the ask agent (also the chat source's upstream) still decides
+  const id = JSON.parse((await cmd('parf', 'add an odd line'))!).id as number;
+  await core.store.items.setRoute(id, 'unclear', { label: 'note' });
+  expect(await core.askUnclear()).toBe(1);
+  expect(await core.onReply({ from: '#telegram/o@t', body: '[parf (TG)] junk', re: `m${sent.length}`, message_id: 'r1' })).toEqual({ answer: `✅ #${id} → junk`, ignored: false });
+  await core.close();
+});
+
 test('clause 4: "research this" from a client without the right leaves a suggestion and opens no run', async () => {
   const { store, api, admin, tokenOf } = await setup();
   const c = { ...(await tokenOf('claude-code', 'client')), seesPrivate: true };
