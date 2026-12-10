@@ -28,15 +28,18 @@ Before spending money, Memex estimates the run's cost from recent actual call co
 
 ## Suggesting new categories
 
-On **Settings → Categories**, click **Suggest categories** to have a model inspect summarized uncategorized or low-confidence items and propose new categories, renames, or merges. Review the proposals at `/config/categories/suggest`, accept or reject each one, and apply the accepted changes to your category list.
+On **Settings → Categories** or **To confirm** (`/confirm`), click **Suggest categories** to have a model inspect summarized uncategorized or low-confidence items and propose new categories, renames, or merges. When a single category holds more than 30% of items, **Suggest splits** proposes narrower sub-categories and offers a per-category re-categorize once applied. Review all proposals at `/config/categories/suggest`, accept or reject each one, and apply the accepted changes to your category list.
 
 ## Reviewing N filtered items
 
-You can also re-categorize or suggest categories over a specific slice of the Feed — the first **N** matching items under any feed query — from the CLI:
+An admin can also re-categorize or suggest categories over a specific slice of the Feed — the first **N** matching items under the current filters:
+
+- **In the web UI:** open the **`…`** menu (**Review…**) at the right end of the Feed's top filter row (admins only). It carries your active feed filters (search words, category including Uncategorized, source, kind, route, tags, unread, starred, and order) and lets you choose **25**, **50** (default), **100**, or **200** items — each option displays its own **`up to …`** cost ceiling computed from recent actual call costs — then click **Re-categorize** or **Suggest categories**.
+- **From the CLI:**
 
 ```sh
-memex categories recategorize --filter 'source=mail&since=1m' --limit 50
+memex categories recategorize --filter 'source=mail&order=important' --limit 50
 memex categories suggest go --filter 'category=__uncategorized__' --limit 100
 ```
 
-Only eligible items in that slice are sent (the rest are counted and skipped), person picks are never changed, and the same `"up to $x"` cost ceiling applies.
+Only eligible items in that slice are sent (the rest are counted and skipped), person picks are never changed, and the same `"up to $x"` cost ceiling and one-click rule apply.
