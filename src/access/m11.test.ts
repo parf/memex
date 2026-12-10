@@ -131,6 +131,27 @@ test('clause 3: an upstream agent delivers to its own source and nothing else', 
   await core.close();
 });
 
+test('M11 clause 3: upstream cross-source refusal for mail and chat inboxes', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const core = await Core.open(S, nobus, () => {}, await db.open());
+  await core.connectors.ensureSource('mail', 'mail', 'owner', { imap_agent: '#imap/a@t', folder: 'memex' });
+  await core.connectors.ensureSource('team', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-100' });
+
+  // Mail inbox refuses/ignores a stranger IMAP agent (stores nothing)
+  const rawMail = 'Message-ID: <x1@ex.test>\r\nFrom: A <a@ex.test>\r\nSubject: Hi\r\n\r\nhello';
+  const mailBad = await core.inbox('mail', { from: '#imap/other@t', body: rawMail, topic: 'mail', message_id: 'm1' });
+  expect(mailBad).toBeNull();
+
+  // Chat inbox refuses/ignores a stranger chat agent (stores nothing)
+  const chatBad = await core.inbox('chat', { from: '#telegram/other@t', body: '[bob (TG)] hi there', topic: '-100', message_id: 'c1' });
+  expect(chatBad).toBeNull();
+
+  const count = (await core.store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n;
+  expect(count).toBe(0);
+  await core.close();
+});
+
 test('clause 3: a command from an upstream agent to #memex itself is refused; a grant wins; owner replies through the ask agent still decide', async () => {
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100' }) });
   const sent: string[] = [];
