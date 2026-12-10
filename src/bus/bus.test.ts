@@ -284,3 +284,55 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   expect((await core.store.access.auditLog(5)).some(x => x.op === 'purge')).toBe(true);
   await core.close();
 });
+
+test('job results: accepted only from the dispatched executor (bare or qualified); wrong executor is logged and dropped', async () => {
+  const mkCapBus = () => {
+    const sent: { to: string; topic?: string; body: string }[] = [];
+    const bus = {
+      async send(to: string, body: string, opts?: { topic?: string }) { sent.push({ to, topic: opts?.topic, body }); return 'm' + sent.length; },
+      async call() { throw new Error('no call'); },
+      async bigfileGet() { return new Uint8Array(); },
+    };
+    return { sent, bus };
+  };
+  const triageOk = JSON.stringify({ ok: true, result: { route: 'note', category: 'ai', model: 'jev' }, usage: [] });
+
+  // 1. Dispatched to qualified #memex/triage@t: reject #memex/enrich@t & #rogue@t; accept bare #memex/triage
+  const logs1: string[] = [];
+  const cap1 = mkCapBus();
+  const s1 = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const core1 = await Core.open(s1, cap1.bus, m => logs1.push(m), await Store.open(':memory:'));
+  await core1.command(msg('parf', 'add tea note'));
+  await core1.worker.tick();
+  await Bun.sleep(30);
+  const job1 = cap1.sent.find(x => x.topic?.startsWith('job:'))!;
+  expect(job1.to).toBe('#memex/triage@t');
+
+  expect(await core1.result(msg('#memex/enrich@t', triageOk, { topic: job1.topic }))).toBe(false);
+  expect(await core1.result(msg('#rogue@t', triageOk, { topic: job1.topic }))).toBe(false);
+  expect(logs1.some(l => l.includes('unexpected sender #memex/enrich@t') && l.includes('dropped'))).toBe(true);
+  expect((await core1.store.jobs.get(Number(job1.topic!.slice(4))))?.state).toBe('running');
+
+  expect(await core1.result(msg('#memex/triage', triageOk, { topic: job1.topic }))).toBe(true);
+  expect((await core1.store.jobs.get(Number(job1.topic!.slice(4))))?.state).toBe('done');
+  await core1.close();
+
+  // 2. Dispatched to bare #memex/triage (localRealm 't'): reject bare #memex/enrich; accept qualified #memex/triage@t
+  const logs2: string[] = [];
+  const cap2 = mkCapBus();
+  const s2 = { ...loadSettings({ AGENT_BUS_NAME: '#memex', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) }), localRealm: 't' };
+  const core2 = await Core.open(s2, cap2.bus, m => logs2.push(m), await Store.open(':memory:'));
+  await core2.command(msg('parf', 'add oolong note'));
+  await core2.worker.tick();
+  await Bun.sleep(30);
+  const job2 = cap2.sent.find(x => x.topic?.startsWith('job:'))!;
+  expect(job2.to).toBe('#memex/triage');
+
+  expect(await core2.result(msg('#memex/enrich', triageOk, { topic: job2.topic }))).toBe(false);
+  expect(logs2.some(l => l.includes('unexpected sender #memex/enrich') && l.includes('dropped'))).toBe(true);
+  expect((await core2.store.jobs.get(Number(job2.topic!.slice(4))))?.state).toBe('running');
+
+  expect(await core2.result(msg('#memex/triage@t', triageOk, { topic: job2.topic }))).toBe(true);
+  expect((await core2.store.jobs.get(Number(job2.topic!.slice(4))))?.state).toBe('done');
+  await core2.close();
+});

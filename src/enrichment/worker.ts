@@ -60,6 +60,8 @@ export class Worker {
 
   wake(): void { const w = this.wakeFn; this.wakeFn = null; w?.(); }
   stop(): void { this.stopping = true; this.wake(); }
+  /** Configured executor bus name for a step, if it runs remotely. */
+  executorOf(step: string): string | undefined { return this.steps.get(step)?.executor; }
 
   /** One pass: sweep leases, release the daily limit on a new day, start what may start. */
   async tick(): Promise<number> {
