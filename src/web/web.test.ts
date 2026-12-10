@@ -2638,6 +2638,34 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   const mjs = await (await req('/assets/memex.js')).text();
   expect(mjs).toContain("if (key === 'v')");
 
+  // 5. M34 acceptance: [Cards | List] switch keeps every active filter; list-row upvote is the same vote as on Cards view
+  const filteredCardsHtml = await (await req('/?q=oolong&source=research&category=science&tag=tea&order=important&since=1m&read=false&starred=true&view=cards', { headers: { cookie: adminSid } })).text();
+  expect(filteredCardsHtml).toContain('href="/?q=oolong&amp;source=research&amp;category=science&amp;tag=tea&amp;order=important&amp;since=1m&amp;read=false&amp;starred=true&amp;view=list"');
+  const filteredListHtml = await (await req('/?q=oolong&source=research&category=science&tag=tea&order=important&since=1m&read=false&starred=true&view=list', { headers: { cookie: adminSid } })).text();
+  expect(filteredListHtml).toContain('href="/?q=oolong&amp;source=research&amp;category=science&amp;tag=tea&amp;order=important&amp;since=1m&amp;read=false&amp;starred=true&amp;view=cards"');
+
+  const unvoted = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'yv-vote-sync', contentHash: 'h-yv-vote-sync',
+    title: 'Row Upvote Sync Test', body: 'Test body',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('yv-vs'), truncated: false },
+  });
+  const listBefore = await (await req('/?view=list', { headers: { cookie: adminSid } })).text();
+  const rowBefore = listBefore.slice(listBefore.indexOf(`id="i${unvoted.id}"`), listBefore.indexOf('</li>', listBefore.indexOf(`id="i${unvoted.id}"`)));
+  const upTok = /action="\/item\/\d+\/vote"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(rowBefore)![1];
+  const voteRes = await req(`/item/${unvoted.id}/vote`, {
+    method: 'POST',
+    headers: { cookie: adminSid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: upTok, value: 'up', back: '/?view=list' }),
+  });
+  expect(voteRes.status).toBe(303);
+  expect(voteRes.headers.get('location')).toBe(`/?view=list#i${unvoted.id}`);
+  const cardsAfter = await (await req('/?view=cards', { headers: { cookie: adminSid } })).text();
+  const cardAfter = cardsAfter.slice(cardsAfter.indexOf(`id="i${unvoted.id}"`), cardsAfter.indexOf('</article>', cardsAfter.indexOf(`id="i${unvoted.id}"`)));
+  expect(cardAfter).toContain('btn-success mx-act-pressed');
+  expect(cardAfter).toContain('aria-label="Thumbs up, 1 vote"');
+  expect(cardAfter).toContain('<span>1</span></button>');
+
   await core.close();
 });
 
