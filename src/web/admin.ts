@@ -14,17 +14,40 @@ const yesNo = (b: unknown) => (b ? '<span class="badge bg-green-lt">yes</span>' 
 const usd = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)} USD` : '—');
 const day = (x: unknown) => esc(String(x ?? '').slice(0, 16).replace('T', ' '));
 
-export const SETTINGS_NAV = [
-  { href: '/config/categories', label: 'Categories' },
-  { href: '/users', label: 'Users' },
-  { href: '/groups', label: 'Groups' },
-] as const;
+export interface SettingsNavItem {
+  readonly href: string;
+  readonly label: string;
+  readonly group: 'ops' | 'admin';
+  readonly roles: readonly string[];
+}
 
-/** The shell's right-side block: Help dropdown (? shortcuts + Docs) + primary Add button + Full width toggle + admin Settings gear dropdown + compact user chip dropdown. */
+export const SETTINGS_NAV: readonly SettingsNavItem[] = [
+  { href: '/sources', label: 'Sources', group: 'ops', roles: ['admin'] },
+  { href: '/status', label: 'Status', group: 'ops', roles: ['admin', 'client', 'agent'] },
+  { href: '/config/categories', label: 'Categories', group: 'admin', roles: ['admin'] },
+  { href: '/users', label: 'Users', group: 'admin', roles: ['admin'] },
+  { href: '/groups', label: 'Groups', group: 'admin', roles: ['admin'] },
+];
+
+export function settingsNavFor(who: Who | null): readonly SettingsNavItem[] {
+  if (!who) return [];
+  return SETTINGS_NAV.filter(n => n.roles.includes(who.role));
+}
+
+/** The shell's right-side block: Help dropdown (? shortcuts + Docs) + primary Add button + Full width toggle + Settings gear dropdown + compact user chip dropdown. */
 export function userBlock(who: Who | null, form: () => string, active = '', wide = false, docsUrl: string | null = null): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
-  const settingsActive = SETTINGS_NAV.some(n => n.href === active);
+  const settings = settingsNavFor(who);
+  const settingsActive = settings.some(n => n.href === active);
+  const opsItems = settings.filter(n => n.group === 'ops');
+  const adminItems = settings.filter(n => n.group === 'admin');
+  const renderItem = (n: SettingsNavItem) => `<a class="dropdown-item${active === n.href ? ' active' : ''}" href="${n.href}">${esc(n.label)}</a>`;
+  const settingsBody = [
+    opsItems.map(renderItem).join(''),
+    opsItems.length && adminItems.length ? '<div class="dropdown-divider"></div>' : '',
+    adminItems.map(renderItem).join(''),
+  ].join('');
   const helpMenu = `<details class="memex-user-menu">
     <summary class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" aria-label="Help" title="Help" data-tip="Help">
       ${icon('help')}
@@ -35,7 +58,7 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
     </div>
   </details>`;
   const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex mx-tip" data-mx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)" data-tip="Full width (w)">${icon('arrows-horizontal')}</button>`;
-  const gearMenu = who.role === 'admin'
+  const gearMenu = settings.length
     ? `<details class="memex-user-menu d-none d-md-block">
       <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings" title="Settings (g ,)" data-tip="Settings (g ,)">
         ${icon('settings')}
@@ -43,7 +66,7 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
       </summary>
       <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
         <span class="dropdown-header">Settings</span>
-        ${SETTINGS_NAV.map(n => `<a class="dropdown-item${active === n.href ? ' active' : ''}" href="${n.href}">${esc(n.label)}</a>`).join('')}
+        ${settingsBody}
       </div>
     </details>`
     : '';
