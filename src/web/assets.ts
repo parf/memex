@@ -13,7 +13,11 @@ interface AssetSpec {
   body: () => string | Uint8Array<ArrayBuffer>;
 }
 
-const MEMEX_CSS = `.memex-body {
+const MEMEX_CSS = `.page-body,
+.page-header {
+  margin-top: 0.625rem;
+}
+.memex-body {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--tblr-font-sans-serif);
