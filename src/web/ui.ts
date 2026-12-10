@@ -85,15 +85,18 @@ export class WebUi {
           : await call('add', { text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
         return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
       }
-      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive)$/);
+      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive|vote)$/);
       if (im) {
         const id = Number(im[1]);
         const args: Record<string, unknown> = { id };
         if (im[2] === 'mark') { const k = v('what'); if (k === 'read' || k === 'unread') args.read = k === 'read'; else args.starred = k === 'star'; }
         if (im[2] === 'route') args.route = v('route');
         if (im[2] === 'category') args.category = v('category');
+        if (im[2] === 'vote') args.value = v('value');
         const r = await call(im[2], args);
-        return r.ok ? redirect(`/item/${id}`) : err(r);
+        const back = v('back');
+        const safeBack = back && /^\/(?!\/)/.test(back) ? back : `/item/${id}`;
+        return r.ok ? redirect(im[2] === 'vote' ? safeBack : `/item/${id}`) : err(r);
       }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
@@ -173,6 +176,9 @@ export class WebUi {
     }
 
     // ---- screens ----
+    const canVote = s.who?.role === 'admin' || s.who?.role === 'client';
+    const isAdmin = s.who?.role === 'admin';
+    const currentUrl = `${url.pathname}${url.search}`;
     if (path === '/' || path === '/feed') {
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
@@ -184,7 +190,7 @@ export class WebUi {
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      return P('Feed', filterBar(url, '/', facets) + hits(items) + pager(url, '/', pageNum, hasNext), 200, '/');
+      return P('Feed', filterBar(url, '/', facets) + hits(items, form, currentUrl, canVote) + pager(url, '/', pageNum, hasNext), 200, '/');
     }
     if (path === '/search') {
       const q = url.searchParams.get('q') ?? '';
@@ -192,9 +198,9 @@ export class WebUi {
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
       if (!q.trim()) return P('Search', searchBox(q, url, facets), 200, '/search');
       const args: Record<string, unknown> = { q, limit: 50 };
-      for (const k of ['source', 'category', 'kind']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
+      for (const k of ['source', 'category', 'kind', 'starred']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
       const r = await call('search', args);
-      return r.ok ? P('Search', searchBox(q, url, facets) + hits(r.data as any[]), 200, '/search') : err(r);
+      return r.ok ? P('Search', searchBox(q, url, facets) + hits(r.data as any[], form, currentUrl, canVote), 200, '/search') : err(r);
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
     if (it) {
@@ -233,7 +239,7 @@ export class WebUi {
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
       const cr = await call('categories');   // the stored list (admin); others see the defaults and the API refuses their change
       const catList = Object.keys(cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category);
-      return P(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList), 200, '/');
+      return P(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }), 200, '/');
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -330,9 +336,10 @@ function facetSelect(name: string, label: string, buckets: FacetBucket[], select
 
 const searchBox = (q: string, url: URL, facets: Facets) => {
   const kindSel = `<div class="col-6 col-sm-auto"><select name=kind class="form-select form-select-sm" aria-label="kind"><option value="">kind</option>${ITEM_KINDS.map(o => `<option${url.searchParams.get('kind') === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
+  const starSel = `<div class="col-6 col-sm-auto"><select name=starred class="form-select form-select-sm" aria-label="starred"><option value="">starred</option><option value="true"${url.searchParams.get('starred') === 'true' ? ' selected' : ''}>true</option></select></div>`;
   return `<div class="card mb-3"><div class="card-body"><form action="/search">
     <div class="input-group mb-2"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" autofocus><button class="btn btn-primary">Search</button></div>
-    <div class="row g-2 align-items-center">${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${kindSel}</div>
+    <div class="row g-2 align-items-center">${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${kindSel}${starSel}</div>
   </form></div></div>`;
 };
 
@@ -358,22 +365,46 @@ function pager(url: URL, basePath: string, pageNum: number, hasNext: boolean): s
   </nav>`;
 }
 
-function hits(list: any[]): string {
+interface Votes { up: number; down: number; mine: 'up' | 'down' | null }
+
+function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => string, backUrl: string | null, canVote: boolean): string {
+  const up = Number(raw?.up ?? 0);
+  const down = Number(raw?.down ?? 0);
+  const mine = raw?.mine === 'up' || raw?.mine === 'down' ? raw.mine : null;
+  if (!canVote) {
+    if (!up && !down) return '';
+    return `<span class="text-secondary small" aria-label="Votes">👍 ${up} · 👎 ${down}</span>`;
+  }
+  const back = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
+  const upVal = mine === 'up' ? 'none' : 'up';
+  const downVal = mine === 'down' ? 'none' : 'down';
+  const upCls = mine === 'up' ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-secondary';
+  const downCls = mine === 'down' ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-outline-secondary';
+  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" aria-pressed="${mine === 'up'}">👍 ${up}</button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" aria-pressed="${mine === 'down'}">👎 ${down}</button></form>`;
+}
+
+function hits(list: any[], form?: () => string, backUrl: string | null = null, canVote = false): string {
   if (!list.length) return '<div class="card"><div class="card-body text-secondary">Nothing here.</div></div>';
   return `<div class="card"><div class="list-group list-group-flush">${list.map(h => {
     const unread = !h.read;
     const starred = Boolean(h.starred);
-    return `<div class="list-group-item">
-    <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2">
-      <div class="d-flex align-items-center gap-2">
+    const demoted = Boolean(h.demoted);
+    const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, canVote) : '';
+    return `<div class="list-group-item${demoted ? ' opacity-75' : ''}">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <div class="d-flex flex-wrap align-items-center gap-2">
         ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span>' : ''}
         <a href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(h.title || '(no title)')}</a>
         ${starred ? '<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">★</span>' : ''}
+        ${demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
       </div>
-      <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
-        <span class="badge bg-azure-lt">${esc(h.kind)}</span>
-        ${h.category ? `<span class="badge bg-secondary-lt">${esc(h.category)}</span>` : ''}
-        <span>${esc(h.source)}</span> · <span>${esc(String(h.created_at).slice(0, 10))}</span>
+      <div class="d-flex flex-wrap align-items-center gap-2 text-secondary small">
+        <div class="d-flex flex-wrap align-items-center gap-1">
+          <span class="badge bg-azure-lt">${esc(h.kind)}</span>
+          ${h.category ? `<span class="badge bg-secondary-lt">${esc(h.category)}</span>` : ''}
+          <span>${esc(h.source)}</span> · <span>${esc(String(h.created_at).slice(0, 10))}</span>
+        </div>
+        ${votesHtml}
       </div>
     </div>
     ${h.summary || h.snippet ? `<div class="text-secondary small mt-1">${esc(String(h.summary ?? h.snippet).replace(/<\/?b>/g, ''))}</div>` : ''}
@@ -384,7 +415,12 @@ function hits(list: any[]): string {
 const fmtCost = (c: unknown): string | null =>
   typeof c === 'number' && Number.isFinite(c) ? `${(c > 0 && c < 0.0001 ? c.toFixed(6) : c.toFixed(4))} USD` : null;
 
-function itemView(it: any, related: any[], runs: any[], form: () => string, reportRun: any = null, duplicates: any[] = [], citedItems: Map<number, { title: string; excerpt: string } | null> = new Map(), cats: string[] = Object.keys(DEFAULT_LABELS.category)): string {
+function itemView(
+  it: any, related: any[], runs: any[], form: () => string, reportRun: any = null,
+  duplicates: any[] = [], citedItems: Map<number, { title: string; excerpt: string } | null> = new Map(),
+  cats: string[] = Object.keys(DEFAULT_LABELS.category),
+  perms: { isAdmin: boolean; canVote: boolean } = { isAdmin: true, canVote: true },
+): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
   const curCategory: string = e.enrich?.categorize?.category ?? '';
@@ -421,21 +457,23 @@ function itemView(it: any, related: any[], runs: any[], form: () => string, repo
     <span>from <strong>${esc(it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
+    ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
   </div>
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3><p class="mb-2">${esc(sum.summary)}</p>${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<span class="badge bg-secondary-lt">${esc(t)}</span>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${research}
-  ${it.held ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
+  ${it.held && perms.isAdmin ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-    <div class="btn-list">
-      ${btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`)}
-      ${btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`)}
+    <div class="btn-list align-items-center">
+      ${voteControls(it.id, it.votes, form, null, perms.canVote)}
+      ${perms.isAdmin ? btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`) : ''}
+      ${perms.isAdmin ? btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`) : ''}
       ${btn('research', 'Research this', '', 'btn btn-outline-primary btn-sm')}
-      ${btn('archive', 'Archive')}
+      ${perms.isAdmin ? btn('archive', 'Archive') : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
     </div>
-    <div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>
+    ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
   </div>
   <div class="card mb-3"><div class="card-body"><pre class="memex-body mb-0">${esc(it.body)}</pre></div></div>
   ${sources}
