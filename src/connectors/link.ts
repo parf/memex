@@ -72,7 +72,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const { title, text } = readable(p.text, p.content_type);
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
       // the fetched page enters through the generic ingest as an update of the link item (D38)
-      await ingest(ctx.store, {
+      const got = await ingest(ctx.store, {
         kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (link.title || title || p.title || p.final_url || ctx.item.title).slice(0, 300),
         text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
         originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url },
@@ -82,8 +82,17 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       if (fin && fin !== ctx.item.source_key) await ctx.store.items.sighting(ctx.item.id, ctx.item.source, fin);
       await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', fetched_at: p.fetched_at } });
       await ctx.store.items.setRoute(ctx.item.id, 'content', { by: 'link connector' });
-      await ctx.store.jobs.add(ctx.item.id, 'enrich');
-      if (link.research) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
+      // H24: only new text re-runs paid work. The update itself queues enrich (ingest); a link skips triage
+      // at add (the connector sets its route), so its page is triaged here, for its category only.
+      if (got.status === 'updated') {
+        const now = await ctx.store.items.internal(ctx.item.id);
+        if (now && now.trust === 'trusted' && !now.held && (now.extra as any)?.ingest?.external_models === true) {
+          await ctx.store.jobs.add(ctx.item.id, 'enrich');
+          await ctx.store.jobs.add(ctx.item.id, 'triage');
+        }
+      }
+      // the person's research ask runs once: never again on a refetch, changed text or not
+      if (link.research && !(await ctx.store.jobs.ofItem(ctx.item.id)).some(j => j.step === 'research')) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
     },
   };
 }
