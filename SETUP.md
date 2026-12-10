@@ -30,7 +30,8 @@ You also need Bun 1.4.5 or newer and the `agent-bus` command on the PATH of whoe
 | `#memex/mail.in`, `#memex/folder.in`, `#memex/chat.in` | inboxes the connector agents send into | (records only) |
 
 Install the two packages (the checkout and `packages/memex-web`) into your runner under the names above
-and register the inbox records. The steps are the runner's own: see
+and register the three inboxes as `--kind=queue` records: a `#name` registered without a kind becomes an
+Agent. The steps are the runner's own: see
 [one package under several names](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/agents.md#give-one-package-several-configurations)
 and "Registering things" in the [command-line guide](https://github.com/parf/ai-agent-bus/blob/main/docs/user/cli.md).
 After a change, reload the runner and read what it loaded:
@@ -40,9 +41,15 @@ agent-bus call '<your runner>' --wait 15s reload
 agent-bus call '<your runner>' --wait 15s status
 ```
 
-The core needs about 2 GB of memory. It keeps its database under `db/` in the work directory the runner
-gives it and creates it on the first start. The executors need no network of their own: they reach the
-web only through `#ai` and `#fetch`.
+The core keeps its database under `db/` in the work directory the runner gives it and creates it on the
+first start. The executors need no network of their own: they reach the web only through `#ai` and `#fetch`.
+
+Give the `#memex` entry more room than the runner's defaults in its
+[limits](https://github.com/parf/ai-agent-bus/blob/main/docs/runner/configuration.md#limits): `limits.memory`
+of `2G` (the core needs about 2 GiB; the default is `512M`), and a `limits.disk` of about four times the
+database, because the work directory also holds the 7 daily backups (the default is `1G`; `20G` is a
+comfortable start). Above `limits.disk` the runner stops the agent until space is freed and the runner
+reloaded. The executors and `#memex/web` are fine on the defaults.
 
 Allow sends:
 - the executors may send to `#ai` (and research to `#fetch`); the core may send to the executors;
