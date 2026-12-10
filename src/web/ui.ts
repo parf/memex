@@ -753,6 +753,19 @@ function dayHeaderLabel(iso: string, now = new Date()): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
+export function routeLabel(route: string): string {
+  switch (route) {
+    case 'content': return 'Content';
+    case 'research-suggested': return 'Research suggested';
+    case 'research': return 'Researched';
+    case 'junk': return 'Junk';
+    case 'note': return 'Notes';
+    case 'unclear': return 'Unclear';
+    case 'ignore': return 'Ignored';
+    default: return route;
+  }
+}
+
 function toggleHref(url: URL, basePath: string, key: string, val: string | null): string {
   const q = new URLSearchParams(url.searchParams);
   q.delete('page');
@@ -795,7 +808,7 @@ function facetPanel(
       list.unshift({ value: selected, label: selected === '__uncategorized__' ? 'Uncategorized' : selected, count: 0 });
     }
     const allActive = !selected;
-    const reserveDot = secKey === 'source' && opts.isAdmin;
+    const reserveDot = secKey === 'source' && list.some(i => Boolean(i.prefixHtml));
     const dotSlot = reserveDot ? '<span class="mx-src-dot-slot" aria-hidden="true"></span>' : '';
     const rows = [
       `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link mx-facet-all"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">${dotSlot}All</span></a></li>`,
@@ -826,7 +839,7 @@ function facetPanel(
   });
 
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
-  const routeItems = facets.routes.map(b => ({ value: b.name, label: b.name, count: b.count }));
+  const routeItems = facets.routes.map(b => ({ value: b.name, label: routeLabel(b.name), count: b.count }));
 
   const body = renderSection('category', 'Category', 'category', catItems) +
     renderSection('source', 'Source', 'source', srcItems) +
@@ -1500,7 +1513,7 @@ function page(
       SETTINGS_NAV.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
     : '';
   const panelToggleBtn = opts.hasPanel
-    ? `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon me-2 mx-tip" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Toggle panel" title="Toggle panel (Ctrl+B)" data-tip="Toggle panel (Ctrl+B)">${icon(opts.panelCollapsed ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse')}</button>`
+    ? `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon me-2 mx-tip mx-panel-btn" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Toggle panel" title="Toggle panel (Ctrl+B)" data-tip="Toggle panel (Ctrl+B)"><span class="mx-icon-collapse">${icon('layout-sidebar-left-collapse')}</span><span class="mx-icon-expand">${icon('layout-sidebar-left-expand')}</span></button>`
     : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const html = `${head(title)}<body${opts.wide ? ' class="mx-wide"' : ''}><div class="page">

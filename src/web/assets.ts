@@ -197,15 +197,20 @@ const MEMEX_CSS = `.page-body,
     display: none;
   }
 }
+.mx-panel .card {
+  overflow: visible;
+}
 .mx-facet-sec {
   border-top: 1px solid var(--tblr-border-color);
-  padding-top: 0.75rem;
-  margin-top: 0.75rem;
+  padding: 0.75rem 0;
+  margin: 0;
 }
 .mx-facet-sec:first-child {
   border-top: 0;
   padding-top: 0;
-  margin-top: 0;
+}
+.mx-facet-sec:last-child {
+  padding-bottom: 0;
 }
 .mx-facet-sec > summary {
   cursor: pointer;
@@ -215,7 +220,7 @@ const MEMEX_CSS = `.page-body,
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--tblr-body-color);
-  padding: 0.375rem 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem calc(0.5rem + 3px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -226,14 +231,15 @@ const MEMEX_CSS = `.page-body,
 .mx-facet-list {
   list-style: none;
   margin: 0;
-  padding: 0 0 0.25rem;
+  padding: 0.25rem 0 0;
 }
 .mx-facet-link {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding: 0.3rem 0.5rem;
+  min-height: 30px;
+  padding: 0.25rem 0.5rem;
   border-radius: var(--tblr-border-radius);
   border-inline-start: 3px solid transparent;
   color: var(--tblr-body-color);
@@ -353,6 +359,10 @@ const MEMEX_CSS = `.page-body,
 [data-bs-theme="dark"] {
   --mx-title-read: #9aa7b8;
 }
+.mx-panel-btn[aria-expanded="true"] .mx-icon-expand,
+.mx-panel-btn[aria-expanded="false"] .mx-icon-collapse {
+  display: none;
+}
 .mx-tip {
   position: relative;
 }
@@ -378,6 +388,17 @@ const MEMEX_CSS = `.page-body,
   visibility: hidden;
   z-index: 1080;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.mx-panel .mx-tip[data-tip]::after,
+.mx-kind-icon.mx-tip[data-tip]::after,
+.mx-panel-btn.mx-tip[data-tip]::after {
+  left: 0;
+  transform: none;
+}
+.navbar-nav.order-md-last .mx-tip[data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 .mx-tip[data-tip]:hover::after,
 .mx-tip[data-tip]:focus-visible::after {
@@ -581,7 +602,7 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
 
   document.addEventListener('click', function (e) {
     var t = e.target;
-    if (!(t instanceof HTMLElement)) return;
+    if (!(t instanceof Element)) return;
     if (t.closest('[data-shortcuts-open]')) {
       e.preventDefault();
       openModal();
@@ -645,8 +666,8 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     }
   }
 
-  document.addEventListener('keydown', function (e) {
-    // Custom modifier combos (e.g. Ctrl+B / Cmd+B hook for sidebar)
+  window.addEventListener('keydown', function (e) {
+    // Custom modifier combos (e.g. Ctrl+B / Cmd+B hook for sidebar, capture phase so Firefox doesn't open Bookmarks)
     if ((e.ctrlKey || e.metaKey) && !(e.ctrlKey && e.metaKey) && !e.altKey && !e.shiftKey) {
       var modPrefix = e.metaKey ? 'meta+' : 'ctrl+';
       var modKey = modPrefix + String(e.key || '').toLowerCase();
@@ -764,13 +785,16 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
         return;
       }
     }
-  });
+  }, true);
 
   // 3. Left facet panel toggle (Ctrl+B, Cmd+B, "\\") and collapsible section cookies
   function togglePanel() {
     var shell = document.querySelector('.mx-feed-shell');
     if (!shell) return;
-    if (window.innerWidth < 1200) {
+    var isXl = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1200px)').matches
+      : window.innerWidth >= 1200;
+    if (!isXl) {
       var drawer = document.getElementById('mx-facets-drawer');
       if (!drawer) return;
       var bs = window.bootstrap && window.bootstrap.Offcanvas;
@@ -816,7 +840,7 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
 
   document.addEventListener('click', function (e) {
     var t = e.target;
-    if (!(t instanceof HTMLElement)) return;
+    if (!(t instanceof Element)) return;
     if (t.closest('[data-mx-panel-toggle]')) {
       e.preventDefault();
       togglePanel();
