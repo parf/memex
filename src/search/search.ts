@@ -24,6 +24,21 @@ export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1,
 export const VOTES = { searchWeight: 0.004, importance: 1, cap: 3 } as const;
 const voteBonus = (t: Tally | undefined) => Math.min(Math.max((t?.up ?? 0) - (t?.down ?? 0), 0), VOTES.cap);
 
+/**
+ * M34 HN-style gravity score for the "Important" order:
+ *   (points - demote) / (age_hours + 2)^1.8
+ * where `points` = 1 + effective upvotes (explicit upvotes + reader stars without an explicit vote),
+ * `demote` = explicit downvotes, and `age_hours` is quantised to whole minutes for deterministic reads.
+ */
+export function hnScore(createdAt: string, tally?: Pick<Tally, 'up' | 'down'>, nowMs = Date.now()): number {
+  const ts = Date.parse(createdAt);
+  const ageMin = Number.isFinite(ts) ? Math.floor(Math.max(0, nowMs - ts) / 60_000) : 0;
+  const ageHours = ageMin / 60;
+  const points = 1 + (tally?.up ?? 0);
+  const demote = tally?.down ?? 0;
+  return Math.round(((points - demote) / Math.pow(ageHours + 2, 1.8)) * 1e6) / 1e6;
+}
+
 export interface Hit {
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; source_title?: string | null; created_at: string;
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null; categories?: CatEntry[];
@@ -132,7 +147,8 @@ export async function search(
   if (o.order === 'newest') {
     hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.id - a.id);
   } else if (o.order === 'important') {
-    const imp = (h: Hit) => Number(ex(rows.get(h.id)!).enrich?.rank?.importance ?? 1) + VOTES.importance * voteBonus(tallies.get(h.id));
+    const nowMs = Date.now();
+    const imp = (h: Hit) => hnScore(rows.get(h.id)!.created_at, tallies.get(h.id), nowMs);
     hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || imp(b) - imp(a) || b.id - a.id);
   } else {
     hits.sort(byRank);
@@ -150,7 +166,7 @@ export async function feed(store: Store, p: Principal, o: ListOptions & { order?
   };
   const importance = (r: ItemRow) => Number(ex(r).enrich?.rank?.importance ?? 1);
   if (o.order === 'important') {
-    // the pool comes newest first with demoted items last (storage), then is ranked here
+    // the pool comes newest first with demoted items last (storage), then is ranked here by HN gravity score
     const rows = await store.items.list(p, { ...o, offset: 0, limit: Math.min((offset + limit) * 3, 500) });
     const [states, tallies, sourceTitles, rJobs] = await Promise.all([
       store.items.userStates(p.user, rows.map(r => r.id)),
@@ -158,7 +174,8 @@ export async function feed(store: Store, p: Principal, o: ListOptions & { order?
       sourceTitleMap(store),
       store.jobs.researchForItems(rows.map(r => r.id)),
     ]);
-    const hits = rows.map(r => toHit(r, summary(r), importance(r) + VOTES.importance * voteBonus(tallies.get(r.id)), [], states.get(r.id), tallies.get(r.id), sourceTitles, rJobs.get(r.id)));
+    const nowMs = Date.now();
+    const hits = rows.map(r => toHit(r, summary(r), hnScore(r.created_at, tallies.get(r.id), nowMs), [], states.get(r.id), tallies.get(r.id), sourceTitles, rJobs.get(r.id)));
     hits.sort(byRank);
     return hits.slice(offset, offset + limit);
   }
