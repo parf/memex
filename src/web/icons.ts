@@ -17,7 +17,8 @@ export type IconName =
   | 'archive-off'
   | 'trash'
   | 'plus'
-  | 'flask';
+  | 'flask'
+  | 'chevron-down';
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down']);
 
@@ -35,6 +36,7 @@ export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'trash', filled: false },
   { name: 'plus', filled: false },
   { name: 'flask', filled: false },
+  { name: 'chevron-down', filled: false },
 ];
 
 const iconKey = (name: IconName, filled: boolean) => `${filled ? 'filled' : 'outline'}/${name}`;

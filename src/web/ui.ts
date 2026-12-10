@@ -11,7 +11,7 @@ import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { isShortRequest } from '../research/marker.js';
-import { serveAsset } from './assets.js';
+import { assetUrl, serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
 import { esc } from './rss.js';
@@ -109,9 +109,13 @@ export class WebUi {
     const path = url.pathname;
     // Static UI assets (Tabler CSS/JS + memex.css) are served before session auth so the
     // unauthenticated /login screen renders with Tabler styling. Still gated by gateway hostAllowed.
+    if (path === '/favicon.ico') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
+      return new Response(null, { status: 302, headers: { location: assetUrl('memex-mark.svg'), 'cache-control': 'no-cache' } });
+    }
     if (path.startsWith('/assets/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
-      return serveAsset(path);
+      return serveAsset(path, url.searchParams.get('v'));
     }
     if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host });
     const sid = cookie(req, 'mx_s');
@@ -334,8 +338,11 @@ export class WebUi {
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
+      const total = feedTotal(url, facets, q);
       const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
-      return P('Feed', noticeHtml + filterBar(url, '/', facets, q, isAdmin) + hits(items, form, currentUrl, { canVote, isAdmin }) + pager(url, '/', pageNum, hasNext), 200, '/');
+      const topPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'top');
+      const bottomPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'bottom');
+      return P('Feed', noticeHtml + filterBar(url, '/', facets, q, isAdmin) + topPager + hits(items, form, currentUrl, { canVote, isAdmin }) + bottomPager, 200, '/');
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
@@ -588,19 +595,83 @@ function filterBar(url: URL, action: string, facets: Facets, q = '', isAdmin = f
   </form></div></div>`;
 }
 
-function pager(url: URL, basePath: string, pageNum: number, hasNext: boolean): string {
-  if (pageNum <= 1 && !hasNext) return '';
+export function pageNumbers(current: number, totalPages: number | null): (number | '…')[] {
+  if (totalPages === null) {
+    if (current <= 1) return [1];
+    if (current === 2) return [1, 2];
+    if (current === 3) return [1, 2, 3];
+    return [1, '…', current - 1, current];
+  }
+  if (totalPages <= 1) return [1];
+  const pages = new Set<number>([1, totalPages]);
+  for (let p = current - 1; p <= current + 1; p++) {
+    if (p >= 1 && p <= totalPages) pages.add(p);
+  }
+  const sorted = [...pages].sort((a, b) => a - b);
+  const out: (number | '…')[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
+function feedTotal(url: URL, facets: Facets, q: string): number | null {
+  if (q) return null;
+  const active = ['source', 'category', 'kind', 'read', 'starred', 'route'].filter(k => url.searchParams.get(k));
+  if (active.length === 0) return facets.sources.reduce((s, b) => s + b.count, 0);
+  if (active.length === 1 && active[0] === 'source') {
+    const src = url.searchParams.get('source')!;
+    return facets.sources.find(b => b.name === src)?.count ?? 0;
+  }
+  if (active.length === 1 && active[0] === 'category') {
+    const cat = url.searchParams.get('category')!;
+    return facets.categories.find(b => b.name === cat)?.count ?? 0;
+  }
+  return null;
+}
+
+export interface PaginationOpts {
+  page: number;
+  pageSize: number;
+  count: number;
+  hasNext: boolean;
+  total: number | null;
+}
+
+export function paginationBar(url: URL, basePath: string, o: PaginationOpts, pos: 'top' | 'bottom' = 'bottom'): string {
+  if (o.count <= 0 && o.page <= 1) return '';
+  const start = o.count > 0 ? (o.page - 1) * o.pageSize + 1 : 0;
+  const end = o.count > 0 ? start + o.count - 1 : 0;
+  const totalPages = o.total !== null ? Math.max(1, Math.ceil(o.total / o.pageSize)) : null;
+  const rangeText = o.count === 0
+    ? (o.total !== null ? `0 of ${o.total}` : '0 items')
+    : o.total !== null
+      ? `${start}–${end} of ${o.total}`
+      : `${start}–${end}${o.hasNext ? '+' : ''}`;
+  const singlePage = o.page <= 1 && !o.hasNext && (totalPages === null || totalPages <= 1);
+  if (singlePage) {
+    return pos === 'top' ? `<div class="text-secondary small mb-2">${esc(rangeText)}</div>` : '';
+  }
   const href = (p: number) => {
     const q = new URLSearchParams(url.searchParams);
     if (p <= 1) q.delete('page'); else q.set('page', String(p));
     const s = q.toString();
     return s ? `${basePath}?${s}` : basePath;
   };
-  return `<nav aria-label="Feed pages" class="mt-3 d-flex align-items-center justify-content-between">
-    <span class="text-secondary small">Page ${pageNum}</span>
-    <ul class="pagination m-0">
-      <li class="page-item${pageNum <= 1 ? ' disabled' : ''}">${pageNum > 1 ? `<a class="page-link" href="${esc(href(pageNum - 1))}">Previous</a>` : '<span class="page-link">Previous</span>'}</li>
-      <li class="page-item${hasNext ? '' : ' disabled'}">${hasNext ? `<a class="page-link" href="${esc(href(pageNum + 1))}">Next</a>` : '<span class="page-link">Next</span>'}</li>
+  const prevDisabled = o.page <= 1;
+  const nextDisabled = totalPages !== null ? o.page >= totalPages : !o.hasNext;
+  const nums = pageNumbers(o.page, totalPages).map(n => {
+    if (n === '…') return '<li class="page-item disabled"><span class="page-link" aria-hidden="true">…</span></li>';
+    if (n === o.page) return `<li class="page-item active" aria-current="page"><span class="page-link">${n}</span></li>`;
+    return `<li class="page-item"><a class="page-link" href="${esc(href(n))}">${n}</a></li>`;
+  }).join('');
+  return `<nav aria-label="Feed pages" class="d-flex flex-wrap align-items-center gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">
+    <span class="text-secondary small">${esc(rangeText)} ·</span>
+    <ul class="pagination pagination-sm m-0">
+      <li class="page-item${prevDisabled ? ' disabled' : ''}">${prevDisabled ? '<span class="page-link" aria-disabled="true">« Previous</span>' : `<a class="page-link" href="${esc(href(o.page - 1))}">« Previous</a>`}</li>
+      ${nums}
+      <li class="page-item${nextDisabled ? ' disabled' : ''}">${nextDisabled ? '<span class="page-link" aria-disabled="true">Next »</span>' : `<a class="page-link" href="${esc(href(o.page + 1))}">Next »</a>`}</li>
     </ul>
   </nav>`;
 }
@@ -909,7 +980,7 @@ function sourcesView(d: any, form: () => string): string {
 }
 
 function head(title: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg"><link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png"><link rel="stylesheet" href="/assets/tabler.min.css"><link rel="stylesheet" href="/assets/memex.css"><script src="/assets/tabler.min.js" defer></script><script src="/assets/memex.js" defer></script></head>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
 }
 
 function htmlResponse(html: string, status = 200): Response {
@@ -951,7 +1022,7 @@ function authPage(title: string, body: string, status = 200, meta: { version: st
   const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
     <div class="row align-items-center g-4">
       <div class="col-lg text-center text-lg-start">
-        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="/assets/memex-mark.svg" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
+        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
         ${MEMEX_HERO_SVG}
         <p class="text-secondary mb-3">A live, semantic, AI-backed knowledge base for teams or localhost. Memex collects notes, links, mail, chat and folders into one searchable memory, with AI summaries, bidirectional links and sourced research.</p>
         <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
@@ -996,7 +1067,7 @@ function page(
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
-        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="/assets/memex-mark.svg" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
+        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         ${form ? userBlock(who, form) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
       </div>

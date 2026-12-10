@@ -23,6 +23,7 @@ export function userBlock(who: Who | null, form: () => string): string {
       <summary class="btn btn-ghost-secondary btn-sm d-inline-flex align-items-center gap-2" aria-label="Account menu for ${esc(who.name)}">
         <span class="avatar avatar-xs rounded-circle bg-primary-lt fw-bold" aria-hidden="true">${initial}</span>
         <span>${esc(who.name)}</span>
+        ${icon('chevron-down')}
       </summary>
       <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
         <span class="dropdown-header">${esc(who.role)}</span>
