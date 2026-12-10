@@ -224,7 +224,7 @@ test('8b. the pages: chips on the feed and the item page, every ball class in me
   for (const page of ['/', `/item/${a}`]) {
     const html = await (await req(page, {}, sid)).text();
     expect(html).toContain('<span class="hb p100" aria-hidden="true"></span>home');
-    expect(html).toContain('title="software, 69% confidence"');
+    expect(html).toContain('data-tip="software, 69% confidence"');
     expect(html).toContain('class="hb p70"');
     expect(html).toContain('class="hb p30"');
     expect(html).not.toMatch(/\sstyle=/);
@@ -239,7 +239,7 @@ test('8. web chips: a ball class per weight, labels for screen readers, no inlin
   expect(html).toContain('class="hb p100"');
   expect(html).toContain('aria-label="software, chosen by a person"');
   expect(html).toContain('class="hb p70"');
-  expect(html).toContain('title="ai, 72% confidence"');
+  expect(html).toContain('data-tip="ai, 72% confidence"');
   expect(html).toContain('class="hb p30"');
   expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
   expect(html).not.toContain('style=');
