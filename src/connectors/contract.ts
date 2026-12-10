@@ -87,7 +87,11 @@ export class Connectors {
   async deliver(sourceName: string, d: Delivery, o: DeliverOptions): Promise<IngestResult[]> {
     const src = await this.store.sources.get(sourceName);
     if (!src) { await this.store.usage.couldNotIngest(sourceName, null, 'no such source', d.messageId); return []; }
-    if (!src.enabled) { await this.store.usage.couldNotIngest(sourceName, null, 'source is paused', d.messageId); return []; }
+    if (!src.enabled) {
+      await this.store.usage.couldNotIngest(sourceName, null, 'source is paused', d.messageId);
+      if (o.strict) throw new Error('source is paused');   // folder: FileScan keeps it and calls again after the resume
+      return [];
+    }
     const c = this.byName.get(src.connector);
     if (!c) { await this.store.usage.couldNotIngest(sourceName, null, `no connector ${src.connector}`, d.messageId); return []; }
     const results: IngestResult[] = [];

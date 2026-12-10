@@ -96,10 +96,8 @@ test('a rename into an excluded path leaves nothing live; a rename out of one cr
   await core.close();
 });
 
-// A rename that keeps the text (the usual rename) archives the old key, then ingest's duplicate check
-// (ingest.ts step 5a) finds that archived item by hash and leaves it archived: nothing is live. The same
-// cause as folder-delete.test.ts 3b (a file restored with the text it had); W5 fixes it in ingest.
-test.todo('a rename that keeps the text moves the item\'s key and it stays found', async () => {
+// A rename that keeps the text (the usual rename): fixed in ingest by removeKey/restoreRemoved (dev 0d942eb).
+test('a rename that keeps the text moves the item\'s key and it stays found', async () => {
   const { core, send, live, search } = await setup();
   await send(created('people/ann.md', WIKI['people/ann.md']));
   expect(await send({ change: 'renamed', path: 'people/ann-smith.md', old_path: 'people/ann.md', text: WIKI['people/ann.md'] })).toBe(FOLDER_OK);
@@ -177,6 +175,20 @@ test('the canary check, folder part: a secret inside an allowed wiki page is mas
   core.store.items.store = real;
   expect(a).toMatch(/^error: not stored/);
   expect(a).not.toContain('canaryCANARY');
+  await core.close();
+});
+
+test('a paused folder source answers "error: source is paused", so FileScan keeps the change and delivers it after the resume', async () => {
+  const { core, send, live } = await setup();
+  await send(created('people/ann.md', WIKI['people/ann.md']));
+  await core.store.sources.update('wiki', { enabled: false });
+  expect(await send({ change: 'deleted', path: 'people/ann.md' })).toBe('error: source is paused');
+  expect(await send(created('topics/new.md', 'new page'))).toBe('error: source is paused');
+  expect(await live()).toEqual(['wiki/people/ann.md']);
+  await core.store.sources.update('wiki', { enabled: true });
+  expect(await send({ change: 'deleted', path: 'people/ann.md' })).toBe(FOLDER_OK);              // FileScan's resend
+  expect(await send(created('topics/new.md', 'new page'))).toBe(FOLDER_OK);
+  expect(await live()).toEqual(['wiki/topics/new.md']);
   await core.close();
 });
 

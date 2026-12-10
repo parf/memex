@@ -228,7 +228,10 @@ export class Core {
       // FileScan is told ok only once every arrival is stored; a failure is answered as one, and it calls again (H29)
       rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log,
         mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, strict: kind === 'folder' });
-    } catch (e) { return `error: not stored: ${scanText(String((e as Error).message).slice(0, 160)).masked}`; }
+    } catch (e) {
+      const why = String((e as Error).message);
+      return why === 'source is paused' ? 'error: source is paused' : `error: not stored: ${scanText(why.slice(0, 160)).masked}`;
+    }
     if (rs.some(r => r.status === 'stored' || r.status === 'updated')) this.worker.wake();
     return kind === 'folder' ? FOLDER_OK : null;
   }
