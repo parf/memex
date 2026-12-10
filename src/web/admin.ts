@@ -141,12 +141,21 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
     <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models allowed</th><th>last run</th><th>last error</th></tr></thead>
     <tbody>${(st.sources ?? []).map((s: any) => `<tr><td class="fw-medium">${esc(s.name)}</td><td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td>${s.enabled ? 'on' : 'paused'}</td><td>${yesNo(s.external_models)}</td><td class="text-secondary small">${day(s.last_run)}</td><td class="text-danger small">${esc(s.last_error ?? '')}</td></tr>`).join('')}</tbody></table></div>`);
   const parked = card('Parked jobs', (st.parked ?? []).length ? `<div class="list-group list-group-flush">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div><div class="card-footer"><a href="/confirm">Retry or drop on To confirm</a></div>` : '<div class="card-body text-secondary">None.</div>');
+  const folders = (st.folders ?? []).length ? card('Folders (FileScan)', `<div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>source</th><th>FileScan</th><th>mode</th><th>tracked</th><th>items here</th><th>drift</th><th>pending</th><th>checked</th></tr></thead>
+    <tbody>${st.folders.map((f: any) => `<tr><td class="fw-medium">${esc(f.source)}</td>
+      <td>${f.paused ? `<span class="badge bg-red-lt">paused</span> <span class="small">${esc(f.paused.reason)}</span><div class="form-hint">Deletes are held: check the folder, then run <code>scan confirm:true</code> on ${esc(f.agent)}.</div>`
+        : f.answered_at ? '<span class="badge bg-green-lt">running</span>' : '<span class="text-secondary">not checked yet</span>'}${f.error ? `<div class="text-danger small">${esc(f.error)}</div>` : ''}</td>
+      <td class="small">${esc(f.effective_mode ?? '—')}</td><td>${esc(f.tracked ?? '—')}</td><td>${esc(f.items)}</td>
+      <td>${f.drift === null ? '—' : f.drift === 0 ? '0' : `<span class="text-warning">${esc(f.drift > 0 ? '+' + f.drift : f.drift)}</span>`}</td>
+      <td>${esc(f.pending ?? '—')}</td><td class="text-secondary small">${day(f.checked_at)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="card-footer text-secondary small">Drift is FileScan's tracked files minus memex's items of that source; files FileScan tracks but memex skips (excluded paths) count in it.</div>`) : '';
   const b = st.last_backup;
   const backup = card('Last backup check', `<div class="card-body">${b ? `backup ${day(b.at)} with ${esc(b.items)} items; ${b.checked_at ? `checked ${day(b.checked_at)}: ${b.check_ok ? '<span class="badge bg-green-lt">restore ok</span>' : '<span class="badge bg-red-lt">restore failed</span>'}` : 'not checked yet'}` : '<span class="text-secondary">No backup yet.</span>'}</div>`);
   const other = card('Other', `<div class="card-body"><div class="d-flex flex-wrap gap-3 small">
     <span>held by the secret scan: <strong>${esc(st.held_items ?? 0)}</strong></span><span>could not ingest (24 h): <strong>${esc(st.could_not_ingest_24h ?? 0)}</strong></span>
     <span>estimates waiting: <strong>${esc((st.estimates ?? []).length)}</strong></span><span>database schema: <strong>${esc(st.schema ?? '')}</strong></span></div></div>`);
-  return top + limit + arrivals + queues + parked + sources + backup + other;
+  return top + limit + arrivals + queues + parked + sources + folders + backup + other;
 }
 
 /** /groups: groups of principals, members, and shared sources (M28, admin only). */
