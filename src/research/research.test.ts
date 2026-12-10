@@ -369,3 +369,20 @@ test('triage uses updated stored categories immediately and preserves a person-s
   expect(((await s.items.get(admin, b.id!))!.extra as any).enrich.categorize).toMatchObject({ category: 'science', by_person: 'boss' });
   await s.close();
 });
+
+test('M24 triage: confidence below unclear_below routes the item to unclear', async () => {
+  const { s, t, w } = await setup();
+  const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'unc-1', title: 'ambiguous line', text: 'ambiguous line', original: enc('u') }, note, { maxOriginalBytes: 1e6 });
+  const base = makeDoors({ route: 'note', category: 'ai' }).doors;
+  const lowConf: ResearchDoors = {
+    ...base,
+    async decide(model) {
+      return { answers: { route: { choice: 'note', probabilities: { note: 0.45, junk: 0.40 } }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'd-low' };
+    },
+  };
+  await run(s, w, t, lowConf);
+  const it = await s.items.get(admin, a.id!);
+  expect(it?.route).toBe('unclear');
+  expect((it?.extra as any)?.route?.label).toBe('note');
+  await s.close();
+});

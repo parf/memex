@@ -16,6 +16,9 @@ test('words and options become one command', () => {
   expect(cliRequest(['add', 'green', 'tea', '--research']).cmd).toEqual({ op: 'add', args: { text: 'green tea', research: true, surface: 'cli' } });
   expect(cliRequest(['link', 'https://x.org/a', '--note', 'why']).cmd).toEqual({ op: 'link', args: { url: 'https://x.org/a', note: 'why', surface: 'cli' } });
   expect(cliRequest(['show', '7']).cmd).toEqual({ op: 'get', args: { id: 7 } });
+  expect(cliRequest(['junk']).cmd).toEqual({ op: 'folder', args: { name: 'junk' } });
+  expect(cliRequest(['unclear']).cmd).toEqual({ op: 'folder', args: { name: 'unclear' } });
+  expect(cliRequest(['proposals']).cmd).toEqual({ op: 'folder', args: { name: 'proposals' } });
   expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5 } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)
     .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', settings: { root: 'notes' }, external_models: false, accepts_research: true } });
