@@ -202,6 +202,14 @@ export class Api {
         const q = str(a, 'q', false);
         return store.items.facets(p, { ...filters(a, p), ...(q ? { q } : {}) });
       }
+      case 'tags': {
+        // M33 /tags: every tag the caller may see, with count and first seen
+        const sort = str(a, 'sort', false) ?? 'count';
+        if (!['count', 'name', 'newest'].includes(sort)) throw new Bad('bad-request', 'sort is count, name or newest');
+        const limit = num(a, 'limit', false) ?? 100, offset = num(a, 'offset', false) ?? 0;
+        if (limit < 1 || limit > 500 || offset < 0) throw new Bad('bad-request', 'limit is 1 to 500, offset 0 or more');
+        return store.items.tags(p, { sort: sort as 'count' | 'name' | 'newest', prefix: str(a, 'prefix', false), limit, offset });
+      }
       case 'runs': {
         const it = await this.item(p, a);
         const rows = await store.runs.ofItem(it.id);

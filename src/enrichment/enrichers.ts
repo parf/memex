@@ -1,6 +1,7 @@
 // Enrichment: the six enrichers (Enrichment.md). Free ones run in the core (dedup, rank, link);
 // summarize and embed run in one paid "enrich" job on the #memex/enrich executor; categorize comes
 // with the triage call (H43). Every result records what made it (H50); a person's correction stays.
+import { normTags } from '../core/tags.js';
 import type { StepContext, StepSpec } from './worker.js';
 import { simhash, explicitLinks } from './text.js';
 import { SUMMARIZE, id as instrId } from '../models/instructions.js';
@@ -88,7 +89,8 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       if (r.summary) {
         const v = r.summary as { title: string; summary: string; tags: string[] };
         const summary = cleanSummary(v.title, v.summary ?? '', ctx.item.title);
-        await putResult(ctx, 'summarize', { ...v, summary, model: r.text_model, instruction: instrId(SUMMARIZE), input_hash: ctx.item.content_hash, cut: Boolean(r.cut) });
+        // M33: tags in one spelling, also from an executor that predates it
+        await putResult(ctx, 'summarize', { ...v, tags: normTags(v.tags), summary, model: r.text_model, instruction: instrId(SUMMARIZE), input_hash: ctx.item.content_hash, cut: Boolean(r.cut) });
       }
       if (Array.isArray(r.chunks) && r.chunks.length) {
         const chunks = r.chunks.map((c: { ord: number; text: string; vector: number[] }) => ({ ord: c.ord, text: String(c.text), vector: checkVector(c.vector) }));

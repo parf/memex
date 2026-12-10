@@ -1,5 +1,6 @@
 // Storage: items, originals, sightings and per-user state. Every read of items passes the one
 // visibility filter below (H54): nothing reads items around it.
+import { normTag, normTags } from '../core/tags.js';
 import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
@@ -272,6 +273,8 @@ export class Items {
     uncategorized: number;
     kinds: { name: string; count: number }[];
     routes: { name: string; count: number }[];
+    topTags: { name: string; count: number }[];
+    newTags: { name: string; count: number; first_seen: string }[];
     total: number;
   }> {
     const q = o.q?.trim() || '';
@@ -321,14 +324,80 @@ export class Items {
     const routes = await this.db.query<{ name: string; count: number }>(
       `select i.route as name, count(*)::int as count from items i where ${rWhere} and coalesce(i.route, '') <> '' group by i.route order by count desc, name asc`, rp);
 
+    // M33 tags, under every active filter (a tag filter included: the counts narrow as tags are chosen).
+    // Top: the most used among items of the last 3 months. New: first seen in the last 2 weeks (the
+    // earliest visible item carrying it), not among the top 10, newest first.
+    const gp: unknown[] = [];
+    const gWhere = buildWhere(o, gp);
+    const tagRows = (await this.db.query<{ name: string; count: number; recent: number; first_seen: string; fresh: boolean }>(
+      `select t as name, count(*)::int as count,
+              count(*) filter (where i.created_at > now() - interval '3 months')::int as recent,
+              min(i.created_at) as first_seen, min(i.created_at) > now() - interval '14 days' as fresh
+       from items i, jsonb_array_elements_text(case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array' then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) t
+       where ${gWhere} group by t`, gp)).rows;
+    const top = tagRows.filter(t => t.recent > 0).sort((a, b) => b.recent - a.recent || a.name.localeCompare(b.name));
+    const top10 = new Set(top.slice(0, 10).map(t => t.name));
+    const topTags = top.slice(0, 50).map(t => ({ name: t.name, count: Number(t.recent) }));
+    const newTags = tagRows.filter(t => t.fresh && !top10.has(t.name))
+      .sort((a, b) => String(b.first_seen).localeCompare(String(a.first_seen)) || a.name.localeCompare(b.name))
+      .slice(0, 50).map(t => ({ name: t.name, count: Number(t.count), first_seen: new Date(t.first_seen).toISOString() }));
+
     return {
       sources,
       categories: categories.rows,
       uncategorized: uncatRes.rows[0]?.n ?? 0,
       kinds: kinds.rows,
       routes: routes.rows,
+      topTags,
+      newTags,
       total: totalRes.rows[0]?.n ?? 0,
     };
+  }
+
+  /**
+   * M33 /tags: every tag on items the principal may see (archived left out), with its count and the date
+   * it was first seen; sorted by count, name or newest; a prefix search (normalised like a tag); paged.
+   */
+  async tags(p: Principal, o: { sort?: 'count' | 'name' | 'newest'; prefix?: string; limit?: number; offset?: number } = {}):
+    Promise<{ tags: { name: string; count: number; first_seen: string }[]; total: number }> {
+    const params: unknown[] = [];
+    const vis = visibleSql(p, params, 'i');
+    let pre = '';
+    const prefix = o.prefix ? normTag(o.prefix) : '';
+    if (prefix) { params.push(prefix.replace(/[\\%_]/g, m => '\\' + m) + '%'); pre = `and t like $${params.length}`; }
+    const order = o.sort === 'name' ? 'name asc' : o.sort === 'newest' ? 'first_seen desc, name asc' : 'count desc, name asc';
+    const limit = Math.max(1, Math.min(Math.trunc(o.limit ?? 100), 500)), offset = Math.max(0, Math.trunc(o.offset ?? 0));
+    params.push(limit, offset);
+    const r = await this.db.query<{ name: string; count: number; first_seen: string; total: number }>(
+      `select t as name, count(*)::int as count, min(i.created_at) as first_seen, count(*) over ()::int as total
+       from items i, jsonb_array_elements_text(case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array' then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) t
+       where i.archived_at is null and ${vis} ${pre}
+       group by t order by ${order} limit $${params.length - 1} offset $${params.length}`, params);
+    const total = r.rows[0]?.total ?? (offset ? (await this.tags(p, { ...o, limit: 1, offset: 0 })).total : 0);
+    return { tags: r.rows.map(x => ({ name: x.name, count: Number(x.count), first_seen: new Date(x.first_seen).toISOString() })), total: Number(total) };
+  }
+
+  /**
+   * M33 backfill, at start: every stored tag list in one spelling (no model calls). Idempotent: a list
+   * already normalised is not written; done once per version (meta tags_normalized).
+   */
+  async normalizeTags(batch = 500): Promise<number> {
+    let changed = 0, after = 0;
+    for (;;) {
+      const rows = (await this.db.query<{ id: number; tags: unknown }>(
+        `select id, extra #> '{enrich,summarize,tags}' tags from items
+         where id > $1 and jsonb_typeof(extra #> '{enrich,summarize,tags}') = 'array' order by id limit $2`, [after, batch])).rows;
+      if (!rows.length) break;
+      for (const row of rows) {
+        const next = normTags(row.tags);
+        if (JSON.stringify(next) !== JSON.stringify(row.tags)) {
+          await this.db.query(`update items set extra = jsonb_set(extra, '{enrich,summarize,tags}', $2::jsonb) where id=$1`, [row.id, JSON.stringify(next)]);
+          changed++;
+        }
+      }
+      after = Number(rows[rows.length - 1].id);
+    }
+    return changed;
   }
 
   /** Visible non-archived items that share an original content_hash (D40) or near-copy link with id. */

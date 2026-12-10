@@ -296,6 +296,9 @@ create index if not exists source_shares_group on source_shares(group_name, sour
   // v10: an item's category is a list with weights (M30), kept in extra; the filter's membership test
   // uses this index. The lists themselves are filled in code at start (Items.backfillCategoryLists).
   `create index if not exists items_cat_list on items using gin ((extra #> '{enrich,categorize,list}') jsonb_path_ops);`,
+  // v11: tag membership (M33): the tag filter `extra #> '{enrich,summarize,tags}' @> '["tag"]'` uses this
+  // index. Tags are normalised in code at write and once at start (Items.normalizeTags).
+  `create index if not exists items_tags on items using gin ((extra #> '{enrich,summarize,tags}') jsonb_path_ops);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

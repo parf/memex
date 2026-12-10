@@ -121,6 +121,12 @@ export class Core {
     await this.connectors.ensureSource('link', 'link', this.s.owner);
     if (this.s.imapAgent && this.s.mailFolder) await this.connectors.ensureSource('mail', 'mail', this.s.owner, { imap_agent: this.s.imapAgent, folder: this.s.mailFolder }, { external_models: this.s.mailExternalModels });
     // M30: stored categories without a weighted list get one (no model call); a no-op once done
+    // M33: tags in one spelling, once (no model calls; a list already normalised is not written)
+    if ((await this.store.getMeta('tags_normalized')) !== '1') {
+      const n = await this.store.items.normalizeTags();
+      await this.store.setMeta('tags_normalized', '1');
+      this.log(`tags: ${n} items' tags written in one spelling`);
+    }
     const lists = await this.store.items.backfillCategoryLists(await knownCategories(this.store));
     if (lists.done) this.log(`categories: ${lists.done} items given a weighted list, ${lists.empty} of them with none at 30% or more (uncategorized)`);
     const inherited = await this.store.items.inheritCategories();
