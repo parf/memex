@@ -28,6 +28,8 @@ export interface Settings {
   webSessions: string;     // where #memex/web keeps sign-in sessions across restarts (web only; '' = memory)
   dailyUsd: number;        // hard daily limit on paid model and fetch calls
   workers: number;         // concurrent jobs in the core
+  recategorizeParallel: number;        // M31: categorize jobs at the executor at once (1–16)
+  recategorizeConfirmAboveUsd: number; // M31: a re-categorize costing more asks first
   researchModel: string;
   triageModel: string;
   maxModelChars: number;   // largest text sent to a model (H36)
@@ -108,6 +110,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     webSessions: work ? `${work}/web-sessions.json` : '',
     dailyUsd: num('daily_cents', 100) / 100,
     workers: num('workers', 4),
+    recategorizeParallel: Math.min(16, Math.max(1, Math.trunc(num('recategorize_parallel', 8)))),
+    recategorizeConfirmAboveUsd: Math.max(0, num('recategorize_confirm_above_usd', 1)),
     researchModel: str('research_model', 'perplexity/sonar'),
     triageModel: str('triage_model', 'typesafe/jev-1.14'),
     maxModelChars: num('max_model_chars', 12000),

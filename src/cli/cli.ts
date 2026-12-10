@@ -21,6 +21,8 @@ export const CLI_HELP = `memex <command> [options]
   confirm item <id> release|purge | confirm suggestion <id>
   usage | status | audit | principals | limit <usd> | backup [check]
   resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
+  categories recategorize [all|uncategorized|low] [--source s|--category c] | categories status [run] | categories stop <run>
+  categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
@@ -95,6 +97,10 @@ export function cliRequest(argv: string[]): CliRequest {
     if (typeof flags.source === 'string') a.source = flags.source;
     if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
   }
+  if (cmd.op === 'recategorize') {
+    if (typeof flags.source === 'string') { a.source = flags.source; delete a.scope; }
+    if (typeof flags.category === 'string') { a.category = flags.category; delete a.scope; }
+  }
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
@@ -167,6 +173,18 @@ export function format(op: string, data: any): string {
       return `${String(r.id).padStart(6)}  ${String(r.state ?? '').padEnd(7)}${cost}${r.report_item ? `  report #${r.report_item}` : ''}${r.note ? `  (${one(r.note)})` : ''}`;
     }).join('\n');
   }
+  if (op === 'recategorize' || op === 'recatstatus' || op === 'recatstop') {
+    if (!data?.run) return `nothing to categorize (${data?.scope ?? ''})`;
+    const usd = (n: unknown) => `${Number(n ?? 0).toFixed(4)} USD`;
+    if (data.jobs) {
+      const j = Object.entries(data.jobs as Record<string, number>).map(([k, n]) => `${k} ${n}`).join(', ') || 'no jobs';
+      return `run #${data.run} (${data.scope}): ${data.state}; ${data.items} items, estimate ${usd(data.cost_usd)}, spent ${usd(data.spent_usd)}; ${j}${data.note ? ` — ${data.note}` : ''}`;
+    }
+    return data.state === 'confirmed'
+      ? `run #${data.run}: ${data.items} items (${data.scope}), ~${usd(data.cost_usd)}: started — "memex categories status ${data.run}"`
+      : `run #${data.run}: ${data.items} items (${data.scope}), ~${usd(data.cost_usd)}, ${data.reason} — run "memex ${data.confirm}" to start`;
+  }
+  if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'resummarize') {
     if (data?.mode === 'sample') {
       if (!Array.isArray(data.samples) || !data.samples.length) return '(no stale items to sample)';

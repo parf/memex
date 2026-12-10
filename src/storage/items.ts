@@ -449,15 +449,19 @@ export class Items {
    * the request does not cascade and a person's pick on a report stays. With `requestId`, only that
    * request's items (after its triage); without, every such item (the backfill at start). Idempotent.
    */
-  async inheritCategories(requestId?: number): Promise<number> {
+  async inheritCategories(requestId?: number, o: { refresh?: boolean } = {}): Promise<number> {
     const params: unknown[] = [];
     const only = requestId === undefined ? '' : (params.push(requestId), `and q.id = $1`);
+    // refresh (M31: the request was categorized again): children that took the request's categories follow, unless a person set theirs
+    const empty = `jsonb_typeof(extra #> '{enrich,categorize}') is null`;
+    const refresh = o.refresh && requestId !== undefined
+      ? ` or ((extra #>> '{enrich,categorize,inherited_from}') = '${Number(requestId)}' and (extra #> '{enrich,categorize,by_person}') is null)` : '';
     const rows = (await this.db.query<{ id: number; req: number; c: any }>(
       `with kids as (
          select i.id, coalesce((i.extra->>'request_item')::bigint,
            (select (r.extra->>'request_item')::bigint from items r where r.id = (i.extra->>'cited_by_report')::bigint)) req
          from items i
-         where i.source = 'research' and jsonb_typeof(i.extra #> '{enrich,categorize}') is null
+         where i.source = 'research' and (${empty.replaceAll('extra', 'i.extra')}${refresh.replaceAll('extra', 'i.extra')})
            and (i.extra ? 'request_item' or i.extra ? 'cited_by_report'))
        select k.id, q.id req, q.extra #> '{enrich,categorize}' c
        from kids k join items q on q.id = k.req
@@ -467,7 +471,7 @@ export class Items {
       if (!val) continue;
       await this.db.query(
         `update items set extra = jsonb_set(jsonb_set(coalesce(extra, '{}'::jsonb), '{enrich}', coalesce(extra->'enrich', '{}'::jsonb), true), '{enrich,categorize}', $2::jsonb, true)
-         where id=$1 and jsonb_typeof(extra #> '{enrich,categorize}') is null`, [row.id, JSON.stringify(val)]);
+         where id=$1 and (${empty}${refresh})`, [row.id, JSON.stringify(val)]);
     }
     return rows.length;
   }

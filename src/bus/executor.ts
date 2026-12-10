@@ -4,7 +4,7 @@
 import type { Bus } from 'ai-agent-bus-sdk';
 import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
-import { runTriage, runFetch, runResearch, type ResearchDoors, type FetchedPage } from '../research/work.js';
+import { runTriage, runCategorize, runFetch, runResearch, type ResearchDoors, type FetchedPage } from '../research/work.js';
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
@@ -17,7 +17,7 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 
 /** The steps each executor runs. */
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
-  triage: ['triage'],
+  triage: ['triage', 'categorize'],
   enrich: ['enrich'],
   research: ['research', 'fetch'],
 };
@@ -79,6 +79,7 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
 async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; usage: unknown[] }> {
   switch (step) {
     case 'triage': return runTriage(d, p);
+    case 'categorize': return runCategorize(d, p);
     case 'fetch': return runFetch(d, p);
     case 'research': return runResearch(d, p);
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));

@@ -18,7 +18,8 @@ export class Usage {
    * Reserve money for one paid call before it is made (H47), atomically against the daily limit:
    * today's spending plus open reservations plus this one must stay within the limit.
    */
-  async reserve(jobId: number, itemId: number | null, purpose: string, amount: number, limit: number): Promise<boolean> {
+  async reserve(jobId: number, itemId: number | null, purpose: string, amount: number, limit: number,
+    ceiling?: { usd: number; since: string }): Promise<boolean | 'capped'> {
     return this.db.transaction(async tx => {
       await tx.query(`lock table reservations in exclusive mode`);
       const r = await tx.query<{ s: number; o: number }>(
@@ -26,6 +27,13 @@ export class Usage {
                 (select coalesce(sum(amount_usd),0) from reservations where settled_at is null and at::date = now()::date)::float8 o`);
       const { s, o } = r.rows[0];
       if (Number(s) + Number(o) + amount > limit + 1e-12) return false;
+      // M31: a run's ceiling (its confirmed cost), checked under the same lock, so calls in flight cannot overshoot it
+      if (ceiling) {
+        const c = await tx.query<{ s: number; o: number }>(
+          `select (select coalesce(sum(cost_usd),0) from usage where purpose=$1 and at >= $2)::float8 s,
+                  (select coalesce(sum(amount_usd),0) from reservations where purpose=$1 and settled_at is null and at >= $2)::float8 o`, [purpose, ceiling.since]);
+        if (Number(c.rows[0].s) + Number(c.rows[0].o) + amount > ceiling.usd + 1e-9) return 'capped';
+      }
       await tx.query(`insert into reservations(job_id,item_id,purpose,amount_usd) values($1,$2,$3,$4)`, [jobId, itemId, purpose, amount]);
       return true;
     });

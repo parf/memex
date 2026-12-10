@@ -19,6 +19,7 @@ import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
+import { RECAT_SOURCE, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -40,6 +41,8 @@ export interface ApiDeps {
   sync?: (source: string) => Promise<unknown>;
   /** The daily limit changed: the runtime uses the new value at once. */
   setDailyLimit?: (usd: number) => void;
+  /** M31: a re-categorize costing more than this (or more than today's remaining budget) waits for a confirm. */
+  recategorizeConfirmAboveUsd?: number;
   /** New work was written: the worker should look now. */
   wake?: () => void;
   log?: (m: string) => void;
@@ -448,7 +451,57 @@ export class Api {
           await tx.query(`insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`, [CATEGORIES_META_KEY, JSON.stringify(parsed.categories)]);
           await store.items.keepOnlyCategories(Object.keys(parsed.categories), tx);
         });
-        return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
+        const stopped = await stopActiveRuns(store, p.name);     // M31: a run made for the old list stops
+        return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview, ...(stopped ? { stopped_run: stopped } : {}) };
+      }
+
+      // ---- M31: categorize again ----
+      case 'recategorize': {
+        const source = str(a, 'source', false), category = str(a, 'category', false), sc = str(a, 'scope', false) ?? 'all';
+        if ([source, category, sc !== 'all' ? sc : undefined].filter(Boolean).length > 1) throw new Bad('bad-request', 'give one scope: all, uncategorized, low, source or category');
+        if (!['all', 'uncategorized', 'low'].includes(sc)) throw new Bad('bad-request', 'scope is all, uncategorized or low');
+        const scope: RecatScope = source ? { kind: 'source', source } : category ? { kind: 'category', category } : { kind: sc as 'all' | 'uncategorized' | 'low' };
+        const reason = `recat:${scopeText(scope)}`;
+        const active = await activeRun(store);
+        if (active?.state === 'confirmed') return { ...(await runStatus(store, active.id)), note: 'a run is going: wait for it or stop it' };
+        if (active && active.reason !== reason) throw new Bad('bad-request', `run ${active.id} (${active.reason.replace(/^recat:/, '')}) is waiting: confirm or stop it first`);
+        if (active) return { ...(await runStatus(store, active.id)), note: 'this run is waiting for a confirm' };
+        const ids = await scopeIds(store, scope);
+        if (!ids.length) return { run: null, scope: scopeText(scope), items: 0, cost_usd: 0, state: 'nothing' };
+        const per = await costPerItem(store);
+        const cost = Number((ids.length * per).toFixed(6));
+        const run = await store.sources.openEstimate(RECAT_SOURCE, reason);
+        await store.items.holdJobs(ids, 'categorize', run, -1);
+        await store.sources.addToEstimate(run, ids.length, ids.length, cost);
+        const left = (await this.d.budget.state()).left_usd;
+        const above = this.d.recategorizeConfirmAboveUsd ?? 1;
+        let state = 'waiting';
+        if (cost <= Math.min(left, above)) { await store.sources.decide(run, true, p.name); state = 'confirmed'; this.d.wake?.(); }
+        return { run, scope: scopeText(scope), items: ids.length, calls: ids.length, cost_usd: cost, per_item_usd: per, state,
+          ...(state === 'waiting' ? { reason: cost > left ? 'more than today\'s remaining budget' : `more than ${above} USD`, confirm: `confirm estimate ${run} yes` } : {}) };
+      }
+      case 'recatstatus': {
+        const id = num(a, 'run', false) ?? (await activeRun(store))?.id
+          ?? Number((await store.db.query<{ id: number }>(`select id from estimates where source=$1 order by id desc limit 1`, [RECAT_SOURCE])).rows[0]?.id ?? 0);
+        const st = id ? await runStatus(store, id) : null;
+        if (!st) throw new Bad('not-found', 'no re-categorize run');
+        return st;
+      }
+      case 'recatstop': {
+        const id = num(a, 'run')!;
+        const dropped = await stopRun(store, id, 'stopped', p.name);
+        const st = await runStatus(store, id);
+        if (!st) throw new Bad('not-found', 'no such run');
+        return { ...st, dropped };
+      }
+      case 'renamecategory': {
+        const raw = a.from;
+        const from = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map(x => String(x).trim()).filter(Boolean);
+        const to = str(a, 'to')!.trim();
+        let r;
+        try { r = await renameCategories(store, from, to, str(a, 'description', false)); } catch (e) { throw new Bad('bad-request', (e as Error).message); }
+        const stopped = await stopActiveRuns(store, p.name);
+        return { from, to, items: r.items, categories: r.categories, ...(stopped ? { stopped_run: stopped } : {}) };
       }
     }
     throw new Bad('bad-request', `unknown operation ${op}`);

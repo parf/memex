@@ -28,6 +28,7 @@ import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
 import { LocalNames } from './names.js';
+import { categorizeStep } from '../core/recategorize.js';
 import { readStatus, lastWatch, saveWatch, pausedText, WATCH_TIMEOUT_MS, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 
@@ -90,14 +91,15 @@ export class Core {
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow }),
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
+      categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars }),
     ];
     this.worker = new Worker(store, this.budget, transport, {
-      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5,
+      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel },
       log: m => { log(m); if (/^job \d+ \S+ parked:/.test(m)) void this.alert('job-parked', m.split(':')[0]); },
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
-      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
+      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), log,

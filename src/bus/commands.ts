@@ -88,6 +88,20 @@ export function parseCommand(body: string): Command {
     }
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
+    case 'categories': {
+      // M31: categorize again, its status and stop; renames and merges
+      const sub = parts[0];
+      if (!sub) return { op: 'categories', args: {} };
+      if (sub === 'recategorize') {
+        const sc = parts[1] ?? 'all';
+        if (!['all', 'uncategorized', 'low'].includes(sc)) throw new Error('usage: categories recategorize [all|uncategorized|low]');
+        return { op: 'recategorize', args: { scope: sc } };
+      }
+      if (sub === 'status') return { op: 'recatstatus', args: parts[1] ? { run: Number(parts[1]) } : {} };
+      if (sub === 'stop') { need(2, 'categories stop <run>'); return { op: 'recatstop', args: { run: Number(parts[1]) } }; }
+      if (sub === 'rename' || sub === 'merge') { need(3, 'categories rename <from>[,<from>…] <to>'); return { op: 'renamecategory', args: { from: parts[1].split(','), to: parts[2] } }; }
+      throw new Error('usage: categories [recategorize [all|uncategorized|low] | status [run] | stop <run> | rename <from>[,<from>…] <to>]');
+    }
     case 'resummarize': {
       if (parts[0] === 'sample') {
         if (parts[1] === undefined) return { op: 'resummarize', args: { sample: 20 } };

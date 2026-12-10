@@ -39,6 +39,8 @@ export const jobIdOf = (topic: string | undefined) => (topic && /^job:\d+$/.test
 
 export interface WorkerOptions {
   concurrency: number;      // jobs leased at once
+  /** M31: at most this many jobs of a step running (sent, waiting for the executor) at once */
+  stepCaps?: Record<string, number>;
   maxAttempts: number;
   baseDelaySec: number;
   log: (m: string) => void;
@@ -71,13 +73,24 @@ export class Worker {
     if (today !== this.lastDay) { this.lastDay = today; await this.store.jobs.release('daily_limit'); }
     let started = 0;
     while (!this.stopping && this.inFlight < this.o.concurrency) {
-      const job = await this.store.jobs.lease(600, [...this.steps.keys()]);
+      const job = await this.store.jobs.lease(600, await this.open());
       if (!job) break;
       started++;
       this.inFlight++;
       this.start(job).catch(e => this.o.log(`job ${job.id} ${job.step}: ${(e as Error).message}`)).finally(() => { this.inFlight--; });
     }
     return started;
+  }
+
+  /** The steps that may start now: a capped step with its cap of jobs running waits. */
+  private async open(): Promise<string[]> {
+    const all = [...this.steps.keys()];
+    const caps = this.o.stepCaps ?? {};
+    const capped = Object.keys(caps).filter(k => this.steps.has(k));
+    if (!capped.length) return all;
+    const r = await this.store.db.query<{ step: string; n: number }>(`select step, count(*)::int n from jobs where state='running' and step = any($1) group by step`, [capped]);
+    const full = new Set(r.rows.filter(x => Number(x.n) >= caps[x.step]).map(x => x.step));
+    return all.filter(k => !full.has(k));
   }
 
   /** Run until stopped; a wake() starts the next pass at once. */
@@ -119,7 +132,13 @@ export class Worker {
         await this.store.jobs.finish(job.id, { skipped: reason });
         return;
       }
-      if (spec.paid && !(await this.budget.reserve(job.id, item.id, job.step))) {
+      const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step) : true;
+      if (ok === 'capped') {
+        await this.store.db.query(`update jobs set state='dropped', error='the run reached its estimate', updated_at=now() where id=$1`, [job.id]);
+        this.o.log(`job ${job.id} ${job.step} dropped: the run reached its estimate`);
+        return;
+      }
+      if (!ok) {
         await this.store.jobs.wait(job.id, 'daily_limit');
         this.o.log(`job ${job.id} ${job.step} waits: daily limit reached`);
         return;
