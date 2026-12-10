@@ -825,6 +825,19 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     if (t.closest('[data-mx-wide-toggle]')) {
       e.preventDefault();
       toggleWide();
+      return;
+    }
+    var copyBtn = t.closest('[data-mx-copy]');
+    if (copyBtn instanceof HTMLElement) {
+      e.preventDefault();
+      var val = copyBtn.getAttribute('data-mx-copy') || '';
+      if (val && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(val).then(function () {
+          var prev = copyBtn.getAttribute('data-tip') || 'Copy URL';
+          copyBtn.setAttribute('data-tip', 'Copied');
+          window.setTimeout(function () { copyBtn.setAttribute('data-tip', prev); }, 1500);
+        }).catch(function () {});
+      }
     }
   });
 

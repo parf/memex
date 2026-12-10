@@ -794,7 +794,7 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
   expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
   expect(itemAfterUp).toContain('<span>1</span>');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mx-act-pressed memex-icon-btn" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="true"');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mx-act-pressed memex-icon-btn mx-tip" aria-label="Thumbs up" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="true"');
   expect(itemAfterUp).toContain('Mark read');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
@@ -1835,7 +1835,7 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   // Card hooks, Report · N sources badge, <=2 tags + +1, day header
   expect(openHtml).toContain(`id="i${a.id}"`);
   expect(openHtml).toContain(`data-item-id="${a.id}"`);
-  expect(openHtml).toContain('Report · 2 sources');
+  expect(openHtml).toContain('2 sources');
   expect(openHtml).toContain('class="hb p');
   expect(openHtml).toContain('#tea');
   expect(openHtml).toContain('#green');
@@ -1909,8 +1909,8 @@ test('star-hover: unstarred feed card star hidden until hover/focus/selected, st
   const feedHtml = await (await req('/', { headers: cookie })).text();
   const unstarredCard = feedHtml.slice(feedHtml.indexOf(`id="i${a.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${a.id}"`)));
   const starredCard = feedHtml.slice(feedHtml.indexOf(`id="i${b.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${b.id}"`)));
-  expect(unstarredCard).toContain('btn-ghost-secondary" aria-label="Star" title="Star (s)" aria-pressed="false" data-shortcut-action="star"');
-  expect(starredCard).toContain('btn-warning" aria-label="Unstar" title="Unstar (s)" aria-pressed="true" data-shortcut-action="star"');
+  expect(unstarredCard).toContain('btn-ghost-secondary" aria-label="Star" title="Star (s)" data-tip="Star (s)" aria-pressed="false" data-shortcut-action="star"');
+  expect(starredCard).toContain('btn-warning" aria-label="Unstar" title="Unstar (s)" data-tip="Unstar (s)" aria-pressed="true" data-shortcut-action="star"');
 
   // CSS hides only unstarred card star via opacity: 0 (no layout shift), reveals on hover/focus-within/selected & hover:none
   const css = await (await req('/assets/memex.css')).text();
@@ -2076,7 +2076,7 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   expect(feedHtml).toContain('icon-tabler-settings');
   expect(feedHtml).toContain('<kbd>g</kbd> <kbd>,</kbd>');
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
-  expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1" aria-label="Settings"');
+  expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings"');
   const clientFeed = await (await req('/', { headers: clientCookie })).text();
   expect(clientFeed).not.toContain('aria-label="Settings"');
 
@@ -2094,6 +2094,81 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   expect(tagFiltered).toContain('href="/?source=note&amp;tag=tea"'); // removing machine-learning keeps source & tea
   expect(tagFiltered).toContain('aria-label="Remove tag tea"');
   expect(tagFiltered).toContain('href="/?source=note&amp;tag=machine-learning"'); // removing tea keeps source & machine-learning
+
+  await core.close();
+});
+
+test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, source titles & non-ok dots, shortUrl + copy + http(s)-only links', async () => {
+  const { safeHttpUrl, shortUrl } = await import('../core/url');
+  expect(shortUrl('https://www.example.com/very/long/middle/path/article-name?id=42', 48)).toBe('example.com/…/article-name?id=42');
+  expect(shortUrl('https://xn--mnchen-3ya.de/guides/tea', 48)).toBe('münchen.de/guides/tea');
+  expect(safeHttpUrl('javascript:alert(1)')).toBeNull();
+  expect(safeHttpUrl('data:text/html,hi')).toBeNull();
+  expect(safeHttpUrl('https://example.org/p')).toBe('https://example.org/p');
+
+  const { core, req, admin } = await setup();
+  // Create a paused source and an errored source + a healthy source
+  await core.connectors.ensureSource('bad_src', 'note', 'owner', { title: 'Bad Feed' });
+  await core.store.db.query(`update sources set last_error='timeout fetching', last_run=now() where name='bad_src'`);
+  await core.connectors.ensureSource('paused_src', 'note', 'owner', { title: 'Paused Feed' });
+  await core.store.sources.update('paused_src', { enabled: false });
+
+  const itemOk = await core.store.items.store({
+    kind: 'page', source: 'research', sourceKey: 'm-1', contentHash: 'mh-1', title: 'Article With URL', body: 'body 1',
+    url: 'https://www.example.com/blog/2026/05/deep-dive-oolong-tea?ref=1',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('body 1'), truncated: false },
+  });
+  const itemBadUrl = await core.store.items.store({
+    kind: 'note', source: 'bad_src', sourceKey: 'm-2', contentHash: 'mh-2', title: 'Bad Scheme Item', body: 'body 2',
+    url: 'javascript:alert(1)',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('body 2'), truncated: false },
+  });
+  await core.store.items.store({
+    kind: 'note', source: 'paused_src', sourceKey: 'm-3', contentHash: 'mh-3', title: 'Paused Item', body: 'body 3',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('body 3'), truncated: false },
+  });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  // (F) Single panel toggle in navbar before logo, no search-row menu-2 button
+  const feedHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
+  expect(feedHtml).toContain('data-mx-panel-toggle');
+  expect(feedHtml).toContain('data-tip="Toggle panel (Ctrl+B)"');
+  expect(feedHtml).not.toContain('aria-label="Open filters"');
+
+  // (H) Full width toggle + server-side mx_wide=1
+  expect(feedHtml).toContain('data-mx-wide-toggle');
+  expect(feedHtml).toContain('data-tip="Full width (w)"');
+  expect(feedHtml).toContain('<kbd>w</kbd>');
+  const wideHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_wide=1` } })).text();
+  expect(wideHtml).toContain('<body class="mx-wide">');
+  expect(wideHtml).toContain('container-fluid px-3 px-xl-4');
+
+  // (I) & (J) Instant .mx-tip on kind icon ("Web page"), source title linked in footer
+  expect(feedHtml).toContain('data-tip="Web page"');
+  expect(feedHtml).toContain('href="/?source=research"');
+  expect(feedHtml).toContain('>Research</a>');
+
+  // (L) Source dots only for non-ok sources (red for bad_src, amber for paused_src, none for healthy)
+  expect(feedHtml).toContain('mx-src-dot mx-tip bg-danger');
+  expect(feedHtml).toContain('Last run failed: timeout fetching');
+  expect(feedHtml).toContain('mx-src-dot mx-tip bg-warning');
+  expect(feedHtml).not.toContain('mx-src-dot bg-green');
+
+  // (M) Card URL line (shortened, rel=noopener noreferrer, external-link), javascript: never linked, item page full URL + copy button
+  expect(feedHtml).toContain('example.com/…/deep-dive-oolong-tea?ref=1');
+  expect(feedHtml).toContain('target="_blank" rel="noopener noreferrer"');
+  expect(feedHtml).toContain('icon-tabler-external-link');
+  expect(feedHtml).not.toContain('href="javascript:alert(1)"');
+
+  const itemHtml = await (await req(`/item/${itemOk.id}`, { headers: { cookie: sidCookie } })).text();
+  expect(itemHtml).toContain(`data-mx-copy="https://www.example.com/blog/2026/05/deep-dive-oolong-tea?ref=1"`);
+  expect(itemHtml).toContain('icon-tabler-copy');
+  expect(itemHtml).toContain('from <strong>Research</strong>');
+
+  const badItemHtml = await (await req(`/item/${itemBadUrl.id}`, { headers: { cookie: sidCookie } })).text();
+  expect(badItemHtml).not.toContain('href="javascript:alert(1)"');
 
   await core.close();
 });

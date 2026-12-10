@@ -13,6 +13,7 @@ import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { normTag, normTags } from '../core/tags.js';
+import { safeHttpUrl, shortUrl } from '../core/url.js';
 import { isShortRequest } from '../research/marker.js';
 import { assetUrl, serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
@@ -1082,14 +1083,19 @@ function hits(
     const sourcesBadge = isReport && citeCount !== null
       ? `<span class="badge bg-purple-lt">${citeCount} source${citeCount === 1 ? '' : 's'}</span>`
       : '';
+    const cardSafeUrl = safeHttpUrl(h.url);
+    const cardUrlHtml = cardSafeUrl
+      ? `<div class="mx-card-url mb-1"><a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="text-secondary small d-inline-flex align-items-center gap-1 mx-tip text-decoration-none" data-tip="${esc(cardSafeUrl)}" aria-label="${esc(cardSafeUrl)}"><span>${esc(shortUrl(cardSafeUrl))}</span>${icon('external-link')}</a></div>`
+      : '';
 
     return `<article id="i${h.id}" class="card mx-card${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
       <div class="card-body d-flex flex-column p-3">
-        <div class="mx-card-head d-flex align-items-start gap-2 mb-2">
+        <div class="mx-card-head d-flex align-items-start gap-2 mb-1">
           <span class="mx-kind-icon mx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(h.kind))}" aria-label="${esc(kindLabel(h.kind))}">${kindIcon(h.kind)}</span>
           <h3 class="mx-title mx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
           <div class="mx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${adminActions}${starBtn}</div>
         </div>
+        ${cardUrlHtml}
         ${summaryHtml}
         <div class="mx-card-footer mt-auto pt-2 border-top">
           <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
@@ -1172,13 +1178,17 @@ function itemView(
   const categoryForm = `<form method=post action="/item/${it.id}/category" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-category">Category</label><select id="item-category" name=category class="form-select form-select-sm w-auto" data-autosubmit><option value=""${curCategory ? '' : ' selected'} disabled>choose…</option>${cats.map(c => `<option value="${esc(c)}"${curCategory === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
   const backField = `<input type=hidden name=back value="${esc(backUrl)}">`;
   const delHref = `/item/${it.id}/delete?back=${encodeURIComponent(backUrl)}`;
+  const itemSafeUrl = safeHttpUrl(it.url);
+  const itemUrlHtml = itemSafeUrl
+    ? `<span class="d-inline-flex align-items-center gap-1">· <a href="${esc(itemSafeUrl)}" target="_blank" rel="noopener noreferrer" class="d-inline-flex align-items-center gap-1 text-break">${esc(itemSafeUrl)}${icon('external-link')}</a><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" data-mx-copy="${esc(itemSafeUrl)}" aria-label="Copy URL" title="Copy URL" data-tip="Copy URL">${icon('copy')}</button></span>`
+    : '';
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="badge bg-azure-lt">${esc(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
     ${curRoute ? `<span class="badge bg-purple-lt">${esc(curRoute)}</span>` : ''}
     <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
-    ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
+    ${itemUrlHtml}
     ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
     ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
