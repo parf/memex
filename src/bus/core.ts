@@ -92,15 +92,15 @@ export class Core {
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow }),
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
-      categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars }),
+      categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
     ];
     this.worker = new Worker(store, this.budget, transport, {
-      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel, triage: 2 },
+      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel * s.recategorizePack, triage: 2 },   // running jobs: parallel calls of up to pack items
       log: m => { log(m); if (/^job \d+ \S+ parked:/.test(m)) void this.alert('job-parked', m.split(':')[0]); },
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
-      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
+      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), log,

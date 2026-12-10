@@ -47,6 +47,54 @@ export async function runCategorize(d: ResearchDoors, p: { text: string; cut: bo
   };
 }
 
+/** One item of a packed categorize call: its job, and the same text a single call sends. */
+export interface PackItem { job: number; text: string; cut: boolean; model: string; instruction: { name: string; version: number; text: string }; labels: { category: Record<string, string> } }
+
+/** The state of a packed call (the Jev spike's format A, 2026-12-09): one question per item, q1..qN. */
+export const packState = (n: number) => `A personal knowledge base sorts ${n} separate items. Each question q1..q${n} holds one item in its instructions. Categorize each item independently of the others.`;
+
+/**
+ * Bulk categorize (M31, the spike's format A): one decide call for up to N items, each item in its own
+ * question's instructions, keyed q1..qN (item ids are never sent); the cost split evenly. An item whose
+ * answer is missing or not a stored category, or every item when the call fails, falls back to a
+ * single call. One result per job: { pack: { [job]: { ok, result, usage } } }.
+ */
+export async function runCategorizePack(d: ResearchDoors, p: { size?: number; items: PackItem[] }) {
+  const items = p.items ?? [];
+  if (!items.length) throw new Error('an empty pack');
+  const first = items[0];
+  const single = `${first.instruction.name}@${first.instruction.version}`;
+  const packed = `${single}+pack${p.size ?? items.length}`;
+  const criteria = first.labels.category;
+  const known = Object.keys(criteria);
+  const questions = Object.fromEntries(items.map((it, i) => [`q${i + 1}`, {
+    type: 'choice', instructions: `${first.instruction.text}\nThe item for this question:\n<item>\n${it.text}\n</item>`, criteria }]));
+  let r: Awaited<ReturnType<ResearchDoors['decide']>> | null = null;
+  try { r = await d.decide(first.model, packState(items.length), questions); } catch { r = null; }
+  const share = r ? Number(r.cost ?? 0) / items.length : 0;
+  const out: Record<string, { ok: boolean; result?: unknown; error?: string; usage: UsageOut[] }> = {};
+  const again: { it: PackItem; usage: UsageOut[] }[] = [];
+  items.forEach((it, i) => {
+    const usage: UsageOut[] = r ? [{ purpose: 'categorize', model: r.model, cost: share, inputChars: it.text.length, cut: it.cut, messageId: r.messageId, instruction: packed }] : [];
+    const a = r?.answers?.[`q${i + 1}`];
+    const probs = a?.probabilities && typeof a.probabilities === 'object' ? a.probabilities : null;
+    if (a && known.includes(a.choice)) out[it.job] = { ok: true, result: { category: a.choice, scores: probs, model: r!.model, instruction: packed }, usage };
+    else again.push({ it, usage });
+  });
+  // the fallback: single calls, a few at a time
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, again.length) }, async () => {
+    while (next < again.length) {
+      const { it, usage } = again[next++];
+      try {
+        const s = await runCategorize(d, it);
+        out[it.job] = { ok: true, result: { ...s.result, instruction: single, fallback: true }, usage: [...usage, ...s.usage] };
+      } catch (e) { out[it.job] = { ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), usage }; }
+    }
+  }));
+  return { result: { pack: out, packed: items.length - again.length, single: again.length }, usage: [] as UsageOut[] };
+}
+
 // ---- one fetch: the link connector's "fetch this address into an item" ----
 
 export async function runFetch(d: ResearchDoors, p: { url: string; etag?: string | null; last_modified?: string | null }) {

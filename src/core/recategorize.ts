@@ -118,12 +118,15 @@ export async function notEligible(store: Store, scope: RecatScope): Promise<Reco
  * Cost per item, a ceiling: the mean actual triage-or-categorize cost per item of the last 7 days +20%,
  * never below the flat estimate (cheap triage calls must not make a categorize run cap at once).
  */
-export async function costPerItem(store: Store): Promise<number> {
+export async function costPerItem(store: Store, pack = 1): Promise<number> {
+  // packed (bulk) runs: the packed calls' own mean, with their own floor (the spike: ~$0.063 per 1000)
+  const packed = pack > 1;
   const r = await store.db.query<{ m: number | null; n: number }>(
     `select avg(c)::float8 m, count(*)::int n from (select item_id, sum(cost_usd) c from usage
-       where purpose in ('triage','categorize') and item_id is not null and cost_usd > 0 and at > now() - interval '7 days' group by item_id, date_trunc('minute', at)) x`);
+       where ${packed ? `purpose = 'categorize' and instruction like '%+pack%'` : `purpose in ('triage','categorize')`}
+         and item_id is not null and cost_usd > 0 and at > now() - interval '7 days' group by item_id, date_trunc('minute', at)) x`);
   const m = r.rows[0]?.m;
-  const flat = ESTIMATE_USD.categorize ?? 0.002;
+  const flat = packed ? ESTIMATE_USD.categorize_pack ?? 0.0001 : ESTIMATE_USD.categorize ?? 0.002;
   return m && Number(r.rows[0].n) >= 5 ? Math.max(flat, Number((Number(m) * 1.2).toFixed(6))) : flat;
 }
 
@@ -198,9 +201,11 @@ export async function runCeiling(store: Store, jobId: number): Promise<{ estimat
 }
 
 /** The category-only step, on the triage executor. */
-export function categorizeStep(o: { executor: string; model: string; maxModelChars: number; labels?: Record<string, string> }): StepSpec {
+export function categorizeStep(o: { executor: string; model: string; maxModelChars: number; labels?: Record<string, string>; pack?: number }): StepSpec {
   return {
     name: 'categorize', paid: true, executor: o.executor, leaseSec: 180,
+    // bulk: up to `pack` items in one call (the spike's format A); 1 = one call per item
+    ...((o.pack ?? 1) > 1 ? { pack: o.pack, packStep: 'categorize_pack' } : {}),
     async build(ctx) {
       // checked again at send time: a waiting run can sit for days
       // held and trust are the worker's paid gate too (mayCallModel, before build); checked here as well, so this
@@ -222,7 +227,7 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
       // an answer outside the list with no scores is refused (the job retries), never stored as "no category"
       if (!scores && !known.includes(r?.category)) throw new Error(`categorize: ${String(r?.category).slice(0, 40)} is not a stored category`);
       const list: CatEntry[] = scores ? categoryList(scores, known) : [{ category: r.category, weight: CAT_UNSCORED }];
-      const val = { category: list[0]?.category ?? null, list, scores, model: r.model, instruction: instrId(CATEGORIZE), input_hash: ctx.item.content_hash,
+      const val = { category: list[0]?.category ?? null, list, scores, model: r.model, instruction: typeof r.instruction === 'string' ? r.instruction : instrId(CATEGORIZE), input_hash: ctx.item.content_hash,
         at: new Date().toISOString(), recategorized: ctx.job.id };
       // a person's pick that landed while the job was queued wins: the write is guarded
       const w = await ctx.store.db.query(

@@ -28,7 +28,8 @@ export interface Settings {
   webSessions: string;     // where #memex/web keeps sign-in sessions across restarts (web only; '' = memory)
   dailyUsd: number;        // hard daily limit on paid model and fetch calls
   workers: number;         // concurrent jobs in the core
-  recategorizeParallel: number;        // M31: categorize jobs at the executor at once (1–16)
+  recategorizeParallel: number;        // M31: categorize calls at the executor at once (1–16)
+  recategorizePack: number;            // M31: items per bulk categorize call (1 = one call per item; 1–50)
   recategorizeConfirmAboveUsd: number; // M31: a re-categorize costing more asks first
   researchModel: string;
   triageModel: string;
@@ -111,6 +112,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     dailyUsd: num('daily_cents', 100) / 100,
     workers: num('workers', 4),
     recategorizeParallel: Math.min(16, Math.max(1, Math.trunc(num('recategorize_parallel', 8)))),
+    recategorizePack: Math.min(50, Math.max(1, Math.trunc(num('recategorize_pack', 20)))),
     recategorizeConfirmAboveUsd: Math.max(0, num('recategorize_confirm_above_usd', 1)),
     researchModel: str('research_model', 'perplexity/sonar'),
     triageModel: str('triage_model', 'typesafe/jev-1.14'),

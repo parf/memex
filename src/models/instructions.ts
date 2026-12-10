@@ -118,5 +118,5 @@ Rules:
 
 /** Estimated cost per paid step, reserved before the call and settled after (H47). Settings may override. */
 export const ESTIMATE_USD: Record<string, number> = {
-  triage: 0.002, categorize: 0.002, suggest: 0.02, enrich: 0.003, research: 0.03, fetch: 0, embed_query: 0.0001,
+  triage: 0.002, categorize: 0.002, categorize_pack: 0.0001, suggest: 0.02, enrich: 0.003, research: 0.03, fetch: 0, embed_query: 0.0001,
 };

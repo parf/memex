@@ -27,6 +27,13 @@ export interface StepSpec {
   refused?(ctx: StepContext, reason: string): Promise<void>;
   /** called when the job is parked after its last attempt */
   parked?(ctx: StepContext, error: string): Promise<void>;
+  /**
+   * Packing (bulk categorize): up to this many jobs of the step go out in one message (step `packStep`,
+   * on the first job's topic); each is gated, built and reserved as a single job, and each answer is
+   * applied and finished as its own job. 1 or absent: one message per job, as before.
+   */
+  pack?: number;
+  packStep?: string;
 }
 
 export interface SendOutcome { ok: boolean; busy?: boolean; messageId?: string; error?: string }
@@ -77,6 +84,15 @@ export class Worker {
       if (!job) break;
       started++;
       this.inFlight++;
+      const spec = this.steps.get(job.step);
+      const size = spec?.executor && spec.packStep ? Math.max(1, spec.pack ?? 1) : 1;
+      if (size > 1) {
+        const jobs = [job];
+        while (jobs.length < size) { const j = await this.store.jobs.lease(600, [job.step]); if (!j) break; jobs.push(j); }
+        started += jobs.length - 1;
+        this.startPack(jobs, spec!).catch(e => this.o.log(`pack ${job.id} ${job.step}: ${(e as Error).message}`)).finally(() => { this.inFlight--; });
+        continue;
+      }
       this.start(job).catch(e => this.o.log(`job ${job.id} ${job.step}: ${(e as Error).message}`)).finally(() => { this.inFlight--; });
     }
     return started;
@@ -105,24 +121,42 @@ export class Worker {
   /** Lets the daily-limit waiters run again (the admin raised the limit). */
   async limitRaised(): Promise<void> { await this.store.jobs.release('daily_limit'); this.wake(); }
 
+  /** The members of a pack in flight, by the first job's id (the topic the answer comes on). */
+  private readonly packs = new Map<number, number[]>();
+
+  /** A local step runs here; a remote one is prepared (gate, build, reserve) and sent. */
   private async start(job: Job): Promise<void> {
     const spec = this.steps.get(job.step)!;
-    const item = await this.store.items.internal(job.item_id);
-    if (!item) { await this.store.jobs.fail(job.id, 'item gone', 0); return; }
-    const ctx: StepContext = { store: this.store, job, item };
-    try {
-      if (spec.run) {
+    if (spec.run) {
+      const item = await this.store.items.internal(job.item_id);
+      if (!item) { await this.store.jobs.fail(job.id, 'item gone', 0); return; }
+      const ctx: StepContext = { store: this.store, job, item };
+      try {
         const result = await spec.run(ctx);
         if (spec.apply) await spec.apply(ctx, result);
         await this.store.jobs.finish(job.id, result ?? null);
-        return;
-      }
+      } catch (e) { await this.failed(ctx, spec, e); }
+      return;
+    }
+    const ready = await this.prepare(job, spec);
+    if (ready) await this.sendOne(ready.ctx, spec, ready.payload);
+  }
+
+  /**
+   * One job up to its send: the paid gate, build (a skip finishes it), the reservation (capped: dropped;
+   * the daily limit: waits). Returns what to send, or null when the job was handled here.
+   */
+  private async prepare(job: Job, spec: StepSpec): Promise<{ ctx: StepContext; payload: unknown } | null> {
+    const item = await this.store.items.internal(job.item_id);
+    if (!item) { await this.store.jobs.fail(job.id, 'item gone', 0); return null; }
+    const ctx: StepContext = { store: this.store, job, item };
+    try {
       if (spec.paid) {
         const g = mayCallModel(item);
         if (!g.ok) {
           if (spec.refused) await spec.refused(ctx, g.reason);
           await this.store.jobs.finish(job.id, { skipped: g.reason });
-          return;
+          return null;
         }
       }
       const payload = spec.build ? await spec.build(ctx) : { item_id: item.id };
@@ -130,19 +164,26 @@ export class Worker {
         const reason = String((payload as { skip: string }).skip);
         if (spec.refused) await spec.refused(ctx, reason);
         await this.store.jobs.finish(job.id, { skipped: reason });
-        return;
+        return null;
       }
       const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step) : true;
       if (ok === 'capped') {
         await this.store.db.query(`update jobs set state='dropped', error='the run reached its estimate', updated_at=now() where id=$1`, [job.id]);
         this.o.log(`job ${job.id} ${job.step} dropped: the run reached its estimate`);
-        return;
+        return null;
       }
       if (!ok) {
         await this.store.jobs.wait(job.id, 'daily_limit');
         this.o.log(`job ${job.id} ${job.step} waits: daily limit reached`);
-        return;
+        return null;
       }
+      return { ctx, payload };
+    } catch (e) { await this.failed(ctx, spec, e); return null; }
+  }
+
+  private async sendOne(ctx: StepContext, spec: StepSpec, payload: unknown): Promise<void> {
+    const job = ctx.job;
+    try {
       await this.store.jobs.extend(job.id, spec.leaseSec);
       const sent = await this.transport.send(spec.executor!, jobTopic(job.id), JSON.stringify({ job: job.id, step: job.step, attempt: job.attempts, payload }));
       if (!sent.ok) {
@@ -151,18 +192,66 @@ export class Worker {
         throw new Error(sent.error ?? 'send failed');
       }
       // the result arrives on the job topic: onResult()
+    } catch (e) { await this.failed(ctx, spec, e); }
+  }
+
+  /** Several jobs of a packed step: each prepared as a single job, then one message for those that passed. */
+  private async startPack(jobs: Job[], spec: StepSpec): Promise<void> {
+    const ready: { ctx: StepContext; payload: unknown }[] = [];
+    for (const job of jobs) { const r = await this.prepare(job, spec); if (r) ready.push(r); }
+    if (!ready.length) return;
+    if (ready.length === 1) { await this.sendOne(ready[0].ctx, spec, ready[0].payload); return; }
+    const lead = ready[0].ctx.job;
+    const ids = ready.map(r => r.ctx.job.id);
+    try {
+      for (const id of ids) await this.store.jobs.extend(id, spec.leaseSec);
+      this.packs.set(lead.id, ids);
+      const sent = await this.transport.send(spec.executor!, jobTopic(lead.id), JSON.stringify({
+        job: lead.id, step: spec.packStep, attempt: lead.attempts, jobs: ids,
+        payload: { size: spec.pack, items: ready.map(r => ({ job: r.ctx.job.id, ...(r.payload as object) })) },
+      }));
+      if (!sent.ok) {
+        this.packs.delete(lead.id);
+        for (const r of ready) await this.budget.release(r.ctx.job.id);
+        if (sent.busy) { for (const id of ids) await this.store.jobs.putBack(id, 5); return; }
+        throw new Error(sent.error ?? 'send failed');
+      }
     } catch (e) {
-      await this.budget.release(job.id);
-      const out = await this.store.jobs.fail(job.id, (e as Error).message, this.o.maxAttempts, this.o.baseDelaySec);
-      this.o.log(`job ${job.id} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
-      if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
+      this.packs.delete(lead.id);
+      for (const r of ready) await this.failed(r.ctx, spec, e);
     }
+  }
+
+  private async failed(ctx: StepContext, spec: StepSpec, e: unknown): Promise<void> {
+    await this.budget.release(ctx.job.id);
+    const out = await this.store.jobs.fail(ctx.job.id, (e as Error).message, this.o.maxAttempts, this.o.baseDelaySec);
+    this.o.log(`job ${ctx.job.id} ${ctx.job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
+    if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
   }
 
   /** A result from an executor. A late or repeated one is ignored, but its cost is still counted. */
   async onResult(jobId: number, body: string, messageId?: string): Promise<void> {
     let msg: ResultMessage;
     try { msg = JSON.parse(body); } catch { msg = { ok: false, error: 'result is not JSON' }; }
+    // a pack's answer: one result per member job, each handled as that job's own result
+    const members = this.packs.get(jobId);
+    const pack = msg.ok && msg.result && typeof msg.result === 'object' ? (msg.result as { pack?: Record<string, ResultMessage> }).pack : undefined;
+    if (members || (pack && typeof pack === 'object')) {
+      this.packs.delete(jobId);
+      const ids = members ?? Object.keys(pack!).map(Number);
+      for (const id of ids) {
+        const one = pack?.[String(id)];
+        await this.one(id, one ?? { ok: false, error: msg.ok ? 'no answer for this job in its pack' : (msg.error ?? 'executor failed') }, messageId);
+      }
+      for (const k of Object.keys(pack ?? {})) if (!ids.includes(Number(k))) this.o.log(`pack ${jobId}: answer for job ${k} not in the pack ignored`);
+      this.wake();
+      return;
+    }
+    await this.one(jobId, msg, messageId);
+    this.wake();
+  }
+
+  private async one(jobId: number, msg: ResultMessage, messageId?: string): Promise<void> {
     const job = await this.store.jobs.get(jobId);
     const usage = (msg.usage ?? []).map(u => ({ ...u, messageId: u.messageId ?? messageId ?? null }));
     if (!job || job.state !== 'running') {
@@ -184,7 +273,6 @@ export class Worker {
       this.o.log(`job ${jobId} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
       if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
     }
-    this.wake();
   }
 }
 
