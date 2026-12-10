@@ -1194,7 +1194,7 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
   expect(feedHtml).not.toContain('<select name=starred');
   expect(feedHtml).not.toContain('<select name=source');
   expect(feedHtml).toContain('aria-label="Order"');
-  expect(feedHtml).toContain('aria-current="true">Newest</a>');
+  expect(feedHtml).toContain('aria-current="true">New</a>');
   expect(feedHtml).toContain('aria-current="true">All</a>');
   expect(feedHtml).toContain('aria-pressed="false"');
   expect(feedHtml).toContain('Starred</a>');
@@ -2699,6 +2699,37 @@ test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear
   expect(css).toContain('.mx-tip[data-tip-pos="right"]::after');
   const js = await (await req('/assets/memex.js')).text();
   expect(js).toContain('function positionTip');
+
+  await core.close();
+});
+
+test('order-clear: New/Important/Relevant order tooltips, Clear only for real filters and keeps since/order/view', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // 1. Default feed: "New" + "Important" with downward .mx-tip tooltips inside .mx-filter-bar; no Clear
+  const defHtml = await (await req('/', { headers: cookie })).text();
+  expect(defHtml).toContain('class="mx-filter-bar');
+  expect(defHtml).toContain('data-tip="Newest first" aria-current="true">New</a>');
+  expect(defHtml).toContain('data-tip="Upvoted and recent first">Important</a>');
+  expect(defHtml).not.toContain('>Clear</a>');
+
+  // 2. Changing time scope, order, or view NEVER makes Clear appear
+  const scopeOrderViewHtml = await (await req('/?since=1m&order=important&view=list', { headers: cookie })).text();
+  expect(scopeOrderViewHtml).not.toContain('>Clear</a>');
+
+  // 3. With q set: Relevant ("Best match first"), New ("Newest first"), Important ("Upvoted and recent first"); Clear appears and keeps since/order/view
+  const qHtml = await (await req('/?q=oolong&since=1m&order=important&view=list&category=science', { headers: cookie })).text();
+  expect(qHtml).toContain('data-tip="Best match first">Relevant</a>');
+  expect(qHtml).toContain('data-tip="Newest first">New</a>');
+  expect(qHtml).toContain('data-tip="Upvoted and recent first" aria-current="true">Important</a>');
+  expect(qHtml).toContain('href="/?since=1m&amp;order=important&amp;view=list" class="btn btn-outline-secondary btn-sm memex-icon-btn"');
+  expect(qHtml).toContain('Clear</a>');
+
+  // 4. Real filter without since/order/view -> Clear links to "/"
+  const catOnlyHtml = await (await req('/?category=science', { headers: cookie })).text();
+  expect(catOnlyHtml).toContain('href="/" class="btn btn-outline-secondary btn-sm memex-icon-btn"');
 
   await core.close();
 });
