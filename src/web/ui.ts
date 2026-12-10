@@ -376,8 +376,12 @@ export class WebUi {
     const hash = sha256(token);
     const r = await this.relay(hash, 'web', 'help', {});
     if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401, { version: this.version, hostname: this.host });
+    const who = whoOf(r.data);
+    if (who?.role === 'reader' || who?.role === 'capture') {
+      return authPage('Sign in', '<div class="alert alert-danger" role="alert">This token is not for the web screens.</div>' + loginForm(), 403, { version: this.version, hostname: this.host });
+    }
     const sid = randomBytes(24).toString('base64url');
-    this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY, who: whoOf(r.data) });
+    this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY, who });
     return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 86400}${this.secureCookie ? '; Secure' : ''}`);
   }
 

@@ -953,3 +953,91 @@ test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<
   expect((await req(`/item/${rep.id}`, { headers: clientCookie })).status).toBe(404);
   await core.close();
 });
+
+test('M16 syndication: Bearer auth, AI title/summary (no body), filters, M28 group scope, and reader opens nothing else (incl. /login)', async () => {
+  const { core, req, reader } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const pub = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'm16-pub', title: 'Raw Pub Title', text: 'RAW-BODY-SHOULD-NOT-APPEAR',
+    original: new TextEncoder().encode('raw'),
+    extra: { enrich: { summarize: { title: 'AI Pub Title', summary: 'Short AI summary.' }, categorize: { category: 'science' } } },
+  }, { name: 'note', owner: 'owner', visibility: 'public', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  const shared = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'm16-grp', title: 'Group Shared Item', text: 'GROUP-BODY-HIDDEN',
+    original: new TextEncoder().encode('grp'),
+    extra: { enrich: { categorize: { category: 'ai' } } },
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'm16-priv', title: 'Unshared Private Item', text: 'UNSHARED-SECRET',
+    original: new TextEncoder().encode('priv'),
+    extra: { enrich: { categorize: { category: 'ai' } } },
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  await core.command({ from: 'parf', body: JSON.stringify({ op: 'group', action: 'create', name: 'rss-grp' }), message_id: 'm16-1' });
+  await core.command({ from: 'parf', body: JSON.stringify({ op: 'group', action: 'addmember', name: 'rss-grp', principal: 'feeds' }), message_id: 'm16-2' });
+  await core.command({ from: 'parf', body: JSON.stringify({ op: 'share', action: 'add', group: 'rss-grp', item: shared.id }), message_id: 'm16-3' });
+
+  // Bearer auth works; content-type is RSS; AI title & summary shown; raw body NOT leaked; unshared private hidden
+  const res = await req('/feed.xml', { token: reader });
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toBe('application/rss+xml; charset=utf-8');
+  expect(res.headers.get('cache-control')).toBe('no-store');
+  const xml = await res.text();
+  expect(xml).toContain('<title>AI Pub Title</title>');
+  expect(xml).toContain('<description>Short AI summary.</description>');
+  expect(xml).toContain(`http://localhost:7377/item/${pub.id}`);
+  expect(xml).not.toContain('RAW-BODY-SHOULD-NOT-APPEAR');
+  expect(xml).toContain('<title>Group Shared Item</title>');
+  expect(xml).not.toContain('Unshared Private Item');
+
+  // Filters on /feed.xml (category=ai returns only Group Shared Item)
+  const filtered = await (await req('/feed.xml?category=ai&limit=5', { token: reader })).text();
+  expect(filtered).toContain('Group Shared Item');
+  expect(filtered).not.toContain('AI Pub Title');
+
+  // Reader token opens nothing else: refused on /login and every non-feed API op
+  const loginRes = await req('/login', { method: 'POST', body: new URLSearchParams({ token: reader }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  expect(loginRes.status).toBe(403);
+  for (const [op, body] of [
+    ['search', '{"q":"AI"}'], ['get', JSON.stringify({ id: pub.id })], ['add', '{"text":"x"}'],
+    ['link', '{"url":"https://example.org/a"}'], ['status', '{}'], ['vote', JSON.stringify({ id: pub.id, value: 'up' })],
+  ]) {
+    expect((await req(`/api/${op}`, { method: 'POST', token: reader, body })).status).toBe(403);
+  }
+  await core.close();
+});
+
+test('M16 desktop capture: capture token adds link/note with surface=desktop, respects may_research, and opens nothing else', async () => {
+  const { core, req } = await setup();
+  const cap = JSON.parse((await core.command({ from: 'parf', body: 'token issue hotkey capture', message_id: 'm16-c1' }))!).token as string;
+
+  // Add a link with x-memex-surface: desktop and research: true -> without may_research it leaves a suggestion, no research job
+  const rLink = await req('/api/link', {
+    method: 'POST', token: cap, headers: { 'x-memex-surface': 'desktop' },
+    body: JSON.stringify({ url: 'https://tea.example.org/clip', research: true }),
+  });
+  expect(rLink.status).toBe(200);
+  const linkData = (await rLink.json()).data;
+  expect(linkData.research).toBe('suggested');
+  const ownerP = await core.access.ofBusSender('parf');
+  const storedLink = await core.store.items.get(ownerP, linkData.id);
+  expect(storedLink).toMatchObject({ kind: 'page', surface: 'desktop', url: 'https://tea.example.org/clip' });
+
+  // After widening scope to may_research, capture starts research
+  await core.command({ from: 'parf', body: 'scope hotkey research', message_id: 'm16-c2' });
+  const rNote = await req('/api/add', {
+    method: 'POST', token: cap, headers: { 'x-memex-surface': 'desktop' },
+    body: JSON.stringify({ text: 'clipboard note', research: true }),
+  });
+  expect(rNote.status).toBe(200);
+  const noteData = (await rNote.json()).data;
+  expect(noteData.research).toBe('queued');
+  expect((await core.store.items.get(ownerP, noteData.id))?.surface).toBe('desktop');
+
+  // Capture token cannot read feed, search, get, /feed.xml, or /login
+  expect((await req('/feed.xml', { token: cap })).status).toBe(403);
+  expect((await req('/login', { method: 'POST', body: new URLSearchParams({ token: cap }), headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(403);
+  expect((await req('/api/search', { method: 'POST', token: cap, body: '{"q":"clip"}' })).status).toBe(403);
+  expect((await req('/api/feed', { method: 'POST', token: cap, body: '{}' })).status).toBe(403);
+  await core.close();
+});
