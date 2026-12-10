@@ -105,7 +105,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     linear: cfg.linear === true || cfg.linear === 'yes' ? at('#linear') : '',
     tinyfish: cfg.tinyfish === true || cfg.tinyfish === 'yes' ? at('#tinyfish') : '',
     dataDir: str('data_dir', work ? `${work}/db` : ''),
-    webSessions: str('web_sessions_file', work ? `${work}/web-sessions.json` : ''),
+    webSessions: work ? `${work}/web-sessions.json` : '',
     dailyUsd: num('daily_cents', 100) / 100,
     workers: num('workers', 4),
     researchModel: str('research_model', 'perplexity/sonar'),

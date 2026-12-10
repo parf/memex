@@ -42,6 +42,12 @@ export class Sessions {
     return s;
   }
 
+  /** A newer reading of who signed in (from /me) is kept across restarts too. */
+  refresh(sid: string, who: Who | null): void {
+    const s = this.byId.get(sha256(sid));
+    if (s && who && JSON.stringify(s.who) !== JSON.stringify(who)) { s.who = who; this.save(); }
+  }
+
   delete(sid: string): void { if (this.byId.delete(sha256(sid))) this.save(); }
 
   /** Ends every session of a token hash (the token was refused: revoked or gone). */

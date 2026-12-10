@@ -132,6 +132,9 @@ test('a damaged or odd file is not trusted: everyone signs in again, and the nex
   expect(s.size).toBe(1);
   s.add('new-session', '1'.repeat(64), null);
   expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).sessions).sort()).toEqual(['a'.repeat(64), sha256('new-session')].sort());
+  // a newer reading of who (from /me) is kept across a restart
+  s.refresh('new-session', { name: 'boss', role: 'admin' });
+  expect(new Sessions(file, () => t).get('new-session')!.who).toEqual({ name: 'boss', role: 'admin' });
   // no file configured: memory only, nothing written
   const mem = new Sessions('');
   mem.add('x', '2'.repeat(64), null);

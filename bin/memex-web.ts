@@ -31,6 +31,7 @@ const relay: Relay = async (token_hash, surface, op, args) => {
   }
 };
 const ui = new WebUi(relay, false, s.localRealm, { hostname: osHostname(), sessionsFile: s.webSessions, log });
+log(s.webSessions ? 'sign-in sessions kept in the work directory' : 'sign-in sessions in memory only: no AGENT_BUS_WORK, a restart signs everyone out');
 const hostname = s.listen.replace(/:\d+$/, '');
 const port = Number(s.listen.match(/:(\d+)$/)?.[1] ?? 7377);
 const server = Bun.serve({ hostname, port, fetch: gateway({ relay, allowedHosts: s.allowedHosts, ui: ui.handle }) });

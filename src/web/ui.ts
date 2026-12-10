@@ -357,6 +357,7 @@ export class WebUi {
       const r = await call('help');
       if (!r.ok) return err(r);
       s.who = whoOf(r.data) ?? s.who;   // the shell refreshes here; elsewhere it shows what sign-in read
+      this.sessions.refresh(sid!, s.who);
       return P('Signed in', meView(r.data as any), 200, '/me');
     }
     if (path === '/groups') {
