@@ -95,7 +95,7 @@ function expectSame(label: string, bus: string, status: number, body: any, want:
   }
 }
 
-interface Row { name: string; op: string; args: (w: World) => Record<string, unknown>; want: Record<Who, Outcome> }
+interface Row { name: string; op: string; args: (w: World, who: Who) => Record<string, unknown>; want: Record<Who, Outcome> }
 const all = (o: Outcome): Record<Who, Outcome> => ({ admin: o, client: o, agent: o });
 const adminOnly: Record<Who, Outcome> = { admin: 'ok', client: 'denied', agent: 'denied' };
 
@@ -123,8 +123,8 @@ const READS: Row[] = [
 
 /** Requests that change state: the same sequence on two identically seeded cores, one per door. */
 const WRITES: Row[] = [
-  { name: 'add', op: 'add', args: () => ({ text: 'parity note about oolong', add_id: 'parity-1' }), want: all('ok') },
-  { name: 'add again (same add id)', op: 'add', args: () => ({ text: 'parity note about oolong', add_id: 'parity-1' }), want: all('ok') },
+  { name: 'add', op: 'add', args: (_w, who) => ({ text: `parity note about oolong by ${who}`, add_id: `parity-${who}` }), want: all('ok') },
+  { name: 'add again (same add id)', op: 'add', args: (_w, who) => ({ text: `parity note about oolong by ${who}`, add_id: `parity-${who}` }), want: all('ok') },
   { name: 'mark read', op: 'mark', args: w => ({ id: w.pub, read: true, starred: true }), want: adminOnly },
   { name: 'token issue', op: 'token', args: () => ({ action: 'issue', name: 'new-reader', role: 'reader', label: 'parity' }), want: adminOnly },
   { name: 'scope', op: 'scope', args: () => ({ name: 'feeds', sees_private: true }), want: adminOnly },
@@ -149,7 +149,7 @@ function normalize(v: unknown, key = ''): unknown {
 test('reads and refusals: the bus and the local endpoint answer alike for admin, client and agent', async () => {
   const w = await world();
   for (const row of READS) for (const who of WHO) {
-    const a = await w.ask(who, row.op, row.args(w));
+    const a = await w.ask(who, row.op, row.args(w, who));
     expectSame(`${row.name} as ${who}`, a.bus, a.status, a.body, row.want[who]);
   }
   // the reads were not empty on both sides: each role found what it may see, and only that
@@ -168,11 +168,16 @@ test('writes: the same sequence through each door leaves the same answers', asyn
   const viaBus = await world(); const viaHttp = await world();
   expect([viaBus.pub, viaBus.priv]).toEqual([viaHttp.pub, viaHttp.priv]);
   for (const who of WHO) for (const row of WRITES) {
-    const bus = await viaBus.viaBus(who, row.op, row.args(viaBus));
-    const res = await viaHttp.viaHttp(who, row.op, row.args(viaHttp));
+    const bus = await viaBus.viaBus(who, row.op, row.args(viaBus, who));
+    const res = await viaHttp.viaHttp(who, row.op, row.args(viaHttp, who));
     expect(typeof bus).toBe('string');
     expectSame(`${row.name} as ${who}`, bus!, res.status, res.body, row.want[who], normalize);
   }
+  // each role's add stored a note of its own, and the admin sees the same notes through both doors
+  const bus = await viaBus.viaBus('admin', 'feed', { order: 'newest', limit: 20 });
+  const res = await viaHttp.viaHttp('admin', 'feed', { order: 'newest', limit: 20 });
+  expectSame('the admin feed after every role wrote', bus!, res.status, res.body, 'ok', normalize);
+  for (const who of WHO) expect(bus!.includes(`oolong by ${who}`), `${who}'s note is stored`).toBe(true);
   // both cores ended in the same state
   for (const w of [viaBus, viaHttp]) {
     expect(await w.core.store.getMeta('categories')).toBe(JSON.stringify({ tea: 'Tea and infusions' }));
