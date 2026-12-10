@@ -296,7 +296,7 @@ export class Api {
         if (previewYaml !== undefined) {
           const parsed = parseCategoriesYaml(previewYaml);
           if (!parsed.ok) throw new Bad('bad-request', parsed.error);
-          const preview = await previewCategoryImpact(store, parsed.categories);
+          const preview = await previewCategoryImpact(store, p, parsed.categories);
           return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
         }
         const cats = await loadCategories(store);
@@ -307,7 +307,7 @@ export class Api {
         const yaml = str(a, 'yaml')!;
         const parsed = parseCategoriesYaml(yaml);
         if (!parsed.ok) throw new Bad('bad-request', parsed.error);
-        const preview = await previewCategoryImpact(store, parsed.categories);
+        const preview = await previewCategoryImpact(store, p, parsed.categories);
         await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
         return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
       }

@@ -2,6 +2,8 @@
 // DEFAULT_LABELS.category when unset. Edited as YAML with strict validation and impact preview.
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import type { Store } from '../storage/db.js';
+import { visibleSql } from '../storage/items.js';
+import type { Principal } from './model.js';
 
 export type CategoryMap = Record<string, string>;
 
@@ -159,14 +161,20 @@ export interface CategoryPreview {
   by_category: Record<string, number>;
 }
 
-/** Count non-archived items whose current category would no longer exist under `next`. */
-export async function previewCategoryImpact(store: Store, next: CategoryMap): Promise<CategoryPreview> {
+/**
+ * Count the non-archived items the caller may see whose current category would no longer exist
+ * under `next`. The same visibility filter as the feed and search: hidden items are not counted.
+ */
+export async function previewCategoryImpact(store: Store, p: Principal, next: CategoryMap): Promise<CategoryPreview> {
   const cur = await loadCategories(store);
+  const params: unknown[] = [];
+  const vis = visibleSql(p, params, 'i');
   const r = await store.db.query<{ cat: string; n: number }>(
-    `select extra->'enrich'->'categorize'->>'category' as cat, count(*)::int as n
-     from items
-     where archived_at is null and extra->'enrich'->'categorize'->>'category' is not null
+    `select i.extra->'enrich'->'categorize'->>'category' as cat, count(*)::int as n
+     from items i
+     where ${vis} and i.archived_at is null and i.extra->'enrich'->'categorize'->>'category' is not null
      group by 1 order by 1`,
+    params,
   );
   const by_category: Record<string, number> = {};
   let affected_items = 0;
