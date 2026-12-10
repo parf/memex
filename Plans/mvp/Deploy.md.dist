@@ -60,6 +60,8 @@ Then give `#memex` the Maintainer role on each. A full inbox refuses new sends; 
 
 Least privilege, record by record: the table in [Bus.md](Bus.md#access-lists-record-by-record). In short: each connector agent allows only its upstream; the executors allow `#memex`, `#ai`, and (research only) `#fetch`; `#ai` and `#fetch` allow only the executors that call them; `#imap/<account>` allows `#memex` with destructive operations off.
 
+Inside memex, a bus agent (a name starting with `#`) may do nothing until the owner grants it rights ([№D57](DECISIONS.md#D57)): `memex agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research]`; a grant with no group and no flag lets it ask for status only. People, token clients and connector traffic need no grant. `memex agents` lists the grants.
+
 ## 5. Sources
 
 - [ ] **Mail:** a server rule puts the mail for `<mailbox>` into folder `<folder>`; then subscribe it: `agent-bus call '#imap/<account>@<host>' 'sub add #memex/mail.in@<host> --folder <folder>'`. Add `from=<patterns>` if only some senders may feed memex. Mail over 256 KiB is not forwarded; memex fetches it by catch-up.
