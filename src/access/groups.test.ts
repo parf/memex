@@ -215,7 +215,7 @@ test('M28 runs isolation, report share warning for unshared private citations, D
   const runsRes: any = await api.call(alice, 'runs', { id: req.id });
   expect(runsRes.ok).toBe(true);
   expect(runsRes.data[0].report_item).toBeNull();
-  expect(runsRes.data[0].refs).toEqual([{ item_id: sharedNote.id, url: `memex:item/${sharedNote.id}` }]);
+  expect(runsRes.data[0].refs).toEqual([{ item_id: sharedNote.id, title: 'Shared note', url: `memex:item/${sharedNote.id}` }]);
 
   // Non-member gets not-found on runs
   const bobTok = await access.issue('bob-client', 'client', 'MCP');
