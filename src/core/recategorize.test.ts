@@ -102,7 +102,7 @@ test('a run under the threshold starts on one click; it writes M30 lists only, k
   await x.store.items.inheritCategories();
   await x.store.items.setCategory(kid2, 'health', {}, 'admin', ['health']);
   const r = await x.call('recategorize', {});
-  expect(r).toMatchObject({ items: 2, state: 'confirmed', scope: 'all', cost_usd: 0.004 });
+  expect(r).toMatchObject({ items: 2, state: 'confirmed', scope: 'all', cost_usd: 0.01, per_item_usd: 0.002 });   // 0.004, shown and kept as the 0.01 floor
   await x.store.items.setCategory(b, 'home', {}, 'admin', ['home']);              // a person's pick while queued
   await x.drain({ science: 0.7, ai: 0.3 });
   expect(await x.cat(a)).toMatchObject({ category: 'science', list: [{ category: 'science', weight: 0.7 }, { category: 'ai', weight: 0.3 }], instruction: 'categorize@1' });
@@ -283,11 +283,11 @@ test('M31 fixes (b): the estimate per item never drops below the flat one; a run
   for (let i = 1; i <= 6; i++) await x.store.usage.record({ purpose: 'categorize', model: 'jev', cost: 0.01, itemId: 100 + i } as any);
   expect(await costPerItem(x.store)).toBeGreaterThan(0.002);                    // a costlier mean is used, +20%
   await x.store.close();
-  // 3 items at 0.003 a call: 0.009 in all, over the 0.006 estimate but under the 0.01 floor: the run finishes
+  // 3 items at 0.003 a call: 0.009 in all, over 3 × 0.002 but under the 0.01 floor, which is the run's shown cost too: the run finishes
   const y = await setup({ cap: 1 });
   for (const k of ['a', 'b', 'c']) await y.note(k);
   const r = await y.call('recategorize', {});
-  expect(r.cost_usd).toBe(0.006);
+  expect(r).toMatchObject({ cost_usd: 0.01, per_item_usd: 0.002, cost_label: 'up to 0.01 USD' });
   await y.drain({ news: 1 }, 0.003);
   const st = await y.call('recatstatus', { run: r.run });
   expect(st).toMatchObject({ state: 'done', jobs: { done: 3 } });
@@ -299,9 +299,11 @@ test('M31 fixes (c): estimates read as ceilings, "up to"', async () => {
   const x = await setup({ confirmAbove: 0 });
   await x.note('a');
   const r = await x.call('recategorize', {});
-  expect(r.cost_label).toBe('up to 0.0020 USD');
-  expect((await x.call('recatstatus', { run: r.run })).cost_label).toBe('up to 0.0020 USD');
-  expect(cliText('recategorize', r)).toContain('up to 0.0020 USD');
+  // the label, the stored estimate and the ceiling are one number (the 0.01 floor for a small run)
+  expect(r.cost_label).toBe('up to 0.01 USD');
+  expect((await x.call('recatstatus', { run: r.run })).cost_label).toBe('up to 0.01 USD');
+  expect(Number((await x.store.db.query<{ c: number }>(`select cost_usd::float8 c from estimates where id=$1`, [r.run])).rows[0].c)).toBe(0.01);
+  expect(cliText('recategorize', r)).toContain('up to 0.0100 USD');
   expect(cliText('resummarize', { estimate: 3, items: 2, cost_usd: 0.006, instruction: 'summarize@2' })).toContain('up to 0.0060 USD');
   await x.store.close();
 });

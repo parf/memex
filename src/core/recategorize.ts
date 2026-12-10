@@ -53,6 +53,11 @@ const TRIAGE_DUE = `select 1 from jobs t where t.item_id = i.id and t.step = 'tr
 
 /** A run's ceiling is at least this, so a tiny run does not stop on the noise of one call's cost. */
 export const MIN_CEILING_USD = 0.01;
+/**
+ * A run's cost: n items at the estimate per item, never below MIN_CEILING_USD. One number for the stored
+ * estimate, its "up to" label, the one-click check and the spend ceiling: what is shown is what may be spent.
+ */
+export const runCost = (n: number, perItem: number) => n > 0 ? Math.max(Number((n * perItem).toFixed(6)), MIN_CEILING_USD) : 0;
 
 /**
  * Items a model may categorize again: the worker's gate (trusted, not held, the item's external-models
