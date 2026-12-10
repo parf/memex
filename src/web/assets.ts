@@ -132,8 +132,18 @@ const MEMEX_CSS = `.memex-body {
 }
 .list-group-item:hover .memex-card-actions,
 .list-group-item:focus-within .memex-card-actions,
+.list-group-item.memex-card-selected .memex-card-actions,
 .memex-card-actions:focus-within {
   opacity: 1;
+}
+.memex-card-selected {
+  outline: 2px solid var(--tblr-primary);
+  outline-offset: -2px;
+  background-color: var(--tblr-bg-surface-secondary);
+}
+.memex-modal-open {
+  display: block;
+  background-color: rgba(0, 0, 0, 0.4);
 }
 @media (hover: none) {
   .memex-card-actions {
@@ -143,27 +153,248 @@ const MEMEX_CSS = `.memex-body {
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
-document.addEventListener('change', function (e) {
-  var t = e.target;
-  if (!(t instanceof HTMLElement) || !t.matches('[data-autosubmit]')) return;
-  var form = t.closest('form');
-  if (!form) return;
-  if (typeof form.requestSubmit === 'function') form.requestSubmit();
-  else form.submit();
-});
-document.addEventListener('keydown', function (e) {
-  if (e.key !== 'Escape') return;
-  document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
-  if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu')) {
-    document.activeElement.blur();
-  }
-});
-document.addEventListener('click', function (e) {
-  var t = e.target;
-  document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) {
-    if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+(function () {
+  // 1. Auto-submit selects marked data-autosubmit
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!(t instanceof HTMLElement) || !t.matches('[data-autosubmit]')) return;
+    var form = t.closest('form');
+    if (!form) return;
+    if (typeof form.requestSubmit === 'function') form.requestSubmit();
+    else form.submit();
   });
-});
+
+  // 1b. Close user menu on Escape or outside click
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu')) {
+      document.activeElement.blur();
+    }
+  });
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) {
+      if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+    });
+  });
+
+  // 2. Extensible shortcut hook (e.g. for sidebar Ctrl+B / "\\")
+  var customHandlers = Object.create(null);
+  window.memexShortcuts = {
+    register: function (combo, fn) {
+      if (typeof combo === 'string' && typeof fn === 'function') {
+        customHandlers[combo.toLowerCase()] = fn;
+      }
+    },
+  };
+
+  function isEditable(el) {
+    if (!(el instanceof HTMLElement)) return false;
+    var tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (el.isContentEditable) return true;
+    return Boolean(el.closest('[contenteditable="true"], [contenteditable=""]'));
+  }
+
+  function getModal() {
+    return document.getElementById('memex-shortcuts-modal');
+  }
+
+  function isModalOpen() {
+    var m = getModal();
+    return Boolean(m && m.classList.contains('memex-modal-open'));
+  }
+
+  function openModal() {
+    var m = getModal();
+    if (!m) return;
+    m.classList.add('show', 'memex-modal-open');
+    m.setAttribute('aria-hidden', 'false');
+    var closeBtn = m.querySelector('[data-shortcuts-close]');
+    if (closeBtn instanceof HTMLElement) closeBtn.focus();
+  }
+
+  function closeModal() {
+    var m = getModal();
+    if (!m) return;
+    m.classList.remove('show', 'memex-modal-open');
+    m.setAttribute('aria-hidden', 'true');
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!(t instanceof HTMLElement)) return;
+    if (t.closest('[data-shortcuts-open]')) {
+      e.preventDefault();
+      openModal();
+      return;
+    }
+    if (t.closest('[data-shortcuts-close]')) {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    var m = getModal();
+    if (m && t === m && isModalOpen()) {
+      closeModal();
+    }
+  });
+
+  // Feed card selection state
+  var selectedIdx = -1;
+  function getCards() {
+    return Array.prototype.slice.call(document.querySelectorAll('[data-shortcut-card]'));
+  }
+  function selectCard(idx) {
+    var cards = getCards();
+    if (!cards.length) return null;
+    var next = Math.max(0, Math.min(idx, cards.length - 1));
+    if (selectedIdx >= 0 && selectedIdx < cards.length) {
+      cards[selectedIdx].classList.remove('memex-card-selected');
+    }
+    selectedIdx = next;
+    var card = cards[selectedIdx];
+    card.classList.add('memex-card-selected');
+    if (typeof card.scrollIntoView === 'function') {
+      card.scrollIntoView({ block: 'nearest' });
+    }
+    return card;
+  }
+
+  function triggerAction(scope, name) {
+    if (!scope) return false;
+    var btn = scope.querySelector('[data-shortcut-action="' + name + '"]');
+    if (!(btn instanceof HTMLElement)) return false;
+    btn.click();
+    return true;
+  }
+
+  var gPending = false;
+  var gTimer = 0;
+  function clearG() {
+    gPending = false;
+    if (gTimer) {
+      clearTimeout(gTimer);
+      gTimer = 0;
+    }
+  }
+
+  document.addEventListener('keydown', function (e) {
+    // Custom modifier combos (e.g. Ctrl+B hook for sidebar)
+    if (e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      var modKey = 'ctrl+' + String(e.key || '').toLowerCase();
+      if (customHandlers[modKey] && !isEditable(e.target)) {
+        e.preventDefault();
+        customHandlers[modKey](e);
+      }
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (isEditable(e.target)) return;
+
+    var key = e.key;
+    if (isModalOpen()) {
+      if (key === 'Escape' || key === '?') {
+        e.preventDefault();
+        closeModal();
+      }
+      return;
+    }
+
+    if (customHandlers[String(key || '').toLowerCase()]) {
+      e.preventDefault();
+      customHandlers[String(key || '').toLowerCase()](e);
+      return;
+    }
+
+    if (gPending) {
+      clearG();
+      var dest = key === 'f' ? '/' : key === 'c' ? '/confirm' : key === 's' ? '/sources' : key === 't' ? '/status' : null;
+      if (dest) {
+        e.preventDefault();
+        window.location.assign(dest);
+      }
+      return;
+    }
+
+    if (key === 'g' && !e.shiftKey) {
+      gPending = true;
+      gTimer = window.setTimeout(clearG, 1000);
+      return;
+    }
+
+    if (key === '?') {
+      e.preventDefault();
+      openModal();
+      return;
+    }
+    if (key === '/') {
+      var search = document.querySelector('input[name="q"]');
+      e.preventDefault();
+      if (search instanceof HTMLInputElement) {
+        search.focus();
+        search.select();
+      } else {
+        window.location.assign('/');
+      }
+      return;
+    }
+    if (key === 'a') {
+      e.preventDefault();
+      window.location.assign('/add');
+      return;
+    }
+
+    var cards = getCards();
+    if (cards.length) {
+      if (key === 'j') {
+        e.preventDefault();
+        selectCard(selectedIdx < 0 ? 0 : selectedIdx + 1);
+        return;
+      }
+      if (key === 'k') {
+        e.preventDefault();
+        selectCard(selectedIdx < 0 ? 0 : selectedIdx - 1);
+        return;
+      }
+      if (key === 'x') {
+        return;
+      }
+      var activeCard = selectedIdx >= 0 && selectedIdx < cards.length ? cards[selectedIdx] : null;
+      if (!activeCard) return;
+      if (key === 'o' || (key === 'Enter' && !(e.target instanceof HTMLElement && e.target.closest('a, button, form')))) {
+        var link = activeCard.querySelector('[data-shortcut-open]');
+        if (link instanceof HTMLAnchorElement) {
+          e.preventDefault();
+          window.location.assign(link.href);
+        }
+        return;
+      }
+      if (key === 's') { e.preventDefault(); triggerAction(activeCard, 'star'); return; }
+      if (key === '+' || key === '=') { e.preventDefault(); triggerAction(activeCard, 'up'); return; }
+      if (key === '-' || key === '\\u2212') { e.preventDefault(); triggerAction(activeCard, 'down'); return; }
+      if (key === 'r') { e.preventDefault(); triggerAction(activeCard, 'read'); return; }
+      if (key === 'e') { e.preventDefault(); triggerAction(activeCard, 'archive'); return; }
+      return;
+    }
+
+    var itemScope = document.querySelector('[data-shortcut-item]');
+    if (itemScope) {
+      if (key === 's') { e.preventDefault(); triggerAction(itemScope, 'star'); return; }
+      if (key === '+' || key === '=') { e.preventDefault(); triggerAction(itemScope, 'up'); return; }
+      if (key === '-' || key === '\\u2212') { e.preventDefault(); triggerAction(itemScope, 'down'); return; }
+      if (key === 'r') { e.preventDefault(); triggerAction(itemScope, 'read'); return; }
+      if (key === 'e') { e.preventDefault(); triggerAction(itemScope, 'archive'); return; }
+      if (key === 'u' || key === 'Escape') {
+        e.preventDefault();
+        var back = itemScope.getAttribute('data-back-url') || '/';
+        window.location.assign(back);
+        return;
+      }
+    }
+  });
+})();
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
