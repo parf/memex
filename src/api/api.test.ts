@@ -598,3 +598,52 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
   }
   await store.close();
 });
+
+test('tag filter: repeatable AND semantics, normalised case/trim matching, parameterized, visibility enforced', async () => {
+  const { api, admin, store } = await setup();
+  const a = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'tg-1', contentHash: 'tgh-1', title: 'Oolong AI', body: 'matcha neural tea',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('matcha neural tea'), truncated: false },
+  });
+  const b = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'tg-2', contentHash: 'tgh-2', title: 'Oolong Only', body: 'matcha leaf tea',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('matcha leaf tea'), truncated: false },
+  });
+  const priv = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'tg-3', contentHash: 'tgh-3', title: 'Private AI', body: 'matcha secret tea',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: new TextEncoder().encode('matcha secret tea'), truncated: false },
+  });
+  await store.items.mergeExtra(a.id, { enrich: { summarize: { title: 'Oolong AI', summary: 's', tags: ['Machine Learning', ' #Tea '] } } });
+  await store.items.mergeExtra(b.id, { enrich: { summarize: { title: 'Oolong Only', summary: 's', tags: ['tea'] } } });
+  await store.items.mergeExtra(priv.id, { enrich: { summarize: { title: 'Private AI', summary: 's', tags: ['machine-learning'] } } });
+
+  // Single tag (case/whitespace/normalised) on feed & search
+  const f1: any = await api.call(admin, 'feed', { tag: '  TEA ' });
+  expect(f1.ok).toBe(true);
+  expect(f1.data.map((x: any) => x.id).sort()).toEqual([a.id, b.id].sort());
+
+  const s1: any = await api.call(admin, 'search', { q: 'matcha', tag: 'Machine_Learning' });
+  expect(s1.ok).toBe(true);
+  expect(s1.data.map((x: any) => x.id).sort()).toEqual([a.id, priv.id].sort());
+
+  // Repeatable AND semantics
+  const both: any = await api.call(admin, 'feed', { tag: ['tea', 'machine-learning'] });
+  expect(both.ok).toBe(true);
+  expect(both.data.map((x: any) => x.id)).toEqual([a.id]);
+
+  // Parameterized SQL safety
+  const sqli: any = await api.call(admin, 'feed', { tag: "tea' or '1'='1" });
+  expect(sqli.ok).toBe(true);
+  expect(sqli.data).toEqual([]);
+
+  // Visibility enforced for non-private client
+  const c = client({ seesPrivate: false });
+  const cf: any = await api.call(c, 'feed', { tag: 'machine-learning' });
+  expect(cf.ok).toBe(true);
+  expect(cf.data.map((x: any) => x.id)).toEqual([a.id]);
+
+  // Non-string tag rejected
+  expect(await api.call(admin, 'feed', { tag: [123] })).toMatchObject({ ok: false, error: 'bad-request' });
+
+  await store.close();
+});

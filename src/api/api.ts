@@ -13,6 +13,7 @@ import { Access, OPS, AUDITED, may } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
+import { normTags } from '../core/tags.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -97,6 +98,12 @@ function filters(a: Record<string, unknown>, p: Principal): ListOptions {
   const st = bool(a, 'starred'); if (st !== undefined) o.starred = st;
   // Archived items are hidden unless requested by an admin (ignored for all other roles).
   const ar = bool(a, 'archived'); if (ar && p.role === 'admin') o.includeArchived = true;
+  if (a.tag !== undefined && a.tag !== null && a.tag !== '') {
+    const raw = Array.isArray(a.tag) ? a.tag : [a.tag];
+    if (!raw.every(x => typeof x === 'string')) throw new Bad('bad-request', 'tag must be text');
+    const tags = normTags(raw).slice(0, 20);
+    if (tags.length) o.tags = tags;
+  }
   return o;
 }
 
