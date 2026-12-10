@@ -168,7 +168,7 @@ test('the vote operation: admin and client vote, reader and agent may not; bad v
 });
 
 test('a v7 database is upgraded to v8, keeping its items and stars; a kept star counts as an upvote', async () => {
-  expect(SCHEMA_VERSION).toBe(8);
+  expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(8);
   const d = mkdtempSync(join(tmpdir(), 'memex-m29-')); dirs.push(d);
   const old = await PGlite.create(join(d, 'pg'), { extensions: { vector } });
   for (const m of MIGRATIONS.slice(0, 7)) await old.exec(m);
@@ -177,7 +177,7 @@ test('a v7 database is upgraded to v8, keeping its items and stars; a kept star 
   await old.query(`insert into user_state(user_name,item_id,read,starred) values('owner',1,false,true)`);
   await old.close();
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(8);
+  expect(await s.schemaVersion()).toBe(SCHEMA_VERSION);
   expect((await s.items.get(admin, 1))?.title).toBe('Hi');
   expect(await s.votes.tally('owner', 1)).toEqual({ up: 1, down: 0, mine: null });
   await s.votes.set('owner', 1, 'down');

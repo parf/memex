@@ -148,3 +148,65 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
     <span>estimates waiting: <strong>${esc((st.estimates ?? []).length)}</strong></span><span>database schema: <strong>${esc(st.schema ?? '')}</strong></span></div></div>`);
   return top + limit + arrivals + queues + parked + sources + backup + other;
 }
+
+/** /groups: groups of principals, members, and shared sources (M28, admin only). */
+export function groupsView(
+  groups: { name: string; description: string; members: string[]; sources: string[]; item_count: number }[],
+  principals: { name: string; role: string }[],
+  sources: { name: string; connector: string }[],
+  form: () => string,
+): string {
+  const rows = groups.map(g => {
+    const memberBadges = g.members.map(m =>
+      `<form method=post action="/groups" class="memex-inline me-1 mb-1">${hidden(form())}<input type=hidden name=action value=removemember><input type=hidden name=name value="${esc(g.name)}"><input type=hidden name=principal value="${esc(m)}"><span class="badge bg-azure-lt">${esc(m)} <button class="btn btn-link btn-sm p-0 ms-1 text-danger" title="Remove member" aria-label="Remove ${esc(m)}">×</button></span></form>`,
+    ).join('');
+    const availPrincipals = principals.filter(p => !g.members.includes(p.name));
+    const addMember = availPrincipals.length
+      ? `<form method=post action="/groups" class="d-inline-flex gap-1 mt-1">${hidden(form())}<input type=hidden name=action value=addmember><input type=hidden name=name value="${esc(g.name)}"><select name=principal class="form-select form-select-sm" aria-label="Add member">${availPrincipals.map(p => `<option value="${esc(p.name)}">${esc(p.name)} (${esc(p.role)})</option>`).join('')}</select><button class="btn btn-outline-primary btn-sm">Add</button></form>`
+      : '';
+    const srcBadges = g.sources.map(s =>
+      `<form method=post action="/groups" class="memex-inline me-1 mb-1">${hidden(form())}<input type=hidden name=action value=unsharesource><input type=hidden name=group value="${esc(g.name)}"><input type=hidden name=source value="${esc(s)}"><span class="badge bg-green-lt">${esc(s)} <button class="btn btn-link btn-sm p-0 ms-1 text-danger" title="Unshare source" aria-label="Unshare ${esc(s)}">×</button></span></form>`,
+    ).join('');
+    const availSources = sources.filter(s => !g.sources.includes(s.name));
+    const addSource = availSources.length
+      ? `<form method=post action="/groups" class="d-inline-flex gap-1 mt-1">${hidden(form())}<input type=hidden name=action value=sharesource><input type=hidden name=group value="${esc(g.name)}"><select name=source class="form-select form-select-sm" aria-label="Share source">${availSources.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join('')}</select><button class="btn btn-outline-primary btn-sm">Share</button></form>`
+      : '';
+    const del = `<form method=post action="/groups" class="memex-inline">${hidden(form())}<input type=hidden name=action value=delete><input type=hidden name=name value="${esc(g.name)}"><button class="btn btn-outline-danger btn-sm">Delete</button></form>`;
+    return `<tr>
+      <td><div class="fw-medium">${esc(g.name)}</div>${g.description ? `<div class="text-secondary small">${esc(g.description)}</div>` : ''}</td>
+      <td><div class="d-flex flex-wrap align-items-center">${memberBadges || '<span class="text-secondary small">none</span>'}</div>${addMember}</td>
+      <td><div class="d-flex flex-wrap align-items-center">${srcBadges || '<span class="text-secondary small">none</span>'}</div>${addSource}</td>
+      <td><span class="badge bg-secondary-lt">${esc(g.item_count)}</span></td>
+      <td class="text-end">${del}</td>
+    </tr>`;
+  }).join('');
+  const table = card('Groups', `<div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>group</th><th>members</th><th>shared sources</th><th>shared items</th><th class="w-1"></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="text-secondary">No groups yet.</td></tr>'}</tbody>
+  </table></div>`);
+  const create = card('Create group', `<div class="card-body"><form method=post action="/groups" class="row g-3 align-items-end">${hidden(form())}<input type=hidden name=action value=create>
+    <div class="col-md-4"><label class="form-label" for="g-name">Name</label><input id="g-name" name=name class="form-control" placeholder="e.g. team" pattern="[a-z0-9][a-z0-9_-]{0,49}" required></div>
+    <div class="col-md-6"><label class="form-label" for="g-desc">Description</label><input id="g-desc" name=description class="form-control" placeholder="Optional description"></div>
+    <div class="col-md-2"><button class="btn btn-primary w-100">Create</button></div>
+  </form></div>`);
+  return table + create;
+}
+
+/** Compact "Shared with groups" card for /item/<id> and /sources/<name> (admin only). */
+export function shareCard(
+  postPath: string,
+  shared: string[],
+  allGroups: string[],
+  form: () => string,
+  warning?: string,
+): string {
+  const badges = shared.map(g =>
+    `<form method=post action="${postPath}" class="memex-inline me-1 mb-1">${hidden(form())}<input type=hidden name=action value=remove><input type=hidden name=group value="${esc(g)}"><span class="badge bg-azure-lt">${esc(g)} <button class="btn btn-link btn-sm p-0 ms-1 text-danger" title="Remove share" aria-label="Unshare ${esc(g)}">×</button></span></form>`,
+  ).join('');
+  const avail = allGroups.filter(g => !shared.includes(g));
+  const addForm = avail.length
+    ? `<form method=post action="${postPath}" class="d-inline-flex gap-2 align-items-center mt-2">${hidden(form())}<input type=hidden name=action value=add><select name=group class="form-select form-select-sm" aria-label="Group">${avail.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}</select><button class="btn btn-outline-primary btn-sm">Share</button></form>`
+    : '';
+  const warnHtml = warning ? `<div class="alert alert-warning mb-2" role="alert">${esc(warning)}</div>` : '';
+  return `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Shared with groups</h3></div><div class="card-body">${warnHtml}<div class="d-flex flex-wrap align-items-center">${badges || '<span class="text-secondary small">Not shared with any group.</span>'}</div>${addForm}</div></div>`;
+}

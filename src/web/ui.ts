@@ -11,7 +11,7 @@ import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
-import { userBlock, meView, usersView, issuedView, auditView, statusView, type Who } from './admin.js';
+import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 
 interface Session { hash: string; forms: Set<string>; expires: number; who: Who | null }
 
@@ -27,7 +27,7 @@ const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/config/categories', label: 'Categories' },
   { href: '/status', label: 'Status' },
 ];
-const ADMIN_NAV = [{ href: '/users', label: 'Users' }];
+const ADMIN_NAV = [{ href: '/users', label: 'Users' }, { href: '/groups', label: 'Groups' }];
 
 export class WebUi {
   private sessions = new Map<string, Session>();
@@ -85,6 +85,15 @@ export class WebUi {
           : await call('add', { text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
         return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
       }
+      const itemShare = path.match(/^\/item\/(\d+)\/share$/);
+      if (itemShare) {
+        const id = Number(itemShare[1]);
+        const group = (v('group') ?? '').trim();
+        const r = await call('share', { action: v('action'), item: id, group });
+        if (!r.ok) return err(r);
+        const unc = Number((r.data as any)?.unshared_private_citations ?? 0);
+        return redirect(unc > 0 ? `/item/${id}?unshared_cites=${unc}&shared_group=${encodeURIComponent(group)}` : `/item/${id}`);
+      }
       const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive|vote)$/);
       if (im) {
         const id = Number(im[1]);
@@ -123,6 +132,13 @@ export class WebUi {
         const d = r.data as any;
         return P('Categories', categoriesView(yaml, form, { preview: d.preview, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
       }
+      const srcShare = path.match(/^\/sources\/([^/]+)\/share$/);
+      if (srcShare) {
+        let name: string;
+        try { name = decodeURIComponent(srcShare[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
+        const r = await call('share', { action: v('action'), source: name, group: (v('group') ?? '').trim() });
+        return r.ok ? redirect(`/sources/${encodeURIComponent(name)}`) : err(r);
+      }
       const sm = path.match(/^\/sources\/([^/]+)$/);
       if (sm) {
         let name: string;
@@ -142,6 +158,18 @@ export class WebUi {
         }
         const r = await call('source', args);
         return r.ok ? redirect('/sources') : err(r);
+      }
+      if (path === '/groups') {
+        const action = v('action');
+        const r = action === 'create' ? await call('group', { action: 'create', name: (v('name') ?? '').trim(), description: (v('description') ?? '').trim() })
+          : action === 'delete' ? await call('group', { action: 'delete', name: (v('name') ?? '').trim() })
+          : action === 'addmember' ? await call('group', { action: 'addmember', name: (v('name') ?? '').trim(), principal: (v('principal') ?? '').trim() })
+          : action === 'removemember' ? await call('group', { action: 'removemember', name: (v('name') ?? '').trim(), principal: (v('principal') ?? '').trim() })
+          : action === 'sharesource' ? await call('share', { action: 'add', group: (v('group') ?? '').trim(), source: (v('source') ?? '').trim() })
+          : action === 'unsharesource' ? await call('share', { action: 'remove', group: (v('group') ?? '').trim(), source: (v('source') ?? '').trim() })
+          : null;
+        if (!r) return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
+        return r.ok ? redirect('/groups') : err(r);
       }
       if (path === '/users') {
         const action = v('action');
@@ -239,7 +267,14 @@ export class WebUi {
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
       const cr = await call('categories');   // the stored list (admin); others see the defaults and the API refuses their change
       const catList = Object.keys(cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category);
-      return P(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }), 200, '/');
+      const gr = isAdmin ? await call('groups', { item: id }) : null;
+      const unsharedCites = Number(url.searchParams.get('unshared_cites') ?? '0');
+      const sharedGroup = url.searchParams.get('shared_group') ?? '';
+      const shareWarn = unsharedCites > 0 && sharedGroup
+        ? `This report cites ${unsharedCites} private item${unsharedCites === 1 ? '' : 's'} not shared with group ${sharedGroup}; their excerpts stay hidden, but the report text may summarize them.`
+        : undefined;
+      const itemGroups = gr?.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string), warning: shareWarn } : null;
+      return P(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups), 200, '/');
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -259,11 +294,12 @@ export class WebUi {
     if (smGet) {
       let name: string;
       try { name = decodeURIComponent(smGet[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
-      const r = await call('sources');
+      const [r, gr] = await Promise.all([call('sources'), call('groups', { source: name })]);
       if (!r.ok) return err(r);
       const src = ((r.data as any).sources ?? []).find((x: any) => x.name === name);
       if (!src) return P('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
-      return P(`Edit source: ${src.name}`, sourceEditView(src, form), 200, '/sources');
+      const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
+      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups), 200, '/sources');
     }
     if (path === '/config/categories') {
       const r = await call('categories');
@@ -283,6 +319,11 @@ export class WebUi {
       if (!r.ok) return err(r);
       s.who = whoOf(r.data) ?? s.who;   // the shell refreshes here; elsewhere it shows what sign-in read
       return P('Signed in', meView(r.data as any), 200, '/me');
+    }
+    if (path === '/groups') {
+      const [gr, pr, sr] = await Promise.all([call('groups'), call('principals'), call('sources')]);
+      if (!gr.ok) return err(gr);
+      return P('Groups', groupsView(gr.data as any[], pr.ok ? pr.data as any[] : [], sr.ok ? ((sr.data as any).sources ?? []) : [], form), 200, '/groups');
     }
     if (path === '/users') {
       const r = await call('principals');
@@ -420,6 +461,7 @@ function itemView(
   duplicates: any[] = [], citedItems: Map<number, { title: string; excerpt: string } | null> = new Map(),
   cats: string[] = Object.keys(DEFAULT_LABELS.category),
   perms: { isAdmin: boolean; canVote: boolean } = { isAdmin: true, canVote: true },
+  itemGroups: { shared: string[]; all: string[]; warning?: string } | null = null,
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -478,6 +520,7 @@ function itemView(
   <div class="card mb-3"><div class="card-body"><pre class="memex-body mb-0">${esc(it.body)}</pre></div></div>
   ${sources}
   ${failedList}
+  ${itemGroups && (itemGroups.shared.length || itemGroups.all.length) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
   ${runs.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Research runs</h3></div><div class="list-group list-group-flush">${runs.map(r => { const cost = fmtCost(r.cost_usd); return `<div class="list-group-item">run ${esc(r.id)}: ${esc(r.state)}${cost ? `, ${esc(cost)}` : ''}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</div>`; }).join('')}</div></div>` : ''}
   ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
@@ -577,11 +620,11 @@ function categoriesView(
   </form></div></div>`;
 }
 
-function sourceEditView(s: any, form: () => string): string {
+function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[]; all: string[] } | null = null): string {
   const action = `/sources/${encodeURIComponent(s.name)}`;
   const yesNo = (id: string, name: string, label: string, cur: boolean) =>
     `<div class="col-md-6"><label class="form-label" for="${id}">${label}</label><select id="${id}" name="${name}" class="form-select"><option value="no"${!cur ? ' selected' : ''}>no</option><option value="yes"${cur ? ' selected' : ''}>yes</option></select></div>`;
-  return `<div class="card"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  const main = `<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title mb-0">${esc(s.name)}</h3>
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></div>
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
@@ -594,6 +637,10 @@ function sourceEditView(s: any, form: () => string): string {
     <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(JSON.stringify(s.settings ?? {}, null, 2))}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
     <div class="btn-list"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
   </form></div></div>`;
+  const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)
+    ? shareCard(`/sources/${encodeURIComponent(s.name)}/share`, srcGroups.shared, srcGroups.all, form)
+    : '';
+  return main + shares;
 }
 
 function sourcesView(d: any, form: () => string): string {

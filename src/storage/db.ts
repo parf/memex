@@ -13,6 +13,7 @@ import { Runs } from './research.js';
 import { Sources } from './sources.js';
 import { AccessRepo } from './access.js';
 import { Votes } from './votes.js';
+import { Groups } from './groups.js';
 
 export type Q = PGlite | Transaction;
 
@@ -25,6 +26,7 @@ export class Store {
   readonly sources: Sources;
   readonly access: AccessRepo;
   readonly votes: Votes;
+  readonly groups: Groups;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
@@ -35,6 +37,7 @@ export class Store {
     this.sources = new Sources(db);
     this.access = new AccessRepo(db);
     this.votes = new Votes(db);
+    this.groups = new Groups(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */

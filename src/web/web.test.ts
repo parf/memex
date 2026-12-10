@@ -177,7 +177,7 @@ test('no web screen references an external host, CSP forbids inline style/script
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  const screens = ['/login', '/', '/search', '/search?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/config/categories', '/status'];
+  const screens = ['/login', '/', '/search', '/search?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/config/categories', '/groups', '/status'];
   for (const p of screens) {
     const res = await req(p, { headers: p === '/login' ? {} : cookie });
     expect(res.status).toBe(200);
@@ -790,5 +790,86 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   // Demoted newer item (second) sorts after non-demoted older item (first)
   expect(clientFeed2.indexOf('First Tea Note')).toBeLessThan(clientFeed2.indexOf('Second Tea Note'));
   expect(first.id).toBeLessThan(second.id);
+  await core.close();
+});
+
+test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<name>/share, cited excerpts & RSS feed, 403 non-admin', async () => {
+  const { core, req, admin, client, reader } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  await core.command({ from: 'parf', body: JSON.stringify({ op: 'source', action: 'add', name: 'notes', connector: 'folder', external_models: false, accepts_research: false, settings: { root: 'notes', filescan_agent: '#filescan/n@t' } }), message_id: 'g-s1' });
+  const srcNote = await ingest(core.store, {
+    kind: 'file', source: 'notes', sourceKey: 'notes/a.md', title: 'Shared Folder Doc', text: 'folder body', original: new TextEncoder().encode('folder body'),
+  }, { name: 'notes', owner: 'owner', visibility: 'private', externalModels: false, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  const privCite = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'priv-c', title: 'Hidden Diary', text: 'DIARY-SECRET', original: new TextEncoder().encode('DIARY-SECRET'),
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  const rep = await ingest(core.store, {
+    kind: 'report', source: 'research', sourceKey: 'rep-g', title: 'Shared Report', text: 'Report summary', original: new TextEncoder().encode('Report summary'),
+    extra: { citations: [{ url: `memex:item/${privCite.id}`, title: 'Hidden Diary' }] },
+  }, { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  // Non-admin gets 403 on /groups
+  expect((await req('/groups', { headers: clientCookie })).status).toBe(403);
+
+  // Admin creates group `team`, adds `claude-code` (client) and `feeds` (reader)
+  const gHtml0 = await (await req('/groups', { headers: adminCookie })).text();
+  const fCreate = gHtml0.match(/action=create[^>]*>/) ? gHtml0.match(/name=_f value="([0-9a-f]+)"/g)!.pop()!.match(/"([0-9a-f]+)"/)![1] : gHtml0.match(/name=_f value="([0-9a-f]+)"/)![1];
+  expect((await req('/groups', {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fCreate, action: 'create', name: 'team', description: 'Team group' }),
+  })).status).toBe(303);
+
+  const postGroup = async (fields: Record<string, string>) => {
+    const h = await (await req('/groups', { headers: adminCookie })).text();
+    const _f = h.match(/name=_f value="([0-9a-f]+)"/)![1];
+    return req('/groups', { method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f, ...fields }) });
+  };
+  expect((await postGroup({ action: 'addmember', name: 'team', principal: 'claude-code' })).status).toBe(303);
+  expect((await postGroup({ action: 'addmember', name: 'team', principal: 'feeds' })).status).toBe(303);
+
+  // Share source `notes` via /sources/notes/share
+  const srcEditHtml = await (await req('/sources/notes', { headers: adminCookie })).text();
+  expect(srcEditHtml).toContain('Shared with groups');
+  const fSrcShare = srcEditHtml.match(/action="\/sources\/notes\/share"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  expect((await req('/sources/notes/share', {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fSrcShare, action: 'add', group: 'team' }),
+  })).status).toBe(303);
+
+  // Share report via /item/<rep.id>/share -> redirects with warning about 1 unshared private citation
+  const repAdminHtml = await (await req(`/item/${rep.id}`, { headers: adminCookie })).text();
+  const fRepShare = repAdminHtml.match(new RegExp(`action="/item/${rep.id}/share"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const shareRes = await req(`/item/${rep.id}/share`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fRepShare, action: 'add', group: 'team' }),
+  });
+  expect(shareRes.status).toBe(303);
+  expect(shareRes.headers.get('location')).toContain('unshared_cites=1');
+  const warnHtml = await (await req(shareRes.headers.get('location')!, { headers: adminCookie })).text();
+  expect(warnHtml).toContain('cites 1 private item not shared with group team');
+
+  // Client sees Shared Folder Doc in feed and Shared Report with hidden diary excerpt NOT leaked
+  const clientFeed = await (await req('/', { headers: clientCookie })).text();
+  expect(clientFeed).toContain('Shared Folder Doc');
+  expect(clientFeed).not.toContain('Hidden Diary');
+  const clientRep = await (await req(`/item/${rep.id}`, { headers: clientCookie })).text();
+  expect(clientRep).toContain('Report summary');
+  expect(clientRep).not.toContain('DIARY-SECRET');
+  expect(clientRep).toContain(`#${privCite.id} (not visible)`);
+
+  // Reader (member of `team`) sees Shared Folder Doc in /feed.xml
+  const rss = await (await req('/feed.xml', { headers: { authorization: 'Basic ' + btoa('me:' + reader) } })).text();
+  expect(rss).toContain('Shared Folder Doc');
+  expect(rss).not.toContain('Hidden Diary');
+
+  // Remove claude-code from team -> immediately loses access to Shared Folder Doc and Shared Report
+  expect((await postGroup({ action: 'removemember', name: 'team', principal: 'claude-code' })).status).toBe(303);
+  expect((await req(`/item/${srcNote.id}`, { headers: clientCookie })).status).toBe(404);
+  expect((await req(`/item/${rep.id}`, { headers: clientCookie })).status).toBe(404);
   await core.close();
 });

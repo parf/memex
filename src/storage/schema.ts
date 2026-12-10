@@ -260,6 +260,39 @@ create table if not exists votes(
   primary key(item_id, user_name)
 );
 create index if not exists user_state_starred_item on user_state(item_id) where starred;`,
+
+  // v9: Groups of principals and sharing an item or a source with a group (M28).
+  `
+create table if not exists groups(
+  name text primary key,
+  description text not null default '',
+  created_by text not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists group_members(
+  group_name text not null references groups(name) on delete cascade,
+  principal text not null references principals(name) on delete cascade,
+  added_by text not null,
+  added_at timestamptz not null default now(),
+  primary key (group_name, principal)
+);
+create index if not exists group_members_principal on group_members(principal);
+create table if not exists item_shares(
+  item_id bigint not null references items(id) on delete cascade,
+  group_name text not null references groups(name) on delete cascade,
+  shared_by text not null,
+  shared_at timestamptz not null default now(),
+  primary key (item_id, group_name)
+);
+create index if not exists item_shares_group on item_shares(group_name, item_id);
+create table if not exists source_shares(
+  source_name text not null references sources(name) on delete cascade,
+  group_name text not null references groups(name) on delete cascade,
+  shared_by text not null,
+  shared_at timestamptz not null default now(),
+  primary key (source_name, group_name)
+);
+create index if not exists source_shares_group on source_shares(group_name, source_name);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
