@@ -1961,7 +1961,7 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
   expect(cat1).toContain('2 items have no category');
   expect(cat1).toContain('action="/config/categories/recategorize"');
   expect(cat1).toContain('Re-categorize 2 items');
-  expect(cat1).toContain('Suggest categories ($0.02)');
+  expect(cat1).toContain('Suggest categories (up to 0.02 USD)');
   expect(cat1).toContain('Low confidence');
   expect(cat1).toContain('All items');
 
@@ -2015,7 +2015,7 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
     uncategorized: 12,
     suggest: { uncategorized: 12, low: 3, with_summary: 10, not_summarized: 5, selected: 10, cost_usd: 0.02, state: 'ready' },
   });
-  expect(cardHtml).toContain('Suggest categories ($0.02)');
+  expect(cardHtml).toContain('Suggest categories (up to 0.02 USD)');
   expect(cardHtml).toContain('View proposals');
   expect(cardHtml).toContain('5 not summarized yet');
 
@@ -2037,7 +2037,7 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
   expect(propHtml).toContain('Notes &lt;img src=x onerror=alert(2)&gt;');
   expect(propHtml).toContain('href="/item/42">#42</a>');
   expect(propHtml).toContain('Apply accepted');
-  expect(propHtml).toContain('Re-categorize 12 uncategorized (up to $0.02)');
+  expect(propHtml).toContain('Re-categorize 12 uncategorized (up to 0.02 USD)');
 });
 
 test('ui-batch (A-E): compact card title row, top hover overlay, left panel styling, admin gear menu, clickable tag chips & removable active tags', async () => {
@@ -2984,5 +2984,55 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
   const confClient = await (await req('/confirm', { headers: clientCookie })).text();
   expect(confClient).not.toContain('Category suggestions');
 
+  await core.close();
+});
+
+test('M31 suggest expansion mode: Suggest splits button, splits proposals UI with escaping, and split_offers category recategorize', async () => {
+  const { proposalsView } = await import('./categories');
+  const html = proposalsView({
+    key: 'k', at: '2026-12-10T00:00:00Z', model: 'm', cost_usd: 0.02, sent: [1, 2],
+    proposals: [], renames: [], dropped: [],
+    splits: [{ id: 's1', category: 'software', into: [{ name: 'databases', description: 'SQL & <script>x</script> storage' }, { name: 'devops', description: 'Infra & CI' }], state: 'accepted' }],
+  }, () => 'tok1', {
+    apply: {
+      added: ['databases', 'devops'], renamed: [],
+      split_offers: [{ recategorize: 'category:software', into: ['databases', 'devops'], items: 14, cost_usd: 0.01, cost_label: 'up to 0.01 USD' }],
+    },
+  });
+  expect(html).toContain('Suggested splits');
+  expect(html).toContain('<strong>software</strong> → databases, devops');
+  expect(html).not.toContain('<script>x</script>');
+  expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
+  expect(html).toContain('Apply accepted');
+  expect(html).toContain('name=category value="software"');
+  expect(html).toContain('Re-categorize 14 software (up to 0.01 USD)');
+
+  // Live route check: >30% category shows Suggest splits (up to ...) on /config/categories, and POST category recategorize works
+  const { core, req, admin } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  for (let i = 0; i < 4; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `sp-${i}`, contentHash: `h-sp-${i}`,
+      title: `Soft ${i}`, body: `Software body ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted',
+      extra: { enrich: { categorize: { category: 'software', list: [{ category: 'software', weight: 0.9 }] }, summarize: { title: `Soft ${i}`, summary: `Summary ${i}`, tags: [] } } },
+      original: { bytes: new TextEncoder().encode(`sp-${i}`), truncated: false },
+    });
+  }
+  const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catHtml).toContain('name=mode value="expand"');
+  expect(catHtml).toContain('Suggest splits (up to ');
+
+  const recatTok = /action="\/config\/categories\/recategorize"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(catHtml)![1];
+  const res = await req('/config/categories/recategorize', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: recatTok, category: 'software' }),
+  });
+  expect(res.status).toBe(303);
+  expect(res.headers.get('location')).toBe('/config/categories');
+  const afterCat = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(afterCat).toContain('category:software');
   await core.close();
 });

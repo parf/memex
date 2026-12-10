@@ -290,8 +290,9 @@ export class WebUi {
         return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
       }
       if (path === '/config/categories/recategorize') {
+        const category = v('category')?.trim();
         const scope = v('scope') ?? 'uncategorized';
-        const r = await call('recategorize', { scope });
+        const r = await call('recategorize', category ? { category } : { scope });
         if (!r.ok) {
           if (r.error === 'denied') return err(r);
           return redirect(`/config/categories?recat_err=${encodeURIComponent(r.message)}`);
@@ -307,11 +308,12 @@ export class WebUi {
       if (path === '/config/categories/suggest') {
         const action = v('action') ?? 'go';
         if (action === 'go') {
-          const r = await call('categorysuggest', { go: true });
+          const mode = v('mode') === 'expand' ? 'expand' : 'new';
+          const r = await call('categorysuggest', { go: true, mode });
           if (!r.ok) {
             if (r.error === 'denied') return err(r);
-            const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
-            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
+            const [pr, sug, expSug] = await Promise.all([call('categoryproposals'), call('categorysuggest'), call('categorysuggest', { mode: 'expand' })]);
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, expandSuggest: expSug.ok ? expSug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
           }
           return redirect('/config/categories/suggest');
         }
@@ -634,23 +636,25 @@ export class WebUi {
     }
     if (path === '/config/categories/suggest') {
       if (!isAdmin) return err({ ok: false, error: 'denied', message: `categoryproposals is not allowed for ${s.who?.role ?? 'user'}` });
-      const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
+      const [pr, sug, expSug] = await Promise.all([call('categoryproposals'), call('categorysuggest'), call('categorysuggest', { mode: 'expand' })]);
       if (!pr.ok && pr.error === 'denied') return err(pr);
       return P('Category proposals', proposalsView(
         pr.ok ? pr.data as ProposalsData : null,
         form,
-        { suggest: sug.ok ? sug.data as SuggestSummary : null },
+        { suggest: sug.ok ? sug.data as SuggestSummary : null, expandSuggest: expSug.ok ? expSug.data as SuggestSummary : null },
       ), 200, '/config/categories');
     }
     if (path === '/config/categories') {
-      const [r, st, sug, fac] = await Promise.all([call('categories'), call('recatstatus'), call('categorysuggest'), call('facets')]);
+      const [r, st, sug, expSug, fac] = await Promise.all([call('categories'), call('recatstatus'), call('categorysuggest'), call('categorysuggest', { mode: 'expand' }), call('facets')]);
       if (!r.ok) return err(r);
       const d = r.data as any;
       const suggest = sug.ok ? sug.data as SuggestSummary : null;
+      const expandSuggest = expSug.ok ? expSug.data as SuggestSummary : null;
       const uncat = suggest ? suggest.uncategorized : (fac.ok ? Number((fac.data as any)?.uncategorized ?? 0) : 0);
       const topCards = recatActionsCard(form, {
         uncategorized: uncat,
         suggest,
+        expandSuggest,
         notice: url.searchParams.get('recat_note') ?? undefined,
         error: url.searchParams.get('recat_err') ?? undefined,
       }) + (st.ok ? recatProgressCard(st.data as RecatStatus, form) : '');
