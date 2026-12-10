@@ -2735,3 +2735,13 @@ test('order-clear: New/Important/Relevant order tooltips, Clear only for real fi
 
   await core.close();
 });
+
+test('dark-keys: memex.css keys dark overrides on [data-bs-theme="dark"], never prefers-color-scheme; unread colour defined for both themes', async () => {
+  const { serveAsset } = await import('./assets');
+  const res = serveAsset('/assets/memex.css');
+  expect(res).not.toBeNull();
+  const css = await res!.text();
+  expect(css).not.toContain('prefers-color-scheme');
+  expect(css).toMatch(/:root\s*\{[^}]*--mx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
+  expect(css).toMatch(/\[data-bs-theme="dark"\]\s*\{[^}]*--mx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
+});
