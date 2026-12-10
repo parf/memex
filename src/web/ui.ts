@@ -94,6 +94,7 @@ export interface WebUiMeta { version?: string; hostname?: string;
 export class WebUi {
   private readonly sessions: Sessions;
   private readonly notices = new Map<string, Notice>();
+  private readonly lastLists = new Map<string, string>();
   private readonly names: LocalNames;
   private readonly version: string;
   private readonly host: string;
@@ -323,6 +324,7 @@ export class WebUi {
     const isAdmin = s.who?.role === 'admin';
     const currentUrl = `${url.pathname}${url.search}`;
     if (path === '/' || path === '/feed') {
+      this.lastLists.set(noticeKey, currentUrl);
       const q = (url.searchParams.get('q') ?? '').trim();
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
@@ -354,7 +356,7 @@ export class WebUi {
       const id = Number(delGet[1]);
       const r = await call('get', { id });
       if (!r.ok) return err(r);
-      const back = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`), '/');
+      const back = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`) ?? this.lastLists.get(noticeKey), '/');
       return P('Delete item', deleteConfirmView(r.data as any, form, back), 200, '/', true);
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
@@ -402,7 +404,7 @@ export class WebUi {
         : undefined;
       const itemGroups = gr?.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string), warning: shareWarn } : null;
       const itemTitle = displayItemTitle(item);
-      const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`), '/');
+      const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`) ?? this.lastLists.get(noticeKey), '/');
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
       return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl), 200, '/', true);
     }
@@ -691,7 +693,7 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   const downVal = mine === 'down' ? 'none' : 'down';
   const upCls = mine === 'up' ? 'btn btn-sm btn-success memex-icon-btn' : 'btn btn-sm btn-outline-secondary memex-icon-btn';
   const downCls = mine === 'down' ? 'btn btn-sm btn-danger memex-icon-btn' : 'btn btn-sm btn-outline-secondary memex-icon-btn';
-  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" title="Thumbs up" aria-pressed="${mine === 'up'}">${icon('thumb-up', mine === 'up')}<span>${up}</span></button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" title="Thumbs down" aria-pressed="${mine === 'down'}">${icon('thumb-down', mine === 'down')}<span>${down}</span></button></form>`;
+  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}<span>${up}</span></button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" title="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}<span>${down}</span></button></form>`;
 }
 
 function displayHitTitle(h: any): string {
@@ -715,16 +717,16 @@ function hits(list: any[], form?: () => string, backUrl: string | null = null, p
     const demoted = Boolean(h.demoted);
     const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, perms.canVote) : '';
     const actionsHtml = form && perms.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
-      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar' : 'Star'}">${icon('star', starred)}</button></form>` +
-      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read' : 'Mark unread'}">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
-      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive' : 'Archive'}">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-shortcut-action="star">${icon('star', starred)}</button></form>` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
+      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
       `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon btn-outline-danger" aria-label="Delete" title="Delete">${icon('trash')}</a>` +
       `</span>` : '';
-    return `<div class="list-group-item${demoted ? ' opacity-75' : ''}">
+    return `<div class="list-group-item${demoted ? ' opacity-75' : ''}" data-shortcut-card>
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
         ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span>' : ''}
-        <a href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(displayHitTitle(h))}</a>
+        <a data-shortcut-open href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(displayHitTitle(h))}</a>
         ${starred ? `<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">${icon('star', true)}</span>` : ''}
         ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
         ${demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
@@ -762,10 +764,10 @@ function itemView(
   const archived = Boolean(it.archived_at);
   const starred = Boolean(it.state?.starred);
   const read = Boolean(it.state?.read);
-  const iconBtn = (action: string, svg: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm btn-icon') =>
-    `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}" aria-label="${esc(label)}" title="${esc(label)}">${svg}</button></form>`;
-  const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn') =>
-    `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}">${label}</button></form>`;
+  const iconBtn = (action: string, svg: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm btn-icon', keyHint = '', shortcut = '') =>
+    `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}" aria-label="${esc(label)}" title="${esc(keyHint ? `${label} (${keyHint})` : label)}"${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${svg}</button></form>`;
+  const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn', title = '', shortcut = '') =>
+    `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}"${title ? ` title="${esc(title)}"` : ''}${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${label}</button></form>`;
   const cites: { url: string; title?: string; picked_from?: string }[] = Array.isArray(e.citations) ? e.citations : [];
   const citeTitleByUrl = new Map<string, string>();
   for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
@@ -808,15 +810,15 @@ function itemView(
   ${parent}
   ${research}
   ${it.held && perms.isAdmin ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
-  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" data-shortcut-item data-back-url="${esc(backUrl)}">
     <div class="btn-list align-items-center">
       ${voteControls(it.id, it.votes, form, null, perms.canVote)}
-      ${perms.isAdmin ? iconBtn('mark', icon(read ? 'eye-off' : 'eye'), read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${read ? 'unread' : 'read'}">`) : ''}
-      ${perms.isAdmin ? iconBtn('mark', icon('star', starred), starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${starred ? 'unstar' : 'star'}">`, `btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}`) : ''}
+      ${perms.isAdmin ? iconBtn('mark', icon(read ? 'eye-off' : 'eye'), read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${read ? 'unread' : 'read'}">`, 'btn btn-outline-secondary btn-sm btn-icon', 'r', 'read') : ''}
+      ${perms.isAdmin ? iconBtn('mark', icon('star', starred), starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${starred ? 'unstar' : 'star'}">`, `btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}`, 's', 'star') : ''}
       ${btn('research', `${icon('flask')}Research this`, '', 'btn btn-outline-primary btn-sm memex-icon-btn')}
       ${perms.isAdmin ? (archived
-        ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn')
-        : iconBtn('archive', icon('archive'), 'Archive', backField)) : ''}
+        ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn', 'Unarchive (e)', 'archive')
+        : iconBtn('archive', icon('archive'), 'Archive', backField, 'btn btn-outline-secondary btn-sm btn-icon', 'e', 'archive')) : ''}
       ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
     </div>
@@ -1050,6 +1052,45 @@ function whoOf(d: unknown): Who | null {
   return y ? { name: String(y.name), role: String(y.role) } : null;
 }
 
+const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-modal" tabindex="-1" role="dialog" aria-labelledby="memex-shortcuts-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered" role="document">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title" id="memex-shortcuts-title">Keyboard shortcuts</h3>
+        <button type="button" class="btn-close" data-shortcuts-close aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-3 small">
+          <div class="col-sm-6">
+            <div class="subheader mb-2">Anywhere</div>
+            <dl class="row mb-0">
+              <dt class="col-4"><kbd>?</kbd></dt><dd class="col-8 mb-1">Show shortcuts</dd>
+              <dt class="col-4"><kbd>/</kbd></dt><dd class="col-8 mb-1">Focus search</dd>
+              <dt class="col-4"><kbd>a</kbd></dt><dd class="col-8 mb-1">Add item</dd>
+              <dt class="col-4"><kbd>g</kbd> <kbd>f</kbd></dt><dd class="col-8 mb-1">Feed</dd>
+              <dt class="col-4"><kbd>g</kbd> <kbd>c</kbd></dt><dd class="col-8 mb-1">To confirm</dd>
+              <dt class="col-4"><kbd>g</kbd> <kbd>s</kbd></dt><dd class="col-8 mb-1">Sources</dd>
+              <dt class="col-4"><kbd>g</kbd> <kbd>t</kbd></dt><dd class="col-8 mb-1">Status</dd>
+            </dl>
+          </div>
+          <div class="col-sm-6">
+            <div class="subheader mb-2">Feed &amp; Item</div>
+            <dl class="row mb-0">
+              <dt class="col-4"><kbd>j</kbd> / <kbd>k</kbd></dt><dd class="col-8 mb-1">Next / previous card</dd>
+              <dt class="col-4"><kbd>o</kbd> / <kbd>Enter</kbd></dt><dd class="col-8 mb-1">Open selected</dd>
+              <dt class="col-4"><kbd>s</kbd></dt><dd class="col-8 mb-1">Star / unstar</dd>
+              <dt class="col-4"><kbd>+</kbd> / <kbd>-</kbd></dt><dd class="col-8 mb-1">Thumbs up / down</dd>
+              <dt class="col-4"><kbd>r</kbd></dt><dd class="col-8 mb-1">Read / unread</dd>
+              <dt class="col-4"><kbd>e</kbd></dt><dd class="col-8 mb-1">Archive / unarchive</dd>
+              <dt class="col-4"><kbd>u</kbd> / <kbd>Esc</kbd></dt><dd class="col-8 mb-1">Back to list</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>`;
+
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
   opts: { showHeader?: boolean; confirmCount?: number | null } = {},
@@ -1075,7 +1116,8 @@ function page(
     <div class="page-wrapper">
       ${header}
       <div class="page-body"><div class="container-xl">${body}</div></div>
+      <footer class="footer footer-transparent d-print-none py-3"><div class="container-xl text-center text-secondary small"><button type="button" class="btn btn-link btn-sm p-0 text-secondary" data-shortcuts-open aria-haspopup="dialog" aria-controls="memex-shortcuts-modal">? shortcuts</button></div></footer>
     </div>
-  </div></body></html>`;
+  </div>${SHORTCUTS_MODAL}</body></html>`;
   return htmlResponse(html, status);
 }

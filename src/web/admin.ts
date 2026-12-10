@@ -18,7 +18,7 @@ export function userBlock(who: Who | null, form: () => string): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
-    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn">${icon('plus')}Add</a>
+    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn" title="Add (a)">${icon('plus')}Add</a>
     <details class="memex-user-menu">
       <summary class="btn btn-ghost-secondary btn-sm d-inline-flex align-items-center gap-2" aria-label="Account menu for ${esc(who.name)}">
         <span class="avatar avatar-xs rounded-circle bg-primary-lt fw-bold" aria-hidden="true">${initial}</span>

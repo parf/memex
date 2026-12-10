@@ -793,7 +793,7 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
   expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
   expect(itemAfterUp).toContain('<span>1</span>');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success memex-icon-btn" aria-label="Thumbs up" title="Thumbs up" aria-pressed="true"');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success memex-icon-btn" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="true"');
   expect(itemAfterUp).toContain('Mark read');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
@@ -1537,7 +1537,7 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(feedHtml).toContain('icon-tabler-eye');
   expect(feedHtml).toContain('icon-tabler-archive');
   expect(feedHtml).toContain('icon-tabler-trash');
-  expect(feedHtml).toContain('aria-label="Archive" title="Archive"');
+  expect(feedHtml).toContain('aria-label="Archive" title="Archive (e)"');
   expect(feedHtml).toContain('aria-label="Delete" title="Delete"');
   expect(feedHtml).not.toContain('★');
   expect(feedHtml).not.toContain('👍');
@@ -1567,7 +1567,7 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(withArchived).toContain(`href="/item/${a.id}"`);
   expect(withArchived).toContain('>Archived</span>');
   expect(withArchived).toContain('icon-tabler-archive-off');
-  expect(withArchived).toContain('aria-label="Unarchive" title="Unarchive"');
+  expect(withArchived).toContain('aria-label="Unarchive" title="Unarchive (e)"');
 
   // Non-admin client cannot see Show archived switch or archived items even with ?archived=true
   const clientFeed = await (await req('/?archived=true', { headers: clientCookie })).text();
@@ -1698,6 +1698,61 @@ test('live fixes: asset content-hash cache busting, user menu caret/hover/focus,
   const pagedFeed = await (await req('/', { headers: cookie })).text();
   expect((pagedFeed.match(/aria-label="Feed pages"/g) ?? []).length).toBe(2);
   expect(pagedFeed).toContain('1–50 of 52 ·');
+
+  await core.close();
+});
+
+test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key tooltips, memex.js guards & sidebar hook, unchanged CSP', async () => {
+  const { core, req, admin } = await setup();
+  const a = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ks-1', contentHash: 'ksh-1',
+    title: 'Shortcut Test Item', body: 'keyboard navigation body',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('keyboard navigation body'), truncated: false },
+  });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // 1. Feed markup contracts, footer "? shortcuts" hint, Tabler modal, tooltips with keys
+  const feedRes = await req('/?source=note', { headers: cookie });
+  const feedHtml = await feedRes.text();
+  expect(feedRes.headers.get('content-security-policy')).toContain("default-src 'none'");
+  expect(feedRes.headers.get('content-security-policy')).toContain("script-src 'self'");
+  expect(feedHtml).toContain('? shortcuts</button>');
+  expect(feedHtml).toContain('id="memex-shortcuts-modal"');
+  expect(feedHtml).toContain('Keyboard shortcuts</h3>');
+  expect(feedHtml).toContain('data-shortcut-card');
+  expect(feedHtml).toContain('data-shortcut-open');
+  expect(feedHtml).toContain('title="Add (a)"');
+  expect(feedHtml).toContain('title="Star (s)"');
+  expect(feedHtml).toContain('title="Mark read (r)"');
+  expect(feedHtml).toContain('title="Archive (e)"');
+  expect(feedHtml).toContain('title="Thumbs up (+)"');
+  expect(feedHtml).toContain('title="Thumbs down (-)"');
+  expect(feedHtml).toContain('data-shortcut-action="star"');
+  expect(feedHtml).toContain('data-shortcut-action="read"');
+  expect(feedHtml).toContain('data-shortcut-action="archive"');
+  expect(feedHtml).toContain('data-shortcut-action="up"');
+  expect(feedHtml).toContain('data-shortcut-action="down"');
+
+  // 2. Item page markup contracts: data-shortcut-item + data-back-url keeping filters + action attributes
+  const itemHtml = await (await req(`/item/${a.id}?back=%2F%3Fsource%3Dnote`, { headers: cookie })).text();
+  expect(itemHtml).toContain('data-shortcut-item');
+  expect(itemHtml).toContain('data-back-url="/?source=note"');
+  expect(itemHtml).toContain('data-shortcut-action="star"');
+  expect(itemHtml).toContain('data-shortcut-action="read"');
+  expect(itemHtml).toContain('data-shortcut-action="archive"');
+  expect(itemHtml).toContain('data-shortcut-action="up"');
+  expect(itemHtml).toContain('data-shortcut-action="down"');
+
+  // 3. /assets/memex.js: no inline JS, input/modifier suppression, g-sequence timeout, W3 sidebar hook
+  const mjs = await (await req('/assets/memex.js')).text();
+  expect(mjs).toContain('window.memexShortcuts');
+  expect(mjs).toContain('isContentEditable');
+  expect(mjs).toContain('e.ctrlKey || e.altKey || e.metaKey');
+  expect(mjs).toContain('setTimeout(clearG, 1000)');
+  expect(mjs).toContain('data-shortcut-action');
 
   await core.close();
 });
