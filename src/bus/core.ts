@@ -7,7 +7,7 @@ import { Store } from '../storage/db.js';
 import { Budget } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
 import { noteConnector } from '../connectors/note.js';
-import { linkConnector, fetchStep } from '../connectors/link.js';
+import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
 import { mailConnector } from '../connectors/mail.js';
 import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
 import { chatConnector } from '../connectors/chat.js';
@@ -91,6 +91,7 @@ export class Core {
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow }),
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
+      refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars }),
     ];
     this.worker = new Worker(store, this.budget, transport, {

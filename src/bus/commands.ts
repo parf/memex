@@ -88,6 +88,10 @@ export function parseCommand(body: string): Command {
     }
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
+    case 'pages': {
+      if (parts[0] !== 'repair' || (parts[1] && parts[1] !== 'go')) throw new Error('usage: pages repair [go]');
+      return { op: 'repairpages', args: parts[1] === 'go' ? { go: true } : {} };
+    }
     case 'categories': {
       // M31: categorize again, its status and stop; renames and merges
       const sub = parts[0];

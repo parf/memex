@@ -2,6 +2,7 @@
 // `call(principal, op, args, surface)`; the API checks the principal's role and scope, runs the
 // operation through the subsystems, and writes an audit line for admin and research operations.
 // Error answers are short and never carry item content.
+import { BROKEN_PAGE_SQL } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
 import { ROUTES, ROLES, type Role } from '../core/model.js';
@@ -669,6 +670,25 @@ export class Api {
             ...(split_offers.length ? { split_offers } : {}), proposals: pr };
         }
         throw new Bad('bad-request', 'action is accept, reject or apply');
+      }
+      case 'repairpages': {
+        // fetch-text: pages stored with the old fetch damage (escaped Markdown, tag fragments, one long line)
+        const rows = (await store.db.query<{ id: number; source: string; queued: boolean }>(
+          `select i.id, i.source, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'refetch' and j.state in ('ready','running')) queued
+           from items i where ${BROKEN_PAGE_SQL} and i.archived_at is null and coalesce(i.url, '') ~ '^https?://'
+             -- fetched again once already: a page may hold a literal \\* of its own; no second round
+             and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = 'fetch-text')
+           order by i.id`)).rows;
+        const by: Record<string, number> = {};
+        for (const r of rows) by[r.source] = (by[r.source] ?? 0) + 1;
+        const ids = rows.filter(r => !r.queued).map(r => Number(r.id));
+        // the re-fetch is free; a page whose text changes is summarized again (enrich, paid)
+        const enrich = Number((ids.length * (ESTIMATE_USD.enrich ?? 0.003)).toFixed(6));
+        const base = { items: rows.length, by_source: by, enrich_usd: enrich, cost_label: upTo(enrich) };
+        if (!bool(a, 'go')) return { ...base, queued: rows.length - ids.length, ids: rows.slice(0, 50).map(r => Number(r.id)) };
+        for (const id of ids) await store.jobs.add(id, 'refetch');
+        this.d.wake?.();
+        return { ...base, queued_now: ids.length };
       }
       case 'renamecategory': {
         const raw = a.from;

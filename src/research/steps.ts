@@ -1,6 +1,7 @@
 // AI Research Assistant, core side (Research.md): the triage and research steps of the worker, and how
 // their results are stored. References and the report enter through the generic ingest (D38) as the
 // internal research source, with the request's owner, visibility and trust (H26).
+import { pageText } from '../connectors/pagetext.js';
 import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
@@ -149,8 +150,9 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       for (const p of (r.pages as FetchedPage[]) ?? []) {
         const url = canonicalUrl(p.final_url || p.url) ?? p.final_url;
         const bytes = new TextEncoder().encode(p.text);
+        const page = await pageText(p.text, p.content_type);
         const ref = await ingest(ctx.store, {
-          kind: 'page', source: 'research', sourceKey: url, title: (p.title || url).slice(0, 300), text: p.text.slice(0, 200000), url,
+          kind: 'page', source: 'research', sourceKey: url, title: (p.title || page.title || url).slice(0, 300), text: page.text.slice(0, 200000), url,
           original: bytes, parentId: rep.id, inheritFrom: it.id,
           originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, requested_url: p.url },
           extra: { cited_by_report: rep.id, research_run: run.id },

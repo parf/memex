@@ -1,10 +1,11 @@
 // Bus: the executor side (Bus.md, Research.md). #memex/triage, #memex/enrich and #memex/research hold
 // no database. Each takes job messages from #memex only (topic job:<id>), runs the work through #ai
 // and #fetch, and answers on the same topic with {ok, result, usage}. The core applies the result.
+import { pageText, cleanMarkdown } from '../connectors/pagetext.js';
 import type { Bus } from 'ai-agent-bus-sdk';
 import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
-import { runTriage, runCategorize, runFetch, runResearch, type ResearchDoors, type FetchedPage } from '../research/work.js';
+import { runTriage, runCategorize, runFetch, runResearch, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
@@ -19,7 +20,7 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize'],
   enrich: ['enrich'],
-  research: ['research', 'fetch'],
+  research: ['research', 'fetch', 'refetch'],
 };
 
 const HELP: Record<ExecutorRole, string> = {
@@ -90,7 +91,7 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
   switch (step) {
     case 'triage': return runTriage(d, p);
     case 'categorize': return runCategorize(d, p);
-    case 'fetch': return runFetch(d, p);
+    case 'fetch': case 'refetch': return runFetch(d, p);
     case 'research': return runResearch(d, p);
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
   }
@@ -146,23 +147,37 @@ export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'
       if (s.linear && isLinearIssue(url)) {
         try { return await linearFetch(bus, s.linear, url); } catch { /* fall back to the usual fetch */ }
       }
-      if (s.tinyfish) {
-        try { return await tinyfishFetch(bus, s.tinyfish, url, cond); } catch { /* fall back to #fetch */ }
-      }
+      // pages: #fetch's raw page converted here (pagetext.ts) first; #tinyfish (JS rendered, its Markdown
+      // cleaned) only when #fetch fails or gives a thin page (a JS loader, a wall)
+      let first: { page: FetchedPage; messageId: string } | null = null, err: unknown = null;
+      try { first = await rawFetch(url, cond); } catch (e) { err = e; }
+      const p = first?.page;
+      const good = p && (p.not_modified || (p.status >= 200 && p.status < 300 && !thinPage(cond?.format === 'markdown' ? p.text : (await pageText(p.text, p.content_type)).text)));
+      if (good || !s.tinyfish) { if (first) return first; throw err; }
+      try {
+        const t = await tinyfishFetch(bus, s.tinyfish, url, cond);
+        return { ...t, page: { ...t.page, text: cleanMarkdown(t.page.text) } };     // escaped Markdown, tag fragments, lost line breaks
+      } catch (e) { if (first) return first; throw err ?? e; }
+    },
+  };
+
+  /** #fetch: the raw page, always; with format markdown it is converted here, not by the agent. */
+  async function rawFetch(url: string, cond?: { etag?: string | null; last_modified?: string | null; format?: 'markdown' }) {
       const headers: Record<string, string> = {};
       if (cond?.etag) headers['If-None-Match'] = cond.etag;
       if (cond?.last_modified) headers['If-Modified-Since'] = cond.last_modified;
-      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true, ...(cond?.format ? { format: cond.format } : {}), ...(Object.keys(headers).length ? { headers } : {}) }), 90000);
+      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true, ...(Object.keys(headers).length ? { headers } : {}) }), 90000);
       const d = JSON.parse(r.body);
       const ct = d.content_type ? String(d.content_type) : null;
+      const raw = String(d.text ?? d.body ?? '');
+      const md = cond?.format === 'markdown' && Number(d.status) !== 304 ? await pageText(raw, ct) : null;
       const page: FetchedPage = {
-        url, final_url: d.url ?? d.final_url ?? url, status: Number(d.status ?? 0), title: String(d.title ?? ''),
-        text: String(d.text ?? d.body ?? ''), fetched_at: d.fetched_at ?? new Date().toISOString(),
+        url, final_url: d.url ?? d.final_url ?? url, status: Number(d.status ?? 0), title: String(d.title ?? '') || md?.title || '',
+        text: md ? md.text : raw, fetched_at: d.fetched_at ?? new Date().toISOString(),
         etag: d.etag ?? null, last_modified: d.last_modified ?? null,
-        content_type: cond?.format === 'markdown' && (!ct || /html|markdown/i.test(ct)) ? 'text/markdown' : ct,
+        content_type: md ? md.content_type : ct,
         ...(Number(d.status) === 304 ? { not_modified: true } : {}),
       };
       return { page, messageId: r.messageId };
-    },
-  };
+  }
 }

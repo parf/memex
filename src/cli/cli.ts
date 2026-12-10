@@ -24,6 +24,7 @@ export const CLI_HELP = `memex <command> [options]
   resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
   categories recategorize [all|uncategorized|low] [--source s|--category c|--filter '<feed query>' --limit N] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
+  pages repair [go]   count pages stored with broken text; go fetches them again
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
@@ -217,6 +218,11 @@ export function format(op: string, data: any): string {
     if (data?.added || data?.renamed) return `added: ${(data.added ?? []).join(', ') || 'none'}; renamed: ${(data.renamed ?? []).join(', ') || 'none'}\nnext: ${data.next.items} uncategorized items, ~${Number(data.next.cost_usd).toFixed(4)} USD — run "memex categories recategorize uncategorized"`;
     if (data?.split_offers) return `added: ${(data.added ?? []).join(', ')}` + data.split_offers.map((o: any) => `\nsplit offer: re-categorize ${o.items} items of ${o.recategorize.slice(9)}, ${o.cost_label} — run "memex categories recategorize --category ${o.recategorize.slice(9)}"`).join('');
     return proposalsText(data);
+  }
+  if (op === 'repairpages') {
+    const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
+    const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
+    return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "memex pages repair go"' : ''}`;
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'resummarize') {
