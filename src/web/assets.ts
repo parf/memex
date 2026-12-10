@@ -359,6 +359,7 @@ const MEMEX_CSS = `.memex-body {
   color: var(--mx-title-read, var(--tblr-secondary));
   margin: 0;
   min-width: 0;
+  flex: 1 1 0%;
 }
 .mx-card.mx-unread .mx-title {
   font-weight: 600;
