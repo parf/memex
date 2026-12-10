@@ -602,9 +602,20 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held] = await Promise.all([getStatus(), call('suggestions'), call('held')]);
+      const [st, sug, held, catSug] = await Promise.all([
+        getStatus(),
+        call('suggestions'),
+        call('held'),
+        isAdmin ? call('categorysuggest') : Promise.resolve(null),
+      ]);
       if (!st.ok) return err(st);
-      return P('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form), 200, '/confirm');
+      return P('To confirm', confirmView(
+        st.data as any,
+        sug.ok ? sug.data as any[] : [],
+        held.ok ? held.data as any[] : [],
+        form,
+        catSug?.ok ? catSug.data as SuggestSummary : null,
+      ), 200, '/confirm');
     }
     if (path === '/sources') {
       const r = await call('sources');
@@ -1625,7 +1636,7 @@ function itemView(
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }
 
-function confirmView(st: any, sug: any[], held: any[], form: () => string): string {
+function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
@@ -1635,7 +1646,15 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string): stri
   const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
   const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
   const heldRows = held.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${f({ item: x.id, action: 'purge' }, 'Purge', 'btn btn-danger btn-sm')}</div></div>`);
+  let catCard = '';
+  if (catSuggest && (catSuggest.uncategorized > 0 || catSuggest.state === 'ready')) {
+    const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
+    const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
+    const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn"${catSuggest.selected === 0 && catSuggest.state !== 'ready' ? ' disabled' : ''}>${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
+    catCard = `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> item${catSuggest.uncategorized === 1 ? '' : 's'} have no category <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span></div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
+  }
   return card('Research suggestions', s, 'None.') +
+    catCard +
     card('Estimates', est, 'None.') +
     card('Parked jobs', parked, 'None.') +
     card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);

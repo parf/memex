@@ -2976,5 +2976,13 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
   expect(catHtml).toContain('Re-categorize run #');
 
+  // /confirm shows admin-only Category suggestions card when uncategorized items exist, with up-to cost and _f token
+  const confAdmin = await (await req('/confirm', { headers: adminCookie })).text();
+  expect(confAdmin).toContain('Category suggestions');
+  expect(confAdmin).toContain('action="/config/categories/suggest"');
+  expect(confAdmin).toContain('Suggest categories (up to ');
+  const confClient = await (await req('/confirm', { headers: clientCookie })).text();
+  expect(confClient).not.toContain('Category suggestions');
+
   await core.close();
 });
