@@ -368,13 +368,17 @@ const MEMEX_CSS = `.memex-body {
   pointer-events: auto;
   background: var(--tblr-card-bg, var(--tblr-bg-surface));
 }
-.mx-card .mx-vote-idle {
+.mx-card .mx-vote-idle,
+.mx-card [data-shortcut-action="star"][aria-pressed="false"] {
   opacity: 0;
   transition: opacity 0.12s ease-in-out;
 }
 .mx-card:hover .mx-vote-idle,
 .mx-card:focus-within .mx-vote-idle,
-.mx-card.memex-card-selected .mx-vote-idle {
+.mx-card.memex-card-selected .mx-vote-idle,
+.mx-card:hover [data-shortcut-action="star"][aria-pressed="false"],
+.mx-card:focus-within [data-shortcut-action="star"][aria-pressed="false"],
+.mx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"] {
   opacity: 1;
 }
 @media (hover: none) and (pointer: coarse) {
@@ -386,7 +390,8 @@ const MEMEX_CSS = `.memex-body {
     background: transparent;
   }
   .memex-card-actions,
-  .mx-card .mx-vote-idle {
+  .mx-card .mx-vote-idle,
+  .mx-card [data-shortcut-action="star"][aria-pressed="false"] {
     opacity: 1;
   }
   .mx-card .mx-act-btn {
