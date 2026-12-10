@@ -65,7 +65,7 @@ export const runCost = (n: number, perItem: number) => n > 0 ? Math.max(Number((
  * a link only once its page is fetched; never a person's pick.
  */
 export const ELIGIBLE_SQL = `i.trust = 'trusted' and not i.held and i.archived_at is null and i.source <> 'research'
-  and coalesce(i.extra #>> '{ingest,external_models}', 'true') <> 'false' and s.external_models
+  and coalesce(i.extra #>> '{ingest,external_models}', 'true') <> 'false' and coalesce(s.external_models, true)
   and (not (i.extra ? 'link') or (i.extra #>> '{link,state}') = 'fetched')
   and i.route is distinct from 'ignore'
   and not exists (${TRIAGE_DUE})
@@ -86,7 +86,7 @@ function scopeWhere(scope: RecatScope, params: unknown[]): string {
 
 export async function scopeIds(store: Store, scope: RecatScope): Promise<number[]> {
   const params: unknown[] = [];
-  const r = await store.db.query<{ id: number }>(`select i.id from items i join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${scopeWhere(scope, params)} order by i.id`, params);
+  const r = await store.db.query<{ id: number }>(`select i.id from items i left join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${scopeWhere(scope, params)} order by i.id`, params);
   const ids = r.rows.map(x => Number(x.id));
   if (scope.kind !== 'filter') return ids;
   const keep = new Set(ids);
@@ -102,8 +102,7 @@ export async function notEligible(store: Store, scope: RecatScope): Promise<Reco
   const r = await store.db.query<{ r: string | null; n: number }>(
     `select case
        when i.source = 'research' then 'research outputs follow their request'
-       when s.name is null then 'its source is gone'
-       when coalesce(i.extra #>> '{ingest,external_models}', 'true') = 'false' or not s.external_models then 'external models off'
+       when coalesce(i.extra #>> '{ingest,external_models}', 'true') = 'false' or not coalesce(s.external_models, true) then 'external models off'
        when i.held then 'held by the secret scan'
        when i.trust <> 'trusted' then 'not trusted'
        when i.route = 'ignore' then 'routed to ignore'
@@ -220,8 +219,10 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
       if ((ctx.item.extra as any)?.enrich?.categorize?.by_person) return { skip: 'a person chose its category' };
       if (ctx.item.archived_at) return { skip: 'archived' };
       if (ctx.item.route === 'ignore') return { skip: 'routed to ignore' };
+      // the source's switch when it has a row; an item with no source row (added through the web or the API
+      // under a name no connector holds) goes by its own flag, as resummarize does
       const src = await ctx.store.db.query<{ x: boolean }>(`select external_models x from sources where name=$1`, [ctx.item.source]);
-      if (!src.rows[0]?.x) return { skip: 'external models are off for its source' };
+      if (src.rows.length && !src.rows[0].x) return { skip: 'external models are off for its source' };
       const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, Math.min(o.maxModelChars, 6000));
       return { text: c.text, cut: c.cut, model: o.model, instruction: CATEGORIZE, labels: { category: o.labels ?? await loadCategories(ctx.store) } };
     },

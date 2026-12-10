@@ -22,6 +22,12 @@ export interface IngestOptions {
   by?: Principal | null;
   /** an open estimate: paid jobs are written held until the admin confirms it (H24) */
   holdPaid?: number | null;
+  /**
+   * Re-derive the text of a known item from the same original (a better converter, fetch-text): the same
+   * original is no longer "unchanged" when the new text differs from the stored one; then it is an update,
+   * and paid work runs again only because the text changed.
+   */
+  rederive?: boolean;
 }
 
 /** Job names written at ingest (H43): free work always, paid work behind the route. */
@@ -56,7 +62,8 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
 
   // 5a. an obvious duplicate: same hash and size as an original we hold
   const dup = await store.items.findByHash(hash, size);
-  if (dup !== null) {
+  const same = dup !== null && o.rederive ? await store.items.findByKey(c.source, c.sourceKey) : null;
+  if (dup !== null && !(same === dup && (await store.items.internal(dup))?.body !== bodyScan.masked)) {
     const known = await store.items.findByKey(c.source, c.sourceKey);
     // the file is back after its removal upstream: at its old key, or moved to a new one
     if (known === dup && await store.items.restoreRemoved(dup, hash)) return { status: 'updated', id: dup };
@@ -76,7 +83,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   if (known !== null) {
     const cur = await store.items.internal(known);
     if (!cur) return { status: 'refused', id: null, reason: 'item vanished' };
-    if (cur.content_hash === hash) return { status: await store.items.restoreRemoved(known, hash) ? 'updated' : 'unchanged', id: known };
+    if (cur.content_hash === hash && !(o.rederive && cur.body !== bodyScan.masked)) return { status: await store.items.restoreRemoved(known, hash) ? 'updated' : 'unchanged', id: known };
     if (cur.author && c.author && cur.author !== c.author) {
       return { status: 'refused', id: known, reason: 'update from a different sender' }; // H40
     }

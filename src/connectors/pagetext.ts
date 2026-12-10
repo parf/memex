@@ -86,16 +86,36 @@ const FENCE_RE = /^\s*(```|~~~)/;
 function cleanProse(p: string): string {
   return decodeEntities(p.replace(TAG_RE, ' ').replace(OPEN_FRAGMENT_RE, ' '))
     .replace(/\\([*_#[\]()`!>|.+\-~{}])/g, '$1')
-    .split('\n').map(l => resplit(l.replace(/[ \t]+/g, ' ').trim())).join('\n');
+    .split('\n').map(l => {
+      const lead = /^[ \t]*/.exec(l)![0];                             // a nested item's indentation stays
+      return (lead.length >= 2 ? lead : '') + resplit(l.slice(lead.length).replace(/[ \t]+/g, ' ').trim());
+    }).join('\n');
 }
 
 /** HTML to Markdown text with a real parser. */
-export async function htmlToMarkdown(html: string): Promise<{ title: string; text: string }> {
+export async function htmlToMarkdown(html: string, o: { markdown?: boolean } = {}): Promise<{ title: string; text: string }> {
+  // o.markdown: the body is Markdown with some inline HTML (a raw README served as text/html): the text keeps
+  // its own line breaks and entities (cleanMarkdown decodes them once), and the elements only add what
+  // Markdown has no other way to say: a link, an image's alt text, a <br>
+  const md = Boolean(o.markdown);
   const out: string[] = [];
   let skip = 0, pre = 0, title = '', inTitle = false;
   const lists: { ordered: boolean; n: number }[] = [];
   const links: { at: number; href: string }[] = [];
   const push = (s: string) => { if (!skip) out.push(s); };
+  /** an http(s) link becomes [text](url) once its element ends */
+  const link = (e: HTMLRewriterTypes.Element) => {
+    const href = e.getAttribute('href') ?? '';
+    if (!/^https?:\/\//i.test(href) || e.selfClosing || !e.canHaveContent) return;
+    const at = out.length; links.push({ at, href });
+    try {
+      e.onEndTag(() => {
+        const l = links.pop(); if (!l || skip) return;
+        const inner = out.splice(l.at).join('').replace(/\s+/g, ' ').trim();
+        out.push(inner ? `[${inner}](${l.href})` : '');
+      });
+    } catch { links.pop(); }
+  };
   const rw = new HTMLRewriter()
     .on('title', {
       element(e) { inTitle = true; try { e.onEndTag(() => { inTitle = false; }); } catch { inTitle = false; } },
@@ -107,6 +127,12 @@ export async function htmlToMarkdown(html: string): Promise<{ title: string; tex
         const end = (f: () => void) => { if (!e.selfClosing && e.canHaveContent) try { e.onEndTag(f); } catch { /* a void element */ } };
         if (SKIP.has(tag)) { if (!e.selfClosing && e.canHaveContent) { skip++; end(() => { skip--; }); } return; }
         if (skip) return;
+        if (md) {
+          if (tag === 'br') push('\n');
+          else if (tag === 'img') { const alt = (e.getAttribute('alt') ?? '').replace(/\s+/g, ' ').trim(); if (alt) push(alt); }
+          else if (tag === 'a') link(e);
+          return;
+        }
         const h = /^h([1-6])$/.exec(tag);
         if (h) { push(`\n\n${'#'.repeat(Number(h[1]))} `); end(() => push('\n\n')); return; }
         switch (tag) {
@@ -124,15 +150,7 @@ export async function htmlToMarkdown(html: string): Promise<{ title: string; tex
           }
           case 'pre': push('\n\n```\n'); pre++; end(() => { pre--; push('\n```\n\n'); }); return;
           case 'td': case 'th': push(' '); end(() => push(' |')); return;
-          case 'a': {
-            const href = e.getAttribute('href') ?? '';
-            if (/^https?:\/\//i.test(href)) { const at = out.length; links.push({ at, href }); end(() => {
-              const l = links.pop(); if (!l || skip) return;
-              const inner = out.splice(l.at).join('').replace(/\s+/g, ' ').trim();
-              out.push(inner ? `[${inner}](${l.href})` : '');
-            }); }
-            return;
-          }
+          case 'a': link(e); return;
         }
         if (BLOCK.has(tag)) { push('\n\n'); end(() => push('\n\n')); }
       },
@@ -141,24 +159,40 @@ export async function htmlToMarkdown(html: string): Promise<{ title: string; tex
       // every text, also outside any element
       text(t) {
         if (skip || inTitle || !t.text) return;
+        if (md) { out.push(t.text); return; }
         const s = decodeEntities(t.text);
         out.push(pre ? s : s.replace(/\s+/g, ' '));
       },
     });
   await rw.transform(new Response(html)).text();
+  if (md) return { title: decodeEntities(title).replace(/\s+/g, ' ').trim(), text: cleanMarkdown(out.join('')) };
   // list items and line starts carry no leading space from the source's indentation
   const text = tidy(out.join(''));
   return { title: decodeEntities(title).replace(/\s+/g, ' ').trim(), text };
+}
+
+/**
+ * A text/html body that is really Markdown with some inline HTML (a raw README served as HTML): no
+ * <html>, <head> or <body> anywhere, and Markdown structure: 2+ lines that start a heading, a list item,
+ * a numbered item or a code fence. A real HTML page has its document tags and keeps the HTML path.
+ */
+export function markdownInHtml(body: string): boolean {
+  if (/<(html|head|body)[\s>]/i.test(body)) return false;
+  return (body.match(/^[ \t]*(#{1,6} \S|[-*+] \S|\d{1,3}\. \S|```)/gm) ?? []).length >= 2;
 }
 
 /** A fetched page's readable text by its content type: HTML converted, Markdown cleaned, other text tidied. */
 export async function pageText(body: string, contentType: string | null): Promise<{ title: string; text: string; content_type: string }> {
   const ct = (contentType ?? '').toLowerCase();
   const looksHtml = !ct && /^\s*(<!doctype html|<html[\s>])/i.test(body);
-  if (/html/.test(ct) || looksHtml) return { ...(await htmlToMarkdown(body)), content_type: 'text/markdown' };
+  if (/html/.test(ct) || looksHtml) return { ...(await htmlToMarkdown(body, { markdown: markdownInHtml(body) })), content_type: 'text/markdown' };
   if (/markdown/.test(ct)) return { title: '', text: cleanMarkdown(body), content_type: 'text/markdown' };
   return { title: '', text: tidy(body), content_type: contentType ?? 'text/plain' };
 }
 
 /** SQL (alias i): a page item whose text shows the old fetch damage: escaped Markdown, tag fragments, or one long line. */
-export const BROKEN_PAGE_SQL = `(i.kind = 'page' and (i.body ~ '\\\\[*_#]' or i.body ~* '</(a|p|div|span|li|ul|h[1-6])[[:space:]<]' or (length(i.body) > 1500 and strpos(i.body, E'\\n') = 0)))`;
+export const BROKEN_PAGE_SQL = `(i.kind = 'page' and (i.body ~ '\\\\[*_#]' or i.body ~* '</(a|p|div|span|li|ul|h[1-6])[[:space:]<]'
+  or (length(i.body) > 1500 and strpos(i.body, E'\\n') = 0) or i.body ~ '[^#\\n] #{2,6} [[:alnum:]*]'))`;
+
+/** The repair's marker on an original it fetched: a newer converter counts pages an older one repaired once more. */
+export const REPAIR_MARK = 'fetch-text@2';
