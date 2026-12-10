@@ -406,3 +406,63 @@ test('M27 SDK 1.1.9: other spelling of own name is delivered to serve handler; e
     stub.stop(true);
   }
 });
+
+test('M24 & M19: bin/memex.ts WANTED schedules cover every SCHEDULES name with valid cron (ask hourly, digest daily)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const { SCHEDULES } = await import('./core');
+  const src = readFileSync(resolve(import.meta.dir, '../../bin/memex.ts'), 'utf8');
+  const block = src.match(/const WANTED[\s\S]*?=\s*\{([\s\S]*?)\};/)?.[1] ?? '';
+  const map: Record<string, string> = {};
+  for (const m of block.matchAll(/['"]?([a-z-]+)['"]?\s*:\s*'([^']+)'/g)) map[m[1]] = m[2];
+  for (const name of SCHEDULES) {
+    expect(map[name], `schedule "${name}" must have a cron expression`).toBeDefined();
+    expect(map[name].trim().split(/\s+/)).toHaveLength(5);
+  }
+  // ask is hourly (minute * * * *), digest is daily (minute hour * * *)
+  expect(map.ask).toMatch(/^\d+\s+\*\s+\*\s+\*\s+\*$/);
+  expect(map.digest).toMatch(/^\d+\s+\d+\s+\*\s+\*\s+\*$/);
+});
+
+test('M12: Bus.serve reply on the return route carries the sender, topic and tag back', async () => {
+  const { Bus } = await import('ai-agent-bus-sdk');
+  const sent: { to: string; topic?: string; tag?: string; body: string }[] = [];
+  let delivered = false;
+  const stub = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname === '/identity') return Response.json({ protocol: 1, protocol_min: 1 });
+      if (u.pathname === '/status') return Response.json({ you: `#memex@${REALM}`, realm: REALM });
+      if (u.pathname === '/lookup') return Response.json({ name: `#memex@${REALM}` });
+      if (u.pathname === '/consume') {
+        if (!delivered) {
+          delivered = true;
+          return Response.json({ message_id: 'req-1', from: 'parf', to: `#memex@${REALM}`, topic: 'cmd', tag: 'req-tag', body: 'status' });
+        }
+        await Bun.sleep(5);
+        return new Response(null, { status: 204 });
+      }
+      if (u.pathname === '/send') {
+        const b = await req.json() as any;
+        sent.push({ to: b.to, topic: b.topic, tag: b.tag, body: b.body || b.text });
+        return Response.json({ message_id: 'rep-1', readers: 1 });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const bus = Bus.connect({ expectName: '#memex', addr: `http://127.0.0.1:${stub.port}`, token: 't', timeout: 5000 });
+  await bus.whoami();
+  const serving = bus.serve(async m => `ok:${m.body}`, { workers: 1 });
+  try {
+    await until(() => sent.some(s => s.body === 'ok:status'), 2000);
+    const reply = sent.find(s => s.body === 'ok:status')!;
+    expect(reply).toMatchObject({ to: 'parf', topic: 'cmd', tag: 'req-tag', body: 'ok:status' });
+  } finally {
+    bus.stop();
+    await serving;
+    await bus.close();
+    stub.stop(true);
+  }
+});

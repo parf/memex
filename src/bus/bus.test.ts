@@ -516,3 +516,56 @@ test('M24: junk-purge schedule respects junk_days, starred & held; junk is out o
   expect(((await core.store.items.internal(prop))!.extra as any).research?.state).toBe('queued');
   await core.close();
 });
+
+test('M19: scheduled backup + backup-check reports last_backup.items, check_ok=true and checked_at in status', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'mx-bk-sched-'));
+  try {
+    const sb = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', backup_dir: dir }) });
+    const f = fakeBus();
+    const core = await Core.open(sb, f.bus, () => {}, await db.open());
+    f.setCore(core);
+    await core.command(msg('parf', 'add backup test item one'));
+    await core.command(msg('parf', 'add backup test item two'));
+    await core.command(msg('#bus@t', 'backup', { topic: 'schedule' }));
+    await core.command(msg('#bus@t', 'backup-check', { topic: 'schedule' }));
+    const st = JSON.parse((await core.command(msg('parf', 'status')))!);
+    expect(st.last_backup).toMatchObject({ items: 2, check_ok: true });
+    expect(typeof st.last_backup.checked_at).toBe('string');
+    await core.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('M3 & M24: canary never leaks to logs or bus sends; rescan schedule costs zero; proposals command lists suggested item', async () => {
+  const logs: string[] = [];
+  const f = fakeBus();
+  const core = await Core.open(S, f.bus, m => logs.push(m), await db.open());
+  f.setCore(core);
+  const canary = 'sk-' + 'canaryE2E0123456789abcdefXYZ';
+  const added = JSON.parse((await core.command(msg('parf', `add secret ${canary}`)))!);
+  expect(added.held).toBe(true);
+  await core.worker.tick();
+  await f.settle();
+  for (const l of logs) expect(l).not.toContain(canary);
+  for (const s of f.sent) expect(s.body).not.toContain(canary);
+
+  // Rescan triggered via schedule masks un-scanned item at zero model cost
+  const usageBefore = (await core.store.db.query<{ n: number }>(`select count(*)::int n from usage`)).rows[0].n;
+  const plain = JSON.parse((await core.command(msg('parf', 'add ordinary note')))!);
+  await core.store.db.query(`update items set body=$1, patterns_version=0 where id=$2`, [`late ${canary}`, plain.id]);
+  await core.command(msg('#bus@t', 'rescan', { topic: 'schedule' }));
+  expect((await core.store.items.internal(plain.id))?.held).toBe(true);
+  const usageAfter = (await core.store.db.query<{ n: number }>(`select count(*)::int n from usage`)).rows[0].n;
+  expect(usageAfter).toBe(usageBefore);
+
+  // M24: proposals command lists a suggested item
+  const prop = JSON.parse((await core.command(msg('parf', 'add suggest me something')))!).id as number;
+  await core.store.items.mergeExtra(prop, { research: { state: 'suggested', reason: 'test' } });
+  const props = JSON.parse((await core.command(msg('parf', 'proposals')))!);
+  expect(props.map((x: any) => x.id)).toContain(prop);
+  await core.close();
+});

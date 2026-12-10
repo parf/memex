@@ -63,3 +63,18 @@ test('status shows parked jobs, sources with their external-models answer; trace
   expect(alertText('job-parked', 'job 5\nenrich')).toBe('job-parked: job 5 enrich');
   await s.close();
 });
+
+test('M19 & M18: status shows a paused memex source (enabled=false); trace shows jobs, history, calls and cost', async () => {
+  const s = await withItems(1);
+  await s.sources.ensure({ name: 'wiki', connector: 'folder', settings: {}, owner: 'owner', visibility: 'private', external_models: false, accepts_research: false, enrichers: null, priority: 0 });
+  await s.sources.update('wiki', { enabled: false });
+  const st: any = await status(s, new Budget(s, () => 1), adminPrincipal('owner'));
+  expect(st.sources.find((x: any) => x.name === 'wiki')).toMatchObject({ name: 'wiki', enabled: false });
+
+  await s.usage.record({ purpose: 'summarize', model: 'm', cost: 0.002, itemId: 1, messageId: 'msg-42' });
+  const tr: any = await trace(s, 'owner', 1);
+  expect(tr.jobs.length).toBeGreaterThanOrEqual(1);
+  expect(tr.calls.some((c: any) => c.bus_message_id === 'msg-42')).toBe(true);
+  expect(tr.cost_usd).toBeCloseTo(0.002, 6);
+  await s.close();
+});
