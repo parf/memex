@@ -2533,3 +2533,81 @@ test('route-select: lists every route with human labels and selects current rout
   expect(html).not.toContain('<option value="content" selected>');
   await core.close();
 });
+
+test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, dense HN rows, upvote/hide/shortcuts', async () => {
+  const { core, req, admin, client } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminSid = adminLogin.headers.get('set-cookie')!.split(';')[0];
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientSid = clientLogin.headers.get('set-cookie')!.split(';')[0];
+  const raw = new TextEncoder().encode('y');
+
+  const rep = await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'yv-1', contentHash: 'h-yv-1',
+    title: 'Oolong Brewing Report', body: 'Detailed summary text that should not appear in list view.',
+    url: 'https://www.tea.example.org/guides/oolong?ref=1',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: {
+      citations: [{ url: 'https://a.example/1', title: 'A' }, { url: 'https://b.example/2', title: 'B' }],
+      enrich: {
+        categorize: { category: 'science', list: [{ category: 'science', weight: 0.9 }] },
+        summarize: { title: 'Oolong Brewing Report', summary: 'UNIQUE-SUMMARY-HIDDEN-IN-LIST', tags: ['tea', 'brewing'] },
+      },
+    },
+    original: { bytes: raw, truncated: false },
+  });
+  const readDemoted = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'yv-2', contentHash: 'h-yv-2',
+    title: 'Demoted Read Note', body: 'Read note body.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('y2'), truncated: false },
+  });
+  await core.store.votes.set('owner', rep.id, 'up');
+  await core.store.items.setUserState('owner', readDemoted.id, { read: true });
+  await core.store.votes.set('owner', readDemoted.id, 'down');
+
+  // 1. Default view is Cards; view switch has layout-grid + list icons and shortcut 'v' in modal
+  const cardsRes = await req('/', { headers: { cookie: adminSid } });
+  const cardsHtml = await cardsRes.text();
+  expect(cardsHtml).toContain('data-mx-view-switch');
+  expect(cardsHtml).toContain('icon-tabler-layout-grid');
+  expect(cardsHtml).toContain('icon-tabler-list');
+  expect(cardsHtml).toContain('<kbd>v</kbd>');
+  expect(cardsHtml).toContain('UNIQUE-SUMMARY-HIDDEN-IN-LIST');
+
+  // 2. ?view=list sets mx_view=list cookie and renders dense HN-style list rows without summaries
+  const listRes = await req('/?view=list', { headers: { cookie: adminSid } });
+  expect(listRes.headers.get('set-cookie') ?? '').toContain('mx_view=list');
+  const listHtml = await listRes.text();
+  expect(listHtml).toContain('<ol class="mx-list card list-unstyled mb-0">');
+  expect(listHtml).not.toContain('UNIQUE-SUMMARY-HIDDEN-IN-LIST');
+  // Line 1: rank, upvote ▲, title, (domain)
+  expect(listHtml).toContain('<span class="mx-list-rank text-secondary">1.</span>');
+  expect(listHtml).toContain('data-shortcut-action="up">▲</button>');
+  expect(listHtml).toContain(`data-shortcut-open href="/item/${rep.id}" class="mx-list-title"`);
+  expect(listHtml).toContain('>(tea.example.org)</a>');
+  // Line 2: points, source title, category, tags, N sources, star, hide
+  expect(listHtml).toContain('1 point');
+  expect(listHtml).toContain('>Research</a>');
+  expect(listHtml).toContain('>science</a>');
+  expect(listHtml).toContain('>#tea</a>');
+  expect(listHtml).toContain('>#brewing</a>');
+  expect(listHtml).toContain('2 sources');
+  expect(listHtml).toContain('data-shortcut-action="star"');
+  expect(listHtml).toContain('data-shortcut-action="archive"');
+  expect(listHtml).toContain('>hide</button>');
+  // Unread vs read + demoted row classes
+  expect(listHtml).toContain(`id="i${rep.id}" class="mx-list-row mx-unread" data-shortcut-card data-item-id="${rep.id}"`);
+  expect(listHtml).toContain(`id="i${readDemoted.id}" class="mx-list-row mx-demoted" data-shortcut-card data-item-id="${readDemoted.id}"`);
+
+  // 3. Cookie mx_view=list persists without query param; client sees no hide button
+  const cookieListHtml = await (await req('/', { headers: { cookie: `${clientSid}; mx_view=list` } })).text();
+  expect(cookieListHtml).toContain('<ol class="mx-list card list-unstyled mb-0">');
+  expect(cookieListHtml).not.toContain('>hide</button>');
+
+  // 4. memex.js registers 'v' shortcut
+  const mjs = await (await req('/assets/memex.js')).text();
+  expect(mjs).toContain("if (key === 'v')");
+
+  await core.close();
+});

@@ -16,7 +16,7 @@ import { Access } from '../access/access';
 import { Api } from '../api/api';
 import { parseCommand } from '../bus/commands';
 import { cliRequest } from '../cli/cli';
-import { search, feed, similar, scoreGolden, VOTES, type Hit } from './search';
+import { search, feed, similar, scoreGolden, VOTES, hnScore, type Hit } from './search';
 import { adminPrincipal, type Principal } from '../core/model';
 import type { NewItem } from '../storage/items';
 
@@ -44,9 +44,9 @@ const shape = (hs: Hit[]) => hs.map(h => [h.id, h.score, h.via.join(',')]);
 test('with no votes and no stars nothing changes; a vote taken back and a star removed restore the same output', async () => {
   const { s, ids } = await corpus();
   const before = { search: shape(await search(s, admin, 'oolong')), newest: shape(await feed(s, admin)), important: shape(await feed(s, admin, { order: 'important' })) };
-  // the same order and scores as without votes: newest first on equal signals
+  // the same order and scores as without votes: newest first on equal signals, HN gravity score on important
   expect(before.newest.map(x => x[0])).toEqual([...ids].reverse());
-  expect(before.important.every(x => x[1] === 1)).toBe(true);
+  expect(before.important.every(x => typeof x[1] === 'number' && x[1] > 0 && x[1] <= 0.3)).toBe(true);
   for (const h of await search(s, admin, 'oolong')) expect(h).toMatchObject({ votes: { up: 0, down: 0, mine: null }, demoted: false });
   await s.votes.set('owner', ids[0], 'up');
   await s.votes.set('owner', ids[1], 'down');
@@ -182,5 +182,36 @@ test('a v7 database is upgraded to v8, keeping its items and stars; a kept star 
   expect(await s.votes.tally('owner', 1)).toEqual({ up: 1, down: 0, mine: null });
   await s.votes.set('owner', 1, 'down');
   expect((await search(s, admin, 'oolong'))[0]).toMatchObject({ id: 1, demoted: true, starred: true });
+  await s.close();
+});
+
+test('M34 Important order uses HN gravity score (points - demote) / (age_hours + 2)^1.8 and demoted goes last', async () => {
+  const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const freshIso = new Date(now).toISOString();
+  const sixHoursAgo = new Date(now - 6 * 3600_000).toISOString();
+  const twoDaysAgo = new Date(now - 48 * 3600_000).toISOString();
+  // Unit checks on hnScore
+  expect(hnScore(freshIso, undefined, now)).toBeCloseTo(1 / Math.pow(2, 1.8), 5);
+  expect(hnScore(freshIso, { up: 1, down: 0 }, now)).toBeCloseTo(2 / Math.pow(2, 1.8), 5);
+  expect(hnScore(sixHoursAgo, { up: 15, down: 0 }, now)).toBeGreaterThan(hnScore(freshIso, undefined, now));
+  expect(hnScore(freshIso, undefined, now)).toBeGreaterThan(hnScore(twoDaysAgo, undefined, now));
+
+  const { s, ids } = await corpus();
+  const [oldUnvoted, oldHot, freshUnvoted, starredFresh, demotedHot] = ids;
+  await s.db.query(`update items set created_at = now() - interval '48 hours' where id = $1`, [oldUnvoted]);
+  await s.db.query(`update items set created_at = now() - interval '6 hours' where id = $1`, [oldHot]);
+  // Give oldHot many upvotes so it outranks a brand-new unvoted item
+  for (let i = 0; i < 15; i++) await s.votes.set(`u${i}`, oldHot, 'up');
+  // Star starredFresh (counts as reader's upvote)
+  await s.items.setUserState('owner', starredFresh, { starred: true });
+  // Downvote demotedHot so it is demoted -> must land last
+  await s.votes.set('owner', demotedHot, 'down');
+
+  const ranked = await feed(s, admin, { order: 'important' });
+  const ord = order(ranked);
+  expect(ord.indexOf(starredFresh)).toBeLessThan(ord.indexOf(freshUnvoted));
+  expect(ord.indexOf(oldHot)).toBeLessThan(ord.indexOf(freshUnvoted));
+  expect(ord.indexOf(freshUnvoted)).toBeLessThan(ord.indexOf(oldUnvoted));
+  expect(ord.at(-1)).toBe(demotedHot);
   await s.close();
 });
