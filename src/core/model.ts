@@ -24,7 +24,7 @@ export const EVENTS = ['item.stored', 'item.changed', 'item.archived', 'route.de
 export type EventKind = (typeof EVENTS)[number];
 
 /** Roles of principals (Access.md, H30). */
-export const ROLES = ['admin', 'client', 'capture', 'reader', 'agent', 'upstream'] as const;
+export const ROLES = ['admin', 'client', 'capture', 'reader', 'agent', 'upstream', 'none'] as const;
 export type Role = (typeof ROLES)[number];
 
 /** Who is asking. Every read passes through the storage read function with one of these (H54). */
@@ -34,6 +34,12 @@ export interface Principal {
   role: Role;
   seesPrivate: boolean;    // default scope is nothing private (H30); the admin widens it
   mayResearch: boolean;    // the right to start research runs (H25)
+  /**
+   * A bus agent acting by an explicit grant (D57): it sees only what its groups are shared (no own or public
+   * items), and adds only with mayAdd. Unset for people, tokens and memex's own internal principals.
+   */
+  grant?: boolean;
+  mayAdd?: boolean;
 }
 
 /** A candidate, as a connector hands it to ingest (Ingest.md step 1). */

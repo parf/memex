@@ -18,10 +18,34 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   usage, sources, source <add|test|pause|resume|set|sync|reset> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
-  token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit`;
+  token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
+  agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
+  (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
 const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'unarchive', 'purge']);
 const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'held', 'principals', 'audit']);
+
+/** agent grant|revoke|migrate (D57): words, quotes around the name allowed, flags --add and --research. */
+function agentCommand(parts: string[]): Command {
+  const usage = "usage: agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research] | agent revoke '<#agent>' | agent migrate [go]";
+  const [action, ...rest] = parts;
+  if (action === 'migrate') {
+    if (rest.length > 1 || (rest[0] && rest[0] !== 'go')) throw new Error(usage);
+    return { op: 'agent', args: { action: 'migrate', ...(rest[0] === 'go' ? { go: true } : {}) } };
+  }
+  if (action !== 'grant' && action !== 'revoke') throw new Error(usage);
+  const name = (rest.shift() ?? '').replace(/^['"]|['"]$/g, '');
+  if (!name.startsWith('#')) throw new Error(usage);
+  if (action === 'revoke') { if (rest.length) throw new Error(usage); return { op: 'agent', args: { action, name } }; }
+  const args: Record<string, unknown> = { action, name, groups: [] as string[] };
+  for (const w of rest) {
+    if (w === '--add') args.add = true;
+    else if (w === '--research') args.research = true;
+    else if (w.startsWith('group:') && w.length > 6) (args.groups as string[]).push(...w.slice(6).split(',').filter(Boolean));
+    else throw new Error(usage);
+  }
+  return { op: 'agent', args };
+}
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
@@ -134,6 +158,8 @@ export function parseCommand(body: string): Command {
       if (parts[0] === 'revoke') { need(2, 'token revoke <id>'); return { op: 'token', args: { action: 'revoke', id: parts[1] } }; }
       throw new Error('usage: token issue <name> <role> [label] | token revoke <id>');
     }
+    case 'agents': if (parts.length) throw new Error('usage: agents'); return { op: 'agent', args: { action: 'list' } };
+    case 'agent': return agentCommand(parts);
     case 'scope': {
       need(2, 'scope <name> private|no-private|research|no-research');
       const m: Record<string, Record<string, boolean>> = { private: { sees_private: true }, 'no-private': { sees_private: false }, research: { may_research: true }, 'no-research': { may_research: false } };

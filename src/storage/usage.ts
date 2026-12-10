@@ -4,14 +4,16 @@ import type { PGlite } from '@electric-sql/pglite';
 export interface UsageEntry {
   purpose: string; model?: string | null; cost: number; inputChars?: number | null;
   cut?: boolean; itemId?: number | null; messageId?: string | null; jobId?: number | null; instruction?: string | null;
+  /** the principal the call was made for (a granted agent's query vector, D57) */
+  principal?: string | null;
 }
 
 export class Usage {
   constructor(private db: PGlite) {}
 
   async record(u: UsageEntry): Promise<void> {
-    await this.db.query(`insert into usage(purpose,model,cost_usd,input_chars,cut,item_id,bus_message_id,job_id,instruction) values($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [u.purpose, u.model ?? null, u.cost, u.inputChars ?? null, u.cut ?? false, u.itemId ?? null, u.messageId ?? null, u.jobId ?? null, u.instruction ?? null]);
+    await this.db.query(`insert into usage(purpose,model,cost_usd,input_chars,cut,item_id,bus_message_id,job_id,instruction,principal) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [u.purpose, u.model ?? null, u.cost, u.inputChars ?? null, u.cut ?? false, u.itemId ?? null, u.messageId ?? null, u.jobId ?? null, u.instruction ?? null, u.principal ?? null]);
   }
 
   /**

@@ -125,6 +125,9 @@ test('M13 CLI completeness: research asked via CLI, suggestion→confirm without
   // Non-research caller asks for research via CLI -> leaves suggestion -> admin confirms via CLI
   const pubNote = await run('add', 'gyokuro', 'harvest');
   await core.store.db.query(`update items set visibility = 'public' where id = $1`, [pubNote.id]);
+  // a bus agent acts by a grant (D57): it reads the note through a group and may add, not start research
+  await core.store.groups.create('helpers', '', 'owner'); await core.store.groups.shareItem(pubNote.id, 'helpers', 'owner');
+  await core.store.access.setGrant('#helper@t', 'owner', { groups: ['helpers'], add: true, research: false }, 'owner');
   expect(await runAs('#helper@t', 'research', String(pubNote.id))).toMatchObject({ id: pubNote.id, research: 'suggested' });
   expect((await run('suggestions')).map((x: any) => x.id)).toContain(pubNote.id);
   expect(await run('confirm', 'suggestion', String(pubNote.id))).toMatchObject({ id: pubNote.id, research: 'queued' });

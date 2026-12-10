@@ -154,10 +154,10 @@ test('clause 3: a command from an upstream agent to #memex itself is refused; a 
   await core.connectors.ensureSource('slack', 'chat', 'owner', { agent: chatOnly, channel: 'C1' });
   expect(await cmd(chatOnly, 'add hello')).toMatch(/^error: add is not allowed for upstream/);
   expect(await items()).toBe(0);
-  // another realm's agent of the same name is not our upstream: an ordinary agent (nothing private)
-  expect(await cmd('#filescan/notes@elsewhere.example', 'add hello')).toContain('"status":"stored"');
-  // an explicit principal row still wins
-  await core.store.access.upsertPrincipal({ name: '#filescan/notes@t', user_name: 'owner', role: 'agent', sees_private: false, may_research: false });
+  // another realm's agent of the same name is not our upstream: an ordinary agent, which needs a grant (D57)
+  expect(await cmd('#filescan/notes@elsewhere.example', 'add hello')).toMatch(/^error: add needs a grant/);
+  // an explicit grant with --add still wins over being an upstream
+  await core.store.access.setGrant('#filescan/notes@t', 'owner', { groups: [], add: true, research: false }, 'owner');
   expect(await cmd('#filescan/notes', 'add granted')).toContain('"status":"stored"');
   // the owner's reply through the ask agent (also the chat source's upstream) still decides
   const id = JSON.parse((await cmd('parf', 'add an odd line'))!).id as number;

@@ -195,9 +195,11 @@ describe.each(SPELLINGS)('started as %s', sp => {
     test('a saved grant applies under either spelling of the agent; not to the agent of another realm', async () => {
       const { core } = await start(sp);
       const r = JSON.parse((await core.command(msg('parf', 'add my private plan')))!);
-      await core.store.access.upsertPrincipal({ name: as('#claude/x', sp), user_name: 'owner', role: 'agent', sees_private: true, may_research: false });
+      // D57: the agent reads through a group its grant names
+      await core.store.groups.create('team', '', 'owner'); await core.store.groups.shareItem(r.id, 'team', 'owner');
+      await core.store.access.setGrant(as('#claude/x', sp), 'owner', { groups: ['team'], add: false, research: false }, 'owner');
       expect(JSON.parse((await core.command(msg(as('#claude/x', peer), `get ${r.id}`)))!)).toMatchObject({ id: r.id });
-      expect(await core.command(msg(foreign('#claude/x'), `get ${r.id}`))).toMatch(/^error: no item/);
+      expect(await core.command(msg(foreign('#claude/x'), `get ${r.id}`))).toMatch(/^error: get needs a grant/);   // another realm: no grant
       expect((await core.store.access.principals()).map(p => p.name)).toEqual([as('#claude/x', sp)]);   // nothing rewritten
       await core.close();
     });
@@ -262,8 +264,9 @@ test('a bare start that does not know its realm adds no second copy of a qualifi
 test('a grant saved under both spellings: the spelling the sender used wins', async () => {
   const core = await Core.open(settings('bare'), fakeBus().bus, () => {}, await db.open());
   const r = JSON.parse((await core.command(msg('parf', 'add my private plan')))!);
-  await core.store.access.upsertPrincipal({ name: '#claude/x', user_name: 'owner', role: 'agent', sees_private: true, may_research: false });
-  await core.store.access.upsertPrincipal({ name: `#claude/x@${REALM}`, user_name: 'owner', role: 'agent', sees_private: false, may_research: false });
+  await core.store.groups.create('team', '', 'owner'); await core.store.groups.shareItem(r.id, 'team', 'owner');
+  await core.store.access.setGrant('#claude/x', 'owner', { groups: ['team'], add: false, research: false }, 'owner');
+  await core.store.access.setGrant(`#claude/x@${REALM}`, 'owner', { groups: [], add: false, research: false }, 'owner');
   expect(JSON.parse((await core.command(msg('#claude/x', `get ${r.id}`)))!)).toMatchObject({ id: r.id });
   expect(await core.command(msg(`#claude/x@${REALM}`, `get ${r.id}`))).toMatch(/^error: no item/);
   await core.close();

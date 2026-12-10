@@ -27,6 +27,8 @@ export const CLI_HELP = `memex <command> [options]
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
+  agents | agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research] | agent revoke '<#agent>' | agent migrate [go]
+                                          bus agents act only by a grant: groups to read, --add, --research; none = status only
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
 
@@ -46,7 +48,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -81,6 +83,8 @@ export function cliRequest(argv: string[]): CliRequest {
   const cmd = parseCommand(pos.join(' '));
   const a = cmd.args;
   if (flags.research && (cmd.op === 'add' || cmd.op === 'link')) a.research = true;
+  if (cmd.op === 'agent' && a.action === 'grant') { if (flags.research) a.research = true; if (flags.add) a.add = true; }
+  else if (flags.add) throw new Error('--add is for agent grant');
   if (typeof flags.note === 'string' && cmd.op === 'link') a.note = flags.note;
   if (cmd.op === 'source') {
     if (typeof flags.settings === 'string') {
@@ -224,6 +228,7 @@ export function format(op: string, data: any): string {
     if (data?.split_offers) return `added: ${(data.added ?? []).join(', ')}` + data.split_offers.map((o: any) => `\nsplit offer: re-categorize ${o.items} items of ${o.recategorize.slice(9)}, ${o.cost_label} — run "memex categories recategorize --category ${o.recategorize.slice(9)}"`).join('');
     return proposalsText(data);
   }
+  if (op === 'agent') return formatAgents(data);
   if (op === 'repairpages') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
@@ -254,4 +259,28 @@ export function format(op: string, data: any): string {
   if (op === 'add' || op === 'link') return `${data.status} item ${data.id}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
   if (op === 'token' && data.token) return `token for ${data.id}: ${data.token}\n(shown once; memex keeps only its hash)`;
   return JSON.stringify(data, null, 2);
+}
+
+/** One line per bus agent: its rights, groups, last seen and what it spent (D57). */
+function grantLine(g: any): string {
+  if (g.role === 'admin') return `${g.name}  admin (hand-made row, not a grant)`;
+  const rights = [g.may_add && 'add', g.may_research && 'research'].filter(Boolean).join(', ') || (g.groups?.length ? 'read' : 'status only');
+  const u = g.usage ?? {};
+  return `${g.name}  ${rights}${g.groups?.length ? `  groups: ${g.groups.join(', ')}` : ''}  seen: ${g.last_seen ?? 'never'}` +
+    `  spent: ${(Number(u.query_usd ?? 0) + Number(u.items_usd ?? 0)).toFixed(4)} USD (${u.queries ?? 0} queries, ${u.items_added ?? 0} items added)`;
+}
+
+function formatAgents(data: any): string {
+  if (Array.isArray(data)) return data.length ? data.map(grantLine).join('\n') : 'no bus agent has a grant';
+  if (data.revoked) return `grant of ${data.revoked} revoked`;
+  if (Array.isArray(data.agents)) {
+    const lines = data.agents.map((x: any) => {
+      const ev = x.evidence ?? {};
+      const what = x.grant ? ` → grant${x.grant.groups?.length ? ` group:${x.grant.groups.join(',')}` : ''}${x.grant.add ? ' --add' : ''}` : '';
+      return `${x.name}: ${x.state}${what}  (adds ${ev.adds ?? 0}, research ${ev.research ?? 0}, refused ${ev.refused ?? 0}, last ${ev.last_seen ?? '-'})${x.note ? `  ${x.note}` : ''}`;
+    });
+    const tail = data.go ? `\n${data.created} grants made` : (data.agents.some((x: any) => x.state === 'proposed') ? '\nrun "memex agent migrate go" to make the proposed grants' : '');
+    return (lines.join('\n') || 'no bus agent used memex') + tail;
+  }
+  return grantLine(data);
 }

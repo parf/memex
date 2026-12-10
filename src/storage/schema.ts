@@ -299,6 +299,15 @@ create index if not exists source_shares_group on source_shares(group_name, sour
   // v11: tag membership (M33): the tag filter `extra #> '{enrich,summarize,tags}' @> '["tag"]'` uses this
   // index. Tags are normalised in code at write and once at start (Items.normalizeTags).
   `create index if not exists items_tags on items using gin ((extra #> '{enrich,summarize,tags}') jsonb_path_ops);`,
+  // v12: bus agents act only by an explicit grant (D57): the add right, when and by whom the grant was made,
+  // when the agent was last seen; usage names the principal a call was made for (query vectors)
+  `
+alter table principals add column if not exists may_add boolean not null default false;
+alter table principals add column if not exists granted_by text;
+alter table principals add column if not exists granted_at timestamptz;
+alter table principals add column if not exists last_seen timestamptz;
+alter table usage add column if not exists principal text;
+create index if not exists usage_principal on usage(principal) where principal is not null;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

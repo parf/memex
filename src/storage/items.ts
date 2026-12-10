@@ -76,6 +76,10 @@ export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string
     `exists (select 1 from item_shares s where s.group_name = gm.group_name and s.item_id = ${alias}.id) or ` +
     `exists (select 1 from source_shares ss where ss.group_name = gm.group_name and ss.source_name = ${alias}.source)))`;
   const held = p.role === 'admin' ? '' : ` and not ${alias}.held`;
+  // a granted bus agent reads through its groups only (D57); an ungranted one ('none') reads nothing
+  // (every pushed parameter stays referenced: an unused one has no type for Postgres)
+  if (p.role === 'none') return `(${u}::text is null and ${pn}::text is null)`;
+  if (p.grant) return `(${u}::text is not null and (${shared}))${held}`;
   return `((${own}) or ${alias}.visibility = 'public' or (${shared}))${held}`;
 }
 
