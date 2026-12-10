@@ -16,9 +16,8 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 
-interface Session { hash: string; forms: Set<string>; expires: number; who: Who | null }
+import { Sessions, SESSION_DAYS } from './sessions.js';
 
-const DAY = 864e5;
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 const NAV_ITEMS: { href: string; label: string }[] = [
@@ -53,10 +52,12 @@ export function memexVersion(): string {
   return sha ? `${v} (${sha})` : v;
 }
 
-export interface WebUiMeta { version?: string; hostname?: string }
+export interface WebUiMeta { version?: string; hostname?: string;
+  /** where sessions are kept across restarts (the web agent's work directory); empty: memory only */
+  sessionsFile?: string; log?: (m: string) => void; now?: () => number }
 
 export class WebUi {
-  private sessions = new Map<string, Session>();
+  private readonly sessions: Sessions;
   private readonly names: LocalNames;
   private readonly version: string;
   private readonly host: string;
@@ -65,6 +66,7 @@ export class WebUi {
     this.names = new LocalNames(localRealm);
     this.version = meta.version ?? memexVersion();
     this.host = meta.hostname ?? osHostname();
+    this.sessions = new Sessions(meta.sessionsFile ?? '', meta.now ?? Date.now, meta.log ?? (() => {}));
   }
 
   readonly handle = async (req: Request, url: URL): Promise<Response | null> => {
@@ -78,8 +80,13 @@ export class WebUi {
     if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host });
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
-    if (!s || s.expires < Date.now()) { if (sid) this.sessions.delete(sid); return redirect('/login'); }
-    const call = (op: string, args: Record<string, unknown> = {}) => this.relay(s.hash, 'web', op, args);
+    if (!s) return redirect('/login');
+    // the relay checks the token on every request: a refused (revoked) token ends its sessions
+    const call = async (op: string, args: Record<string, unknown> = {}) => {
+      const r = await this.relay(s.hash, 'web', op, args);
+      if (!r.ok && r.message === 'no valid token') this.sessions.endToken(s.hash);
+      return r;
+    };
     const form = () => { const f = randomBytes(12).toString('hex'); s.forms.add(f); if (s.forms.size > 200) s.forms.delete(s.forms.values().next().value!); return f; };
     // every page shows who is signed in (M26 T4); the Users entry is a hint only, the API's roles decide
     const P = (title: string, body: string, status = 200, active = '') => page(title, body, status, active, s.who, form);
@@ -381,8 +388,8 @@ export class WebUi {
       return authPage('Sign in', '<div class="alert alert-danger" role="alert">This token is not for the web screens.</div>' + loginForm(), 403, { version: this.version, hostname: this.host });
     }
     const sid = randomBytes(24).toString('base64url');
-    this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY, who });
-    return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 86400}${this.secureCookie ? '; Secure' : ''}`);
+    this.sessions.add(sid, hash, who);
+    return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}${this.secureCookie ? '; Secure' : ''}`);
   }
 
   private err(r: ApiResult, P: (title: string, body: string, status?: number) => Response = page): Response {

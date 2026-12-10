@@ -25,6 +25,7 @@ export interface Settings {
   linear: string;          // #linear@<realm> when the `linear` setting is on, else '': linear.app issue links read through it
   tinyfish: string;        // #tinyfish@<realm> when the `tinyfish` setting is on, else '': pages through TinyFish, #fetch as fallback
   dataDir: string;         // where the database lives (core only)
+  webSessions: string;     // where #memex/web keeps sign-in sessions across restarts (web only; '' = memory)
   dailyUsd: number;        // hard daily limit on paid model and fetch calls
   workers: number;         // concurrent jobs in the core
   researchModel: string;
@@ -104,6 +105,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     linear: cfg.linear === true || cfg.linear === 'yes' ? at('#linear') : '',
     tinyfish: cfg.tinyfish === true || cfg.tinyfish === 'yes' ? at('#tinyfish') : '',
     dataDir: str('data_dir', work ? `${work}/db` : ''),
+    webSessions: str('web_sessions_file', work ? `${work}/web-sessions.json` : ''),
     dailyUsd: num('daily_cents', 100) / 100,
     workers: num('workers', 4),
     researchModel: str('research_model', 'perplexity/sonar'),
