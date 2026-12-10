@@ -16,6 +16,8 @@ import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
+import { SUMMARIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
+import { cleanSummary, firstSentence } from '../models/guard.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -29,6 +31,8 @@ export interface ApiDeps {
   maxOriginalBytes: number;
   /** Query vector for search, made through the enrich executor; null = keyword only. */
   embedQuery?: EmbedQuery | null;
+  /** Dry-run summary preview for M32, made through the enrich executor without storing. */
+  sampleSummarize?: (item: { id: number; kind: string; title: string; body: string }) => Promise<{ title: string; summary: string; tags: string[]; model: string }>;
   backupDir?: string;
   backupKeep?: number;
   /** A catch-up pass of a source; the bus runtime gives it (it needs the upstream). */
@@ -318,6 +322,62 @@ export class Api {
       }
       case 'group': return this.groupOp(p, a);
       case 'share': return this.shareOp(p, a);
+
+      // ---- resummarize (M32, admin only) ----
+      case 'resummarize': {
+        const current = instrId(SUMMARIZE);
+        const source = str(a, 'source', false);
+        if (a.sample !== undefined) {
+          const sampleN = num(a, 'sample', true)!;
+          if (!Number.isInteger(sampleN) || sampleN < 1 || sampleN > 20) throw new Bad('bad-request', 'sample is an integer between 1 and 20');
+          if (!this.d.sampleSummarize) throw new Bad('failed', 'sample preview is not available on this surface');
+          const rows = await store.items.staleSummaries(current, { source, limit: sampleN });
+          const samples: Record<string, unknown>[] = new Array(rows.length);
+          let nextIdx = 0;
+          const workerCount = Math.min(4, rows.length);
+          await Promise.all(Array.from({ length: workerCount }, async () => {
+            while (nextIdx < rows.length) {
+              const i = nextIdx++;
+              const it = rows[i];
+              const oldSum = (it.extra as any)?.enrich?.summarize ?? {};
+              const next = await this.d.sampleSummarize!({ id: it.id, kind: it.kind, title: it.title, body: it.body });
+              const cleaned = cleanSummary(next.title, next.summary ?? '', it.title);
+              samples[i] = {
+                id: it.id,
+                source: it.source,
+                title: it.title,
+                old_instruction: oldSum.instruction ?? null,
+                old_title: oldSum.title ?? null,
+                old_summary: oldSum.summary ?? '',
+                new_title: next.title,
+                new_summary: cleaned,
+                new_first_sentence: firstSentence(cleaned),
+                tags: next.tags,
+                model: next.model,
+              };
+            }
+          }));
+          return { mode: 'sample', stored: false, instruction: current, count: samples.length, samples };
+        }
+        const lim = num(a, 'limit', false) ?? 500;
+        if (lim < 1 || lim > 2000) throw new Bad('bad-request', 'limit is between 1 and 2000');
+        const rows = await store.items.staleSummaries(current, { source, limit: Math.trunc(lim) });
+        if (!rows.length) {
+          return { estimate: null, items: 0, calls: 0, cost_usd: 0, instruction: current, state: 'nothing-stale' };
+        }
+        const estId = await store.sources.openEstimate(source ?? 'resummarize', `resummarize:${current}`);
+        await store.items.holdJobs(rows.map(r => r.id), 'enrich', estId, -1);
+        const costUsd = rows.length * (ESTIMATE_USD.enrich ?? 0.003);
+        await store.sources.addToEstimate(estId, rows.length, rows.length, costUsd);
+        return {
+          estimate: estId,
+          items: rows.length,
+          calls: rows.length,
+          cost_usd: Number(costUsd.toFixed(4)),
+          instruction: current,
+          state: 'waiting',
+        };
+      }
 
       // ---- ops ----
       case 'limit': {

@@ -50,10 +50,11 @@ export const OPS: Record<string, Role[]> = {
   groups: ['admin'],
   group: ['admin'],
   share: ['admin'],
+  resummarize: ['admin'],
 };
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize']);
 
 export function may(p: Principal, op: string): boolean {
   const roles = OPS[op];

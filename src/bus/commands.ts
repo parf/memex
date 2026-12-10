@@ -88,6 +88,14 @@ export function parseCommand(body: string): Command {
     }
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
+    case 'resummarize': {
+      if (parts[0] === 'sample') {
+        if (parts[1] === undefined) return { op: 'resummarize', args: { sample: 20 } };
+        const n = Number(parts[1]);
+        return { op: 'resummarize', args: { sample: Number.isFinite(n) ? n : parts[1] } };
+      }
+      return { op: 'resummarize', args: { stale: true } };
+    }
     case 'token': {
       if (parts[0] === 'issue') { need(3, 'token issue <name> <role> [label]'); return { op: 'token', args: { action: 'issue', name: parts[1], role: parts[2], label: parts.slice(3).join(' ') } }; }
       if (parts[0] === 'revoke') { need(2, 'token revoke <id>'); return { op: 'token', args: { action: 'revoke', id: parts[1] } }; }

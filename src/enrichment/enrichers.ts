@@ -4,7 +4,7 @@
 import type { StepContext, StepSpec } from './worker.js';
 import { simhash, explicitLinks } from './text.js';
 import { SUMMARIZE, id as instrId } from '../models/instructions.js';
-import { cut, checkSummary, checkVector } from '../models/guard.js';
+import { cut, checkSummary, checkVector, cleanSummary } from '../models/guard.js';
 
 export interface EnrichSettings {
   enrichExecutor: string;
@@ -78,7 +78,7 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       if (sumFresh && embFresh) return { skip: 'unchanged since the last run' }; // H24: a re-run skips unchanged input
       const c = cut(`${ctx.item.title}\n\n${ctx.item.body}`, s.maxModelChars);
       return {
-        text: c.text, cut: c.cut, kind: ctx.item.kind,
+        text: c.text, cut: c.cut, kind: ctx.item.kind, item_title: ctx.item.title,
         summarize: !sumFresh, embed: !embFresh,
         text_model: s.textModel, embed_model: s.embedModel, instruction: SUMMARIZE,
       };
@@ -87,7 +87,8 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       if (r?.skipped) return;
       if (r.summary) {
         const v = r.summary as { title: string; summary: string; tags: string[] };
-        await putResult(ctx, 'summarize', { ...v, model: r.text_model, instruction: instrId(SUMMARIZE), input_hash: ctx.item.content_hash, cut: Boolean(r.cut) });
+        const summary = cleanSummary(v.title, v.summary ?? '', ctx.item.title);
+        await putResult(ctx, 'summarize', { ...v, summary, model: r.text_model, instruction: instrId(SUMMARIZE), input_hash: ctx.item.content_hash, cut: Boolean(r.cut) });
       }
       if (Array.isArray(r.chunks) && r.chunks.length) {
         const chunks = r.chunks.map((c: { ord: number; text: string; vector: number[] }) => ({ ord: c.ord, text: String(c.text), vector: checkVector(c.vector) }));
@@ -133,7 +134,7 @@ export async function runEnrichJob(doors: EnrichDoors, p: any, chunker: (t: stri
   if (p.summarize) {
     const r = await doors.chat(p.text_model, p.instruction.text, `<item kind="${p.kind}">\n${p.text}\n</item>`);
     usage.push({ purpose: 'summarize', model: r.model, cost: r.cost, inputChars: p.text.length, cut: p.cut, messageId: r.messageId, instruction: `${p.instruction.name}@${p.instruction.version}` });
-    out.summary = checkSummary(r.text);
+    out.summary = checkSummary(r.text, typeof p.item_title === 'string' ? p.item_title : undefined);
     out.text_model = r.model;
   }
   if (p.embed) {

@@ -42,6 +42,18 @@ test('words and options become one command', () => {
   expect(format('add', { status: 'stored', id: 3, research: 'queued' })).toBe('stored item 3 · research queued');
   expect(format('runs', [])).toBe('(nothing)');
   expect(format('runs', [{ id: 12, state: 'done', cost_usd: 0.0011, report_item: 99 }])).toBe('    12  done     0.0011 USD  report #99');
+  expect(cliRequest(['resummarize', '--stale', '--source', 'mail', '--limit', '50']).cmd)
+    .toEqual({ op: 'resummarize', args: { stale: true, source: 'mail', limit: 50 } });
+  expect(cliRequest(['resummarize', '--sample', '20']).cmd)
+    .toEqual({ op: 'resummarize', args: { sample: 20 } });
+  expect(parseCommand('resummarize sample abc'))
+    .toEqual({ op: 'resummarize', args: { sample: 'abc' } });
+  expect(format('resummarize', { estimate: 7, items: 12, cost_usd: 0.036, instruction: 'summarize@2' }))
+    .toContain('confirm estimate 7 yes');
+  expect(format('resummarize', {
+    mode: 'sample', instruction: 'summarize@2',
+    samples: [{ id: 5, source: 'note', title: 'T', old_instruction: 'summarize@1', old_summary: 'Old.', new_first_sentence: 'First fact.', new_summary: 'First fact. Second.' }],
+  })).toContain('first sentence: First fact.');
 });
 
 test('the M13 journey from the terminal, through the bus door only', async () => {

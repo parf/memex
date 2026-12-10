@@ -2,8 +2,8 @@
 import { test, expect } from 'bun:test';
 import { Store } from '../storage/db';
 import { Budget } from './budget';
-import { mayCallModel, cut, checkChoice, checkSummary, checkVector, InvalidModelOutput } from './guard';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, id } from './instructions';
+import { mayCallModel, cut, checkChoice, checkSummary, checkVector, cleanSummary, firstSentence, bodySnippet, InvalidModelOutput } from './guard';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, SUMMARIZE, id } from './instructions';
 
 async function jobsFor(s: Store, n: number): Promise<number[]> {
   const ids: number[] = [];
@@ -70,4 +70,31 @@ test('outputs are checked; over-long input is cut and says so', () => {
   expect(checkVector([0.1, 0.2], 2)).toEqual([0.1, 0.2]);
   expect(() => checkVector([0.1, 'x'])).toThrow(InvalidModelOutput);
   expect(id(TRIAGE)).toBe('triage@2');
+  expect(id(SUMMARIZE)).toBe('summarize@2');
+  expect(SUMMARIZE.text).toContain('first sentence');
+  expect(checkSummary('{"title":"Buy milk","summary":"","tags":["errand"]}')).toEqual({ title: 'Buy milk', summary: '', tags: ['errand'] });
+});
+
+test('M32 summary guard: drops title copies, keeps substantive rest, enforces front-loaded first sentence, Unicode-safe', () => {
+  // Exact / near copy -> empty
+  expect(cleanSummary('Q3 Hosting Invoice', 'This email is about the Q3 hosting invoice.')).toBe('');
+  expect(cleanSummary('SQLite WAL Mode Notes', 'Notes on SQLite WAL mode.')).toBe('');
+  // Title-copy first sentence + substantive second sentence -> drops first sentence, keeps second
+  expect(cleanSummary(
+    'Q3 Hosting Invoice',
+    'This email is about the Q3 hosting invoice. $412 is due Oct 15 via auto-pay, up 18% from Q2.',
+  )).toBe('$412 is due Oct 15 via auto-pay, up 18% from Q2.');
+  // Title-copy first sentence + non-substantive second sentence -> empty (front-loaded rule)
+  expect(cleanSummary('Q3 Hosting Invoice', 'Q3 Hosting Invoice. See attached.')).toBe('');
+  // Substantive front-loaded summary stays untouched
+  const good = '$412 due Oct 15 via auto-pay; up 18% from Q2 after adding the second Postgres node.';
+  expect(cleanSummary('Q3 Hosting Invoice', good)).toBe(good);
+  expect(firstSentence(good)).toBe(good);
+  expect(firstSentence('Cuts fsync latency 4x. Checkpoint periodically with PRAGMA wal_checkpoint.')).toBe('Cuts fsync latency 4x.');
+  // Non-English (Cyrillic) title copy dropped; substantive Cyrillic summary kept
+  expect(cleanSummary('Заметки по резервному копированию', 'Заметки по резервному копированию.')).toBe('');
+  expect(cleanSummary('Заметки по резервному копированию', 'Ежедневный дамп занимает 12 минут и хранится 14 дней в S3.')).toBe('Ежедневный дамп занимает 12 минут и хранится 14 дней в S3.');
+  // bodySnippet strips leading title heading and avoids duplicating title
+  expect(bodySnippet('# Tea Guide\n\nSteep sencha at 70C for 60 seconds.', 'Tea Guide')).toBe('Steep sencha at 70C for 60 seconds.');
+  expect(bodySnippet('Buy milk', 'Buy milk')).toBe('');
 });

@@ -407,6 +407,46 @@ export class Items {
     return r.rows.map(x => Number(x.id));
   }
 
+  /**
+   * Trusted, non-archived, non-held items whose existing AI summary was made by an older instruction
+   * (not currentInstruction) and was not written by a person (M32). Respects external_models.
+   */
+  async staleSummaries(currentInstruction: string, opts: { source?: string; limit?: number } = {}): Promise<ItemRow[]> {
+    const params: unknown[] = [currentInstruction];
+    let srcFilter = '';
+    if (opts.source) {
+      params.push(opts.source);
+      srcFilter = `and i.source = $${params.length}`;
+    }
+    const lim = Math.max(1, Math.min(opts.limit ?? 500, 2000));
+    params.push(lim);
+    const r = await this.db.query<ItemRow>(
+      `select i.* from items i
+       left join sources s on s.name = i.source
+       where i.archived_at is null
+         and i.held = false
+         and i.trust = 'trusted'
+         and coalesce(s.external_models, true) = true
+         and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = true
+         and i.extra->'enrich'->'summarize' is not null
+         and coalesce((i.extra->'enrich'->'summarize'->>'by_person')::boolean, false) = false
+         and coalesce(i.extra->'enrich'->'summarize'->>'instruction', '') <> $1
+         ${srcFilter}
+       order by i.id desc limit $${params.length}`,
+      params,
+    );
+    return r.rows.map(norm);
+  }
+
+  /** Queue jobs held by an estimate until the admin confirms (H24). */
+  async holdJobs(itemIds: number[], step: string, estimateId: number, priority = -1): Promise<number> {
+    if (!itemIds.length) return 0;
+    return this.db.transaction(async tx => {
+      for (const id of itemIds) await requeue(tx, id, step, priority, estimateId);
+      return itemIds.length;
+    });
+  }
+
   async setScan(id: number, body: string, held: boolean, version: number): Promise<void> {
     await this.db.query(`update items set body=$2, held = held or $3, patterns_version=$4, updated_at=now() where id=$1`, [id, body, held, version]);
   }
