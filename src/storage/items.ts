@@ -5,6 +5,7 @@ import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
 import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
+import { scopeDays } from '../core/scope.js';
 import { demotedSql } from './votes.js';
 
 type Q = PGlite | Transaction;
@@ -88,7 +89,11 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.route) add(`${alias}.route = ?`, o.route);
   else if (!o.includeJunk) w.push(`coalesce(${alias}.route, '') <> 'ignore'`);
   if (o.trust) add(`${alias}.trust = ?`, o.trust);
-  if (o.since) add(`${alias}.created_at >= ?`, o.since);
+  if (o.since && o.since !== 'all') {
+    const days = scopeDays(o.since);
+    if (days !== null) add(`${alias}.created_at >= now() - make_interval(days => ?::int)`, days);
+    else add(`${alias}.created_at >= ?`, o.since);
+  }
   if (o.until) add(`${alias}.created_at < ?`, o.until);
   if (o.parentId !== undefined) add(`${alias}.parent_id = ?`, o.parentId);
   // M30: membership in the item's category list (only entries of at least 0.30 are stored); served by items_cat_list
@@ -342,7 +347,8 @@ export class Items {
     // Top: the most used among items of the last 3 months. New: first seen in the last 2 weeks (the
     // earliest visible item carrying it), not among the top 10, newest first.
     const gp: unknown[] = [];
-    const gWhere = buildWhere(o, gp);
+    // Top tags (3 months) and New tags (2 weeks) keep their own fixed windows independent of `since`
+    const gWhere = buildWhere({ ...o, since: undefined }, gp);
     const tagRows = (await this.db.query<{ name: string; count: number; recent: number; first_seen: string; fresh: boolean }>(
       `select t as name, count(*)::int as count,
               count(*) filter (where i.created_at > now() - interval '3 months')::int as recent,
