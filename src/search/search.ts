@@ -24,21 +24,40 @@ export const VOTES = { searchWeight: 0.004, importance: 1, cap: 3 } as const;
 const voteBonus = (t: Tally | undefined) => Math.min(Math.max((t?.up ?? 0) - (t?.down ?? 0), 0), VOTES.cap);
 
 export interface Hit {
-  id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; created_at: string;
+  id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; source_title?: string | null; created_at: string;
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null; categories?: CatEntry[];
+  tags?: string[]; citations_count?: number;
   read?: boolean; starred?: boolean; archived?: boolean;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
 }
 
 const ex = (r: ItemRow) => (r.extra ?? {}) as Record<string, any>;
 
-function toHit(r: ItemRow, snippet: string, score: number, via: string[], state?: { read: boolean; starred: boolean }, tally?: Tally | null): Hit {
+async function sourceTitleMap(store: Store): Promise<Map<string, string>> {
+  const m = new Map<string, string>();
+  for (const s of await store.sources.list()) {
+    const t = typeof s.settings?.title === 'string' ? s.settings.title.trim() : '';
+    if (t) m.set(s.name, t);
+  }
+  return m;
+}
+
+function toHit(
+  r: ItemRow, snippet: string, score: number, via: string[],
+  state?: { read: boolean; starred: boolean }, tally?: Tally | null, sourceTitles?: Map<string, string>,
+): Hit {
   const extra = ex(r);
   const e = extra.enrich ?? {};
   const titleByPerson = Boolean(extra.title_by_person || extra.link?.title);
+  const tags: string[] = Array.isArray(e.summarize?.tags) ? e.summarize.tags.filter((t: unknown): t is string => typeof t === 'string' && t.length > 0) : [];
+  const citationsCount = r.kind === 'report' && Array.isArray(extra.citations) ? extra.citations.length : undefined;
+  const sourceTitle = sourceTitles?.get(r.source);
   return {
     id: r.id, kind: r.kind, title: r.title, ai_title: e.summarize?.title ?? null, ...(titleByPerson ? { title_by_person: true } : {}), url: r.url, source: r.source,
+    ...(sourceTitle ? { source_title: sourceTitle } : {}),
     created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary || null, category: e.categorize?.category ?? null, categories: listOf(e.categorize),
+    ...(tags.length ? { tags } : {}),
+    ...(citationsCount !== undefined ? { citations_count: citationsCount } : {}),
     read: state?.read ?? false, starred: state?.starred ?? false,
     ...(r.archived_at ? { archived: true } : {}),
     ...(tally !== null ? { votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
@@ -48,7 +67,10 @@ function toHit(r: ItemRow, snippet: string, score: number, via: string[], state?
 /** Demoted hits after the others, then by score, then newest. */
 const byRank = (a: Hit, b: Hit) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.score - a.score || b.id - a.id;
 
-export async function search(store: Store, p: Principal, q: string, o: ListOptions = {}, embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS): Promise<Hit[]> {
+export async function search(
+  store: Store, p: Principal, q: string, o: ListOptions & { order?: 'relevant' | 'newest' | 'important' } = {},
+  embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS,
+): Promise<Hit[]> {
   const limit = Math.min(o.limit ?? 20, 100);
   const offset = o.offset ?? 0;
   const poolLimit = Math.min((offset + limit) * 3, 500);
@@ -70,8 +92,11 @@ export async function search(store: Store, p: Principal, q: string, o: ListOptio
   // rows for vector-only hits come through the read function (already filtered)
   const rows = new Map<number, ItemRow>(kw.map(r => [r.id, r]));
   for (const id of scores.keys()) if (!rows.has(id)) { const r = await store.items.get(p, id); if (r) rows.set(id, r); else scores.delete(id); }
-  const states = await store.items.userStates(p.user, [...scores.keys()]);
-  const tallies = await store.votes.tallies(p.user, [...scores.keys()]);
+  const [states, tallies, sourceTitles] = await Promise.all([
+    store.items.userStates(p.user, [...scores.keys()]),
+    store.votes.tallies(p.user, [...scores.keys()]),
+    sourceTitleMap(store),
+  ]);
   const hits: Hit[] = [];
   for (const [id, s] of scores) {
     const r = rows.get(id)!;
@@ -79,9 +104,16 @@ export async function search(store: Store, p: Principal, q: string, o: ListOptio
     let score = s.score + w.importance * Number(e.rank?.importance ?? 1) + VOTES.searchWeight * voteBonus(tallies.get(id));
     if (e.dedup?.near_copy_of) score -= w.nearCopyPenalty; // a duplicate ranks below its original
     if (r.route === 'ignore') score -= w.nearCopyPenalty;
-    hits.push(toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), tallies.get(id)));
+    hits.push(toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), tallies.get(id), sourceTitles));
   }
-  hits.sort(byRank);
+  if (o.order === 'newest') {
+    hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.id - a.id);
+  } else if (o.order === 'important') {
+    const imp = (h: Hit) => Number(ex(rows.get(h.id)!).enrich?.rank?.importance ?? 1) + VOTES.importance * voteBonus(tallies.get(h.id));
+    hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || imp(b) - imp(a) || b.id - a.id);
+  } else {
+    hits.sort(byRank);
+  }
   return hits.slice(o.offset ?? 0, (o.offset ?? 0) + limit);
 }
 
@@ -97,17 +129,23 @@ export async function feed(store: Store, p: Principal, o: ListOptions & { order?
   if (o.order === 'important') {
     // the pool comes newest first with demoted items last (storage), then is ranked here
     const rows = await store.items.list(p, { ...o, offset: 0, limit: Math.min((offset + limit) * 3, 500) });
-    const states = await store.items.userStates(p.user, rows.map(r => r.id));
-    const tallies = await store.votes.tallies(p.user, rows.map(r => r.id));
-    const hits = rows.map(r => toHit(r, summary(r), importance(r) + VOTES.importance * voteBonus(tallies.get(r.id)), [], states.get(r.id), tallies.get(r.id)));
+    const [states, tallies, sourceTitles] = await Promise.all([
+      store.items.userStates(p.user, rows.map(r => r.id)),
+      store.votes.tallies(p.user, rows.map(r => r.id)),
+      sourceTitleMap(store),
+    ]);
+    const hits = rows.map(r => toHit(r, summary(r), importance(r) + VOTES.importance * voteBonus(tallies.get(r.id)), [], states.get(r.id), tallies.get(r.id), sourceTitles));
     hits.sort(byRank);
     return hits.slice(offset, offset + limit);
   }
   // newest first, demoted items last: ordered in storage, so paging stays correct
   const rows = await store.items.list(p, { ...o, limit, offset });
-  const states = await store.items.userStates(p.user, rows.map(r => r.id));
-  const tallies = await store.votes.tallies(p.user, rows.map(r => r.id));
-  return rows.map(r => toHit(r, summary(r), importance(r), [], states.get(r.id), tallies.get(r.id)));
+  const [states, tallies, sourceTitles] = await Promise.all([
+    store.items.userStates(p.user, rows.map(r => r.id)),
+    store.votes.tallies(p.user, rows.map(r => r.id)),
+    sourceTitleMap(store),
+  ]);
+  return rows.map(r => toHit(r, summary(r), importance(r), [], states.get(r.id), tallies.get(r.id), sourceTitles));
 }
 
 export async function similar(store: Store, p: Principal, id: number, k = 10): Promise<Hit[]> {

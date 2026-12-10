@@ -155,7 +155,7 @@ test('M28 group visibility across every path (get, original, feed, search text+v
   expect(await api.call(alice, 'similar', { id: sharedItem.id })).toMatchObject({ ok: false, error: 'not-found' });
   expect(await api.call(alice, 'related', { id: sharedItem.id })).toMatchObject({ ok: false, error: 'not-found' });
   expect(await api.call(alice, 'duplicates', { id: sharedItem.id })).toMatchObject({ ok: false, error: 'not-found' });
-  expect((await api.call(alice, 'facets') as any).data).toEqual({ sources: [], categories: [] });
+  expect((await api.call(alice, 'facets') as any).data).toEqual({ sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0 });
 
   // Re-add Alice, verify unshare-item, unshare-source, and delete-group each revoke `get` -> null
   await api.call(admin, 'group', { action: 'addmember', name: 'team', principal: 'alice-client' });
