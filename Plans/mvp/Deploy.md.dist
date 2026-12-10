@@ -29,6 +29,7 @@ memex is built on [Agent Bus](https://parf.dev/agent-bus/): every connector, wor
 ## 1. Install the code
 
 - [ ] `git clone https://github.com/parf/memex ~/src/memex`
+- [ ] Run `bun run test:smoke` (about 2 seconds; in-process PGlite, no bus needed) before every deploy or reload. Run `bun run test:major` (about 15 seconds, every test file, 4 at a time) before an NPM publish or a major release ([№D56](DECISIONS.md#D56)).
 - [ ] Link the checkout into the runner's package directory, so a runner reload picks up a `git pull` ([Ops.md](Ops.md)).
 - [ ] If you will commit: `ln -s ../../scripts/check-private.sh .git/hooks/pre-commit`, and list your own private names (domain, home path, mailbox) one regex per line in `~/.config/memex/private-patterns` (kept outside the repository on purpose).
 
