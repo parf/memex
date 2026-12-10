@@ -1920,3 +1920,109 @@ test('star-hover: unstarred feed card star hidden until hover/focus/selected, st
 
   await core.close();
 });
+
+test('M31 part C web: /config/categories recategorize + progress + stop + confirm, /config/categories/suggest proposals + XSS escaping + apply offer', async () => {
+  const { core, req, admin, client } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  // Non-admin refused on both categories and suggest pages
+  expect((await req('/config/categories', { headers: clientCookie })).status).toBe(403);
+  expect((await req('/config/categories/suggest', { headers: clientCookie })).status).toBe(403);
+
+  // Seed 2 eligible uncategorized items on external_models=true source
+  await core.store.sources.update('note', { external_models: true });
+  const raw = new TextEncoder().encode('x');
+  for (let i = 1; i <= 2; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `m31-w-${i}`, contentHash: `h-m31-w-${i}`,
+      title: `Uncat ${i}`, body: `Body ${i}`, owner: 'owner', visibility: 'private', trust: 'trusted',
+      extra: { ingest: { external_models: true } }, original: { bytes: raw, truncated: false },
+    });
+  }
+
+  // 1. /config/categories shows uncategorized count + Re-categorize button (no page-computed price) + Suggest categories ($0.02)
+  const cat1 = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(cat1).toContain('2 items have no category');
+  expect(cat1).toContain('action="/config/categories/recategorize"');
+  expect(cat1).toContain('Re-categorize 2 items');
+  expect(cat1).toContain('Suggest categories ($0.02)');
+  expect(cat1).toContain('Low confidence');
+  expect(cat1).toContain('All items');
+
+  // 2. POST recategorize (within $1 and daily budget -> confirmed at once -> progress card with Refresh + Stop)
+  const recatTok = cat1.match(/action="\/config\/categories\/recategorize"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const rStart = await req('/config/categories/recategorize', {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: recatTok, scope: 'uncategorized' }),
+  });
+  expect(rStart.status).toBe(303);
+  expect(rStart.headers.get('location')).toBe('/config/categories');
+
+  const cat2 = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(cat2).toContain('Re-categorize run #');
+  expect(cat2).toContain('confirmed');
+  expect(cat2).toContain('ready: 2');
+  expect(cat2).toContain('>Refresh</a>');
+  expect(cat2).toContain('action="/config/categories/recatstop"');
+
+  // 3. Stop drops ready jobs
+  const stopMatch = cat2.match(/action="\/config\/categories\/recatstop"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"><input type=hidden name=run value="(\d+)"/)!;
+  const rStop = await req('/config/categories/recatstop', {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: stopMatch[1], run: stopMatch[2] }),
+  });
+  expect(rStop.status).toBe(303);
+  const cat3 = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(cat3).toContain('stopped');
+  expect(cat3).toContain('dropped: 2');
+
+  // 4. Waiting run (budget lowered to $0.001) shows Confirm button on /config/categories AND row on /confirm
+  await core.command({ from: 'parf', body: 'limit 0.001', message_id: 'm31-lim' });
+  const recatTok2 = cat3.match(/action="\/config\/categories\/recategorize"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  await req('/config/categories/recategorize', {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: recatTok2, scope: 'uncategorized' }),
+  });
+  const catWait = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catWait).toContain('waiting');
+  expect(catWait).toContain('Confirm $');
+  const confHtml = await (await req('/confirm', { headers: adminCookie })).text();
+  expect(confHtml).toContain('<strong>recategorize</strong>');
+  expect(confHtml).toContain('recat:uncategorized');
+
+  await core.close();
+
+  // 5. Part B proposals UI + hostile model output escaping + accept/apply -> offered recategorize
+  const { proposalsView, recatActionsCard } = await import('./categories');
+  const fakeForm = () => 'deadbeef0011223344556677';
+  const cardHtml = recatActionsCard(fakeForm, {
+    uncategorized: 12,
+    suggest: { uncategorized: 12, low: 3, with_summary: 10, not_summarized: 5, selected: 10, cost_usd: 0.02, state: 'ready' },
+  });
+  expect(cardHtml).toContain('Suggest categories ($0.02)');
+  expect(cardHtml).toContain('View proposals');
+  expect(cardHtml).toContain('5 not summarized yet');
+
+  const hostileProposals = {
+    key: 'k1', at: '2026-12-10T04:00:00Z', model: 'm<script>1</script>', cost_usd: 0.018, sent: [42, 43],
+    proposals: [{
+      id: 'p1', name: 'tea<script>alert(1)</script>', description: 'Notes <img src=x onerror=alert(2)>',
+      examples: [42, 43], estimated_count: 15, state: 'accepted' as const,
+    }],
+    renames: [{ id: 'r1', from: ['old<b>'], to: 'new<i>', kind: 'rename' as const, state: 'open' as const }],
+    dropped: ['bad<script>x</script>: invalid name'],
+  };
+  const propHtml = proposalsView(hostileProposals, fakeForm, {
+    apply: { added: ['tea'], renamed: ['old → new'], next: { recategorize: 'uncategorized', items: 12, cost_usd: 0.024 } },
+  });
+  expect(propHtml).not.toContain('<script>');
+  expect(propHtml).not.toContain('<img src=x');
+  expect(propHtml).toContain('tea&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(propHtml).toContain('Notes &lt;img src=x onerror=alert(2)&gt;');
+  expect(propHtml).toContain('href="/item/42">#42</a>');
+  expect(propHtml).toContain('Apply accepted');
+  expect(propHtml).toContain('Re-categorize 12 uncategorized (up to $0.02)');
+});

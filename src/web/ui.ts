@@ -20,6 +20,7 @@ import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
+import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 
 import { Sessions, SESSION_DAYS } from './sessions.js';
 
@@ -238,7 +239,59 @@ export class WebUi {
         const args: Record<string, unknown> = {};
         for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
         const r = await call('confirm', args);
-        return r.ok ? redirect('/confirm') : err(r);
+        return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
+      }
+      if (path === '/config/categories/recategorize') {
+        const scope = v('scope') ?? 'uncategorized';
+        const r = await call('recategorize', { scope });
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          return redirect(`/config/categories?recat_err=${encodeURIComponent(r.message)}`);
+        }
+        const d = r.data as any;
+        if (d?.state === 'nothing') return redirect(`/config/categories?recat_note=${encodeURIComponent('No eligible items to re-categorize.')}`);
+        return redirect('/config/categories');
+      }
+      if (path === '/config/categories/recatstop') {
+        const r = await call('recatstop', { run: Number(v('run')) });
+        return r.ok ? redirect('/config/categories') : err(r);
+      }
+      if (path === '/config/categories/suggest') {
+        const action = v('action') ?? 'go';
+        if (action === 'go') {
+          const r = await call('categorysuggest', { go: true });
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
+          }
+          return redirect('/config/categories/suggest');
+        }
+        if (action === 'accept' || action === 'reject') {
+          const args: Record<string, unknown> = { action, id: v('id') };
+          if (action === 'accept') {
+            if (v('name') !== undefined) args.name = v('name');
+            if (v('description') !== undefined) args.description = v('description');
+          }
+          const r = await call('categoryproposals', args);
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            const pr = await call('categoryproposals');
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { error: r.message }), 400, '/config/categories');
+          }
+          return redirect('/config/categories/suggest');
+        }
+        if (action === 'apply') {
+          const r = await call('categoryproposals', { action: 'apply' });
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            const pr = await call('categoryproposals');
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { error: r.message }), 400, '/config/categories');
+          }
+          const d = r.data as any;
+          return P('Category proposals', proposalsView((d.proposals ?? null) as ProposalsData | null, form, { apply: d as ApplyResult }), 200, '/config/categories');
+        }
+        return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404, '/config/categories');
       }
       if (path === '/config/categories') {
         const yaml = v('yaml') ?? '';
@@ -484,11 +537,29 @@ export class WebUi {
       const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
       return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups), 200, '/sources', true);
     }
+    if (path === '/config/categories/suggest') {
+      if (!isAdmin) return err({ ok: false, error: 'denied', message: `categoryproposals is not allowed for ${s.who?.role ?? 'user'}` });
+      const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
+      if (!pr.ok && pr.error === 'denied') return err(pr);
+      return P('Category proposals', proposalsView(
+        pr.ok ? pr.data as ProposalsData : null,
+        form,
+        { suggest: sug.ok ? sug.data as SuggestSummary : null },
+      ), 200, '/config/categories');
+    }
     if (path === '/config/categories') {
-      const r = await call('categories');
+      const [r, st, sug, fac] = await Promise.all([call('categories'), call('recatstatus'), call('categorysuggest'), call('facets')]);
       if (!r.ok) return err(r);
       const d = r.data as any;
-      return P('Categories', categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
+      const suggest = sug.ok ? sug.data as SuggestSummary : null;
+      const uncat = suggest ? suggest.uncategorized : (fac.ok ? Number((fac.data as any)?.uncategorized ?? 0) : 0);
+      const topCards = recatActionsCard(form, {
+        uncategorized: uncat,
+        suggest,
+        notice: url.searchParams.get('recat_note') ?? undefined,
+        error: url.searchParams.get('recat_err') ?? undefined,
+      }) + (st.ok ? recatProgressCard(st.data as RecatStatus, form) : '');
+      return P('Categories', topCards + categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
     }
     if (path === '/status') {
       const r = await getStatus();
