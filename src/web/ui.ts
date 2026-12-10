@@ -144,8 +144,9 @@ export class WebUi {
         return null;
       }
     };
+    const wide = cookie(req, 'mx_wide') === '1';
     const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean } = {}) =>
-      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), ...extraOpts });
+      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), wide, ...extraOpts });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
     if (req.method === 'POST') {
@@ -1422,6 +1423,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
               <dt class="col-4"><kbd>g</kbd> <kbd>s</kbd></dt><dd class="col-8 mb-1">Sources</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>t</kbd></dt><dd class="col-8 mb-1">Status</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>,</kbd></dt><dd class="col-8 mb-1">Categories</dd>
+              <dt class="col-4"><kbd>w</kbd></dt><dd class="col-8 mb-1">Full width</dd>
             </dl>
           </div>
           <div class="col-sm-6">
@@ -1444,8 +1446,9 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean } = {},
 ): Response {
+  const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
   const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => {
     let badge = '';
     if (n.href === '/confirm' && typeof opts.confirmCount === 'number') {
@@ -1461,23 +1464,23 @@ function page(
   const panelToggleBtn = opts.hasPanel
     ? `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon me-2" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Toggle panel" title="Toggle panel (Ctrl+B)">${icon(opts.panelCollapsed ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse')}</button>`
     : '';
-  const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
-  const html = `${head(title)}<body><div class="page">
+  const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
+  const html = `${head(title)}<body${opts.wide ? ' class="mx-wide"' : ''}><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
-      <div class="container-xl">
+      <div class="${ctr}" data-mx-container>
         <div class="d-flex align-items-center">
           ${panelToggleBtn}
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
           <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         </div>
-        ${form ? userBlock(who, form, active) : ''}
+        ${form ? userBlock(who, form, active, Boolean(opts.wide)) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileSettings}</ul></div>
       </div>
     </header>
     <div class="page-wrapper">
       ${header}
-      <div class="page-body"><div class="container-xl">${body}</div></div>
-      <footer class="footer footer-transparent d-print-none py-3"><div class="container-xl text-center text-secondary small"><button type="button" class="btn btn-link btn-sm p-0 text-secondary" data-shortcuts-open aria-haspopup="dialog" aria-controls="memex-shortcuts-modal">? shortcuts</button></div></footer>
+      <div class="page-body"><div class="${ctr}" data-mx-container>${body}</div></div>
+      <footer class="footer footer-transparent d-print-none py-3"><div class="${ctr} text-center text-secondary small" data-mx-container><button type="button" class="btn btn-link btn-sm p-0 text-secondary" data-shortcuts-open aria-haspopup="dialog" aria-controls="memex-shortcuts-modal">? shortcuts</button></div></footer>
     </div>
   </div>${SHORTCUTS_MODAL}</body></html>`;
   return htmlResponse(html, status);

@@ -19,11 +19,12 @@ export const SETTINGS_NAV = [
   { href: '/groups', label: 'Groups' },
 ] as const;
 
-/** The shell's right-side block: primary Add button + admin Settings gear dropdown + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
-export function userBlock(who: Who | null, form: () => string, active = ''): string {
+/** The shell's right-side block: primary Add button + Full width toggle + admin Settings gear dropdown + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
+export function userBlock(who: Who | null, form: () => string, active = '', wide = false): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   const settingsActive = SETTINGS_NAV.some(n => n.href === active);
+  const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex" data-mx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)">${icon('arrows-horizontal')}</button>`;
   const gearMenu = who.role === 'admin'
     ? `<details class="memex-user-menu d-none d-md-block">
       <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1" aria-label="Settings" title="Settings (g ,)">
@@ -38,6 +39,7 @@ export function userBlock(who: Who | null, form: () => string, active = ''): str
     : '';
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
     <a href="/add" class="btn btn-primary btn-sm memex-icon-btn" title="Add (a)">${icon('plus')}Add</a>
+    ${wideBtn}
     ${gearMenu}
     <details class="memex-user-menu">
       <summary class="btn btn-ghost-secondary btn-sm d-inline-flex align-items-center gap-2" aria-label="Account menu for ${esc(who.name)}">

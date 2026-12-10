@@ -306,6 +306,11 @@ const MEMEX_CSS = `.page-body,
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@media (min-width: 1800px) {
+  body.mx-wide .mx-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .mx-card {
   scroll-margin-top: 4.5rem;
   overflow-wrap: anywhere;
@@ -675,6 +680,11 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       window.location.assign('/add');
       return;
     }
+    if (key === 'w') {
+      e.preventDefault();
+      toggleWide();
+      return;
+    }
 
     var cards = getCards();
     if (cards.length) {
@@ -754,12 +764,36 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   window.memexShortcuts.register('meta+b', togglePanel);
   window.memexShortcuts.register('\\\\', togglePanel);
 
+  function toggleWide() {
+    var wide = document.body.classList.toggle('mx-wide');
+    document.cookie = 'mx_wide=' + (wide ? '1' : '0') + '; Path=/; Max-Age=31536000; SameSite=Lax';
+    document.querySelectorAll('[data-mx-container]').forEach(function (el) {
+      if (wide) {
+        el.classList.remove('container-xl');
+        el.classList.add('container-fluid', 'px-3', 'px-xl-4');
+      } else {
+        el.classList.remove('container-fluid', 'px-3', 'px-xl-4');
+        el.classList.add('container-xl');
+      }
+    });
+    document.querySelectorAll('[data-mx-wide-toggle]').forEach(function (b) {
+      b.setAttribute('aria-pressed', wide ? 'true' : 'false');
+      b.classList.toggle('btn-primary', wide);
+      b.classList.toggle('btn-ghost-secondary', !wide);
+    });
+  }
+
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (!(t instanceof HTMLElement)) return;
     if (t.closest('[data-mx-panel-toggle]')) {
       e.preventDefault();
       togglePanel();
+      return;
+    }
+    if (t.closest('[data-mx-wide-toggle]')) {
+      e.preventDefault();
+      toggleWide();
     }
   });
 
