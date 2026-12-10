@@ -1,7 +1,9 @@
 // Connectors tests: one contract suite every connector passes (M4), then per-connector cases
 // (M5 mail, M7 folder, M8 link, M6 chat) with fake upstreams. Fixtures are synthetic.
-import { test, expect, describe } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, describe, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { Connectors, type Connector, type ConnectorIO, type Delivery } from './contract';
 import { noteConnector } from './note';
@@ -37,7 +39,7 @@ const FIXTURES: Record<string, [Delivery, Delivery]> = {
 };
 
 async function withSources() {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const cs = new Connectors(s, ALL);
   for (const c of ALL) await cs.ensureSource(c.info.name, c.info.name, 'owner', c.info.name === 'chat' ? { channel: '-100' } : { root: 'wiki' });
   return { s, cs };

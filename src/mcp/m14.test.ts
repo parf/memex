@@ -1,7 +1,9 @@
 // M14 acceptance audit (TODO.md#M14, Mcp.md): one test per clause, driving the MCP server in-process
 // against an in-memory core through the real gateway. Nothing here touches a bus or a network.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from '../web/gateway';
@@ -15,7 +17,7 @@ const ADMIN_ONLY = Object.keys(OPS).filter(op => !OPS[op]!.includes('client'));
 
 /** A core, the gateway in front of it, a client token, and an MCP server that records every API call it makes. */
 async function setup() {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const h = gateway({ relay, allowedHosts: ['127.0.0.1'] });
   let seq = 100;

@@ -1,8 +1,10 @@
 // M31 part B: suggest categories. Counting is free; one call only on go, once per set of items and list;
 // only the AI title and the summary's first sentence go out, never the body, and only from eligible
 // items; the answer is checked; proposals are never applied by themselves; accept, edit, reject, apply.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -30,7 +32,7 @@ const GOOD = JSON.stringify({
 });
 
 async function setup(o: { limit?: number; answer?: string } = {}) {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector]);
   for (const n of ['note', 'off']) await connectors.ensureSource(n, 'note', 'owner');
   await store.db.query(`update sources set external_models=false where name='off'`);

@@ -1,6 +1,9 @@
 // Models tests (M17 acceptance that needs no bus).
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from '../storage/db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from './budget';
 import { mayCallModel, cut, checkChoice, checkSummary, checkVector, cleanSummary, firstSentence, splitSentences, bodySnippet, InvalidModelOutput } from './guard';
 import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, SUMMARIZE, id } from './instructions';
@@ -16,7 +19,7 @@ async function jobsFor(s: Store, n: number): Promise<number[]> {
 }
 
 test('twenty jobs started together with money for five end with five reservations', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const b = new Budget(s, () => 0.015, { enrich: 0.003 });
   const ids = await jobsFor(s, 20);
   const ok = await Promise.all(ids.map(j => b.reserve(j, null, 'enrich')));
@@ -25,7 +28,7 @@ test('twenty jobs started together with money for five end with five reservation
 });
 
 test('limit zero: nothing passes; settle records cost and frees the reservation', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   let limit = 0;
   const b = new Budget(s, () => limit, { triage: 0.002 });
   const [j] = await jobsFor(s, 1);
@@ -42,7 +45,7 @@ test('limit zero: nothing passes; settle records cost and frees the reservation'
 });
 
 test('orphaned reservations (job no longer running) are released', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const b = new Budget(s, () => 1, { enrich: 0.5 });
   const [j] = await jobsFor(s, 1);
   await b.reserve(j, null, 'enrich');

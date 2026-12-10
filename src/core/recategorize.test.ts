@@ -1,8 +1,8 @@
 // M31 part A: categorize again. Eligibility (no item from a source without external models, no person's
 // pick, no archived, held, research-made or unfetched link), the category-only step, one click under the
 // threshold, the run's ceiling, the per-step cap, stop, a changed list stops the run, rename and merge.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -19,9 +19,11 @@ const admin = adminPrincipal('owner');
 const O = { maxOriginalBytes: 1e6 };
 const enc = (s: string) => new TextEncoder().encode(s);
 const pol = (name: string, externalModels = true): SourcePolicy => ({ name, owner: 'owner', visibility: 'private', externalModels, acceptsResearch: true });
+const db = sharedStore();
+afterAll(() => db.close());
 
 async function setup(o: { confirmAbove?: number; cap?: number; limit?: number } = {}) {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector, linkConnector]);
   for (const n of ['note', 'off', 'gone', 'link']) await connectors.ensureSource(n, n === 'link' ? 'link' : 'note', 'owner');
   await store.db.query(`update sources set external_models=false where name in ('off','gone')`);

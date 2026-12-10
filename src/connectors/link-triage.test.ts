@@ -1,8 +1,11 @@
 // A link skips triage at add (its connector sets the route). Once its page is fetched with new text it
 // is triaged for its category only: the route stays 'content', no research suggestion, no second
 // research run; the same text again is not triaged again (H24); its research items take the category.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from '../storage/db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { Connectors } from './contract';
 import { linkConnector, fetchStep } from './link';
@@ -16,7 +19,7 @@ const page = (text: string) => JSON.stringify({ ok: true, result: { page: { url:
 const triaged = (route: string, scores: Record<string, number>) => JSON.stringify({ ok: true, result: { route, category: Object.keys(scores)[0], model: 'jev', scores: { route: { [route]: 0.9 }, category: scores } }, usage: [{ purpose: 'triage', model: 'jev', cost: 0.001 }] });
 
 async function setup(externalModels = true) {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const cs = new Connectors(s, [linkConnector]);
   await cs.ensureSource('link', 'link', 'owner', {});
   if (!externalModels) await s.db.query(`update sources set external_models=false where name='link'`);

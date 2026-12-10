@@ -1,5 +1,8 @@
 // Storage tests (M2 acceptance).
 import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,7 +54,7 @@ test('a v1 database is upgraded in place, keeping its items', async () => {
 });
 
 test('the same source key stored twice leaves one item, also via a sighting', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = await s.items.store(item('k1'));
   const b = await s.items.store(item('k1', 'other text'));
   expect(a.created).toBe(true);
@@ -64,7 +67,7 @@ test('the same source key stored twice leaves one item, also via a sighting', as
 });
 
 test('an update adds an original and alters none', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const { id } = await s.items.store(item('u', 'v1 text'));
   await s.items.update(id, { contentHash: 'h2', title: 'T2', body: 'v2 text', original: { bytes: enc('v2 text'), truncated: false } });
   const os = await s.items.originals(admin, id);
@@ -77,7 +80,7 @@ test('an update adds an original and alters none', async () => {
 });
 
 test('item and first jobs are one step: a failure stores neither', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   // a job row that violates the schema (step null) makes the whole store fail
   await expect(s.items.store(item('atomic'), [{ step: null as unknown as string }])).rejects.toThrow();
   expect(await s.items.count(admin)).toBe(0);
@@ -86,7 +89,7 @@ test('item and first jobs are one step: a failure stores neither', async () => {
 });
 
 test('the read function hides another user\'s items, private items from a narrow scope, and held items', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   await s.items.store(item('mine', 'zebra one'));
   await s.items.store(item('theirs', 'zebra two', { owner: 'test-hidden' }));
   await s.items.store(item('held', 'zebra three', { held: true }));
@@ -102,7 +105,7 @@ test('the read function hides another user\'s items, private items from a narrow
 });
 
 test('filters: kind, read, starred, archived', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = await s.items.store(item('f1'));
   await s.items.store(item('f2', 'x', { kind: 'mail' }));
   await s.items.setUserState('owner', a.id, { starred: true });
@@ -116,7 +119,7 @@ test('filters: kind, read, starred, archived', async () => {
 });
 
 test('a person\'s route sticks against a model', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const { id } = await s.items.store(item('r'));
   await s.items.setRoute(id, 'ignore', { by: 'me' }, true);
   expect(await s.items.setRoute(id, 'content', { model: 'm' })).toBe(false);
@@ -125,7 +128,7 @@ test('a person\'s route sticks against a model', async () => {
 });
 
 test('jobs: lease, retry with delay, park, lease sweep, late result ignored, coalesce', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const { id } = await s.items.store(item('j'), [{ step: 'enrich' }]);
   let j = await s.jobs.lease(60);
   expect(j?.step).toBe('enrich');
@@ -155,7 +158,7 @@ test('jobs: lease, retry with delay, park, lease sweep, late result ignored, coa
 });
 
 test('purge removes an item everywhere', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const { id } = await s.items.store(item('p', 'canary text'), [{ step: 'triage' }]);
   const child = await s.items.store(item('c', 'child', { parentId: id }));
   await s.usage.record({ purpose: 'triage', cost: 0.001, itemId: id });
@@ -187,7 +190,7 @@ test('a dump restores with the same item count; the lock refuses a second owner'
 });
 
 test('vectors: same-model search inside the filter, similar, related both ways, near copies', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = await s.items.store(item('va', 'a'));
   const b = await s.items.store(item('vb', 'b'));
   const h = await s.items.store(item('vh', 'h', { owner: 'test-hidden' }));

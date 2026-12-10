@@ -1,8 +1,10 @@
 // M31 (parf, 2026-12-09): review a chosen number of items under the current feed filters, and suggest's
 // expansion mode. The ids are the first N of the feed query, in its order, through the feed/search path;
 // then only the eligible ones (the rest counted); a person's pick never changes; the same estimate rule.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -20,7 +22,7 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const pol = (name: string, externalModels = true): SourcePolicy => ({ name, owner: 'owner', visibility: 'private', externalModels, acceptsResearch: true });
 
 async function setup(answer = '{}') {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector]);
   for (const n of ['note', 'off']) await connectors.ensureSource(n, 'note', 'owner');
   await store.db.query(`update sources set external_models=false where name='off'`);

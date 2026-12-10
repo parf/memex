@@ -3,8 +3,10 @@
 // through the core's bus door, never the database.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { cliRequest, captureCommand, captureHttp, coreName, format, splitArgs } from './cli';
@@ -57,7 +59,7 @@ test('words and options become one command', () => {
 });
 
 test('the M13 journey from the terminal, through the bus door only', async () => {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const run = async (...argv: string[]) => {
     const { cmd } = cliRequest(argv);
     const out = await core.command({ from: 'parf', body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: String(Math.random()) });
@@ -96,7 +98,7 @@ test('M13 CLI completeness: research asked via CLI, suggestion→confirm without
     expect(src).not.toMatch(/from\s+['"][^'"]*(?:storage\/|pglite)/);
   }
 
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const runAs = async (from: string, ...argv: string[]) => {
     const { cmd } = cliRequest(argv);
     const out = await core.command({ from, body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: String(Math.random()) });
@@ -139,7 +141,7 @@ test('M13 CLI completeness: research asked via CLI, suggestion→confirm without
 });
 
 test('M16 desktop capture: clipboard link or text becomes a stored item with surface=desktop through the bus door', async () => {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const sendCap = async (clip: string, research: boolean) => {
     const cmd = captureCommand(clip, research);
     const out = await core.command({ from: 'parf', body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: String(Math.random()) });
@@ -159,7 +161,7 @@ test('M16 desktop capture: clipboard link or text becomes a stored item with sur
 
 test('M16 desktop capture over HTTP: uses MEMEX_TOKEN + MEMEX_URL with x-memex-surface: desktop and never leaks the token', async () => {
   const { gateway } = await import('../web/gateway');
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay = (token_hash: string, surface: any, op: string, args: Record<string, unknown>) =>
     core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: gateway({ relay, allowedHosts: ['127.0.0.1', 'localhost'] }) });

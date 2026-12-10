@@ -18,7 +18,8 @@ You also need Bun 1.4.5 or newer and the `agent-bus` command on the PATH of whoe
 2. `bun install`
 3. `bun run build:web` builds the web package: a runner package sees only its own directory, so
    `packages/memex-web` holds one built bundle and its assets. Rebuild it after every update.
-4. Optional: `bun test` (a few minutes; it needs no bus).
+4. Before deploy: `bun run test:smoke` (~2 seconds; in-process PGlite, needs no bus). For the full suite:
+   `bun run test:major` (~15 seconds, parallel in-process PGlite).
 
 | Bus name | What it does | Package |
 | --- | --- | --- |

@@ -1,7 +1,9 @@
 // MCP tests (M14): five tools; add and find again once the scope allows; same answer as the bus;
 // no tool reaches an admin operation; research becomes a suggestion; item text comes back labelled.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from '../web/gateway';
@@ -11,7 +13,7 @@ const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stri
 const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
 
 async function setup() {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const h = gateway({ relay, allowedHosts: ['127.0.0.1'] });
   const token = JSON.parse((await core.command({ from: 'parf', body: 'token issue claude-code client', message_id: '1' }))!).token;

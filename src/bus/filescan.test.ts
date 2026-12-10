@@ -1,7 +1,9 @@
 // The FileScan watch: an hourly read-only `status` call per folder source, kept per source, shown to
 // the admin with the drift, and one question to the owner when FileScan newly pauses (its delete guard).
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { loadSettings } from '../core/config';
 import { Core, SCHEDULES, type CoreBus } from './core';
 import { readStatus } from './filescan';
@@ -27,7 +29,7 @@ async function setup() {
     bigfileGet: async () => new Uint8Array(),
   };
   const logs: string[] = [];
-  const core = await Core.open(S, bus, m => logs.push(m), await Store.open(':memory:'));
+  const core = await Core.open(S, bus, m => logs.push(m), await db.open());
   await core.connectors.ensureSource('wiki', 'folder', 'owner', { filescan_agent: '#filescan/wiki@t', root: 'wiki' });
   return { core, calls, sent, answers, logs, fire: () => core.command({ from: '#bus@t', body: 'filescan-status', topic: 'schedule', message_id: 's' + Math.random() }) };
 }
@@ -138,7 +140,7 @@ test('an unreachable or refusing agent is noted, not fatal; the last answer and 
 test('with no ask agent the pause is shown and logged; the question is tried again next round', async () => {
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
   const bus: CoreBus = { send: async () => 'x', call: async () => ({ body: st({ paused: { kind: 'k', reason: 'r', at: 1 } }), messageId: 'c' }), bigfileGet: async () => new Uint8Array() };
-  const core = await Core.open(S, bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, bus, () => {}, await db.open());
   await core.connectors.ensureSource('wiki', 'folder', 'owner', { filescan_agent: '#filescan/wiki@t' });
   const [w] = await core.watchFolders();
   expect(w).toMatchObject({ paused: { reason: 'r' }, asked: false });

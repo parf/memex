@@ -1,6 +1,8 @@
 // Access tests (M11, M1 access acceptance).
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Access, may } from './access';
 import type { NewItem } from '../storage/items';
 
@@ -9,7 +11,7 @@ const it = (k: string, owner = 'owner', visibility = 'private'): NewItem => ({ k
   owner, visibility, trust: 'trusted', original: { bytes: enc(k), truncated: false } });
 
 test('a new client token sees nothing private until widened, and is refused admin operations', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = new Access(s, 'owner');
   await s.items.store(it('p1'));
   const { token } = await a.issue('claude-code', 'client', 'MCP');
@@ -25,7 +27,7 @@ test('a new client token sees nothing private until widened, and is refused admi
 });
 
 test('a wrong or revoked token is refused; tokens are stored only as hashes', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = new Access(s, 'owner');
   const { token, id } = await a.issue('feed-reader', 'reader');
   expect(await a.ofToken(token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A'))).toBeNull();
@@ -42,7 +44,7 @@ test('a wrong or revoked token is refused; tokens are stored only as hashes', as
 });
 
 test('bus senders: a person is the admin; an unknown agent reads nothing private; a known agent has its scope', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = new Access(s, 'owner');
   expect(await a.ofBusSender('parf')).toMatchObject({ role: 'admin', user: 'owner' });
   const ag = await a.ofBusSender('#claude/x@realm');
@@ -54,7 +56,7 @@ test('bus senders: a person is the admin; an unknown agent reads nothing private
 });
 
 test('hidden-item test: a second user\'s item is not found, counted or shown', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = new Access(s, 'owner');
   await s.items.store(it('mine')); const h = await s.items.store(it('theirs', 'test-hidden'));
   const admin = await a.ofBusSender('parf');

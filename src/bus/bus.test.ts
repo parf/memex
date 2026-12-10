@@ -1,8 +1,8 @@
 // Bus tests (M2, M10 acceptance): commands in, jobs out on job:<id>, results back on the same topic;
 // executors take jobs from #memex only; connector inboxes; schedules from #bus only. A fake bus runs
 // the real executor handler in process, with fake #ai and #fetch doors.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { openTestStore, sharedStore, until } from '../test/db';
 import { loadSettings } from '../core/config';
 import { Core, isBusy, type CoreBus } from './core';
 import { handleExecutorMessage, type Doors, type InMessage } from './executor';
@@ -10,6 +10,8 @@ import { parseCommand } from './commands';
 import { FOLDER_OK } from '../connectors/folder';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', workers: 4 }) });
+const db = sharedStore();
+afterAll(() => db.close());
 
 const doors: Doors = {
   async decide(model) { return { answers: { route: { choice: 'note' }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'd1' }; },
@@ -51,9 +53,18 @@ function fakeBus(o: { busy?: boolean } = {}) {
 
 async function start(o: { busy?: boolean } = {}) {
   const f = fakeBus(o);
-  const core = await Core.open(S, f.bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, f.bus, () => {}, await db.open());
   f.setCore(core);
-  const drain = async (rounds = 12) => { for (let i = 0; i < rounds; i++) { await core.worker.tick(); await Bun.sleep(15); await f.settle(); } };
+  const drain = async (rounds = 12) => {
+    for (let i = 0; i < rounds; i++) {
+      await core.worker.tick();
+      await f.settle();
+      const ready = await core.store.db.query<{ n: number }>(`select count(*)::int n from jobs where state in ('ready','running')`);
+      if (!ready.rows[0].n) break;
+      await Bun.sleep(5);
+      await f.settle();
+    }
+  };
   return { core, f, drain };
 }
 
@@ -108,7 +119,8 @@ test('an unknown agent sees nothing private; a result from a stranger is not app
 test('a full executor inbox puts the job back without an attempt; schedules only from #bus', async () => {
   const { core, f } = await start({ busy: true });
   await core.command(msg('parf', 'add busy day note'));
-  await core.worker.tick(); await Bun.sleep(20);
+  await core.worker.tick();
+  await until(async () => (await core.store.db.query<{ state: string }>(`select state from jobs where step='triage'`)).rows[0]?.state === 'ready', 1000);
   const jobs = await core.store.db.query<{ state: string; attempts: number; step: string }>(`select state, attempts, step from jobs where step='triage'`);
   expect(jobs.rows[0]).toMatchObject({ state: 'ready' });
   expect(isBusy({ kind: 'busy' })).toBe(true);
@@ -156,10 +168,10 @@ test('relay from the local endpoint: the token decides, same answers as the bus;
 
 test('the mail source is made at start with the owner\'s external-models answer', async () => {
   const s = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', imap_agent: '#imap/a@t', mail_folder: 'memex', mail_external_models: true }) });
-  const core = await Core.open(s, fakeBus().bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(s, fakeBus().bus, () => {}, await db.open());
   expect(await core.store.sources.get('mail')).toMatchObject({ external_models: true, settings: { imap_agent: '#imap/a@t', folder: 'memex' } });
   await core.close();
-  const off = await Core.open(S, fakeBus().bus, () => {}, await Store.open(':memory:'));
+  const off = await Core.open(S, fakeBus().bus, () => {}, await db.open());
   expect(await off.store.sources.get('mail')).toBeNull();
   await off.close();
 });
@@ -238,7 +250,7 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
 
   const A = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100' }) });
   const f = fakeBus();
-  const core = await Core.open(A, f.bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(A, f.bus, () => {}, await db.open());
   f.setCore(core);
   const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
   const a = await add('installed on box seven'), b = await add('green tea keeps well'), c = await add('another odd line');
@@ -257,7 +269,7 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   {
     const B = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100', ask_buttons: true }) });
     const g = fakeBus();
-    const c2 = await Core.open(B, g.bus, () => {}, await Store.open(':memory:'));
+    const c2 = await Core.open(B, g.bus, () => {}, await openTestStore());
     g.setCore(c2);
     const x = JSON.parse((await c2.command(msg('parf', 'add one more odd line')))!).id as number;
     await c2.store.items.setRoute(x, 'unclear', { label: 'note' });
@@ -266,6 +278,7 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
     expect(p).toMatchObject({ method: 'post', channel: '-100' });
     expect(p.text).toStartWith(`❓ memex #${x}`);
     expect(p.buttons[0].map((b: any) => b.data)).toEqual(['note', 'task', 'junk', 'research', 'purge']);
+    await c2.close();
   }
   // Junk is out of search and the feed, in its folder; Unclear has its folder
   const hits = JSON.parse((await core.command(msg('parf', 'search installed')))!);
@@ -301,10 +314,10 @@ test('job results: accepted only from the dispatched executor (bare or qualified
   const logs1: string[] = [];
   const cap1 = mkCapBus();
   const s1 = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
-  const core1 = await Core.open(s1, cap1.bus, m => logs1.push(m), await Store.open(':memory:'));
+  const core1 = await Core.open(s1, cap1.bus, m => logs1.push(m), await db.open());
   await core1.command(msg('parf', 'add tea note'));
   await core1.worker.tick();
-  await Bun.sleep(30);
+  await until(() => cap1.sent.some(x => x.topic?.startsWith('job:')), 1000);
   const job1 = cap1.sent.find(x => x.topic?.startsWith('job:'))!;
   expect(job1.to).toBe('#memex/triage@t');
 
@@ -321,10 +334,10 @@ test('job results: accepted only from the dispatched executor (bare or qualified
   const logs2: string[] = [];
   const cap2 = mkCapBus();
   const s2 = { ...loadSettings({ AGENT_BUS_NAME: '#memex', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) }), localRealm: 't' };
-  const core2 = await Core.open(s2, cap2.bus, m => logs2.push(m), await Store.open(':memory:'));
+  const core2 = await Core.open(s2, cap2.bus, m => logs2.push(m), await db.open());
   await core2.command(msg('parf', 'add oolong note'));
   await core2.worker.tick();
-  await Bun.sleep(30);
+  await until(() => cap2.sent.some(x => x.topic?.startsWith('job:')), 1000);
   const job2 = cap2.sent.find(x => x.topic?.startsWith('job:'))!;
   expect(job2.to).toBe('#memex/triage');
 
@@ -346,7 +359,7 @@ test('job results after a retry: the executor of the latest dispatch is accepted
   };
   const triageOk = JSON.stringify({ ok: true, result: { route: 'note', category: 'ai', model: 'jev' }, usage: [] });
   const A = S.triage; const B = '#memex/triage-b@t';
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const state = async (id: number) => (await store.jobs.get(id))?.state;
   const dones = async (id: number) => (await store.jobs.history((await store.jobs.get(id))!.item_id)).filter(h => h.job_id === id && h.state === 'done').length;
 
@@ -392,7 +405,7 @@ test('job results after a restart: with no memory of the dispatch, the step\'s c
     async bigfileGet() { return new Uint8Array(); },
   };
   const triageOk = JSON.stringify({ ok: true, result: { route: 'note', category: 'ai', model: 'jev' }, usage: [] });
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const before = await Core.open(S, bus, () => {}, store);
   await before.command(msg('parf', 'add tea note before the restart'));
   await before.worker.tick(); await Bun.sleep(30);
@@ -419,7 +432,7 @@ test('job results after a restart: with no memory of the dispatch, the step\'s c
 test('M24: junk-purge schedule respects junk_days, starred & held; junk is out of feed; ask_per_day cap; task/research/purge replies & digest schedule', async () => {
   const A = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100', ask_per_day: 2, junk_days: 30 }) });
   const f = fakeBus();
-  const core = await Core.open(A, f.bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(A, f.bus, () => {}, await db.open());
   f.setCore(core);
   const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
 

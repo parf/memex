@@ -1,7 +1,10 @@
 // M33: tags in one spelling (at write and once at start), an index for tag membership, Top and New tags
 // under the same filters and visibility as the other facets, and the /tags list; 10,000 items under 1s.
-import { test, expect } from 'bun:test';
-import { Store } from './db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from './db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { normTag, normTags } from '../core/tags';
 import { checkSummary } from '../models/guard';
 import { adminPrincipal, type Principal } from '../core/model';
@@ -34,7 +37,7 @@ test('one spelling: lowercase, trimmed, no leading #, runs of spaces, hyphens or
 });
 
 test('the start backfill writes old tags in one spelling once, logs it, and a second start changes nothing', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   await put(s, [{ tags: ['Machine Learning', 'machine-learning', 'AI'] }, { tags: ['tea'] }, { tags: ['#Tea', 'Green  Tea'] }]);
   const logs: string[] = [];
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
@@ -51,7 +54,7 @@ test('the start backfill writes old tags in one spelling once, logs it, and a se
 });
 
 test('Top and New tags: last 3 months, first seen in 2 weeks and not in the top 10, visibility, archived left out, other filters apply', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const rows: Parameters<typeof put>[1] = [];
   for (let k = 0; k < 11; k++) for (let n = 0; n <= 11 - k; n++) rows.push({ tags: [`top-${k}`], daysAgo: 30 });   // top-0 used 12 times … top-10 twice
   rows.push({ tags: ['old'], daysAgo: 120 }, { tags: ['old'], daysAgo: 120 });                // outside the 3 months
@@ -77,7 +80,7 @@ test('Top and New tags: last 3 months, first seen in 2 weeks and not in the top 
 });
 
 test('/tags: every visible tag with count and first seen; sort by count, name, newest; prefix search in one spelling; paged', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   await put(s, [{ tags: ['tea', 'green-tea'], daysAgo: 10 }, { tags: ['tea'], daysAgo: 5 }, { tags: ['coffee'], daysAgo: 3 }, { tags: ['tea'], visibility: 'private' }, { tags: ['test-kit'], daysAgo: 1 }, { tags: ['gone'], archived: true }]);
   const all = await s.items.tags(client, {});
   expect(all.tags.map(t => `${t.name}:${t.count}`)).toEqual(['tea:2', 'coffee:1', 'green-tea:1', 'test-kit:1']);
@@ -95,7 +98,7 @@ test('/tags: every visible tag with count and first seen; sort by count, name, n
 });
 
 test('10,000 items: the facets with tags take under a second; the tag filter uses the index', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   await s.db.query(
     `insert into items(kind, source, source_key, content_hash, title, body, extra, visibility, created_at)
      select 'note', case when g % 3 = 0 then 'mail' else 'note' end, 'k' || g, 'h' || g, 'title ' || g, 'body ' || g,
@@ -129,7 +132,7 @@ test('the tags op: readers that see facets get it; a bad sort or limit is refuse
   const { Access } = await import('../access/access');
   const { Budget } = await import('../models/budget');
   const { Connectors } = await import('../connectors/contract');
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   await put(s, [{ tags: ['tea'] }]);
   const api = new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: new Connectors(s, []), budget: new Budget(s, () => 1), maxOriginalBytes: 1 << 20 });
   expect(await api.call(client, 'tags', { sort: 'name' })).toMatchObject({ ok: true, data: { total: 1, tags: [{ name: 'tea', count: 1 }] } });

@@ -2,6 +2,9 @@
 // a demoted item comes after every other one in search and in both feed orders (paging included) but
 // is still found, a vote can be taken back, and with no votes and no stars nothing changes.
 import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,7 +36,7 @@ const mk = (key: string, body: string, over: Partial<NewItem> = {}): NewItem => 
 
 /** Five items alike in every signal; newer ids come first when nothing else differs. */
 async function corpus() {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const ids: number[] = [];
   for (const k of ['a', 'b', 'c', 'd', 'e']) ids.push((await s.items.store(mk(k, `oolong notes ${k}`))).id);
   return { s, ids };
@@ -138,7 +141,7 @@ test('the starred filter in search shows only the caller\'s own starred items, b
 });
 
 test('the vote operation: admin and client vote, reader and agent may not; bad values and hidden items are refused; get shows the votes', async () => {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector]);
   await connectors.ensureSource('note', 'note', 'owner');
   const api = new Api({ store, owner: 'owner', access: new Access(store, 'owner'), connectors, budget: new Budget(store, () => 1), maxOriginalBytes: 1 << 20 });

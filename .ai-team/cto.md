@@ -10,7 +10,8 @@ technical direction, work distribution, quality and plan accuracy for memex.
 - Be the first contact for worker questions; route new owner decisions through CEO.
 - Prefer each worker's existing context. Check availability before assignment.
 - Own integration into `dev`, conflict resolution and verification of the integrated HEAD; record the
-  final SHA in the plan.
+  final SHA in the plan. Run `bun run test:smoke` on integration and before deploy; run
+  `flock /var/tmp/mx-ceo/fulltest.lock bun run test:major` before NPM publish or when risk warrants it.
 - Before integration, send base SHA, target SHA and acceptance to `#mx/review` for the gated areas in
   the [README](README.md) (assignment section). A material fix requires a fresh verdict.
   Small low-risk changes may use CTO review; CTO-authored gated work needs another non-author reviewer.

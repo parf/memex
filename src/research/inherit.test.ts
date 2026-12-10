@@ -2,8 +2,11 @@
 // (H26); they take their request item's categories: at ingest, after the request's own triage when the
 // run finished first, and by a backfill at start. A person's mark is never copied; a later pick on the
 // request does not cascade; a person can still set a report's category.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from '../storage/db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { ingest } from '../ingest/ingest';
 import { researchSteps } from './steps';
 import { adminPrincipal, type SourcePolicy } from '../core/model';
@@ -34,7 +37,7 @@ async function triage(s: Store, id: number, scores: Record<string, number>) {
 }
 
 test('a new report and its pages take the request\'s categories, marked as inherited; visibility as before', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const req = await request(s);
   await triage(s, req, { software: 0.69, ai: 0.31 });
   const { rep, page } = await made(s, req);
@@ -47,7 +50,7 @@ test('a new report and its pages take the request\'s categories, marked as inher
 });
 
 test('a person\'s mark on the request is not copied; a later pick on the request does not cascade; a report can be set by hand', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const req = await request(s);
   await triage(s, req, { software: 0.69, ai: 0.31 });
   await s.items.setCategory(req, 'home', {}, 'admin', ['software', 'ai', 'home']);
@@ -65,7 +68,7 @@ test('a person\'s mark on the request is not copied; a later pick on the request
 });
 
 test('research finished before the request\'s triage: the triage fills its report and pages, not another request\'s', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const req = await request(s); const other = await request(s, 'other');
   const a = await made(s, req, 1); const b = await made(s, other, 2);
   expect(await cat(s, a.rep)).toBeUndefined();
@@ -77,7 +80,7 @@ test('research finished before the request\'s triage: the triage fills its repor
 });
 
 test('the backfill at start fills old reports and pages, says how many, and a second start changes nothing', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const req = await request(s); const none = await request(s, 'none');
   const old = await made(s, req, 1); const orphan = await made(s, none, 2);
   // as before this change: the request was triaged, its research items have no category

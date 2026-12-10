@@ -36,9 +36,11 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
   active worktrees and uncommitted changes. Leave other people's files alone and do not retry a
   deletion that was denied.
 - Commit messages end with a `Co-Authored-By:` trailer naming the runtime.
-- Verification: focused tests, then `bun test` (about 90 seconds; tests use in-memory databases) and
-  `bun run check` for type changes. Scale to risk. Never silently rerun a flaky failure into a pass;
-  keep the first failure output.
+- Verification: focused tests (`bun test <path>`), `bun run test:smoke` (~2 s; in-process PGlite, no bus)
+  and `bun run check` for type changes. Workers and reviewers do not run the full suite unless assigned;
+  `bun run test:major` (~15 s, parallel across 4 workers with a shared in-memory PGlite snapshot) is run
+  only before NPM publish or when CTO chooses, always serialized under `flock /var/tmp/mx-ceo/fulltest.lock`.
+  Scale to risk. Never silently rerun a flaky failure into a pass; keep the first failure output.
 - Live checks or model calls that spend money need an owner-approved task.
 - CEO and CTO follow [usage and workload control](cto.md#usage-and-workload-control). Workers report
   provider limits with reset time and checkpoint safely.
