@@ -121,6 +121,8 @@ export class Core {
     // M30: stored categories without a weighted list get one (no model call); a no-op once done
     const lists = await this.store.items.backfillCategoryLists(await knownCategories(this.store));
     if (lists.done) this.log(`categories: ${lists.done} items given a weighted list, ${lists.empty} of them with none at 30% or more (uncategorized)`);
+    const inherited = await this.store.items.inheritCategories();
+    if (inherited) this.log(`categories: ${inherited} research items given their request's categories`);
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
   }

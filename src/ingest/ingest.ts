@@ -1,5 +1,6 @@
 // Ingest: the one way in (Ingest.md). Model-free and fast: size cap, content hash, secret scan,
 // owner and visibility, duplicate and key checks, then item + original + first jobs in one step.
+import { inheritedCategorize } from '../storage/items.js';
 import type { Candidate, Principal, SourcePolicy } from '../core/model.js';
 import { contentHash } from '../core/hash.js';
 import { scanText } from '../secrets/scan.js';
@@ -42,11 +43,14 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   // 4. owner and visibility: the source's defaults, or the request's for research-made items (H26)
   let owner = src.owner, visibility: string = src.visibility, trust: string = c.trust ?? 'trusted';
   let externalModels = src.externalModels;
+  let inheritedCat: Record<string, unknown> | null = null;
   if (c.inheritFrom) {
     const req = await store.items.internal(c.inheritFrom);
     if (req) {
       owner = req.owner; visibility = req.visibility; trust = req.trust;
       externalModels = Boolean((req.extra as any)?.ingest?.external_models ?? externalModels);
+      // no triage of its own (H26): it takes the request's categories (M30), never its person's mark
+      if (!(c.extra as any)?.enrich?.categorize) inheritedCat = inheritedCategorize((req.extra as any)?.enrich?.categorize, req.id);
     }
   }
 
@@ -116,6 +120,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     audience: c.audience ?? [], researchMarker: Boolean(c.researchMarker), held, patternsVersion: scan.version, route,
     extra: {
       ...(c.extra ?? {}),
+      ...(inheritedCat ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: inheritedCat } } : {}),
       ingest: { external_models: externalModels, truncated, scan_hits: scan.hits.map(h => h.kind), by: o.by?.name ?? null },
       ...(research ? { research: { state: research, reason: researchReason ?? null } } : {}),
     },

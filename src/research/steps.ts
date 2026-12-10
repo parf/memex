@@ -54,6 +54,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       if (!cur?.by_person) {
         const enrich = { ...(extra.enrich ?? {}), categorize: { category, list, scores, ...made, at: new Date().toISOString() } };
         await ctx.store.items.mergeExtra(ctx.item.id, { enrich });
+        // research made before this triage (the run can finish first) takes these categories now
+        await ctx.store.items.inheritCategories(ctx.item.id);
       }
       // a label alone never starts research (H25): it leaves a suggestion for the owner
       if (route === 'research-suggested' && !extra.research) {

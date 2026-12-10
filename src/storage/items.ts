@@ -8,6 +8,16 @@ import { demotedSql } from './votes.js';
 type Q = PGlite | Transaction;
 
 /**
+ * The categories a research-made item takes from its request: category, list and scores, never the
+ * person's mark (a pick on the request is the request's), noted with where they came from.
+ */
+export function inheritedCategorize(c: any, fromId: number): Record<string, unknown> | null {
+  if (!c || typeof c !== 'object') return null;
+  const list = listOf(c).map(e => ({ category: e.category, weight: e.weight }));
+  return { category: list[0]?.category ?? null, list, scores: c.scores ?? null, inherited_from: fromId, at: new Date().toISOString() };
+}
+
+/**
  * M30: a category written without its weighted list gets one on the way in, read as the backfill reads
  * the old form, so every stored category has a list and the filter, facets and preview see it.
  */
@@ -367,6 +377,35 @@ export class Items {
       const stillPinned = typeof by_person === 'string' && list[0]?.by_person === by_person;
       const val = { ...keep, list, category: list[0]?.category ?? null, ...(stillPinned ? { by_person } : {}) };
       await q.query(`update items set extra = jsonb_set(extra, '{enrich,categorize}', $2::jsonb, true), updated_at=now() where id=$1`, [row.id, JSON.stringify(val)]);
+    }
+    return rows.length;
+  }
+
+  /**
+   * Research-made items (reports, fetched pages) have no triage of their own (H26): they take their
+   * request item's categories. Only items with no category yet are filled, so a person's later pick on
+   * the request does not cascade and a person's pick on a report stays. With `requestId`, only that
+   * request's items (after its triage); without, every such item (the backfill at start). Idempotent.
+   */
+  async inheritCategories(requestId?: number): Promise<number> {
+    const params: unknown[] = [];
+    const only = requestId === undefined ? '' : (params.push(requestId), `and q.id = $1`);
+    const rows = (await this.db.query<{ id: number; req: number; c: any }>(
+      `with kids as (
+         select i.id, coalesce((i.extra->>'request_item')::bigint,
+           (select (r.extra->>'request_item')::bigint from items r where r.id = (i.extra->>'cited_by_report')::bigint)) req
+         from items i
+         where i.source = 'research' and jsonb_typeof(i.extra #> '{enrich,categorize}') is null
+           and (i.extra ? 'request_item' or i.extra ? 'cited_by_report'))
+       select k.id, q.id req, q.extra #> '{enrich,categorize}' c
+       from kids k join items q on q.id = k.req
+       where jsonb_typeof(q.extra #> '{enrich,categorize}') = 'object' ${only}`, params)).rows;
+    for (const row of rows) {
+      const val = inheritedCategorize(row.c, Number(row.req));
+      if (!val) continue;
+      await this.db.query(
+        `update items set extra = jsonb_set(jsonb_set(coalesce(extra, '{}'::jsonb), '{enrich}', coalesce(extra->'enrich', '{}'::jsonb), true), '{enrich,categorize}', $2::jsonb, true)
+         where id=$1 and jsonb_typeof(extra #> '{enrich,categorize}') is null`, [row.id, JSON.stringify(val)]);
     }
     return rows.length;
   }
