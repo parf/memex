@@ -10,6 +10,9 @@ import { cut } from '../models/guard.js';
 
 export const RECAT_SOURCE = 'recategorize';
 
+/** Estimates are ceilings: "up to 0.0820 USD". */
+export const upTo = (usd: number) => `up to ${usd > 0 && usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2)} USD`;
+
 let lock: Promise<unknown> = Promise.resolve();
 /** One start at a time in this core: two clicks cannot both hold jobs and double the estimate. */
 export function serially<T>(fn: () => Promise<T>): Promise<T> {
@@ -22,6 +25,12 @@ export const LOW_WEIGHT = 0.5;
 
 export type RecatScope = { kind: 'all' | 'uncategorized' | 'low' } | { kind: 'source'; source: string } | { kind: 'category'; category: string };
 
+export function scopeOf(text: string): RecatScope {
+  if (text.startsWith('source:')) return { kind: 'source', source: text.slice(7) };
+  if (text.startsWith('category:')) return { kind: 'category', category: text.slice(9) };
+  return { kind: (['uncategorized', 'low'].includes(text) ? text : 'all') as 'all' | 'uncategorized' | 'low' };
+}
+
 export const scopeText = (s: RecatScope) => s.kind === 'source' ? `source:${s.source}` : s.kind === 'category' ? `category:${s.category}` : s.kind;
 
 const LIST = `(i.extra #> '{enrich,categorize,list}')`;
@@ -31,38 +40,82 @@ const PERSON_SQL = `(i.extra #> '{enrich,categorize,by_person}') is not null`;
 export const LOW_SQL = `(jsonb_typeof(${LIST}) = 'array' and ${LIST} <> '[]'::jsonb and coalesce((${LIST}->0->>'weight')::float8, 0) < ${LOW_WEIGHT} and not ${PERSON_SQL})`;
 
 /**
+ * Its own triage is about to run (ready or running). A triage held under a backlog estimate nobody
+ * confirmed, or waiting for tomorrow's budget, does not block: it may never come. No triage job at all
+ * (a link, a page or note whose route was set at arrival) does not block either.
+ */
+const TRIAGE_DUE = `select 1 from jobs t where t.item_id = i.id and t.step = 'triage' and t.state in ('ready','running')`;
+
+/** A run's ceiling is at least this, so a tiny run does not stop on the noise of one call's cost. */
+export const MIN_CEILING_USD = 0.01;
+
+/**
  * Items a model may categorize again: the worker's gate (trusted, not held, the item's external-models
  * flag) and the source's current flag (stricter wins), not archived, not research-made (they inherit),
  * a link only once its page is fetched; never a person's pick.
  */
 export const ELIGIBLE_SQL = `i.trust = 'trusted' and not i.held and i.archived_at is null and i.source <> 'research'
-  and (i.extra #>> '{ingest,external_models}') = 'true' and s.external_models
+  and coalesce(i.extra #>> '{ingest,external_models}', 'true') <> 'false' and s.external_models
   and (not (i.extra ? 'link') or (i.extra #>> '{link,state}') = 'fetched')
   and i.route is distinct from 'ignore'
-  and not exists (select 1 from jobs t where t.item_id = i.id and t.step = 'triage' and t.state in ('held','ready','running','waiting'))
+  and not exists (${TRIAGE_DUE})
   and not ${PERSON_SQL}`;
 
 /** Job states of a run that are not finished (waiting = for the daily limit). */
 const OPEN = `('held','ready','running','waiting')`;
 
+/** The scope's own condition, before eligibility. */
+function scopeWhere(scope: RecatScope, params: unknown[]): string {
+  if (scope.kind === 'uncategorized') return UNCATEGORIZED_SQL;
+  if (scope.kind === 'low') return LOW_SQL;
+  if (scope.kind === 'source') { params.push(scope.source); return `i.source = $${params.length}`; }
+  if (scope.kind === 'category') { params.push(scope.category); return `${LIST} @> jsonb_build_array(jsonb_build_object('category', $${params.length}::text))`; }
+  return 'true';
+}
+
 export async function scopeIds(store: Store, scope: RecatScope): Promise<number[]> {
   const params: unknown[] = [];
-  let extra = '';
-  if (scope.kind === 'uncategorized') extra = `and ${UNCATEGORIZED_SQL}`;
-  else if (scope.kind === 'low') extra = `and ${LOW_SQL}`;
-  else if (scope.kind === 'source') { params.push(scope.source); extra = `and i.source = $1`; }
-  else if (scope.kind === 'category') { params.push(scope.category); extra = `and ${LIST} @> jsonb_build_array(jsonb_build_object('category', $1::text))`; }
-  const r = await store.db.query<{ id: number }>(`select i.id from items i join sources s on s.name = i.source where ${ELIGIBLE_SQL} ${extra} order by i.id`, params);
+  const r = await store.db.query<{ id: number }>(`select i.id from items i join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${scopeWhere(scope, params)} order by i.id`, params);
   return r.rows.map(x => Number(x.id));
 }
 
-/** Cost per item: the mean actual categorizing cost per item of the last 7 days, +20%; else the flat estimate. */
+/**
+ * Why the rest of the scope is left out, counted by the first reason that applies, so the operator sees
+ * it ("external models off", "research outputs follow their request", ...). Archived items are not counted.
+ */
+export async function notEligible(store: Store, scope: RecatScope): Promise<Record<string, number>> {
+  const params: unknown[] = [];
+  const r = await store.db.query<{ r: string | null; n: number }>(
+    `select case
+       when i.source = 'research' then 'research outputs follow their request'
+       when s.name is null then 'its source is gone'
+       when coalesce(i.extra #>> '{ingest,external_models}', 'true') = 'false' or not s.external_models then 'external models off'
+       when i.held then 'held by the secret scan'
+       when i.trust <> 'trusted' then 'not trusted'
+       when i.route = 'ignore' then 'routed to ignore'
+       when (i.extra ? 'link') and coalesce(i.extra #>> '{link,state}', '') <> 'fetched' then 'link page not fetched'
+       when exists (${TRIAGE_DUE}) then 'its own triage is about to run'
+       when ${PERSON_SQL} then 'a person chose its category'
+       else null end r, count(*)::int n
+     from items i left join sources s on s.name = i.source
+     where i.archived_at is null and ${scopeWhere(scope, params)}
+     group by 1`, params);
+  const out: Record<string, number> = {};
+  for (const x of r.rows) if (x.r) out[x.r] = Number(x.n);
+  return out;
+}
+
+/**
+ * Cost per item, a ceiling: the mean actual triage-or-categorize cost per item of the last 7 days +20%,
+ * never below the flat estimate (cheap triage calls must not make a categorize run cap at once).
+ */
 export async function costPerItem(store: Store): Promise<number> {
   const r = await store.db.query<{ m: number | null; n: number }>(
     `select avg(c)::float8 m, count(*)::int n from (select item_id, sum(cost_usd) c from usage
        where purpose in ('triage','categorize') and item_id is not null and cost_usd > 0 and at > now() - interval '7 days' group by item_id, date_trunc('minute', at)) x`);
   const m = r.rows[0]?.m;
-  return m && Number(r.rows[0].n) >= 5 ? Number((Number(m) * 1.2).toFixed(6)) : (ESTIMATE_USD.categorize ?? 0.002);
+  const flat = ESTIMATE_USD.categorize ?? 0.002;
+  return m && Number(r.rows[0].n) >= 5 ? Math.max(flat, Number((Number(m) * 1.2).toFixed(6))) : flat;
 }
 
 export interface RunRow { id: number; reason: string; items: number; cost_usd: number; state: string; created_at: string; decided_at: string | null }
@@ -87,10 +140,11 @@ export async function runStatus(store: Store, id: number) {
   const jobs = await store.db.query<{ state: string; n: number }>(`select state, count(*)::int n from jobs where estimate_id=$1 and step='categorize' group by state`, [id]);
   const counts: Record<string, number> = {};
   for (const j of jobs.rows) counts[j.state] = Number(j.n);
+  const left_out = await notEligible(store, scopeOf(run.reason.replace(/^recat:/, '')));
   const open = (counts.held ?? 0) + (counts.ready ?? 0) + (counts.running ?? 0) + (counts.waiting ?? 0);
   const state = run.state === 'confirmed' && !open ? 'done' : run.state;
-  return { run: run.id, scope: run.reason.replace(/^recat:/, ''), state, items: run.items, cost_usd: Number(run.cost_usd),
-    spent_usd: Number((await runSpent(store, run)).toFixed(6)), jobs: counts, created_at: run.created_at, decided_at: run.decided_at };
+  return { run: run.id, scope: run.reason.replace(/^recat:/, ''), state, cost_label: upTo(Number(run.cost_usd)), items: run.items, cost_usd: Number(run.cost_usd),
+    spent_usd: Number((await runSpent(store, run)).toFixed(6)), jobs: counts, not_eligible: left_out, created_at: run.created_at, decided_at: run.decided_at };
 }
 
 async function runSpent(store: Store, run: { decided_at: string | null }): Promise<number> {
@@ -131,7 +185,7 @@ export async function runCeiling(store: Store, jobId: number): Promise<{ estimat
   // in flight cannot pass the ceiling unless one costs more than any before it
   const worst = x.decided_at ? Number((await store.db.query<{ m: number }>(`select coalesce(max(cost_usd),0)::float8 m from usage where purpose='categorize' and at >= $1`, [x.decided_at])).rows[0].m) : 0;
   const per = Number(x.items) ? Number(x.cost_usd) / Number(x.items) : 0;
-  return { estimateId: Number(x.id), state: String(x.state), usd: Number(x.cost_usd), since, perItem: Math.max(per, worst) };
+  return { estimateId: Number(x.id), state: String(x.state), usd: Math.max(Number(x.cost_usd), MIN_CEILING_USD), since, perItem: Math.max(per, worst) };
 }
 
 /** The category-only step, on the triage executor. */

@@ -176,15 +176,17 @@ export function format(op: string, data: any): string {
     }).join('\n');
   }
   if (op === 'recategorize' || op === 'recatstatus' || op === 'recatstop') {
-    if (!data?.run) return `nothing to categorize (${data?.scope ?? ''})`;
+    const why = data?.not_eligible && Object.keys(data.not_eligible).length
+      ? `\nnot eligible: ${Object.entries(data.not_eligible as Record<string, number>).map(([k, n]) => `${n} ${k}`).join('; ')}` : '';
+    if (!data?.run) return `nothing to categorize (${data?.scope ?? ''})${why}`;
     const usd = (n: unknown) => `${Number(n ?? 0).toFixed(4)} USD`;
     if (data.jobs) {
       const j = Object.entries(data.jobs as Record<string, number>).map(([k, n]) => `${k} ${n}`).join(', ') || 'no jobs';
-      return `run #${data.run} (${data.scope}): ${data.state}; ${data.items} items, estimate ${usd(data.cost_usd)}, spent ${usd(data.spent_usd)}; ${j}${data.note ? ` — ${data.note}` : ''}`;
+      return `run #${data.run} (${data.scope}): ${data.state}; ${data.items} items, up to ${usd(data.cost_usd)}, spent ${usd(data.spent_usd)}; ${j}${data.note ? ` — ${data.note}` : ''}${why}`;
     }
     return data.state === 'confirmed'
-      ? `run #${data.run}: ${data.items} items (${data.scope}), ~${usd(data.cost_usd)}: started — "memex categories status ${data.run}"`
-      : `run #${data.run}: ${data.items} items (${data.scope}), ~${usd(data.cost_usd)}, ${data.reason} — run "memex ${data.confirm}" to start`;
+      ? `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}: started — "memex categories status ${data.run}"${why}`
+      : `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}, ${data.reason} — run "memex ${data.confirm}" to start${why}`;
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'resummarize') {
@@ -198,7 +200,7 @@ export function format(op: string, data: any): string {
       ].join('\n')).join('\n\n');
     }
     if (!data?.estimate) return `nothing stale (${data?.instruction ?? ''})`;
-    return `estimate #${data.estimate}: ${data.items} stale items (~${Number(data.cost_usd).toFixed(4)} USD, ${data.instruction}) — run "memex confirm estimate ${data.estimate} yes" to start`;
+    return `estimate #${data.estimate}: ${data.items} stale items (up to ${Number(data.cost_usd).toFixed(4)} USD, ${data.instruction}) — run "memex confirm estimate ${data.estimate} yes" to start`;
   }
   if (op === 'get') {
     const sum = data.extra?.enrich?.summarize;

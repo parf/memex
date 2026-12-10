@@ -19,7 +19,7 @@ import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
-import { RECAT_SOURCE, serially, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
+import { RECAT_SOURCE, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -404,6 +404,7 @@ export class Api {
           items: rows.length,
           calls: rows.length,
           cost_usd: Number(costUsd.toFixed(4)),
+          cost_label: upTo(costUsd),
           instruction: current,
           state: 'waiting',
         };
@@ -467,8 +468,11 @@ export class Api {
         if (active?.state === 'confirmed') return { ...(await runStatus(store, active.id)), note: 'a run is going: wait for it or stop it' };
         if (active && active.reason !== reason) throw new Bad('bad-request', `run ${active.id} (${active.reason.replace(/^recat:/, '')}) is waiting: confirm or stop it first`);
         if (active) return { ...(await runStatus(store, active.id)), note: 'this run is waiting for a confirm' };
+        // research outputs follow their request: those whose request has categories take them now, free
+        const inherited = await store.items.inheritCategories();
         const ids = await scopeIds(store, scope);
-        if (!ids.length) return { run: null, scope: scopeText(scope), items: 0, cost_usd: 0, state: 'nothing' };
+        const not_eligible = await notEligible(store, scope);
+        if (!ids.length) return { run: null, scope: scopeText(scope), items: 0, cost_usd: 0, state: 'nothing', not_eligible, inherited };
         const per = await costPerItem(store);
         const cost = Number((ids.length * per).toFixed(6));
         const run = await store.sources.openEstimate(RECAT_SOURCE, reason);
@@ -478,7 +482,7 @@ export class Api {
         const above = this.d.recategorizeConfirmAboveUsd ?? 1;
         let state = 'waiting';
         if (cost <= Math.min(left, above)) { await store.sources.decide(run, true, p.name); state = 'confirmed'; this.d.wake?.(); }
-        return { run, scope: scopeText(scope), items: ids.length, calls: ids.length, cost_usd: cost, per_item_usd: per, state,
+        return { run, scope: scopeText(scope), items: ids.length, calls: ids.length, cost_usd: cost, cost_label: upTo(cost), per_item_usd: per, state, not_eligible, inherited,
           ...(state === 'waiting' ? { reason: cost > left ? 'more than today\'s remaining budget' : `more than ${above} USD`, confirm: `confirm estimate ${run} yes` } : {}) };
         });
       }
