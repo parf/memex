@@ -136,7 +136,7 @@ test('above the threshold the run waits for a confirm; a second click joins it, 
   await x.store.close(); await y.store.close();
 });
 
-test('checked again at send: a source turned off, an item archived or ignored after the hold is not sent; a bad answer is refused, not stored', async () => {
+test('checked again at send: a source turned off, an item archived, ignored, held or untrusted after the hold is not sent; a bad answer is refused, not stored', async () => {
   const x = await setup({ confirmAbove: 0 });
   const a = await x.note('a'), b = await x.note('b'), c = await x.note('c'), d = await x.note('d');
   await x.setCat(d, { category: 'news', list: [{ category: 'news', weight: 0.9 }], scores: { news: 0.9 } });
@@ -147,11 +147,14 @@ test('checked again at send: a source turned off, an item archived or ignored af
   expect(x.sent).toHaveLength(0);
   await x.store.db.query(`update sources set external_models=true where name='note'`);
   const y = await setup({ confirmAbove: 0 });
-  const e = await y.note('e'), f = await y.note('f'), g = await y.note('g');
+  const e = await y.note('e'), f = await y.note('f'), g = await y.note('g'), h = await y.note('h'), u = await y.note('u');
   await y.setCat(g, { category: 'news', list: [{ category: 'news', weight: 0.9 }], scores: { news: 0.9 } });
   const r2 = await y.call('recategorize', {});
+  expect(r2.items).toBe(5);
   await y.store.db.query(`update items set archived_at=now() where id=$1`, [e]);
   await y.store.db.query(`update items set route='ignore' where id=$1`, [f]);
+  await y.store.db.query(`update items set held=true where id=$1`, [h]);          // a new secret pattern holds it while it waits
+  await y.store.db.query(`update items set trust='untrusted' where id=$1`, [u]);
   await y.call('confirm', { estimate: r2.run, yes: true });
   await y.w.tick(); await Bun.sleep(5);
   const sentIds = y.sent.map(s => s.id);

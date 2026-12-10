@@ -140,6 +140,10 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
     name: 'categorize', paid: true, executor: o.executor, leaseSec: 180,
     async build(ctx) {
       // checked again at send time: a waiting run can sit for days
+      // held and trust are the worker's paid gate too (mayCallModel, before build); checked here as well, so this
+      // step never builds a model input for an item that may not go to a model
+      if (ctx.item.held) return { skip: 'held back by the secret scan' };
+      if (ctx.item.trust !== 'trusted') return { skip: 'item is not trusted' };
       if ((ctx.item.extra as any)?.enrich?.categorize?.by_person) return { skip: 'a person chose its category' };
       if (ctx.item.archived_at) return { skip: 'archived' };
       if (ctx.item.route === 'ignore') return { skip: 'routed to ignore' };
