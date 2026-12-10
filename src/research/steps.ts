@@ -1,6 +1,7 @@
 // AI Research Assistant, core side (Research.md): the triage and research steps of the worker, and how
 // their results are stored. References and the report enter through the generic ingest (D38) as the
 // internal research source, with the request's owner, visibility and trust (H26).
+import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
 import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, id as instrId } from '../models/instructions.js';
@@ -38,7 +39,11 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     async apply(ctx, r) {
       const label = checkChoice(r.route, Object.keys(labels.route), 'route');
       const storedCats = s.labels?.category ?? await loadCategories(ctx.store);
-      const category = checkChoice(r.category, Object.keys(storedCats), 'category');
+      const chosen = checkChoice(r.category, Object.keys(storedCats), 'category');
+      // M30: the list from the model's probabilities; with none, its one choice at 0.5 (not sure)
+      const scores = r.scores?.category ?? null;
+      const list = scores ? categoryList(scores, Object.keys(storedCats)) : [{ category: chosen, weight: CAT_UNSCORED }];
+      const category = list[0]?.category ?? null;
       const sure = Number(r.scores?.route?.[label] ?? r.confidence ?? 1);
       // not sure what it is: the Unclear folder, where the owner decides (the label is kept)
       const route = sure < (s.unclearBelow ?? 0.6) ? 'unclear' : LABEL_ROUTE[label] ?? 'content';
@@ -47,7 +52,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const extra = ctx.item.extra as Extra;
       const cur = extra.enrich?.categorize;
       if (!cur?.by_person) {
-        const enrich = { ...(extra.enrich ?? {}), categorize: { category, scores: r.scores?.category ?? null, ...made, at: new Date().toISOString() } };
+        const enrich = { ...(extra.enrich ?? {}), categorize: { category, list, scores, ...made, at: new Date().toISOString() } };
         await ctx.store.items.mergeExtra(ctx.item.id, { enrich });
       }
       // a label alone never starts research (H25): it leaves a suggestion for the owner

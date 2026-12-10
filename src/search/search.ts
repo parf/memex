@@ -1,6 +1,7 @@
 // Search (Search.md): full text always; hybrid when a query vector is available: keyword and vector
 // lists merged by reciprocal rank fusion, then the stored signals applied (H44). The visibility
 // filter is inside both queries. Search returns evidence, not a written answer (H15).
+import { listOf, type CatEntry } from '../core/catlist.js';
 import type { Principal } from '../core/model.js';
 import type { Store } from '../storage/db.js';
 import type { ListOptions, ItemRow } from '../storage/items.js';
@@ -24,7 +25,7 @@ const voteBonus = (t: Tally | undefined) => Math.min(Math.max((t?.up ?? 0) - (t?
 
 export interface Hit {
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; created_at: string;
-  snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null;
+  snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null; categories?: CatEntry[];
   read?: boolean; starred?: boolean; archived?: boolean;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
 }
@@ -37,7 +38,7 @@ function toHit(r: ItemRow, snippet: string, score: number, via: string[], state?
   const titleByPerson = Boolean(extra.title_by_person || extra.link?.title);
   return {
     id: r.id, kind: r.kind, title: r.title, ai_title: e.summarize?.title ?? null, ...(titleByPerson ? { title_by_person: true } : {}), url: r.url, source: r.source,
-    created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary || null, category: e.categorize?.category ?? null,
+    created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary || null, category: e.categorize?.category ?? null, categories: listOf(e.categorize),
     read: state?.read ?? false, starred: state?.starred ?? false,
     ...(r.archived_at ? { archived: true } : {}),
     ...(tally !== null ? { votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),

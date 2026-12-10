@@ -1,10 +1,22 @@
 // Storage: items, originals, sightings and per-user state. Every read of items passes the one
 // visibility filter below (H54): nothing reads items around it.
+import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
 import { demotedSql } from './votes.js';
 
 type Q = PGlite | Transaction;
+
+/**
+ * M30: a category written without its weighted list gets one on the way in, read as the backfill reads
+ * the old form, so every stored category has a list and the filter, facets and preview see it.
+ */
+function withCatList<T extends Record<string, unknown>>(extra: T): T {
+  const c = (extra as any)?.enrich?.categorize;
+  if (!c || typeof c !== 'object' || Array.isArray(c.list)) return extra;
+  const list = listOf(c);
+  return { ...extra, enrich: { ...(extra as any).enrich, categorize: { ...c, list, category: list[0]?.category ?? null } } };
+}
 
 /** An item row as storage writes it. Ingest builds it from a candidate. */
 export interface NewItem {
@@ -67,7 +79,8 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.since) add(`${alias}.created_at >= ?`, o.since);
   if (o.until) add(`${alias}.created_at < ?`, o.until);
   if (o.parentId !== undefined) add(`${alias}.parent_id = ?`, o.parentId);
-  if (o.category) add(`${alias}.extra->'enrich'->'categorize'->>'category' = ?`, o.category);
+  // M30: membership in the item's category list (only entries of at least 0.30 are stored); served by items_cat_list
+  if (o.category) add(`${alias}.extra #> '{enrich,categorize,list}' @> jsonb_build_array(jsonb_build_object('category', ?::text))`, o.category);
   if (o.minImportance !== undefined) add(`coalesce((${alias}.extra->'enrich'->'rank'->>'importance')::int, 0) >= ?`, o.minImportance);
   if (o.read !== undefined || o.starred !== undefined) {
     params.push(p.user);
@@ -94,7 +107,7 @@ export class Items {
            trust,surface,audience,research_marker,held,patterns_version,route)
          values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
         [it.kind, it.source, it.sourceKey, it.contentHash, it.title, it.body, it.url ?? null, it.author ?? null,
-          it.sentAt ?? null, it.parentId ?? null, JSON.stringify(it.extra ?? {}), it.owner, it.visibility, it.trust,
+          it.sentAt ?? null, it.parentId ?? null, JSON.stringify(withCatList(it.extra ?? {})), it.owner, it.visibility, it.trust,
           it.surface ?? null, JSON.stringify(it.audience ?? []), it.researchMarker ?? false, it.held ?? false,
           it.patternsVersion ?? 0, it.route ?? null]);
       const id = Number(r.rows[0].id);
@@ -239,8 +252,9 @@ export class Items {
     const cp: unknown[] = [];
     const cWhere = filterSql(p, { includeArchived: o.includeArchived }, cp);
     const categories = await this.db.query<{ name: string; count: number }>(
-      `select i.extra->'enrich'->'categorize'->>'category' as name, count(*)::int as count
-       from items i where ${cWhere} and coalesce(i.extra->'enrich'->'categorize'->>'category', '') <> ''
+      `select c->>'category' as name, count(*)::int as count
+       from items i, jsonb_array_elements(case when jsonb_typeof(i.extra #> '{enrich,categorize,list}') = 'array' then i.extra #> '{enrich,categorize,list}' else '[]'::jsonb end) c
+       where ${cWhere} and coalesce(c->>'category', '') <> ''
        group by name order by count desc, name asc`, cp);
     return { sources: sources.rows, categories: categories.rows };
   }
@@ -308,20 +322,79 @@ export class Items {
     return (r.affectedRows ?? 0) > 0;
   }
 
-  async setCategory(id: number, category: string, detail: Record<string, unknown> = {}, byPerson: string | false = false): Promise<boolean> {
-    // a person's category choice sticks (H50): triage/enrichment never overwrites it
+  /**
+   * A category set by a person (or, without `byPerson`, by a program): first in the list at 1.0, the
+   * model's other entries and its probabilities kept behind it (M30). A person's choice sticks (H50):
+   * a non-person write never replaces it.
+   */
+  async setCategory(id: number, category: string, detail: Record<string, unknown> = {}, byPerson: string | false = false, known?: readonly string[]): Promise<boolean> {
     const isPerson = typeof byPerson === 'string' && byPerson.length > 0;
-    const val = { ...detail, category, ...(isPerson ? { by_person: byPerson } : {}), at: new Date().toISOString() };
-    const r = await this.db.query(
-      `update items set extra = jsonb_set(jsonb_set(coalesce(extra, '{}'::jsonb), '{enrich}', coalesce(extra->'enrich', '{}'::jsonb), true), '{enrich,categorize}', $2::jsonb, true),
-         updated_at=now()
-       where id=$1 and ($3 or extra->'enrich'->'categorize'->'by_person' is null or extra->'enrich'->'categorize'->>'by_person' in ('', 'false'))`,
-      [id, JSON.stringify(val), isPerson]);
-    return (r.affectedRows ?? 0) > 0;
+    return this.db.transaction(async tx => {
+      const cur = (await tx.query<{ c: any }>(`select extra #> '{enrich,categorize}' c from items where id=$1 for update`, [id])).rows[0];
+      if (!cur) return false;
+      const c = cur.c && typeof cur.c === 'object' ? cur.c : {};
+      const personNow = typeof c.by_person === 'string' && c.by_person && c.by_person !== 'false';
+      if (!isPerson && personNow) return false;
+      // the model's entries come from its kept probabilities, so changing one's pick brings back the one
+      // picked before; an item with none (an old person's pick) keeps the entries its list has
+      const model = c.scores && typeof c.scores === 'object' && known ? categoryList(c.scores, known) : listOf(c);
+      const list = isPerson ? pin(model, { category, by: byPerson as string }) : [{ category, weight: CAT_UNSCORED }];
+      const { by_person: _drop, ...keep } = c;
+      const val = { ...keep, ...detail, category, list, ...(isPerson ? { by_person: byPerson } : {}), at: new Date().toISOString() };
+      const r = await tx.query(
+        `update items set extra = jsonb_set(jsonb_set(coalesce(extra, '{}'::jsonb), '{enrich}', coalesce(extra->'enrich', '{}'::jsonb), true), '{enrich,categorize}', $2::jsonb, true),
+           updated_at=now() where id=$1`, [id, JSON.stringify(val)]);
+      return (r.affectedRows ?? 0) > 0;
+    });
+  }
+
+  /**
+   * Only categories that exist stay in any item's list (archived items too); `category` becomes the new
+   * first entry. A person's pick of a removed category is no longer pinned, so triage may set one. Every
+   * name not in `known` goes, so a save always leaves what the preview counted removed, gone.
+   */
+  async keepOnlyCategories(known: readonly string[], q: Q = this.db): Promise<number> {
+    const ok = new Set(known);
+    const rows = (await q.query<{ id: number; c: any }>(
+      `select id, extra #> '{enrich,categorize}' c from items
+       where jsonb_typeof(extra #> '{enrich,categorize}') = 'object'
+         and (not (coalesce(extra #>> '{enrich,categorize,category}', '') = any($1) or extra #>> '{enrich,categorize,category}' is null) or exists (
+           select 1 from jsonb_array_elements(case when jsonb_typeof(extra #> '{enrich,categorize,list}') = 'array' then extra #> '{enrich,categorize,list}' else '[]'::jsonb end) e
+           where not (e->>'category' = any($1))))`, [[...known]])).rows;
+    for (const row of rows) {
+      const list = listOf(row.c).filter(e => ok.has(e.category));
+      const { by_person, ...keep } = row.c;
+      const stillPinned = typeof by_person === 'string' && list[0]?.by_person === by_person;
+      const val = { ...keep, list, category: list[0]?.category ?? null, ...(stillPinned ? { by_person } : {}) };
+      await q.query(`update items set extra = jsonb_set(extra, '{enrich,categorize}', $2::jsonb, true), updated_at=now() where id=$1`, [row.id, JSON.stringify(val)]);
+    }
+    return rows.length;
+  }
+
+  /**
+   * M30 backfill, at start: every stored category without a list gets one (no model call). Idempotent and
+   * resumable: only rows without a list are read, in batches, each written whole.
+   */
+  async backfillCategoryLists(known: readonly string[], batch = 200): Promise<{ done: number; empty: number }> {
+    let n = 0, empty = 0;
+    for (;;) {
+      const rows = (await this.db.query<{ id: number; c: any }>(
+        `select id, extra #> '{enrich,categorize}' c from items
+         where jsonb_typeof(extra #> '{enrich,categorize}') = 'object' and jsonb_typeof(extra #> '{enrich,categorize,list}') is distinct from 'array'
+         order by id limit $1`, [batch])).rows;
+      if (!rows.length) return { done: n, empty };
+      for (const row of rows) {
+        const list = listOf(row.c, known);
+        if (!list.length) empty++;
+        const val = { ...row.c, list, category: list[0]?.category ?? null };
+        await this.db.query(`update items set extra = jsonb_set(extra, '{enrich,categorize}', $2::jsonb, true) where id=$1`, [row.id, JSON.stringify(val)]);
+        n++;
+      }
+    }
   }
 
   async mergeExtra(id: number, patch: Record<string, unknown>): Promise<void> {
-    await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(patch)]);
+    await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(withCatList(patch))]);
   }
 
   /**

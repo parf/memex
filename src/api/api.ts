@@ -11,6 +11,7 @@ import type { Connectors } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
+import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
@@ -175,7 +176,7 @@ export class Api {
         const it = await this.item(p, a);
         const [votes, src] = await Promise.all([store.votes.tally(p.user, it.id), store.sources.get(it.source)]);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : null;
-        return { ...it, source_title, state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
+        return { ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize), state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
       }
       case 'original': {
         const it = await this.item(p, a);
@@ -236,7 +237,8 @@ export class Api {
         const it = await this.item(p, a);
         const category = (await this.validCategory(str(a, 'category')!))!;
         await this.setCategory(it.id, category, p.name);   // a person's category sticks (H50)
-        return { id: it.id, category };
+        const now = await store.items.get(p, it.id);
+        return { id: it.id, category, categories: listOf((now?.extra as any)?.enrich?.categorize) };
       }
       case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
       case 'unarchive': { const it = await this.item(p, a); await store.items.unarchive(it.id); return { id: it.id, archived: false }; }
@@ -415,7 +417,12 @@ export class Api {
         const parsed = parseCategoriesYaml(yaml);
         if (!parsed.ok) throw new Bad('bad-request', parsed.error);
         const preview = await previewCategoryImpact(store, p, parsed.categories);
-        await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
+        // M30: the settings and the lists change together: no item keeps a category that no longer exists
+        // (hidden and archived items too), and a failure leaves both as they were
+        await store.tx(async tx => {
+          await tx.query(`insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`, [CATEGORIES_META_KEY, JSON.stringify(parsed.categories)]);
+          await store.items.keepOnlyCategories(Object.keys(parsed.categories), tx);
+        });
         return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
       }
     }
@@ -450,7 +457,7 @@ export class Api {
   }
 
   private async setCategory(itemId: number, category: string, by: string): Promise<void> {
-    await this.d.store.items.setCategory(itemId, category, {}, by);
+    await this.d.store.items.setCategory(itemId, category, {}, by, await knownCategories(this.d.store));
   }
 
   /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */

@@ -162,32 +162,31 @@ export interface CategoryPreview {
 }
 
 /**
- * Count the non-archived items the caller may see whose current category would no longer exist
- * under `next`. The same visibility filter as the feed and search: hidden items are not counted.
+ * Count the non-archived items the caller may see that list a category which would no longer exist
+ * under `next` (M30: any entry of the list, not only the first). The same visibility filter as the feed
+ * and search: hidden items are not counted. `by_category` counts list entries, so an item listing two
+ * removed categories counts under both and once in `affected_items`.
  */
 export async function previewCategoryImpact(store: Store, p: Principal, next: CategoryMap): Promise<CategoryPreview> {
   const cur = await loadCategories(store);
   const params: unknown[] = [];
   const vis = visibleSql(p, params, 'i');
-  const r = await store.db.query<{ cat: string; n: number }>(
-    `select i.extra->'enrich'->'categorize'->>'category' as cat, count(*)::int as n
-     from items i
-     where ${vis} and i.archived_at is null and i.extra->'enrich'->'categorize'->>'category' is not null
-     group by 1 order by 1`,
+  const r = await store.db.query<{ id: number; cat: string }>(
+    `select i.id, e->>'category' as cat
+     from items i, jsonb_array_elements(case when jsonb_typeof(i.extra #> '{enrich,categorize,list}') = 'array' then i.extra #> '{enrich,categorize,list}' else '[]'::jsonb end) e
+     where ${vis} and i.archived_at is null and coalesce(e->>'category', '') <> ''`,
     params,
   );
   const by_category: Record<string, number> = {};
-  let affected_items = 0;
+  const items = new Set<number>();
   for (const row of r.rows) {
-    if (!(row.cat in next)) {
-      const n = Number(row.n);
-      by_category[row.cat] = n;
-      affected_items += n;
-    }
+    if (row.cat in next) continue;
+    by_category[row.cat] = (by_category[row.cat] ?? 0) + 1;
+    items.add(Number(row.id));
   }
   const removed = [...new Set([
     ...Object.keys(cur).filter(k => !(k in next)),
     ...Object.keys(by_category),
   ])].sort();
-  return { removed, affected_items, by_category };
+  return { removed, affected_items: items.size, by_category };
 }
