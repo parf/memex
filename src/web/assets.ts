@@ -44,6 +44,27 @@ const MEMEX_CSS = `.memex-body {
   font-size: 0.8125rem;
   word-break: break-all;
 }
+.memex-user-menu {
+  position: relative;
+}
+.memex-user-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.memex-user-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.memex-user-menu[open] > .memex-user-dropdown {
+  display: block;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.25rem);
+  min-width: 11rem;
+  z-index: 1050;
+}
+.memex-user-menu:not([open]) > .memex-user-dropdown {
+  display: none;
+}
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {

@@ -12,12 +12,26 @@ const yesNo = (b: unknown) => (b ? '<span class="badge bg-green-lt">yes</span>' 
 const usd = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)} USD` : '—');
 const day = (x: unknown) => esc(String(x ?? '').slice(0, 16).replace('T', ' '));
 
-/** The shell's block: who is signed in, with which role; a link to what they may do; sign out. */
+const ADD_PLUS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
+/** The shell's right-side block: primary Add button + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
 export function userBlock(who: Who | null, form: () => string): string {
   if (!who) return '';
+  const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
-    <a href="/me" class="nav-link px-0 text-reset" title="What this session may do"><span class="text-secondary me-1">signed in as</span><strong>${esc(who.name)}</strong><span class="badge bg-azure-lt ms-1">${esc(who.role)}</span></a>
-    <form method=post action="/logout" class="memex-inline">${hidden(form())}<button class="btn btn-outline-secondary btn-sm">Sign out</button></form>
+    <a href="/add" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1">${ADD_PLUS_SVG}Add</a>
+    <details class="memex-user-menu">
+      <summary class="btn btn-ghost-secondary btn-sm d-inline-flex align-items-center gap-2" aria-label="Account menu for ${esc(who.name)}">
+        <span class="avatar avatar-xs rounded-circle bg-primary-lt fw-bold" aria-hidden="true">${initial}</span>
+        <span>${esc(who.name)}</span>
+      </summary>
+      <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
+        <span class="dropdown-header">${esc(who.role)}</span>
+        <a class="dropdown-item" href="/me">Me</a>
+        <div class="dropdown-divider"></div>
+        <form method=post action="/logout" class="m-0">${hidden(form())}<button class="dropdown-item text-danger">Sign out</button></form>
+      </div>
+    </details>
   </div>`;
 }
 
