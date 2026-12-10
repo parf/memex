@@ -1,8 +1,8 @@
 // fetch-text (2026-12-10, item 317): a fetched page keeps its headings, lists and line breaks from fetch to
 // store. HTML through a real parser; a fetch agent's Markdown cleaned (escapes, tag fragments, lost line
 // breaks); the repair op counts the pages stored broken and fetches them again.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore, until } from '../test/db';
 import { Budget } from '../models/budget';
 import { Connectors } from './contract';
 import { noteConnector } from './note';
@@ -15,6 +15,8 @@ import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
 import { htmlToMarkdown, cleanMarkdown, pageText, resplit } from './pagetext';
 import { cliRequest } from '../cli/cli';
 
+const db = sharedStore();
+afterAll(db.close);
 const admin = adminPrincipal('owner');
 const enc = (s: string) => new TextEncoder().encode(s);
 
@@ -88,14 +90,14 @@ test('Markdown from a fetch agent: escapes and tag fragments go, line breaks com
 });
 
 test('the link fetch stores the page converted: headings and lists intact, the raw page kept as the original', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const cs = new Connectors(s, [noteConnector, linkConnector]);
   await cs.ensureSource('link', 'link', 'owner');
   const [l] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://example.org/stalwart', surface: 'cli', by: 'admin' }), from: 'cli', messageId: 'p' }, { maxOriginalBytes: 1e6 });
   const sent: { topic: string }[] = [];
   const t: JobTransport = { async send(_to, topic) { sent.push({ topic }); return { ok: true }; } };
   const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 2, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
-  await w.tick(); await Bun.sleep(20);
+  await w.tick(); await until(() => sent.length >= 1);
   await w.onResult(jobIdOf(sent[0].topic)!, JSON.stringify({ ok: true, result: { page: { url: 'https://example.org/stalwart', final_url: 'https://example.org/stalwart', status: 200, title: '', text: HTML, fetched_at: 'now', etag: null, last_modified: null, content_type: 'text/html' } }, usage: [] }));
   const it = await s.items.get(admin, l.id!);
   expect(it!.body).toStartWith('## Features\n\nStalwart is an open-source mail server');
@@ -105,11 +107,10 @@ test('the link fetch stores the page converted: headings and lists intact, the r
   expect(new TextDecoder().decode(orig.rows[0].bytes)).toBe(HTML);
   // the Markdown path: a tinyfish-like answer is cleaned the same way in the core
   expect((await pageText(LINE_317, 'text/markdown')).text).toContain('- JMAP:\n  * [JMAP for Mail]');
-  await s.close();
 });
 
 test('pages repair: counts the broken pages (free), go fetches them again; new text replaces the old and is summarized again', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const cs = new Connectors(s, [noteConnector]);
   await cs.ensureSource('note', 'note', 'owner');
   const pol: SourcePolicy = { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
@@ -139,7 +140,7 @@ test('pages repair: counts the broken pages (free), go fetches them again; new t
   const t: JobTransport = { async send(_to, topic, body) { sent.push({ topic, body: JSON.parse(body) }); return { ok: true }; } };
   const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 1, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
   await s.db.query(`update jobs set run_after = now() + interval '1 day' where item_id <> $1`, [broken]);
-  await w.tick(); await Bun.sleep(20);
+  await w.tick(); await until(() => sent.length >= 1);
   expect(sent[0].body).toMatchObject({ step: 'refetch', payload: { url: 'https://get.example.org/' } });
   await w.onResult(jobIdOf(sent[0].topic)!, JSON.stringify({ ok: true, result: { page: { url: 'https://get.example.org/', final_url: 'https://get.example.org/', status: 200, title: 'S', text: HTML, fetched_at: 'now', etag: null, last_modified: null, content_type: 'text/html' } }, usage: [] }));
   const it = await s.items.internal(broken);
@@ -151,7 +152,6 @@ test('pages repair: counts the broken pages (free), go fetches them again; new t
   expect(await api.call({ ...admin, role: 'client' } as any, 'repairpages', {})).toMatchObject({ ok: false, error: 'denied' });
   expect(cliRequest(['pages', 'repair']).cmd).toEqual({ op: 'repairpages', args: {} });
   expect(cliRequest(['pages', 'repair', 'go']).cmd).toEqual({ op: 'repairpages', args: { go: true } });
-  await s.close();
 });
 
 test('cleanMarkdown is linear: 5,000 unclosed fences in 200k characters; an unclosed fence runs to the end; ~~~ fences too', () => {
