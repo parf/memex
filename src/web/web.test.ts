@@ -2337,7 +2337,7 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
 
   // (Q) Unread blue title CSS + (R) Docs link from package.json in ? dropdown & footer
   const { memexDocsUrl } = await import('./ui');
-  expect(memexDocsUrl()).toBe('https://github.com/parf/memex#readme');
+  expect(memexDocsUrl()).toBe('https://github.com/parf/memex/blob/main/docs/README.md');
   expect(defHtml).toContain(`href="${memexDocsUrl()}" target="_blank" rel="noopener noreferrer"`);
   const css = await (await req('/assets/memex.css')).text();
   expect(css).toContain('--mx-title-unread: #1a56a8');

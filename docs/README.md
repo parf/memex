@@ -1,0 +1,20 @@
+# Memex User Guide
+
+Short guides for using Memex in the browser and from the command line.
+
+## Web interface
+
+- **[Feed & search](feed.md)** — Cards and List views, sorting (`New`, `Relevant`, `Important`), the time switch, left-panel filters, `Clear`, starred and archived toggles, and read/unread styling.
+- **[Tags](tags.md)** — Top tags, New tags, browsing all tags, and combining tag filters.
+- **[Categories](categories.md)** — Weighted categories, re-categorizing items and cost ceilings, suggesting new categories, and reviewing filtered items.
+- **[Item page](items.md)** — Summaries, the Research block, changing routes, `Part of` parent links, rendered page text, and repairing broken pages.
+- **[Keyboard shortcuts](shortcuts.md)** — Every shortcut available in the web screens.
+- **[Themes](themes.md)** — Switching between Auto, Light, and Dark modes.
+
+## Command line
+
+- **[CLI reference](cli.md)** — Daily `memex` commands for adding, searching, curating, managing sources, and administration.
+
+## Setup & operations
+
+- Looking to install or configure Memex on your host? See [SETUP.md](../SETUP.md).
