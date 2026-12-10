@@ -8,7 +8,7 @@ import { hostname as osHostname } from 'node:os';
 import { resolve } from 'node:path';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
-import { DEFAULT_LABELS } from '../models/instructions.js';
+import { DEFAULT_LABELS, ESTIMATE_USD } from '../models/instructions.js';
 import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { DEFAULT_WEB_SCOPE, TIME_SCOPES, parseScope, scopeInfo, type TimeScope } from '../core/scope.js';
@@ -23,6 +23,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
+import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
@@ -263,6 +264,31 @@ export class WebUi {
         }
         return redirect(safeLocalBack(v('back'), '/'));
       }
+      if (path === '/feed/review') {
+        const op = v('op') ?? 'recategorize';
+        const filter = v('filter') ?? '';
+        const limit = Number(v('limit') ?? '50');
+        if (op === 'recategorize') {
+          const r = await call('recategorize', { filter, limit });
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            return redirect(`/config/categories?recat_err=${encodeURIComponent(r.message)}`);
+          }
+          const d = r.data as any;
+          if (d?.state === 'nothing') return redirect(`/config/categories?recat_note=${encodeURIComponent('No eligible items to re-categorize.')}`);
+          return redirect('/config/categories');
+        }
+        if (op === 'suggest') {
+          const r = await call('categorysuggest', { go: true, filter, limit });
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
+          }
+          return redirect('/config/categories/suggest');
+        }
+        return P('Not found', '<div class="alert alert-warning" role="alert">Unknown review action.</div>', 404, '/');
+      }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
         for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
@@ -270,8 +296,9 @@ export class WebUi {
         return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
       }
       if (path === '/config/categories/recategorize') {
+        const category = v('category')?.trim();
         const scope = v('scope') ?? 'uncategorized';
-        const r = await call('recategorize', { scope });
+        const r = await call('recategorize', category ? { category } : { scope });
         if (!r.ok) {
           if (r.error === 'denied') return err(r);
           return redirect(`/config/categories?recat_err=${encodeURIComponent(r.message)}`);
@@ -287,11 +314,12 @@ export class WebUi {
       if (path === '/config/categories/suggest') {
         const action = v('action') ?? 'go';
         if (action === 'go') {
-          const r = await call('categorysuggest', { go: true });
+          const mode = v('mode') === 'expand' ? 'expand' : 'new';
+          const r = await call('categorysuggest', { go: true, mode });
           if (!r.ok) {
             if (r.error === 'denied') return err(r);
-            const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
-            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
+            const [pr, sug, expSug] = await Promise.all([call('categoryproposals'), call('categorysuggest'), call('categorysuggest', { mode: 'expand' })]);
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, expandSuggest: expSug.ok ? expSug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
           }
           return redirect('/config/categories/suggest');
         }
@@ -445,11 +473,15 @@ export class WebUi {
       const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
       if (q) args.q = q;
       const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}) };
-      const [r, fac, srcsRes] = await Promise.all([
+      const [r, fac, srcsRes, stRes] = await Promise.all([
         call(q ? 'search' : 'feed', args),
         call('facets', facetArgs),
         isAdmin ? call('sources') : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
+      const recatPerItemUsd = stRes.ok && typeof (stRes.data as any)?.recat_per_item_usd === 'number'
+        ? (stRes.data as any).recat_per_item_usd as number
+        : undefined;
       if (!r.ok) return err(r);
       const rows = r.data as any[];
       const hasNext = rows.length > pageSize;
@@ -492,7 +524,7 @@ export class WebUi {
         expandBtn +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view) +
+        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         pagerWrap(bottomPager, 'bottom') +
@@ -582,9 +614,20 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held] = await Promise.all([getStatus(), call('suggestions'), call('held')]);
+      const [st, sug, held, catSug] = await Promise.all([
+        getStatus(),
+        call('suggestions'),
+        call('held'),
+        isAdmin ? call('categorysuggest') : Promise.resolve(null),
+      ]);
       if (!st.ok) return err(st);
-      return P('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form), 200, '/confirm');
+      return P('To confirm', confirmView(
+        st.data as any,
+        sug.ok ? sug.data as any[] : [],
+        held.ok ? held.data as any[] : [],
+        form,
+        catSug?.ok ? catSug.data as SuggestSummary : null,
+      ), 200, '/confirm');
     }
     if (path === '/sources') {
       const r = await call('sources');
@@ -603,23 +646,25 @@ export class WebUi {
     }
     if (path === '/config/categories/suggest') {
       if (!isAdmin) return err({ ok: false, error: 'denied', message: `categoryproposals is not allowed for ${s.who?.role ?? 'user'}` });
-      const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
+      const [pr, sug, expSug] = await Promise.all([call('categoryproposals'), call('categorysuggest'), call('categorysuggest', { mode: 'expand' })]);
       if (!pr.ok && pr.error === 'denied') return err(pr);
       return P('Category proposals', proposalsView(
         pr.ok ? pr.data as ProposalsData : null,
         form,
-        { suggest: sug.ok ? sug.data as SuggestSummary : null },
+        { suggest: sug.ok ? sug.data as SuggestSummary : null, expandSuggest: expSug.ok ? expSug.data as SuggestSummary : null },
       ), 200, '/config/categories');
     }
     if (path === '/config/categories') {
-      const [r, st, sug, fac] = await Promise.all([call('categories'), call('recatstatus'), call('categorysuggest'), call('facets')]);
+      const [r, st, sug, expSug, fac] = await Promise.all([call('categories'), call('recatstatus'), call('categorysuggest'), call('categorysuggest', { mode: 'expand' }), call('facets')]);
       if (!r.ok) return err(r);
       const d = r.data as any;
       const suggest = sug.ok ? sug.data as SuggestSummary : null;
+      const expandSuggest = expSug.ok ? expSug.data as SuggestSummary : null;
       const uncat = suggest ? suggest.uncategorized : (fac.ok ? Number((fac.data as any)?.uncategorized ?? 0) : 0);
       const topCards = recatActionsCard(form, {
         uncategorized: uncat,
         suggest,
+        expandSuggest,
         notice: url.searchParams.get('recat_note') ?? undefined,
         error: url.searchParams.get('recat_err') ?? undefined,
       }) + (st.ok ? recatProgressCard(st.data as RecatStatus, form) : '');
@@ -959,6 +1004,18 @@ function parseView(raw: string | null | undefined): FeedView | null {
   return null;
 }
 
+const REVIEW_FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order'] as const;
+
+function reviewFilterQuery(url: URL): string {
+  const out = new URLSearchParams();
+  for (const k of REVIEW_FILTER_KEYS) {
+    for (const v of url.searchParams.getAll(k)) {
+      if (v) out.append(k, v);
+    }
+  }
+  return out.toString();
+}
+
 function filterBar(
   url: URL,
   action: string,
@@ -967,6 +1024,8 @@ function filterBar(
   order: 'relevant' | 'newest' | 'important' = 'newest',
   scope: TimeScope = DEFAULT_WEB_SCOPE,
   view: FeedView = 'cards',
+  form?: () => string,
+  recatPerItemUsd?: number,
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -1037,13 +1096,33 @@ function filterBar(
     `<a href="${esc(toggleHref(url, action, 'view', 'cards'))}" class="btn ${view === 'cards' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="cards" aria-label="Cards view" data-tip="Cards view (v)"${view === 'cards' ? ' aria-current="true"' : ''}>${icon('layout-grid')}</a>` +
     `<a href="${esc(toggleHref(url, action, 'view', 'list'))}" class="btn ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="list" aria-label="List view" data-tip="List view (v)"${view === 'list' ? ' aria-current="true"' : ''}>${icon('list')}</a>` +
     `</div>`;
+  let reviewMenu = '';
+  if (isAdmin && form) {
+    const rf = reviewFilterQuery(url);
+    const per = recatPerItemUsd ?? ESTIMATE_USD.categorize;
+    const limitOpts = ([25, 50, 100, 200] as const).map(n =>
+      `<option value="${n}"${n === 50 ? ' selected' : ''}>${n} items · ${esc(upTo(runCost(n, per)))}</option>`,
+    ).join('');
+    const sugCost = upTo(ESTIMATE_USD.suggest ?? 0.02);
+    reviewMenu = `<details class="mx-more-menu" data-mx-review-menu>` +
+      `<summary class="btn btn-sm btn-icon btn-outline-secondary mx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
+      `<div class="dropdown-menu dropdown-menu-end mx-more-dropdown p-2">` +
+        `<div class="dropdown-header px-1 py-1">Review filtered items</div>` +
+        `<form method=post action="/feed/review" class="d-flex flex-column gap-2 px-1">` +
+          `${hidden(form())}<input type=hidden name=filter value="${esc(rf)}">` +
+          `<div class="d-flex align-items-center gap-2"><label class="form-label mb-0 small text-secondary" for="mx-review-limit">Items</label><select id="mx-review-limit" name=limit class="form-select form-select-sm w-auto">${limitOpts}</select></div>` +
+          `<button name=op value=recategorize class="btn btn-primary btn-sm text-nowrap">Re-categorize</button>` +
+          `<button name=op value=suggest class="btn btn-outline-primary btn-sm text-nowrap">Suggest categories (${esc(sugCost)})</button>` +
+        `</form>` +
+      `</div></details>`;
+  }
 
   return `<div class="mx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
-    ${viewSwitch}
+    ${viewSwitch}${reviewMenu}
   </div></div>`;
 }
 
@@ -1575,7 +1654,7 @@ function itemView(
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }
 
-function confirmView(st: any, sug: any[], held: any[], form: () => string): string {
+function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
@@ -1585,7 +1664,15 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string): stri
   const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
   const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
   const heldRows = held.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${f({ item: x.id, action: 'purge' }, 'Purge', 'btn btn-danger btn-sm')}</div></div>`);
+  let catCard = '';
+  if (catSuggest && (catSuggest.uncategorized > 0 || catSuggest.state === 'ready')) {
+    const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
+    const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
+    const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn"${catSuggest.selected === 0 && catSuggest.state !== 'ready' ? ' disabled' : ''}>${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
+    catCard = `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> item${catSuggest.uncategorized === 1 ? '' : 's'} have no category <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span></div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
+  }
   return card('Research suggestions', s, 'None.') +
+    catCard +
     card('Estimates', est, 'None.') +
     card('Parked jobs', parked, 'None.') +
     card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);

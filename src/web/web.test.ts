@@ -1961,7 +1961,7 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
   expect(cat1).toContain('2 items have no category');
   expect(cat1).toContain('action="/config/categories/recategorize"');
   expect(cat1).toContain('Re-categorize 2 items');
-  expect(cat1).toContain('Suggest categories ($0.02)');
+  expect(cat1).toContain('Suggest categories (up to 0.02 USD)');
   expect(cat1).toContain('Low confidence');
   expect(cat1).toContain('All items');
 
@@ -2015,7 +2015,7 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
     uncategorized: 12,
     suggest: { uncategorized: 12, low: 3, with_summary: 10, not_summarized: 5, selected: 10, cost_usd: 0.02, state: 'ready' },
   });
-  expect(cardHtml).toContain('Suggest categories ($0.02)');
+  expect(cardHtml).toContain('Suggest categories (up to 0.02 USD)');
   expect(cardHtml).toContain('View proposals');
   expect(cardHtml).toContain('5 not summarized yet');
 
@@ -2037,7 +2037,7 @@ test('M31 part C web: /config/categories recategorize + progress + stop + confir
   expect(propHtml).toContain('Notes &lt;img src=x onerror=alert(2)&gt;');
   expect(propHtml).toContain('href="/item/42">#42</a>');
   expect(propHtml).toContain('Apply accepted');
-  expect(propHtml).toContain('Re-categorize 12 uncategorized (up to $0.02)');
+  expect(propHtml).toContain('Re-categorize 12 uncategorized (up to 0.02 USD)');
 });
 
 test('ui-batch (A-E): compact card title row, top hover overlay, left panel styling, admin gear menu, clickable tag chips & removable active tags', async () => {
@@ -2638,6 +2638,34 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   const mjs = await (await req('/assets/memex.js')).text();
   expect(mjs).toContain("if (key === 'v')");
 
+  // 5. M34 acceptance: [Cards | List] switch keeps every active filter; list-row upvote is the same vote as on Cards view
+  const filteredCardsHtml = await (await req('/?q=oolong&source=research&category=science&tag=tea&order=important&since=1m&read=false&starred=true&view=cards', { headers: { cookie: adminSid } })).text();
+  expect(filteredCardsHtml).toContain('href="/?q=oolong&amp;source=research&amp;category=science&amp;tag=tea&amp;order=important&amp;since=1m&amp;read=false&amp;starred=true&amp;view=list"');
+  const filteredListHtml = await (await req('/?q=oolong&source=research&category=science&tag=tea&order=important&since=1m&read=false&starred=true&view=list', { headers: { cookie: adminSid } })).text();
+  expect(filteredListHtml).toContain('href="/?q=oolong&amp;source=research&amp;category=science&amp;tag=tea&amp;order=important&amp;since=1m&amp;read=false&amp;starred=true&amp;view=cards"');
+
+  const unvoted = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'yv-vote-sync', contentHash: 'h-yv-vote-sync',
+    title: 'Row Upvote Sync Test', body: 'Test body',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('yv-vs'), truncated: false },
+  });
+  const listBefore = await (await req('/?view=list', { headers: { cookie: adminSid } })).text();
+  const rowBefore = listBefore.slice(listBefore.indexOf(`id="i${unvoted.id}"`), listBefore.indexOf('</li>', listBefore.indexOf(`id="i${unvoted.id}"`)));
+  const upTok = /action="\/item\/\d+\/vote"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(rowBefore)![1];
+  const voteRes = await req(`/item/${unvoted.id}/vote`, {
+    method: 'POST',
+    headers: { cookie: adminSid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: upTok, value: 'up', back: '/?view=list' }),
+  });
+  expect(voteRes.status).toBe(303);
+  expect(voteRes.headers.get('location')).toBe(`/?view=list#i${unvoted.id}`);
+  const cardsAfter = await (await req('/?view=cards', { headers: { cookie: adminSid } })).text();
+  const cardAfter = cardsAfter.slice(cardsAfter.indexOf(`id="i${unvoted.id}"`), cardsAfter.indexOf('</article>', cardsAfter.indexOf(`id="i${unvoted.id}"`)));
+  expect(cardAfter).toContain('btn-success mx-act-pressed');
+  expect(cardAfter).toContain('aria-label="Thumbs up, 1 vote"');
+  expect(cardAfter).toContain('<span>1</span></button>');
+
   await core.close();
 });
 
@@ -2898,6 +2926,162 @@ test('theme: Light/Dark/Auto cookie -> html attr, Sec-CH hint, blocking theme.js
   const jsBody = await jsRes.text();
   expect(jsBody).toContain('prefers-color-scheme: dark');
   expect(jsBody).toContain('data-bs-theme');
+
+  await core.close();
+});
+
+test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filters + limit 25/50/100/200 with up-to cost, non-admin refused', async () => {
+  const { core, req, admin, client } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'rev-1', contentHash: 'h-rev-1',
+    title: 'Uncategorized Note', body: 'Oolong review body',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('rv1'), truncated: false },
+  });
+
+  // Admin sees quiet Review… menu in top row with current feed filters (excluding since/view) and count 25/50/100/200 (default 50)
+  const adminHtml = await (await req('/?source=note&order=important&since=1m&view=list', { headers: adminCookie })).text();
+  expect(adminHtml).toContain('data-mx-review-menu');
+  expect(adminHtml).toContain('action="/feed/review"');
+  expect(adminHtml).toContain('name=filter value="source=note&amp;order=important"');
+  expect(adminHtml).toContain('<option value="25">25 items · up to ');
+  expect(adminHtml).toContain('<option value="50" selected>50 items · up to ');
+  expect(adminHtml).toContain('<option value="100">100 items · up to ');
+  expect(adminHtml).toContain('<option value="200">200 items · up to ');
+  expect(adminHtml).toContain('>Re-categorize</button>');
+  expect(adminHtml).toContain('Suggest categories (up to ');
+
+  // Non-admin does NOT see Review… menu and is refused on POST /feed/review
+  const clientHtml = await (await req('/?source=note', { headers: clientCookie })).text();
+  expect(clientHtml).not.toContain('data-mx-review-menu');
+  const clientTok = /name=_f value="([^"]+)"/.exec(clientHtml)![1];
+  const clientPost = await req('/feed/review', {
+    method: 'POST',
+    headers: { ...clientCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: clientTok, op: 'recategorize', filter: 'source=note', limit: '25' }),
+  });
+  expect(clientPost.status).toBe(403);
+
+  // Admin POST /feed/review starts filtered re-categorize run
+  const revTok = /action="\/feed\/review"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(adminHtml)![1];
+  const adminPost = await req('/feed/review', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: revTok, op: 'recategorize', filter: 'source=note&order=important', limit: '25' }),
+  });
+  expect(adminPost.status).toBe(303);
+  expect(adminPost.headers.get('location')).toBe('/config/categories');
+  const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catHtml).toContain('Re-categorize run #');
+
+  // /confirm shows admin-only Category suggestions card when uncategorized items exist, with up-to cost and _f token
+  const confAdmin = await (await req('/confirm', { headers: adminCookie })).text();
+  expect(confAdmin).toContain('Category suggestions');
+  expect(confAdmin).toContain('action="/config/categories/suggest"');
+  expect(confAdmin).toContain('Suggest categories (up to ');
+  const confClient = await (await req('/confirm', { headers: clientCookie })).text();
+  expect(confClient).not.toContain('Category suggestions');
+
+  await core.close();
+});
+
+test('M31 suggest expansion mode: Suggest splits button, splits proposals UI with escaping, and split_offers category recategorize', async () => {
+  const { proposalsView } = await import('./categories');
+  const html = proposalsView({
+    key: 'k', at: '2026-12-10T00:00:00Z', model: 'm', cost_usd: 0.02, sent: [1, 2],
+    proposals: [], renames: [], dropped: [],
+    splits: [{ id: 's1', category: 'software', into: [{ name: 'databases', description: 'SQL & <script>x</script> storage' }, { name: 'devops', description: 'Infra & CI' }], state: 'accepted' }],
+  }, () => 'tok1', {
+    apply: {
+      added: ['databases', 'devops'], renamed: [],
+      split_offers: [{ recategorize: 'category:software', into: ['databases', 'devops'], items: 14, cost_usd: 0.01, cost_label: 'up to 0.01 USD' }],
+    },
+  });
+  expect(html).toContain('Suggested splits');
+  expect(html).toContain('<strong>software</strong> → databases, devops');
+  expect(html).not.toContain('<script>x</script>');
+  expect(html).toContain('&lt;script&gt;x&lt;/script&gt;');
+  expect(html).toContain('Apply accepted');
+  expect(html).toContain('name=category value="software"');
+  expect(html).toContain('Re-categorize 14 software (up to 0.01 USD)');
+
+  // Live route check: >30% category shows Suggest splits (up to ...) on /config/categories, and POST category recategorize works
+  const { core, req, admin } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  for (let i = 0; i < 4; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `sp-${i}`, contentHash: `h-sp-${i}`,
+      title: `Soft ${i}`, body: `Software body ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted',
+      extra: { enrich: { categorize: { category: 'software', list: [{ category: 'software', weight: 0.9 }] }, summarize: { title: `Soft ${i}`, summary: `Summary ${i}`, tags: [] } } },
+      original: { bytes: new TextEncoder().encode(`sp-${i}`), truncated: false },
+    });
+  }
+  const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catHtml).toContain('name=mode value="expand"');
+  expect(catHtml).toContain('Suggest splits (up to ');
+
+  const recatTok = /action="\/config\/categories\/recategorize"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(catHtml)![1];
+  const res = await req('/config/categories/recategorize', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: recatTok, category: 'software' }),
+  });
+  expect(res.status).toBe(303);
+  expect(res.headers.get('location')).toBe('/config/categories');
+  const afterCat = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(afterCat).toContain('category:software');
+  await core.close();
+});
+
+test('M31 feed Review… label uses live server costPerItem (7-day mean) matching recategorize op cost_label', async () => {
+  const { core, req, admin } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  // Seed 50 eligible items and 5 recent categorize usage entries at $0.01 each (mean * 1.2 = $0.012/item > $0.002 flat)
+  const itemIds: number[] = [];
+  for (let i = 0; i < 50; i++) {
+    const it = await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `cm-${i}`, contentHash: `h-cm-${i}`,
+      title: `Cost item ${i}`, body: `Cost body ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted',
+      original: { bytes: new TextEncoder().encode(`cm-${i}`), truncated: false },
+    });
+    itemIds.push(it.id);
+  }
+  for (let i = 0; i < 5; i++) {
+    await core.store.usage.record({ purpose: 'categorize', model: 'm', instruction: 'categorize@1+pack', cost: 0.01, itemId: itemIds[i] });
+  }
+
+  // Feed Review… menu options each show their own ceiling from live costPerItem, matching recategorize op's cost_label
+  const feedHtml = await (await req('/', { headers: adminCookie })).text();
+  expect(feedHtml).toContain('<option value="25">25 items · up to 0.30 USD</option>');
+  expect(feedHtml).toContain('<option value="50" selected>50 items · up to 0.60 USD</option>');
+  expect(feedHtml).toContain('<option value="100">100 items · up to 1.20 USD</option>');
+  expect(feedHtml).toContain('<option value="200">200 items · up to 2.40 USD</option>');
+  expect(feedHtml).toContain('>Re-categorize</button>');
+
+  const op25 = (await (await req('/api/recategorize', {
+    method: 'POST', token: admin,
+    body: JSON.stringify({ filter: '', limit: 25 }),
+  })).json()).data;
+  expect(op25.cost_label).toBe('up to 0.30 USD');
+  expect(feedHtml).toContain(`<option value="25">25 items · ${op25.cost_label}</option>`);
+  await req('/api/recatstop', { method: 'POST', token: admin, body: JSON.stringify({ run: op25.run }) });
+
+  const op50 = (await (await req('/api/recategorize', {
+    method: 'POST', token: admin,
+    body: JSON.stringify({ filter: '', limit: 50 }),
+  })).json()).data;
+  expect(op50.cost_label).toBe('up to 0.60 USD');
+  expect(feedHtml).toContain(`<option value="50" selected>50 items · ${op50.cost_label}</option>`);
 
   await core.close();
 });
