@@ -1875,5 +1875,13 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   expect(mjs).toContain("window.memexShortcuts.register('ctrl+b'");
   expect(mjs).toContain("window.memexShortcuts.register('meta+b'");
   expect(mjs).toContain("window.memexShortcuts.register('\\\\'");
+
+  // 7. feed-polish: range text appears ONCE (by pager, not duplicated in filterBar), mobile "⋯" dropdown, align-items: start on grid
+  const homeHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
+  expect(homeHtml.match(/1–2 of 2/g)?.length).toBe(1);
+  expect(homeHtml).toContain('class="mx-more-menu d-sm-none"');
+  expect(homeHtml).toContain('aria-label="More filters"');
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('align-items: start;');
   await core.close();
 });

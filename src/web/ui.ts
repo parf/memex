@@ -371,11 +371,6 @@ export class WebUi {
         }
       }
       const total = typeof facets.total === 'number' ? facets.total : null;
-      const startIdx = items.length > 0 ? (pageNum - 1) * pageSize + 1 : 0;
-      const endIdx = items.length > 0 ? startIdx + items.length - 1 : 0;
-      const rangeText = items.length === 0
-        ? (total !== null ? `0 of ${total}` : '0 items')
-        : total !== null ? `${startIdx}–${endIdx} of ${total}` : `${startIdx}–${endIdx}${hasNext ? '+' : ''}`;
       const panelCollapsed = cookie(req, 'mx_panel') === '0';
       const closedSections = new Set(decodeURIComponent(cookie(req, 'mx_panel_sec') ?? '').split(',').filter(Boolean));
       const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
@@ -395,7 +390,7 @@ export class WebUi {
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, rangeText, panelCollapsed, order) +
+        filterBar(url, '/', q, isAdmin, panelCollapsed, order) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters }) +
         pagerWrap(bottomPager, 'bottom') +
@@ -745,7 +740,6 @@ function filterBar(
   action: string,
   q = '',
   isAdmin = false,
-  rangeText = '',
   panelCollapsed = false,
   order: 'relevant' | 'newest' | 'important' = 'newest',
 ): string {
@@ -771,10 +765,19 @@ function filterBar(
     `<a href="${esc(toggleHref(url, action, 'read', null))}" class="btn ${!isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${!isUnread ? ' aria-current="true"' : ''}>All</a>` +
     `<a href="${esc(toggleHref(url, action, 'read', 'false'))}" class="btn ${isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${isUnread ? ' aria-current="true"' : ''}>Unread</a>` +
     `</div>`;
-  const starSwitch = `<a href="${esc(toggleHref(url, action, 'starred', isStarred ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>`;
+  const starHref = toggleHref(url, action, 'starred', isStarred ? null : 'true');
+  const archHref = toggleHref(url, action, 'archived', isArchived ? null : 'true');
+  const starSwitch = `<a href="${esc(starHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>`;
   const archivedSwitch = isAdmin
-    ? `<a href="${esc(toggleHref(url, action, 'archived', isArchived ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a>`
+    ? `<a href="${esc(archHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a>`
     : '';
+  const moreActive = isStarred || isArchived;
+  const moreMenu = `<details class="mx-more-menu d-sm-none">` +
+    `<summary class="btn btn-sm btn-icon ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">⋯</summary>` +
+    `<div class="dropdown-menu dropdown-menu-end mx-more-dropdown">` +
+      `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
+      (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a>` : '') +
+    `</div></details>`;
   const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
@@ -784,8 +787,7 @@ function filterBar(
   return `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${mobilePanelBtn}${desktopPanelBtn}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}
-    ${rangeText ? `<span class="text-secondary small text-nowrap">${esc(rangeText)}</span>` : ''}
+    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
     ${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
   </div></div></div>`;
 }
