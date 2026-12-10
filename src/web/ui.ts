@@ -875,14 +875,14 @@ function filterBar(
   const archHref = toggleHref(url, action, 'archived', isArchived ? null : 'true');
   const starSwitch = `<a href="${esc(starHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>`;
   const archivedSwitch = isAdmin
-    ? `<a href="${esc(archHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a>`
+    ? `<a href="${esc(archHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 mx-tip ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}" aria-label="Include archived items" data-tip="Include archived items">${icon('archive')}Archived</a>`
     : '';
   const moreActive = isStarred || isArchived;
   const moreMenu = `<details class="mx-more-menu d-sm-none">` +
     `<summary class="btn btn-sm btn-icon ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">⋯</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mx-more-dropdown">` +
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
-      (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a>` : '') +
+      (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
     `</div></details>`;
   const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {

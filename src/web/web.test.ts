@@ -1531,7 +1531,8 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   // 2. Feed has Tabler SVG icons, hover/focus card actions for admin, Show archived switch, NO raw ★/👍/👎
   const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
   expect(feedHtml).toContain('/assets/memex.js');
-  expect(feedHtml).toContain('Show archived');
+  expect(feedHtml).toContain('data-tip="Include archived items"');
+  expect(feedHtml).toContain('Archived</a>');
   expect(feedHtml).toContain('memex-card-actions');
   expect(feedHtml).toContain('icon-tabler-plus');
   expect(feedHtml).toContain('icon-tabler-star');
@@ -1572,7 +1573,7 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
 
   // Non-admin client cannot see Show archived switch or archived items even with ?archived=true
   const clientFeed = await (await req('/?archived=true', { headers: clientCookie })).text();
-  expect(clientFeed).not.toContain('Show archived');
+  expect(clientFeed).not.toContain('data-tip="Include archived items"');
   expect(clientFeed).not.toContain(`href="/item/${a.id}"`);
   expect(clientFeed).not.toContain('memex-card-actions');
 
