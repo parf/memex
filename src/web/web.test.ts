@@ -2765,3 +2765,89 @@ test('dark-keys: memex.css keys dark overrides on [data-bs-theme="dark"], never 
   expect(css).toMatch(/:root\s*\{[^}]*--mx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
   expect(css).toMatch(/\[data-bs-theme="dark"\]\s*\{[^}]*--mx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
 });
+
+test('theme: Light/Dark/Auto cookie -> html attr, Sec-CH hint, blocking theme.js (no inline script), user menu POST with _f', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const sid = login.headers.get('set-cookie')!.split(';')[0];
+
+  // 1. Default (no cookie): Auto, no data-bs-theme attr, blocking /assets/theme.js?v=<hash>, no inline <script>, Accept-CH + Vary headers
+  const defRes = await req('/', { headers: { cookie: sid } });
+  expect(defRes.status).toBe(200);
+  expect(defRes.headers.get('accept-ch')).toContain('Sec-CH-Prefers-Color-Scheme');
+  expect(defRes.headers.get('vary')).toContain('Sec-CH-Prefers-Color-Scheme');
+  const defHtml = await defRes.text();
+  expect(defHtml).toContain('<html lang="en" data-mx-theme="auto">');
+  expect(defHtml).toMatch(/<script src="\/assets\/theme\.js\?v=[0-9a-f]{10}"><\/script>/);
+  expect(defHtml).not.toMatch(/<script(?![^>]*\bsrc=)/i);
+  expect(defHtml).toContain('role="menuitemradio" aria-checked="true" data-mx-theme-set="auto"');
+  expect(defHtml).toContain('role="menuitemradio" aria-checked="false" data-mx-theme-set="light"');
+  expect(defHtml).toContain('role="menuitemradio" aria-checked="false" data-mx-theme-set="dark"');
+
+  // 2. Auto + Sec-CH-Prefers-Color-Scheme: dark -> SSR data-bs-theme="dark" while keeping data-mx-theme="auto"
+  const chHtml = await (await req('/', { headers: { cookie: sid, 'sec-ch-prefers-color-scheme': 'dark' } })).text();
+  expect(chHtml).toContain('<html lang="en" data-mx-theme="auto" data-bs-theme="dark">');
+
+  // 3. Explicit cookie mx_theme=dark / mx_theme=light -> SSR data-bs-theme + menu aria-checked
+  const darkHtml = await (await req('/', { headers: { cookie: `${sid}; mx_theme=dark` } })).text();
+  expect(darkHtml).toContain('<html lang="en" data-mx-theme="dark" data-bs-theme="dark">');
+  expect(darkHtml).toContain('role="menuitemradio" aria-checked="true" data-mx-theme-set="dark"');
+  expect(darkHtml).toContain('role="menuitemradio" aria-checked="false" data-mx-theme-set="auto"');
+
+  const lightHtml = await (await req('/', { headers: { cookie: `${sid}; mx_theme=light` } })).text();
+  expect(lightHtml).toContain('<html lang="en" data-mx-theme="light" data-bs-theme="light">');
+  expect(lightHtml).toContain('role="menuitemradio" aria-checked="true" data-mx-theme-set="light"');
+
+  // 4. POST /theme requires valid _f form token, sets mx_theme cookie, redirects safely to local back
+  const noTok = await req('/theme', {
+    method: 'POST',
+    headers: { cookie: sid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ theme: 'dark', back: '/tags' }),
+  });
+  expect(noTok.status).toBe(403);
+
+  const formTok = defHtml.match(/action="\/theme"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const postDark = await req('/theme', {
+    method: 'POST',
+    headers: { cookie: sid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: formTok, theme: 'dark', back: '/tags' }),
+  });
+  expect(postDark.status).toBe(303);
+  expect(postDark.headers.get('location')).toBe('/tags');
+  expect(postDark.headers.get('set-cookie')).toContain('mx_theme=dark');
+
+  // Open redirect is clamped to '/' and bad theme value returns 400
+  const freshHtml = await (await req('/', { headers: { cookie: sid } })).text();
+  const tok2 = freshHtml.match(/action="\/theme"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const badBack = await req('/theme', {
+    method: 'POST',
+    headers: { cookie: sid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok2, theme: 'light', back: 'https://evil.example/' }),
+  });
+  expect(badBack.status).toBe(303);
+  expect(badBack.headers.get('location')).toBe('/');
+
+  const tok3 = (await (await req('/', { headers: { cookie: sid } })).text()).match(/action="\/theme"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const badVal = await req('/theme', {
+    method: 'POST',
+    headers: { cookie: sid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok3, theme: 'neon' }),
+  });
+  expect(badVal.status).toBe(400);
+
+  // 5. /assets/theme.js?v=<hash> served with immutable cache-control and matchMedia listener
+  const themeSrc = defHtml.match(/src="(\/assets\/theme\.js\?v=[0-9a-f]{10})"/)![1];
+  const jsRes = await req(themeSrc);
+  expect(jsRes.status).toBe(200);
+  expect(jsRes.headers.get('content-type')).toContain('application/javascript');
+  expect(jsRes.headers.get('cache-control')).toContain('immutable');
+  const jsBody = await jsRes.text();
+  expect(jsBody).toContain('prefers-color-scheme: dark');
+  expect(jsBody).toContain('data-bs-theme');
+
+  await core.close();
+});

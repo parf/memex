@@ -23,7 +23,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
+import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -133,7 +133,8 @@ export class WebUi {
       if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
       return serveAsset(path, url.searchParams.get('v'));
     }
-    if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host });
+    const theme = resolveTheme(req);
+    if (path === '/login') return req.method === 'POST' ? this.login(req, theme) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host, theme });
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
     if (!s) return redirect('/login');
@@ -159,8 +160,9 @@ export class WebUi {
       }
     };
     const wide = cookie(req, 'mx_wide') === '1';
+    const currentBack = `${url.pathname}${url.search}`;
     const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean; setCookie?: string | string[] } = {}) =>
-      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), wide, ...extraOpts });
+      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), wide, theme, back: currentBack, ...extraOpts });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
     if (req.method === 'POST') {
@@ -169,6 +171,13 @@ export class WebUi {
       if (!fd || !s.forms.delete(f)) return P('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403, '', true);
       const v = (k: string) => { const x = fd.get(k); return x === null ? undefined : String(x); };
       if (path === '/logout') { this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
+      if (path === '/theme') {
+        const next = v('theme');
+        if (next !== 'auto' && next !== 'light' && next !== 'dark') {
+          return P('Invalid theme', '<div class="alert alert-warning" role="alert">Unknown theme choice.</div><a href="/" class="btn btn-outline-secondary">Back</a>', 400, '', true);
+        }
+        return redirect(safeLocalBack(v('back'), '/'), `mx_theme=${next}; Path=/; Max-Age=31536000; SameSite=Lax`);
+      }
       if (path === '/add') {
         const text = (v('text') ?? '').trim();
         const action = v('action') === 'research' ? 'research' : 'add';
@@ -641,16 +650,16 @@ export class WebUi {
     return null;
   };
 
-  private async login(req: Request): Promise<Response> {
+  private async login(req: Request, theme: ResolvedTheme = { pref: 'auto' }): Promise<Response> {
     const fd = await req.formData().catch(() => null);
     const token = String(fd?.get('token') ?? '').trim();
-    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401, { version: this.version, hostname: this.host });
+    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401, { version: this.version, hostname: this.host, theme });
     const hash = sha256(token);
     const r = await this.relay(hash, 'web', 'help', {});
-    if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401, { version: this.version, hostname: this.host });
+    if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401, { version: this.version, hostname: this.host, theme });
     const who = whoOf(r.data);
     if (who?.role === 'reader' || who?.role === 'capture') {
-      return authPage('Sign in', '<div class="alert alert-danger" role="alert">This token is not for the web screens.</div>' + loginForm(), 403, { version: this.version, hostname: this.host });
+      return authPage('Sign in', '<div class="alert alert-danger" role="alert">This token is not for the web screens.</div>' + loginForm(), 403, { version: this.version, hostname: this.host, theme });
     }
     const sid = randomBytes(24).toString('base64url');
     this.sessions.add(sid, hash, who);
@@ -1703,12 +1712,36 @@ function sourcesView(d: any, form: () => string): string {
   </form></div></div>`;
 }
 
-function head(title: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
+interface ResolvedTheme {
+  pref: ThemePref;
+  resolved?: 'light' | 'dark';
+}
+
+function parseTheme(raw: string | undefined | null): ThemePref {
+  return raw === 'light' || raw === 'dark' ? raw : 'auto';
+}
+
+function resolveTheme(req: Request): ResolvedTheme {
+  const pref = parseTheme(cookie(req, 'mx_theme'));
+  if (pref === 'light' || pref === 'dark') return { pref, resolved: pref };
+  const hint = req.headers.get('sec-ch-prefers-color-scheme')?.toLowerCase().trim();
+  if (hint === 'dark' || hint === 'light') return { pref: 'auto', resolved: hint };
+  return { pref: 'auto' };
+}
+
+function head(title: string, theme: ResolvedTheme = { pref: 'auto' }): string {
+  const bsAttr = theme.resolved ? ` data-bs-theme="${theme.resolved}"` : '';
+  return `<!doctype html><html lang="en" data-mx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
 }
 
 function htmlResponse(html: string, status = 200, setCookie?: string | string[]): Response {
-  const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' });
+  const headers = new Headers({
+    'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': CSP,
+    'cache-control': 'no-store',
+    'accept-ch': 'Sec-CH-Prefers-Color-Scheme',
+    'vary': 'Sec-CH-Prefers-Color-Scheme',
+  });
   if (typeof setCookie === 'string') headers.append('set-cookie', setCookie);
   else if (Array.isArray(setCookie)) for (const c of setCookie) headers.append('set-cookie', c);
   return new Response(html, { status, headers });
@@ -1745,8 +1778,13 @@ const loginHelp = () => `<hr class="my-4">
   <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
   <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>`;
 
-function authPage(title: string, body: string, status = 200, meta: { version: string; hostname: string } = { version: memexVersion(), hostname: osHostname() }): Response {
-  const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
+function authPage(
+  title: string,
+  body: string,
+  status = 200,
+  meta: { version: string; hostname: string; theme?: ResolvedTheme } = { version: memexVersion(), hostname: osHostname() },
+): Response {
+  const html = `${head(title, meta.theme)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
     <div class="row align-items-center g-4">
       <div class="col-lg text-center text-lg-start">
         <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
@@ -1822,7 +1860,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; setCookie?: string | string[] } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; theme?: ResolvedTheme; back?: string; setCookie?: string | string[] } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
   const showConfirm = who?.role === 'admin' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0;
@@ -1842,14 +1880,15 @@ function page(
     ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mx-panel-toggle aria-controls="mx-facets-drawer">Filters</button></li>`
     : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
-  const html = `${head(title)}<body${opts.wide ? ' class="mx-wide"' : ''}><div class="page">
+  const theme = opts.theme ?? { pref: 'auto' };
+  const html = `${head(title, theme)}<body${opts.wide ? ' class="mx-wide"' : ''}><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="${ctr}" data-mx-container>
         <div class="d-flex align-items-center">
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
           <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         </div>
-        ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl()) : ''}
+        ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl(), theme.pref, opts.back ?? '/') : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileFilters}${mobileSettings}</ul></div>
       </div>
     </header>
