@@ -34,8 +34,24 @@ export function settingsNavFor(who: Who | null): readonly SettingsNavItem[] {
   return SETTINGS_NAV.filter(n => n.roles.includes(who.role));
 }
 
+export type ThemePref = 'auto' | 'light' | 'dark';
+
+const THEME_OPTIONS: readonly { key: ThemePref; label: string }[] = [
+  { key: 'auto', label: 'Auto' },
+  { key: 'light', label: 'Light' },
+  { key: 'dark', label: 'Dark' },
+];
+
 /** The shell's right-side block: Help dropdown (? shortcuts + Docs) + primary Add button + Full width toggle + Settings gear dropdown + compact user chip dropdown. */
-export function userBlock(who: Who | null, form: () => string, active = '', wide = false, docsUrl: string | null = null): string {
+export function userBlock(
+  who: Who | null,
+  form: () => string,
+  active = '',
+  wide = false,
+  docsUrl: string | null = null,
+  theme: ThemePref = 'auto',
+  back = '/',
+): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   const settings = settingsNavFor(who);
@@ -70,6 +86,10 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
       </div>
     </details>`
     : '';
+  const themeItems = THEME_OPTIONS.map(t => {
+    const on = theme === t.key;
+    return `<form method=post action="/theme" class="m-0">${hidden(form())}<input type=hidden name=theme value="${t.key}"><input type=hidden name=back value="${esc(back)}"><button type="submit" class="dropdown-item d-flex align-items-center justify-content-between gap-2${on ? ' active' : ''}" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-mx-theme-set="${t.key}"><span>${t.label}</span><span class="mx-theme-check${on ? '' : ' invisible'}" aria-hidden="true">${icon('check')}</span></button></form>`;
+  }).join('');
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
     ${helpMenu}
     <a href="/add" class="btn btn-primary btn-sm memex-icon-btn mx-tip" title="Add (a)" data-tip="Add (a)">${icon('plus')}Add</a>
@@ -84,6 +104,9 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
       <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
         <span class="dropdown-header">${esc(who.role)}</span>
         <a class="dropdown-item" href="/me">Me</a>
+        <div class="dropdown-divider"></div>
+        <span class="dropdown-header">Theme</span>
+        <div role="group" aria-label="Theme">${themeItems}</div>
         <div class="dropdown-divider"></div>
         <form method=post action="/logout" class="m-0">${hidden(form())}<button class="dropdown-item text-danger">Sign out</button></form>
       </div>

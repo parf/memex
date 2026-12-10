@@ -102,10 +102,18 @@ const MEMEX_CSS = `.page-body,
   padding: 0.75rem 1rem;
   border-radius: var(--tblr-border-radius);
   background: var(--tblr-bg-surface-secondary);
+  color: var(--tblr-body-color);
+  border: 1px solid var(--tblr-border-color);
   overflow-x: auto;
 }
 .memex-md code {
   font-size: 0.85em;
+}
+.memex-md :not(pre) > code {
+  padding: 0.1rem 0.3rem;
+  border-radius: 3px;
+  background: var(--tblr-bg-surface-secondary);
+  color: var(--tblr-body-color);
 }
 .memex-md .memex-cite {
   font-size: 0.8em;
@@ -470,6 +478,11 @@ const MEMEX_CSS = `.page-body,
 }
 [data-bs-theme="dark"] {
   --mx-title-unread: #6ea8fe;
+}
+[data-bs-theme="dark"] .mx-tip[data-tip]::after {
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 .mx-panel-btn[aria-expanded="true"] .mx-icon-expand,
 .mx-panel-btn[aria-expanded="false"] .mx-icon-collapse {
@@ -1028,6 +1041,26 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       }
       return;
     }
+    var themeBtn = t.closest('[data-mx-theme-set]');
+    if (themeBtn instanceof HTMLElement) {
+      e.preventDefault();
+      var nextTheme = themeBtn.getAttribute('data-mx-theme-set') || 'auto';
+      if (nextTheme !== 'light' && nextTheme !== 'dark' && nextTheme !== 'auto') nextTheme = 'auto';
+      document.cookie = 'mx_theme=' + nextTheme + '; Path=/; Max-Age=31536000; SameSite=Lax';
+      var root = document.documentElement;
+      root.setAttribute('data-mx-theme', nextTheme);
+      var mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      var eff = (nextTheme === 'light' || nextTheme === 'dark') ? nextTheme : (mq && mq.matches ? 'dark' : 'light');
+      root.setAttribute('data-bs-theme', eff);
+      document.querySelectorAll('[data-mx-theme-set]').forEach(function (btn) {
+        var on = btn.getAttribute('data-mx-theme-set') === nextTheme;
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+        btn.classList.toggle('active', on);
+        var chk = btn.querySelector('.mx-theme-check');
+        if (chk) chk.classList.toggle('invisible', !on);
+      });
+      return;
+    }
     var moreBtn = t.closest('[data-mx-more]');
     if (moreBtn instanceof HTMLElement) {
       e.preventDefault();
@@ -1123,6 +1156,25 @@ function loadLocalAsset(filename: string): Uint8Array<ArrayBuffer> {
 type AssetBody = string | Uint8Array<ArrayBuffer>;
 const cache = new Map<string, { body: AssetBody; hash: string }>();
 
+const THEME_JS = `(function () {
+  var root = document.documentElement;
+  var m = document.cookie.match(/(?:^|;\\s*)mx_theme=(light|dark|auto)(?:;|$)/);
+  var pref = m ? m[1] : (root.getAttribute('data-mx-theme') || 'auto');
+  var mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function apply() {
+    var cur = root.getAttribute('data-mx-theme') || pref;
+    var eff = (cur === 'light' || cur === 'dark') ? cur : (mq && mq.matches ? 'dark' : 'light');
+    root.setAttribute('data-bs-theme', eff);
+  }
+  root.setAttribute('data-mx-theme', pref);
+  apply();
+  if (mq) {
+    if (typeof mq.addEventListener === 'function') mq.addEventListener('change', apply);
+    else if (typeof mq.addListener === 'function') mq.addListener(apply);
+  }
+})();
+`;
+
 const ASSETS: Record<string, AssetSpec> = {
   'tabler.min.css': {
     contentType: 'text/css; charset=utf-8',
@@ -1147,6 +1199,10 @@ const ASSETS: Record<string, AssetSpec> = {
   'memex.js': {
     contentType: 'application/javascript; charset=utf-8',
     body: () => MEMEX_JS,
+  },
+  'theme.js': {
+    contentType: 'application/javascript; charset=utf-8',
+    body: () => THEME_JS,
   },
 };
 
