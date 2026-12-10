@@ -1,8 +1,8 @@
 // Web tests (M15, M16 syndication, M12 local endpoint): host and origin checks, tokens in headers only,
 // the feed token opens nothing else, sessions with one-time form tokens, inert item text.
 // The gateway relays to a real core (fake bus, in-memory database).
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
@@ -10,9 +10,11 @@ import { WebUi } from './ui';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+const db = sharedStore();
+afterAll(() => db.close());
 
 async function setup() {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const ui = new WebUi(relay);
   const h = gateway({ relay, allowedHosts: ['localhost', '127.0.0.1'], ui: ui.handle });

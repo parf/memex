@@ -1,6 +1,9 @@
 // Ingest tests (Ingest.md steps; parts of M2, M3, M9.1 acceptance that need no model).
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from '../storage/db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { ingest, ingestRemoval, rescan } from './ingest';
 import { adminPrincipal, type Candidate, type Principal, type SourcePolicy } from '../core/model';
 
@@ -15,7 +18,7 @@ const steps = async (s: Store, id: number) => (await s.jobs.ofItem(id)).map(j =>
 const CANARY = 'sk-' + 'canaryCANARY0123456789abcdefXYZ';
 
 test('a trusted item from a source with external models gets free work and triage', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const r = await ingest(s, cand('n1', 'plain note'), note, opts);
   expect(r.status).toBe('stored');
   expect(await steps(s, r.id!)).toEqual(['free', 'triage']);
@@ -24,7 +27,7 @@ test('a trusted item from a source with external models gets free work and triag
 });
 
 test('external models off: route content at ingest, no paid job', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const r = await ingest(s, cand('m1', 'a mail', { source: 'mail', kind: 'mail' }), mail, opts);
   expect(await steps(s, r.id!)).toEqual(['free']);
   expect((await s.items.get(admin, r.id!))?.route).toBe('content');
@@ -32,14 +35,14 @@ test('external models off: route content at ingest, no paid job', async () => {
 });
 
 test('an untrusted item costs no paid job', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const r = await ingest(s, cand('u1', 'x', { trust: 'untrusted' }), note, opts);
   expect(await steps(s, r.id!)).toEqual(['free']);
   await s.close();
 });
 
 test('same key twice: one item; same content under another key: a duplicate, no jobs', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = await ingest(s, cand('k', 'same text'), note, opts);
   expect((await ingest(s, cand('k', 'same text'), note, opts)).status).toBe('unchanged');
   const d = await ingest(s, cand('k2', 'same text'), note, opts);
@@ -50,7 +53,7 @@ test('same key twice: one item; same content under another key: a duplicate, no 
 });
 
 test('an update adds an original; unchanged content starts nothing; a different sender is refused', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = await ingest(s, cand('f', 'v1', { author: 'p@x' }), note, opts);
   const j = await s.jobs.lease(60); await s.jobs.finish(j!.id, {});
   const j2 = await s.jobs.lease(60); await s.jobs.finish(j2!.id, {});
@@ -64,7 +67,7 @@ test('an update adds an original; unchanged content starts nothing; a different 
 });
 
 test('size cap: a large original is kept truncated and says so', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const r = await ingest(s, cand('big', 'x'.repeat(5000)), note, opts);
   const o = await s.items.originals(admin, r.id!);
   expect(o[0]).toMatchObject({ size: 1024, truncated: true });
@@ -72,7 +75,7 @@ test('size cap: a large original is kept truncated and says so', async () => {
 });
 
 test('a canary is masked in body and search, the original is unchanged and the item held', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const r = await ingest(s, cand('c', `my key ${CANARY} here`), note, opts);
   expect(r.held).toBe(true);
   const it = await s.items.get(admin, r.id!);
@@ -87,7 +90,7 @@ test('a canary is masked in body and search, the original is unchanged and the i
 });
 
 test('research marker: queued with the right, suggested without, refused where not accepted', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = await ingest(s, cand('r1', 'research: widgets', { researchMarker: true }), note, { ...opts, by: admin });
   expect(a.research).toBe('queued');
   expect(await steps(s, a.id!)).toContain('research');
@@ -102,7 +105,7 @@ test('research marker: queued with the right, suggested without, refused where n
 });
 
 test('research-made items inherit owner and visibility, get no triage and no research', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const req = await ingest(s, cand('q', 'research: z', { researchMarker: true }), { ...note, owner: 'u2' }, { ...opts, by: admin });
   const ref = await ingest(s, cand('https://ex.test/a', 'page text research: y', { kind: 'page', source: 'research', inheritFrom: req.id, researchMarker: true }), note, opts);
   const it = await s.items.internal(ref.id!);
@@ -113,7 +116,7 @@ test('research-made items inherit owner and visibility, get no triage and no res
 });
 
 test('removal archives; rescan masks with new patterns at no cost', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const r = await ingest(s, cand('del', 'bye'), note, opts);
   await ingestRemoval(s, 'note', 'del');
   expect(await s.items.count(admin)).toBe(0);

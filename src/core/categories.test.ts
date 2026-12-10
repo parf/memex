@@ -1,6 +1,8 @@
 // Predefined categories tests (M26 T3b): defaults, YAML round-trip, validation errors.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { ingest } from '../ingest/ingest';
 import { adminPrincipal } from './model';
 import {
@@ -9,7 +11,7 @@ import {
 } from './categories';
 
 test('default categories when unset, and stored categories override defaults', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   expect(await loadCategories(s)).toEqual(defaultCategories());
   expect(await knownCategories(s)).toEqual(Object.keys(defaultCategories()));
   await s.setMeta(CATEGORIES_META_KEY, JSON.stringify({ tea: 'Tea and brewing', code: 'Software' }));
@@ -53,7 +55,7 @@ test('parseCategoriesYaml rejects every invalid form', () => {
 });
 
 test('impact preview counts only items the caller may see', async () => {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const add = async (owner: string, key: string) => {
     const r = await ingest(store, {
       kind: 'note', source: `${owner}-src`, sourceKey: key, title: key, text: `note ${key}`,

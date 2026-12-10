@@ -1,6 +1,9 @@
 // M30 acceptance (W5's design, approved): an item's category is a list with weights. Numbered as the
 // design's acceptance tests 1-9.
-import { test, expect } from 'bun:test';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { PGlite } from '@electric-sql/pglite';
 import { vector } from '@electric-sql/pglite-pgvector';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -67,7 +70,7 @@ test('1. categoryList: normalised over the known labels, nothing under 0.30, at 
 });
 
 test('2. triage stores the list and category = its first; a person\'s item is untouched; no scores is 0.5', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const a = (await s.items.store(item('a'))).id; const b = (await s.items.store(item('b'))).id; const c = (await s.items.store(item('c'))).id;
   await triage(s, a, { software: 0.65, ai: 0.31, news: 0.04 });
   expect(await cat(s, a)).toMatchObject({ category: 'software', list: [{ category: 'software', weight: 0.65 }, { category: 'ai', weight: 0.31 }], scores: { software: 0.65 } });
@@ -83,7 +86,7 @@ test('2. triage stores the list and category = its first; a person\'s item is un
 });
 
 test('3. a person\'s choice: 1.0 and first, the model\'s entries kept behind, survives re-triage; twice does not duplicate', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const ap = await api(s);
   const a = (await s.items.store(item('a'))).id;
   await triage(s, a, { software: 0.65, ai: 0.31, news: 0.04 });
@@ -103,7 +106,7 @@ test('3. a person\'s choice: 1.0 and first, the model\'s entries kept behind, su
 });
 
 test('4. the filter is list membership: software 0.72 / ai 0.31 found under both; ai 0.29 not; visibility unchanged', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const both = (await s.items.store(item('both'))).id;
   const low = (await s.items.store(item('low'))).id;
   await setCat(s, both, { category: 'software', list: [{ category: 'software', weight: 0.72 }, { category: 'ai', weight: 0.31 }] });
@@ -131,7 +134,7 @@ test('4. the filter is list membership: software 0.72 / ai 0.31 found under both
 });
 
 test('5. facets use the same rule and count an item under each of its categories', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const both = (await s.items.store(item('both'))).id; const low = (await s.items.store(item('low'))).id;
   await triage(s, both, { software: 0.69, ai: 0.31 });
   await triage(s, low, { software: 0.71, ai: 0.29 });
@@ -184,7 +187,7 @@ test('6. backfill: scores, a person\'s, no scores, already done, default labels;
 });
 
 test('7. a settings change that removes a category: the preview counts list entries; after saving no item lists it', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const ap = await api(s);
   const a = (await s.items.store(item('a'))).id; const b = (await s.items.store(item('b'))).id; const c = (await s.items.store(item('c'))).id;
   await triage(s, a, { software: 0.6, news: 0.4 });            // news second
@@ -212,7 +215,7 @@ test('7. a settings change that removes a category: the preview counts list entr
 test('8b. the pages: chips on the feed and the item page, every ball class in memex.css, no inline style', async () => {
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
   const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
   const req = (path: string, init: RequestInit = {}, sid = '') => { const headers = new Headers(init.headers); headers.set('host', 'localhost:7377'); if (sid) headers.set('cookie', `mx_s=${sid}`); return h(new Request(`http://localhost:7377${path}`, { ...init, headers })); };
@@ -247,7 +250,7 @@ test('8. web chips: a ball class per weight, labels for screen readers, no inlin
 });
 
 test('9. compatibility: `category` stays on hits and get, `categories` added; MCP output unchanged', async () => {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const ap = await api(s);
   const a = (await s.items.store(item('a'))).id;
   await triage(s, a, { software: 0.69, ai: 0.31 });

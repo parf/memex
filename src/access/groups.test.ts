@@ -1,8 +1,10 @@
 // M28 Groups of principals tests: visibility across every path (get, original, feed, search text +
 // vector, count, facets, similar, related, duplicates, runs, M29 votes, D51 personal knowledge),
 // immediate revocation, held-back guard, report share warning, admin-only ops, and audit.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Access } from './access';
 import { LocalNames } from '../bus/names';
 import { Api } from '../api/api';
@@ -18,7 +20,7 @@ import type { NewItem } from '../storage/items';
 const enc = (s: string) => new TextEncoder().encode(s);
 
 async function setup() {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const access = new Access(store, 'owner');
   const connectors = new Connectors(store, [noteConnector, linkConnector, folderConnector]);
   await connectors.ensureSource('note', 'note', 'owner');

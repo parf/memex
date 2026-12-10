@@ -2,8 +2,10 @@
 // /status (readable, daily limit). A non-admin session is refused by the API's roles on each admin
 // page and action, with a valid form token, and nothing changes. The relay round-trips through JSON,
 // as the bus does.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { sha256 } from '../access/access';
@@ -15,7 +17,7 @@ const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Er
 const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
 
 async function setup() {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = async (token_hash, surface, op, args) => JSON.parse(JSON.stringify(await core.relay(JSON.stringify({ token_hash, surface, op, args }))));
   const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
   const issue = async (name: string, role: string) => JSON.parse((await core.command({ from: 'parf', body: `token issue ${name} ${role}`, message_id: name }))!) as { token: string; id: string };
@@ -149,7 +151,7 @@ test('/users puts the two spellings of one local identity together and marks the
 });
 
 test('the web endpoint marks pairs by the local realm it was started with', async () => {
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = async (token_hash, surface, op, args) => JSON.parse(JSON.stringify(await core.relay(JSON.stringify({ token_hash, surface, op, args }))));
   for (const name of ['#claude/x', '#claude/x@t', '#claude/x@elsewhere.example'])
     await core.store.access.upsertPrincipal({ name, user_name: 'owner', role: 'agent', sees_private: false, may_research: false });

@@ -4,7 +4,7 @@
 // A real core with a recording fake bus and an in-memory database; the gateway relays through
 // core.command as #memex/web, the hop the live endpoint takes.
 import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { openTestStore } from '../test/db';
 import { loadSettings } from '../core/config';
 import { OPS } from '../access/access';
 import { ingest } from '../ingest/ingest';
@@ -34,7 +34,7 @@ async function world() {
     call: async () => { throw new Error('no bus'); },
     bigfileGet: async () => new Uint8Array(),
   };
-  const core = await Core.open(S, bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, bus, () => {}, await openTestStore());
   let n = 0;
   const command = (from: string, body: string) => core.command({ from, body, message_id: `m${++n}` });
   const relay: Relay = async (token_hash, surface, op, args) =>

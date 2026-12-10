@@ -1,8 +1,8 @@
 // M27 tests: memex under bare (`#memex`) and qualified (`#memex@<realm>`) local names. Every case
 // runs with the core under each spelling and the peer under each spelling; a peer of another realm
 // is always refused or kept apart. Realms are placeholders.
-import { test, expect, describe } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, describe, afterAll } from 'bun:test';
+import { sharedStore, until } from '../test/db';
 import { loadSettings, withLocalRealm, requireLocalRealm, type Settings } from '../core/config';
 import { Core, type CoreBus } from './core';
 import { handleExecutorMessage, type Doors, type InMessage } from './executor';
@@ -11,6 +11,9 @@ import { reconcileSchedules, type ScheduleRow } from './schedules';
 import { FOLDER_OK } from '../connectors/folder';
 import { coreName } from '../cli/cli';
 import { sha256 } from '../access/access';
+
+const db = sharedStore();
+afterAll(() => db.close());
 
 const REALM = 'example';
 const FOREIGN = 'elsewhere.example';
@@ -66,7 +69,7 @@ function fakeBus(o: { execAs?: Spelling | 'foreign'; coreAs?: Spelling } = {}) {
 
 async function start(sp: Spelling, cfg: Record<string, unknown> = {}, o: Parameters<typeof fakeBus>[0] = {}) {
   const f = fakeBus(o);
-  const core = await Core.open(settings(sp, cfg), f.bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(settings(sp, cfg), f.bus, () => {}, await db.open());
   f.setCore(core);
   return { core, f };
 }
@@ -166,7 +169,14 @@ describe.each(SPELLINGS)('started as %s', sp => {
       for (const execAs of [peer, 'foreign'] as const) {
         const { core, f } = await start(sp, {}, { execAs, coreAs: sp });
         await core.command(msg('parf', 'add green tea note'));
-        for (let i = 0; i < 6; i++) { await core.worker.tick(); await Bun.sleep(10); await f.settle(); }
+        for (let i = 0; i < 6; i++) {
+          await core.worker.tick();
+          await f.settle();
+          const ready = await core.store.db.query<{ n: number }>(`select count(*)::int n from jobs where state in ('ready','running')`);
+          if (!ready.rows[0].n) break;
+          await Bun.sleep(5);
+          await f.settle();
+        }
         const done = (await core.store.db.query<{ n: number }>(`select count(*)::int n from jobs where step='triage' and state='done'`)).rows[0].n;
         expect(done).toBe(execAs === 'foreign' ? 0 : 1);
         await core.close();
@@ -250,7 +260,7 @@ test('a bare start that does not know its realm adds no second copy of a qualifi
 });
 
 test('a grant saved under both spellings: the spelling the sender used wins', async () => {
-  const core = await Core.open(settings('bare'), fakeBus().bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(settings('bare'), fakeBus().bus, () => {}, await db.open());
   const r = JSON.parse((await core.command(msg('parf', 'add my private plan')))!);
   await core.store.access.upsertPrincipal({ name: '#claude/x', user_name: 'owner', role: 'agent', sees_private: true, may_research: false });
   await core.store.access.upsertPrincipal({ name: `#claude/x@${REALM}`, user_name: 'owner', role: 'agent', sees_private: false, may_research: false });
@@ -357,7 +367,7 @@ test('M27 SDK 1.1.9: other spelling of own name is delivered to serve handler; e
         const wantTag = u.searchParams.get('tag');
         const idx = queue.findIndex(m => !wantTag || m.tag === wantTag);
         const next = idx >= 0 ? queue.splice(idx, 1)[0] : null;
-        if (!next) { await Bun.sleep(20); return new Response(null, { status: 204 }); }
+        if (!next) { await Bun.sleep(5); return new Response(null, { status: 204 }); }
         return Response.json(next);
       }
       return new Response('not found', { status: 404 });
@@ -382,7 +392,7 @@ test('M27 SDK 1.1.9: other spelling of own name is delivered to serve handler; e
     const answer = await bus.call('#peer', 'ping', { timeout: 5000 });
     expect(answer.kind).toBe('answer');
     if (answer.kind === 'answer') expect(answer.message.body).toBe('peer-ok');
-    await Promise.race([gotOther, Bun.sleep(2000)]);
+    await until(() => received.some(r => r.from === '#memex' && r.body === 'status'), 2000);
     // Other spelling (#memex) reached the serve handler; exact own echo of pending call did NOT
     expect(received.some(r => r.from === '#memex' && r.body === 'status')).toBe(true);
     expect(received.some(r => r.id === pendingCallMsgId)).toBe(false);

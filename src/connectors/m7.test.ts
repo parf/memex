@@ -1,8 +1,10 @@
 // M7 acceptance audit: the wiki folder stays in step (TODO.md#M7, Connectors.md folder row). Through the
 // core's folder.in door as FileScan calls it, so every answer is what FileScan would see. Delete
 // handling (a removed file archives its item, re-creates, identical files) is folder-delete.test.ts's.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { FOLDER_OK } from './folder';
@@ -18,7 +20,7 @@ async function setup(bigfiles: Record<string, Uint8Array | Error> = {}) {
     send: async () => 'x', call: async () => { throw new Error('no bus'); },
     bigfileGet: async (_record, name) => { const b = bigfiles[name]; if (!b || b instanceof Error) throw b ?? new Error('no such key'); return b; },
   };
-  const core = await Core.open(S, bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, bus, () => {}, await db.open());
   await core.connectors.ensureSource('wiki', 'folder', 'owner', { filescan_agent: '#filescan/memex@t', root: 'wiki', excludes: ['raw/', 'log.md'] });
   let n = 0;
   const send = (o: Record<string, unknown>) => core.inbox('folder', { from: '#filescan/memex@t', body: JSON.stringify(o), topic: 'filescan', tag: 'change', message_id: 'f' + ++n });

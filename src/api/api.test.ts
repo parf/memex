@@ -1,7 +1,7 @@
 // API tests (M12): one door, the same rules on every surface; admin operations are audited and
 // refused to others; error answers carry no content.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -10,8 +10,11 @@ import { Access } from '../access/access';
 import { adminPrincipal, type Principal } from '../core/model';
 import { Api } from './api';
 
+const db = sharedStore();
+afterAll(() => db.close());
+
 async function setup() {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector, linkConnector]);
   await connectors.ensureSource('note', 'note', 'owner');
   await connectors.ensureSource('link', 'link', 'owner');
@@ -505,7 +508,7 @@ test('unarchive op + Archive soft-delete: hidden everywhere when off, shown+mark
 });
 
 test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until confirmed, and sample mode stores nothing', async () => {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector, linkConnector]);
   await connectors.ensureSource('note', 'note', 'owner', {}, { external_models: true });
   await connectors.ensureSource('priv', 'note', 'owner', {}, { external_models: false });

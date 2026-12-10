@@ -1,6 +1,8 @@
 // Search tests (M18 acceptance) with synthetic items and toy vectors.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { search, feed, similar, scoreGolden, type EmbedQuery } from './search';
 import { adminPrincipal, type Principal } from '../core/model';
 import type { NewItem } from '../storage/items';
@@ -17,7 +19,7 @@ const toy = (t: string) => { const v = [0.01, 0.01, 0.01]; for (const w of t.toL
 const embed: EmbedQuery = async q => ({ model: 'toy', vector: toy(q) });
 
 async function corpus() {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const ids: Record<string, number> = {};
   const add = async (k: string, t: string, b: string, over: Partial<NewItem> = {}) => {
     const r = await s.items.store(mk(k, t, b, over));

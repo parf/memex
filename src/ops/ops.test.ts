@@ -1,5 +1,8 @@
 // Ops tests (M19 acceptance): backup readable by its user only, restore check counts items, status, trace.
-import { test, expect, afterAll } from 'bun:test';
+import { test, expect, afterAll, setSystemTime } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { mkdtempSync, rmSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +16,7 @@ afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true 
 const enc = (s: string) => new TextEncoder().encode(s);
 
 async function withItems(n: number) {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   for (let i = 0; i < n; i++) await s.items.store({ kind: 'note', source: 'note', sourceKey: 'k' + i, contentHash: 'h' + i, title: 't' + i, body: 'b',
     owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: enc('x' + i), truncated: false } }, [{ step: 'free' }]);
   return s;
@@ -28,8 +31,15 @@ test('a backup restores into an empty place with the same item count; files are 
   expect(statSync(join(dir, 'b')).mode & 0o777).toBe(0o700);
   const chk = await checkBackup(s);
   expect(chk).toMatchObject({ ok: true, items: 3, expected: 3 });
-  await Bun.sleep(1100); await backup(s, join(dir, 'b'), 2);
-  await Bun.sleep(1100); await backup(s, join(dir, 'b'), 2);
+  const t0 = Date.now();
+  try {
+    setSystemTime(new Date(t0 + 2000));
+    await backup(s, join(dir, 'b'), 2);
+    setSystemTime(new Date(t0 + 4000));
+    await backup(s, join(dir, 'b'), 2);
+  } finally {
+    setSystemTime();
+  }
   expect(readdirSync(join(dir, 'b')).length).toBe(2);
   const st: any = await status(s, new Budget(s, () => 1), adminPrincipal('owner'));
   expect(st.last_backup.items).toBe(3);

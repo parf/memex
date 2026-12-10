@@ -1,8 +1,11 @@
 // H24: a job held under a waiting estimate stays held until the admin confirms. A plain requeue (jobs.add,
 // an ingest update) keeps it held; a rerun of a running job goes back to held while the estimate waits, is
 // not run after a decline; confirm releases, decline drops. The daily-limit 'waiting' state is unchanged.
-import { test, expect } from 'bun:test';
-import { Store } from './db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from './db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { requeue } from './items';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -13,7 +16,7 @@ const pol: SourcePolicy = { name: 'note', owner: 'owner', visibility: 'private',
 const enc = (s: string) => new TextEncoder().encode(s);
 
 async function setup() {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   await new Connectors(s, [noteConnector]).ensureSource('note', 'note', 'owner');
   const item = async (key: string, text = `${key} body`) =>
     (await ingest(s, { kind: 'note', source: 'note', sourceKey: key, title: key, text, original: enc(text) }, pol, { maxOriginalBytes: 1e6 })).id!;

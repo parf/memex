@@ -1,8 +1,10 @@
 // M11 acceptance audit (Access.md, H30, H54): principals, scopes and tokens, checked through the API
 // door every surface uses. The admin-only list comes from the OPS table itself, so a new admin
 // operation is covered without editing this file. Groups (M28) are tested with their own work.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -24,7 +26,7 @@ const item = (key: string, body: string, over: Partial<NewItem> = {}): NewItem =
 });
 
 async function setup() {
-  const store = await Store.open(':memory:');
+  const store = await db.open();
   const connectors = new Connectors(store, [noteConnector, linkConnector, folderConnector]);
   await connectors.ensureSource('note', 'note', 'owner');
   await connectors.ensureSource('link', 'link', 'owner');
@@ -97,7 +99,7 @@ test('clause 2: a syndication token reads its feed and nothing else', async () =
 test('clause 2 over HTTP: /feed.xml opens with the reader token; /api routes are refused', async () => {
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
   const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = async (token_hash, surface, op, args) => JSON.parse(JSON.stringify(await core.relay(JSON.stringify({ token_hash, surface, op, args }))));
   const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
   const { token } = JSON.parse((await core.command({ from: 'parf', body: 'token issue feeds reader', message_id: '1' }))!);
@@ -111,7 +113,7 @@ test('clause 2 over HTTP: /feed.xml opens with the reader token; /api routes are
 test('clause 3: an upstream agent delivers to its own source and nothing else', async () => {
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
   const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
-  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, nobus, () => {}, await db.open());
   await core.connectors.ensureSource('notes', 'folder', 'owner', { filescan_agent: '#filescan/notes@t', root: 'notes' });
   await core.connectors.ensureSource('work', 'folder', 'owner', { filescan_agent: '#filescan/work@t', root: 'work' });
   const change = (path: string) => JSON.stringify({ change: 'created', path, size: 10, text: `# ${path}\noolong` });
@@ -133,7 +135,7 @@ test('clause 3: a command from an upstream agent to #memex itself is refused; a 
   const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100' }) });
   const sent: string[] = [];
   const bus: CoreBus = { send: async () => { sent.push('m'); return `m${sent.length}`; }, call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
-  const core = await Core.open(S, bus, () => {}, await Store.open(':memory:'));
+  const core = await Core.open(S, bus, () => {}, await db.open());
   await core.connectors.ensureSource('notes', 'folder', 'owner', { filescan_agent: '#filescan/notes@t', root: 'notes' });
   await core.connectors.ensureSource('team', 'chat', 'owner', { agent: '#telegram/o', channel: '-100' });
   const cmd = (from: string, body: string, extra: Record<string, unknown> = {}) => core.command({ from, body, message_id: 'c' + Math.random(), ...extra });

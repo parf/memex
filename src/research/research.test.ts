@@ -1,6 +1,9 @@
 // AI Research Assistant tests (M9.1, M9.2 acceptance) with fake model and fetch doors.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import type { Store } from '../storage/db';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
@@ -39,7 +42,10 @@ class Loop implements JobTransport {
 
 async function run(s: Store, w: Worker, t: Loop, doors: ResearchDoors) {
   for (let i = 0; i < 8; i++) {
-    await w.tick(); await Bun.sleep(30);
+    await w.tick();
+    const ready = await s.db.query<{ n: number }>(`select count(*)::int n from jobs where state in ('ready','running')`);
+    if (!t.sent.length && !ready.rows[0].n) break;
+    if (!t.sent.length) await Bun.sleep(5);
     const batch = t.sent.splice(0);
     for (const m of batch) {
       const out = m.body.step === 'triage' ? await runTriage(doors, m.body.payload)
@@ -50,7 +56,7 @@ async function run(s: Store, w: Worker, t: Loop, doors: ResearchDoors) {
 }
 
 function setup() {
-  return Store.open(':memory:').then(s => {
+  return db.open().then(s => {
     const t = new Loop();
     const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, researchSteps(S));
     return { s, t, w };

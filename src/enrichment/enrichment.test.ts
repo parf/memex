@@ -1,6 +1,8 @@
 // Enrichment tests (M22, M10 acceptance) with an in-process fake executor.
-import { test, expect } from 'bun:test';
-import { Store } from '../storage/db';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+const db = sharedStore();
+afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport, type StepSpec } from './worker';
@@ -30,7 +32,7 @@ const doors: EnrichDoors = {
 };
 
 async function setup(limit = 1, extra: StepSpec[] = []) {
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const t = new FakeTransport();
   const logs: string[] = [];
   const w = new Worker(s, new Budget(s, () => limit), t, { concurrency: 4, maxAttempts: 3, baseDelaySec: 0, log: m => logs.push(m) },
@@ -111,7 +113,7 @@ test('an enricher made to fail is retried then parked, and the item is untouched
 
 test('daily limit: paid work waits with a reason and resumes when the limit is raised', async () => {
   let limit = 0;
-  const s = await Store.open(':memory:');
+  const s = await db.open();
   const t = new FakeTransport();
   const w = new Worker(s, new Budget(s, () => limit), t, { concurrency: 4, maxAttempts: 3, baseDelaySec: 0, log: () => {} }, enrichSteps(S));
   const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'l', title: 't', text: 'body text', original: enc('l') }, note, { maxOriginalBytes: 1e6 });
