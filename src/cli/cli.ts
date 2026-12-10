@@ -45,7 +45,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample']);
+const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item']);
 const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -120,6 +120,11 @@ export function cliRequest(argv: string[]): CliRequest {
     // review N filtered items: the feed's query string, the first N of it
     if (typeof flags.filter === 'string') { a.filter = flags.filter; delete a.scope; }
     if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
+  }
+  if (cmd.op === 'repairpages' && typeof flags.item === 'string') {
+    const n = Number(flags.item);
+    if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
+    a.item = n;
   }
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };

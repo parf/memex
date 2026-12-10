@@ -202,3 +202,9 @@ test('M16 desktop capture over HTTP: uses MEMEX_TOKEN + MEMEX_URL with x-memex-s
     await core.close();
   }
 });
+
+test('pages repair --item: the CLI accepts the option its help advertises', () => {
+  expect(cliRequest(['pages', 'repair', 'go', '--item', '317']).cmd).toEqual({ op: 'repairpages', args: { go: true, item: 317 } });
+  expect(cliRequest(['pages', 'repair', '--item=317']).cmd).toEqual({ op: 'repairpages', args: { item: 317 } });
+  expect(() => cliRequest(['pages', 'repair', '--item', 'x'])).toThrow('--item needs an item id');
+});
