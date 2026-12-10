@@ -103,6 +103,7 @@ memex search note
 
 MCP (e.g. Claude Code): `claude mcp add memex -e MEMEX_TOKEN=<client token> -- bun <checkout>/bin/memex-mcp.ts`.
 If you changed `listen`, add `-e MEMEX_URL=http://<listen>` (default `http://127.0.0.1:7377`).
+To offer a client only some of the five tools, add `-e MEMEX_MCP_TOOLS=memex_search,memex_get` (default: all).
 
 Private feed: `memex token issue feeds reader`, then `memex scope feeds private`; give the token to your
 feed reader as the password of basic authentication for `http://<listen>/feed.xml`.
