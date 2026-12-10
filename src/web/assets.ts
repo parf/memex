@@ -354,10 +354,10 @@ const MEMEX_CSS = `.page-body,
   border-style: dashed;
 }
 :root {
-  --mx-title-read: #596574;
+  --mx-title-unread: #1a56a8;
 }
 [data-bs-theme="dark"] {
-  --mx-title-read: #9aa7b8;
+  --mx-title-unread: #6ea8fe;
 }
 .mx-panel-btn[aria-expanded="true"] .mx-icon-expand,
 .mx-panel-btn[aria-expanded="false"] .mx-icon-collapse {
@@ -416,15 +416,14 @@ const MEMEX_CSS = `.page-body,
 .mx-title {
   font-size: 1.0625rem;
   line-height: 1.35;
-  font-weight: 400;
-  color: var(--mx-title-read, var(--tblr-secondary));
+  font-weight: 500;
+  color: var(--tblr-body-color);
   margin: 0;
   min-width: 0;
   flex: 1 1 0%;
 }
 .mx-card.mx-unread .mx-title {
-  font-weight: 600;
-  color: var(--tblr-body-color);
+  color: var(--mx-title-unread, var(--tblr-primary));
 }
 .mx-summary {
   font-size: 0.9375rem;
@@ -735,6 +734,14 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     if (key === 'w') {
       e.preventDefault();
       toggleWide();
+      return;
+    }
+    if (key === 't') {
+      var scopeEl = document.querySelector('[data-mx-scope-switch] a[aria-current="true"], [data-mx-scope-switch] a, [data-mx-scope-switch] summary');
+      if (scopeEl instanceof HTMLElement) {
+        e.preventDefault();
+        scopeEl.focus();
+      }
       return;
     }
 

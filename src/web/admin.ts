@@ -20,11 +20,20 @@ export const SETTINGS_NAV = [
   { href: '/groups', label: 'Groups' },
 ] as const;
 
-/** The shell's right-side block: primary Add button + Full width toggle + admin Settings gear dropdown + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
-export function userBlock(who: Who | null, form: () => string, active = '', wide = false): string {
+/** The shell's right-side block: Help dropdown (? shortcuts + Docs) + primary Add button + Full width toggle + admin Settings gear dropdown + compact user chip dropdown. */
+export function userBlock(who: Who | null, form: () => string, active = '', wide = false, docsUrl: string | null = null): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   const settingsActive = SETTINGS_NAV.some(n => n.href === active);
+  const helpMenu = `<details class="memex-user-menu">
+    <summary class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" aria-label="Help" title="Help" data-tip="Help">
+      ${icon('help')}
+    </summary>
+    <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
+      <button type="button" class="dropdown-item d-flex align-items-center justify-content-between gap-2" data-shortcuts-open aria-haspopup="dialog" aria-controls="memex-shortcuts-modal"><span>Keyboard shortcuts</span><kbd>?</kbd></button>
+      ${docsUrl ? `<a class="dropdown-item d-flex align-items-center justify-content-between gap-2" href="${esc(docsUrl)}" target="_blank" rel="noopener noreferrer"><span>Documentation</span>${icon('external-link')}</a>` : ''}
+    </div>
+  </details>`;
   const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex mx-tip" data-mx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)" data-tip="Full width (w)">${icon('arrows-horizontal')}</button>`;
   const gearMenu = who.role === 'admin'
     ? `<details class="memex-user-menu d-none d-md-block">
@@ -39,7 +48,8 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
     </details>`
     : '';
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
-    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn" title="Add (a)">${icon('plus')}Add</a>
+    ${helpMenu}
+    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn mx-tip" title="Add (a)" data-tip="Add (a)">${icon('plus')}Add</a>
     ${wideBtn}
     ${gearMenu}
     <details class="memex-user-menu">
