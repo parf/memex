@@ -45,12 +45,14 @@ const byRank = (a: Hit, b: Hit) => Number(a.demoted ?? false) - Number(b.demoted
 
 export async function search(store: Store, p: Principal, q: string, o: ListOptions = {}, embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS): Promise<Hit[]> {
   const limit = Math.min(o.limit ?? 20, 100);
-  const pool = { ...o, limit: limit * 3, offset: 0 };
+  const offset = o.offset ?? 0;
+  const poolLimit = Math.min((offset + limit) * 3, 500);
+  const pool = { ...o, limit: poolLimit, offset: 0 };
   const kw = await store.items.searchText(p, q, pool);
   let vec: { id: number; distance: number; chunk: string }[] = [];
   if (embed) {
     const qv = await embed(q).catch(() => null);
-    if (qv) vec = (await store.vectors.search(p, qv.model, qv.vector, pool, limit * 3)).filter(v => v.distance <= w.maxVectorDistance);
+    if (qv) vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit)).filter(v => v.distance <= w.maxVectorDistance);
   }
   const scores = new Map<number, { score: number; via: string[]; snippet: string }>();
   kw.forEach((r, i) => scores.set(r.id, { score: w.keyword / (w.rrfK + i + 1), via: ['keyword'], snippet: r.snippet }));

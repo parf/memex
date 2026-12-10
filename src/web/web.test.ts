@@ -95,7 +95,7 @@ test('web: sign in with a token; screens show inert text; every write needs a fr
   expect(html).not.toContain('<script>');
   const item = await (await req(ok.headers.get('location')!, { headers: cookie })).text();
   expect(item).toContain('hojicha');
-  for (const p of ['/confirm', '/sources', '/status', '/search?q=hojicha']) expect((await req(p, { headers: cookie })).status).toBe(200);
+  for (const p of ['/confirm', '/sources', '/status', '/?q=hojicha']) expect((await req(p, { headers: cookie })).status).toBe(200);
   await core.close();
 });
 
@@ -177,7 +177,7 @@ test('no web screen references an external host, CSP forbids inline style/script
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  const screens = ['/login', '/', '/search', '/search?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/config/categories', '/groups', '/status'];
+  const screens = ['/login', '/', '/?q=sencha', `/item/${itemId}`, '/add', '/confirm', '/sources', '/config/categories', '/groups', '/status'];
   for (const p of screens) {
     const res = await req(p, { headers: p === '/login' ? {} : cookie });
     expect(res.status).toBe(200);
@@ -423,8 +423,8 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   expect(p2).toContain('aria-label="Starred"');
   expect(p2).toContain('href="/"');
 
-  // Search page has source/category/kind filter selects with counts
-  const searchHtml = await (await req('/search?q=Duplicate', { headers: cookie })).text();
+  // Search query on / has source/category/kind filter selects with counts
+  const searchHtml = await (await req('/?q=Duplicate', { headers: cookie })).text();
   expect(searchHtml).toContain('<select name=source');
   expect(searchHtml).toContain('note (52)');
   expect(searchHtml).toContain('<select name=category');
@@ -708,12 +708,12 @@ test('M29 web: search starred filter narrows results and renders starred select'
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  const all = await (await req('/search?q=matcha', { headers: cookie })).text();
-  expect(all).toContain('<select name=starred');
+  const all = await (await req('/?q=matcha', { headers: cookie })).text();
+  expect(all).toContain('★ Starred');
   expect(all).toContain('matcha ceremonial grade');
   expect(all).toContain('matcha culinary grade');
 
-  const onlyStarred = await (await req('/search?q=matcha&starred=true', { headers: cookie })).text();
+  const onlyStarred = await (await req('/?q=matcha&starred=true', { headers: cookie })).text();
   expect(onlyStarred).toContain('matcha ceremonial grade');
   expect(onlyStarred).not.toContain('matcha culinary grade');
   expect(b.data.id).toBeTruthy();
@@ -1039,5 +1039,110 @@ test('M16 desktop capture: capture token adds link/note with surface=desktop, re
   expect((await req('/login', { method: 'POST', body: new URLSearchParams({ token: cap }), headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(403);
   expect((await req('/api/search', { method: 'POST', token: cap, body: '{"q":"clip"}' })).status).toBe(403);
   expect((await req('/api/feed', { method: 'POST', token: cap, body: '{}' })).status).toBe(403);
+  await core.close();
+});
+
+test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, paging, /search 302 redirect, nav, escaping', async () => {
+  const { core, req, admin } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Seed diverse items to test every filter (source, category, kind, read, starred, route) on both feed and search
+  const a = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'fs-a', title: 'Alpha Oolong', text: 'oolong tea guide',
+    original: new TextEncoder().encode('a'), extra: { enrich: { categorize: { category: 'science' } } },
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  const b = await ingest(core.store, {
+    kind: 'page', source: 'link', sourceKey: 'fs-b', title: 'Beta Oolong', text: 'oolong tea page',
+    original: new TextEncoder().encode('b'), extra: { enrich: { categorize: { category: 'ai' } } },
+  }, { name: 'link', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  await core.store.items.setRoute(a.id!, 'content', { by: 'test' });
+  await core.store.items.setRoute(b.id!, 'unclear', { by: 'test' });
+  await core.store.items.setUserState('owner', a.id!, { read: true, starred: true });
+  await core.store.votes.set('owner', a.id!, 'up');
+
+  // 1. Empty q = feed; nav has no /search link; search box + one-click switches + selects present
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  expect(feedHtml).not.toContain('href="/search"');
+  expect(feedHtml).toContain('name=q');
+  expect(feedHtml).toContain('Alpha Oolong');
+  expect(feedHtml).toContain('Beta Oolong');
+  expect(feedHtml).toContain('aria-label="Starred"');
+  // One-click switches (no selects for order, read, starred)
+  expect(feedHtml).not.toContain('<select name=order');
+  expect(feedHtml).not.toContain('<select name=read');
+  expect(feedHtml).not.toContain('<select name=starred');
+  expect(feedHtml).toContain('aria-label="Order"');
+  expect(feedHtml).toContain('aria-current="true">Newest</a>');
+  expect(feedHtml).toContain('aria-current="true">All</a>');
+  expect(feedHtml).toContain('aria-pressed="false">★ Starred</a>');
+
+  // One-click switch links keep q and other filters while toggling only their own param; Order hidden when q active
+  const comboFeed = await (await req('/?source=note&order=important', { headers: cookie })).text();
+  expect(comboFeed).toContain('aria-current="true">Important</a>');
+  expect(comboFeed).toContain('href="/?source=note"'); // Newest clears order, keeps source
+  expect(comboFeed).toContain('href="/?source=note&amp;order=important&amp;read=false"'); // Unread adds read=false, keeps source+order
+  expect(comboFeed).toContain('href="/?source=note&amp;order=important&amp;starred=true"'); // Starred adds starred=true, keeps source+order
+
+  const comboSearch = await (await req('/?q=oolong&source=note&starred=true', { headers: cookie })).text();
+  expect(comboSearch).not.toContain('aria-label="Order"'); // Order hidden during search
+  expect(comboSearch).toContain('aria-pressed="true">★ Starred</a>');
+  expect(comboSearch).toContain('href="/?q=oolong&amp;source=note"'); // Starred toggle off keeps q+source
+  expect(comboSearch).toContain('href="/?q=oolong&amp;source=note&amp;starred=true&amp;read=false"'); // Unread keeps q+source+starred
+
+  // 2. Every filter works on both feed (empty q) and search (q=oolong)
+  for (const prefix of ['/?', '/?q=oolong&']) {
+    const bySource = await (await req(`${prefix}source=link`, { headers: cookie })).text();
+    expect(bySource).toContain('Beta Oolong');
+    expect(bySource).not.toContain('Alpha Oolong');
+
+    const byCat = await (await req(`${prefix}category=science`, { headers: cookie })).text();
+    expect(byCat).toContain('Alpha Oolong');
+    expect(byCat).not.toContain('Beta Oolong');
+
+    const byKind = await (await req(`${prefix}kind=page`, { headers: cookie })).text();
+    expect(byKind).toContain('Beta Oolong');
+    expect(byKind).not.toContain('Alpha Oolong');
+
+    const byRead = await (await req(`${prefix}read=true`, { headers: cookie })).text();
+    expect(byRead).toContain('Alpha Oolong');
+    expect(byRead).not.toContain('Beta Oolong');
+
+    const byStarred = await (await req(`${prefix}starred=true`, { headers: cookie })).text();
+    expect(byStarred).toContain('Alpha Oolong');
+    expect(byStarred).not.toContain('Beta Oolong');
+
+    const byRoute = await (await req(`${prefix}route=unclear`, { headers: cookie })).text();
+    expect(byRoute).toContain('Beta Oolong');
+    expect(byRoute).not.toContain('Alpha Oolong');
+  }
+
+  // 3. /search -> 302 redirect to / keeping its query string
+  const rEmpty = await req('/search', { headers: cookie });
+  expect(rEmpty.status).toBe(302);
+  expect(rEmpty.headers.get('location')).toBe('/');
+  const rQuery = await req('/search?q=oolong&source=link&starred=true', { headers: cookie });
+  expect(rQuery.status).toBe(302);
+  expect(rQuery.headers.get('location')).toBe('/?q=oolong&source=link&starred=true');
+
+  // 4. Escaping of q in the search box
+  const xssHtml = await (await req('/?q=%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E', { headers: cookie })).text();
+  expect(xssHtml).not.toContain('<script>alert(1)</script>');
+  expect(xssHtml).toContain('&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;');
+
+  // 5. Paging on search results (52 matching items -> page 1 has Next, page 2 has remaining 2)
+  for (let i = 1; i <= 52; i++) {
+    await ingest(core.store, {
+      kind: 'note', source: 'note', sourceKey: `pg-${i}`, title: `Sencha Item ${i}`, text: `senchapage item ${i}`,
+      original: new TextEncoder().encode(`s-${i}`),
+    }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  }
+  const sp1 = await (await req('/?q=senchapage', { headers: cookie })).text();
+  expect(sp1).toContain('Page 1');
+  expect(sp1).toContain('q=senchapage&amp;page=2');
+  const sp2 = await (await req('/?q=senchapage&page=2', { headers: cookie })).text();
+  expect(sp2).toContain('Page 2');
+  expect(sp2).toContain('Sencha Item');
   await core.close();
 });
