@@ -12,7 +12,7 @@ import { Api } from '../api/api';
 import { ingest } from '../ingest/ingest';
 import { adminPrincipal, type SourcePolicy } from '../core/model';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
-import { htmlToMarkdown, cleanMarkdown, pageText, resplit } from './pagetext';
+import { htmlToMarkdown, cleanMarkdown, pageText, resplit, markdownInHtml, REPAIR_MARK } from './pagetext';
 import { cliRequest } from '../cli/cli';
 
 const db = sharedStore();
@@ -166,4 +166,97 @@ test('cleanMarkdown is linear: 5,000 unclosed fences in 200k characters; an uncl
   expect(performance.now() - t1).toBeLessThan(200);
   expect(cleanMarkdown('a \\*b\\*\n```\n\\*kept\\*')).toBe('a *b*\n```\n\\*kept\\*');
   expect(cleanMarkdown('~~~\n\\*kept\\*\n~~~\nafter \\*x\\*')).toBe('~~~\n\\*kept\\*\n~~~\nafter *x*');
+});
+
+// a README served as text/html (no <html>/<head>/<body>): Markdown with a few inline HTML blocks (hand-made)
+const README = `<p align="center">
+  <a href="https://example.org/"><img src="logo.svg" alt="Widget" width="200" /></a>
+</p>
+<h3 align="center">Secure &amp; fast mail &nbsp;server</h3>
+<p align="center"><a href="https://chat.example.org/"><img src="chat.svg" alt="Chat" /></a>
+</p>
+
+## Features
+
+**Widget** is an open-source mail &amp; collaboration server.
+
+Key features:
+
+- **Email** server with JMAP.
+- JMAP:
+  - [JMAP for Mail](https://example.org/jmap)
+  - Sieve
+- **Files** with WebDAV.
+
+1. first
+2. second
+
+\`\`\`
+code   kept  &amp; as is
+\`\`\`
+`;
+
+test('a README served as text/html keeps its Markdown: line breaks, lists, code; inline HTML becomes links and alt text; a real page keeps the HTML path', async () => {
+  expect(markdownInHtml(README)).toBe(true);
+  const r = await pageText(README, 'text/html; charset=utf-8');
+  expect(r.content_type).toBe('text/markdown');
+  expect(r.text).toBe([
+    '[Widget](https://example.org/)',
+    '',
+    'Secure & fast mail server',
+    '[Chat](https://chat.example.org/)',
+    '',
+    '## Features',
+    '',
+    '**Widget** is an open-source mail & collaboration server.',
+    '',
+    'Key features:',
+    '',
+    '- **Email** server with JMAP.',
+    '- JMAP:',
+    '  - [JMAP for Mail](https://example.org/jmap)',
+    '  - Sieve',
+    '- **Files** with WebDAV.',
+    '',
+    '1. first',
+    '2. second',
+    '',
+    '```',
+    'code   kept  &amp; as is',
+    '```',
+  ].join('\n'));
+  // a real page (document tags) with Markdown-looking lines inside keeps the HTML path: whitespace is HTML's
+  const real = '<!doctype html><html><body><p>- one\n- two\n## not a heading</p></body></html>';
+  expect(markdownInHtml(real)).toBe(false);
+  expect((await pageText(real, 'text/html')).text).toBe('- one - two ## not a heading');
+  // plain HTML without document tags and without Markdown structure: the HTML path too
+  expect(markdownInHtml('<p>Hello</p>\n<p>World</p>')).toBe(false);
+  expect((await pageText('<p>Hello</p>\n<p>World</p>', 'text/html')).text).toBe('Hello\n\nWorld');
+});
+
+test('pages repair, round 2: a page an older repair marked (flattened README) is counted again once, through the refetch step end to end', async () => {
+  const s = await db.open();
+  const cs = new Connectors(s, [noteConnector]);
+  await cs.ensureSource('note', 'note', 'owner');
+  const pol: SourcePolicy = { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
+  // as stored by the first repair: block breaks kept, the README text flattened into one paragraph
+  const flat = 'widget\n\nSecure & fast\n\n</a </p>\n\n## Features **Widget** is an open-source mail server. Key features: - **Email** server - JMAP: - [JMAP for Mail](https://example.org/jmap)';
+  const id = (await ingest(s, { kind: 'page', source: 'research', sourceKey: 'https://get.example.org/', title: 'w', text: flat, url: 'https://get.example.org/',
+    original: enc(README), originalMeta: { repaired: 'fetch-text', content_type: 'text/html; charset=utf-8' } }, pol, { maxOriginalBytes: 1e6 })).id!;
+  await s.db.query(`update items set route='content' where id=$1`, [id]);
+  await s.db.query(`delete from jobs where item_id=$1`, [id]);
+  const api = new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: cs, budget: new Budget(s, () => 1), maxOriginalBytes: 1 << 20 });
+  expect(((await api.call(admin, 'repairpages', {})) as any).data).toMatchObject({ items: 1, ids: [id] });
+  await api.call(admin, 'repairpages', { go: true });
+  const sent: { topic: string; body: any }[] = [];
+  const t: JobTransport = { async send(_to, topic, body) { sent.push({ topic, body: JSON.parse(body) }); return { ok: true }; } };
+  const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 1, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
+  await w.tick(); await until(() => sent.length >= 1);
+  // #fetch's raw answer: the README as text/html
+  await w.onResult(jobIdOf(sent[0].topic)!, JSON.stringify({ ok: true, result: { page: { url: 'https://get.example.org/', final_url: 'https://get.example.org/', status: 200, title: '', text: README, fetched_at: 'now', etag: null, last_modified: null, content_type: 'text/html; charset=utf-8' } }, usage: [] }));
+  const it = await s.items.internal(id);
+  expect(it!.body).toContain('\n\n## Features\n\n**Widget** is an open-source mail & collaboration server.\n\nKey features:\n\n- **Email** server with JMAP.\n- JMAP:\n  - [JMAP for Mail](https://example.org/jmap)');
+  const marks = (await s.db.query<{ m: string }>(`select meta->>'repaired' m from originals where item_id=$1 order by id`, [id])).rows.map(r => r.m);
+  expect(marks).toEqual(['fetch-text', REPAIR_MARK]);
+  expect(((await api.call(admin, 'repairpages', {})) as any).data.items).toBe(0);              // no third round
 });

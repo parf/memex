@@ -2,7 +2,7 @@
 // `call(principal, op, args, surface)`; the API checks the principal's role and scope, runs the
 // operation through the subsystems, and writes an audit line for admin and research operations.
 // Error answers are short and never carry item content.
-import { BROKEN_PAGE_SQL } from '../connectors/pagetext.js';
+import { BROKEN_PAGE_SQL, REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
 import { ROUTES, ROLES, type Role } from '../core/model.js';
@@ -679,7 +679,7 @@ export class Api {
           `select i.id, i.source, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'refetch' and j.state in ('ready','running')) queued
            from items i where ${BROKEN_PAGE_SQL} and i.archived_at is null and coalesce(i.url, '') ~ '^https?://'
              -- fetched again once already: a page may hold a literal \\* of its own; no second round
-             and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = 'fetch-text')
+             and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = '${REPAIR_MARK}')
            order by i.id`)).rows;
         const by: Record<string, number> = {};
         for (const r of rows) by[r.source] = (by[r.source] ?? 0) + 1;

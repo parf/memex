@@ -2,7 +2,7 @@
 // A link is stored at once (keyed by its canonical address, across sources); the page is fetched once
 // by the research executor through #fetch; readable text becomes the body, the fetched page the
 // original, with fetch time, ETag and Last-Modified. A refetch is conditional: "not modified" changes nothing.
-import { pageText } from './pagetext.js';
+import { pageText, REPAIR_MARK } from './pagetext.js';
 import type { Connector } from './contract.js';
 import type { StepSpec } from '../enrichment/worker.js';
 import type { Surface, SourcePolicy } from '../core/model.js';
@@ -109,8 +109,8 @@ export function refetchStep(o: { researchExecutor: string; maxOriginalBytes: num
       await ingest(ctx.store, {
         kind: ctx.item.kind as 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: ctx.item.title, text: body, url: ctx.item.url,
         original: new TextEncoder().encode(p.text),
-        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url, repaired: 'fetch-text' },
-      }, policy, { maxOriginalBytes: o.maxOriginalBytes });
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url, repaired: REPAIR_MARK },
+      }, policy, { maxOriginalBytes: o.maxOriginalBytes, rederive: true });   // the same page, converted better, is new text
     },
   };
 }
