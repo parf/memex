@@ -1121,14 +1121,21 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   const mine = raw?.mine === 'up' || raw?.mine === 'down' ? raw.mine : null;
   if (!canVote) {
     if (!up && !down) return '';
-    return `<span class="text-secondary small d-inline-flex align-items-center gap-1" aria-label="Votes">${icon('thumb-up')}<span>${up}</span> · ${icon('thumb-down')}<span>${down}</span></span>`;
+    const parts: string[] = [];
+    if (up > 0) parts.push(`${icon('thumb-up')}<span>${up}</span>`);
+    if (down > 0) parts.push(`${icon('thumb-down')}<span>${down}</span>`);
+    return `<span class="text-secondary small d-inline-flex align-items-center gap-1" aria-label="Votes: ${up} up, ${down} down">${parts.join(' · ')}</span>`;
   }
   const back = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const upVal = mine === 'up' ? 'none' : 'up';
   const downVal = mine === 'down' ? 'none' : 'down';
   const upCls = `btn btn-sm ${mine === 'up' ? 'btn-success mx-act-pressed' : `btn-outline-secondary${cardMode ? ' mx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mx-act-btn' : ''}`;
   const downCls = `btn btn-sm ${mine === 'down' ? 'btn-danger mx-act-pressed' : `btn-outline-secondary${cardMode ? ' mx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mx-act-btn' : ''}`;
-  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls} mx-tip" aria-label="Thumbs up" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}<span>${up}</span></button><button name=value value="${downVal}" class="${downCls} mx-tip" aria-label="Thumbs down" title="Thumbs down (-)" data-tip="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}<span>${down}</span></button></form>`;
+  const upAria = `Thumbs up, ${up} ${up === 1 ? 'vote' : 'votes'}`;
+  const downAria = `Thumbs down, ${down} ${down === 1 ? 'vote' : 'votes'}`;
+  const upCount = up > 0 ? `<span>${up}</span>` : '';
+  const downCount = down > 0 ? `<span>${down}</span>` : '';
+  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls} mx-tip" aria-label="${upAria}" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}${upCount}</button><button name=value value="${downVal}" class="${downCls} mx-tip" aria-label="${downAria}" title="Thumbs down (-)" data-tip="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}${downCount}</button></form>`;
 }
 
 /**
@@ -1270,7 +1277,7 @@ function hits(
       const mine = h.votes?.mine === 'up' || h.votes?.mine === 'down' ? h.votes.mine : null;
       const upVal = mine === 'up' ? 'none' : 'up';
       const upCtrl = form && opts.canVote
-        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="mx-list-up${mine === 'up' ? ' active' : ''}" aria-label="${mine === 'up' ? 'Remove upvote' : 'Upvote'}" title="${mine === 'up' ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${mine === 'up'}" data-shortcut-action="up">▲</button></form>`
+        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="mx-list-up${mine === 'up' ? ' active' : ''}" aria-label="${mine === 'up' ? 'Remove upvote' : 'Upvote'}, ${up} ${up === 1 ? 'vote' : 'votes'}" title="${mine === 'up' ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${mine === 'up'}" data-shortcut-action="up">▲</button></form>`
         : `<span class="mx-list-up" aria-hidden="true">▲</span>`;
       const cardSafeUrl = safeHttpUrl(h.url);
       const domain = cardSafeUrl ? shortUrl(cardSafeUrl).split('/')[0] : '';
@@ -1285,7 +1292,7 @@ function hits(
       const tags: string[] = Array.isArray(h.tags) ? h.tags.slice(0, 2) : [];
       const researchBadge = researchStatusBadge(h.research_status);
       const metaParts: string[] = [
-        `<span>${up} ${up === 1 ? 'point' : 'points'}</span>`,
+        ...(up > 0 ? [`<span>${up} ${up === 1 ? 'point' : 'points'}</span>`] : []),
         `<a href="${esc(sourceHref)}" class="text-reset text-decoration-none">${esc(sourceLabel)}</a>`,
         `<time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>`,
       ];

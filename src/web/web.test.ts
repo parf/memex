@@ -800,7 +800,7 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
   expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
   expect(itemAfterUp).toContain('<span>1</span>');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mx-act-pressed memex-icon-btn mx-tip" aria-label="Thumbs up" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="true"');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mx-act-pressed memex-icon-btn mx-tip" aria-label="Thumbs up, 1 vote" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="true"');
   expect(itemAfterUp).toContain('Mark read');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
@@ -2752,6 +2752,56 @@ test('order-clear: New/Important/Relevant order tooltips, Clear only for real fi
   // 4. Real filter without since/order/view -> Clear links to "/"
   const catOnlyHtml = await (await req('/?category=science', { headers: cookie })).text();
   expect(catOnlyHtml).toContain('href="/" class="btn btn-outline-secondary btn-sm memex-icon-btn"');
+
+  await core.close();
+});
+
+test('no-zero: hides 0 points in list view and 0 vote count spans on cards/item buttons while keeping aria-labels', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const zeroItem = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'nz-0', contentHash: 'h-nz-0',
+    title: 'Zero Vote Item', body: 'No votes yet.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('z0'), truncated: false },
+  });
+  const upItem = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'nz-1', contentHash: 'h-nz-1',
+    title: 'Upvoted Item', body: 'Has one upvote.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('z1'), truncated: false },
+  });
+  await core.store.votes.set('owner', upItem.id, 'up');
+
+  // Cards view: zeroItem has no >0< spans, aria-label keeps 0 votes; upItem shows <span>1</span> on up, no >0< on down
+  const cardsHtml = await (await req('/', { headers: cookie })).text();
+  const cardZero = cardsHtml.slice(cardsHtml.indexOf(`id="i${zeroItem.id}"`), cardsHtml.indexOf('</article>', cardsHtml.indexOf(`id="i${zeroItem.id}"`)));
+  expect(cardZero).not.toContain('>0<');
+  expect(cardZero).toContain('aria-label="Thumbs up, 0 votes"');
+  expect(cardZero).toContain('aria-label="Thumbs down, 0 votes"');
+  const cardUp = cardsHtml.slice(cardsHtml.indexOf(`id="i${upItem.id}"`), cardsHtml.indexOf('</article>', cardsHtml.indexOf(`id="i${upItem.id}"`)));
+  expect(cardUp).toContain('aria-label="Thumbs up, 1 vote"');
+  expect(cardUp).toContain('<span>1</span></button>');
+  expect(cardUp).not.toContain('>0<');
+
+  // List view: zeroItem omits "0 points" and starts line 2 with source link; upItem shows "1 point"
+  const listHtml = await (await req('/?view=list', { headers: cookie })).text();
+  const rowZero = listHtml.slice(listHtml.indexOf(`id="i${zeroItem.id}"`), listHtml.indexOf('</li>', listHtml.indexOf(`id="i${zeroItem.id}"`)));
+  expect(rowZero).not.toContain('0 points');
+  expect(rowZero).not.toContain('>0<');
+  expect(rowZero).toContain('<div class="mx-list-line2"><a href="/?view=list&amp;source=note"');
+  expect(rowZero).toContain('aria-label="Upvote, 0 votes"');
+  const rowUp = listHtml.slice(listHtml.indexOf(`id="i${upItem.id}"`), listHtml.indexOf('</li>', listHtml.indexOf(`id="i${upItem.id}"`)));
+  expect(rowUp).toContain('<div class="mx-list-line2"><span>1 point</span>');
+  expect(rowUp).toContain('aria-label="Remove upvote, 1 vote"');
+
+  // Item page: zeroItem shows icon alone (no >0<), aria-label keeps count
+  const itemHtml = await (await req(`/item/${zeroItem.id}`, { headers: cookie })).text();
+  expect(itemHtml).not.toContain('<span>0</span>');
+  expect(itemHtml).toContain('aria-label="Thumbs up, 0 votes"');
+  expect(itemHtml).toContain('aria-label="Thumbs down, 0 votes"');
 
   await core.close();
 });
