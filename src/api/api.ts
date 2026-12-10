@@ -48,6 +48,8 @@ export interface ApiDeps {
   setDailyLimit?: (usd: number) => void;
   /** M31: a re-categorize costing more than this (or more than today's remaining budget) waits for a confirm. */
   recategorizeConfirmAboveUsd?: number;
+  /** M31: items per bulk categorize call; the estimate uses the packed cost when over 1 */
+  recategorizePack?: number;
   /** M31: one chat call for category proposals, through the enrich executor; records its usage. */
   suggestCategories?: (input: string) => Promise<{ text: string; model: string; cost: number }>;
   /** New work was written: the worker should look now. */
@@ -558,7 +560,7 @@ export class Api {
         const ids = await scopeIds(store, scope);
         const not_eligible = await notEligible(store, scope);
         if (!ids.length) return { run: null, scope: scopeText(scope), ...(scope.kind === 'filter' ? { selected: scope.ids.length } : {}), items: 0, cost_usd: 0, state: 'nothing', not_eligible, inherited };
-        const per = await costPerItem(store);
+        const per = await costPerItem(store, this.d.recategorizePack ?? 1);
         const cost = Number((ids.length * per).toFixed(6));
         const run = await store.sources.openEstimate(RECAT_SOURCE, reason);
         await store.items.holdJobs(ids, 'categorize', run, -1);
@@ -657,7 +659,7 @@ export class Api {
           await saveProposals(store, pr);
           const stopped = await stopActiveRuns(store, p.name);
           const offer = await scopeIds(store, { kind: 'uncategorized' });
-          const per = await costPerItem(store);
+          const per = await costPerItem(store, this.d.recategorizePack ?? 1);
           // offers only: each split category's items, re-categorized under the same estimate rule when asked
           const split_offers = [];
           for (const x of splits) {
