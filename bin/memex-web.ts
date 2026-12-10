@@ -2,6 +2,7 @@
 // memex web entry (#memex/web): the local endpoint. Built into one file for the memex-web package
 // (`bun run build:web`), because a runner package sees only its own directory. No database here:
 // every request is relayed to #memex with the token's hash.
+import { hostname as osHostname } from 'node:os';
 import { Bus } from 'ai-agent-bus-sdk';
 import { loadSettings, requireLocalRealm } from '../src/core/config.js';
 import { callAgent } from '../src/models/ai.js';
@@ -30,7 +31,7 @@ const relay: Relay = async (token_hash, surface, op, args) => {
     return { ok: false, error: 'failed', message: 'memex is not answering' };
   }
 };
-const ui = new WebUi(relay, false, s.localRealm);
+const ui = new WebUi(relay, false, s.localRealm, { hostname: osHostname() });
 const hostname = s.listen.replace(/:\d+$/, '');
 const port = Number(s.listen.match(/:(\d+)$/)?.[1] ?? 7377);
 const server = Bun.serve({ hostname, port, fetch: gateway({ relay, allowedHosts: s.allowedHosts, ui: ui.handle }) });

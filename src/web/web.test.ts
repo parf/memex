@@ -188,9 +188,12 @@ test('no web screen references an external host, CSP forbids inline style/script
     expect(csp).not.toContain('unsafe-inline');
     const html = await res.text();
     expect(html).toContain('/assets/tabler.min.css');
-    // No external host references in href, src, or CSS url()
-    expect(html).not.toMatch(/(?:href|src)=["']?(?:https?:)?\/\//i);
+    // No external resource loads (src=, CSS url(), <link href=>); on /login only memex.work and parf.dev <a> links are allowed
+    expect(html).not.toMatch(/src=["']?(?:https?:)?\/\//i);
+    expect(html).not.toMatch(/<link[^>]+href=["']?(?:https?:)?\/\//i);
     expect(html).not.toMatch(/url\(["']?(?:https?:)?\/\//i);
+    const extHrefs = [...html.matchAll(/href=["']((?:https?:)?\/\/[^"']+)["']/gi)].map(m => m[1]);
+    expect(extHrefs).toEqual(p === '/login' ? ['https://memex.work', 'https://parf.dev'] : []);
   }
 
   const orig = await req(`/item/${itemId}/original`, { headers: cookie });
@@ -791,4 +794,47 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   expect(clientFeed2.indexOf('First Tea Note')).toBeLessThan(clientFeed2.indexOf('Second Tea Note'));
   expect(first.id).toBeLessThan(second.id);
   await core.close();
+});
+
+test('login page: token instructions, inline SVG + description, external links, escaped version/hostname footer, strict CSP', async () => {
+  const { readFileSync, existsSync } = await import('node:fs');
+  const { hostname: osHostname } = await import('node:os');
+  const { resolve } = await import('node:path');
+  const relay: Relay = async () => ({ ok: false, error: 'denied', message: 'no valid token' });
+  const ui = new WebUi(relay, false, '', { version: '0.1.0 (abc1234)', hostname: 'kb-box.<script>' });
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: ui.handle });
+  const res = await h(new Request('http://localhost:7377/login', { headers: { host: 'localhost:7377' } }));
+  expect(res.status).toBe(200);
+  const csp = res.headers.get('content-security-policy') ?? '';
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).toContain("style-src 'self'");
+  expect(csp).toContain("script-src 'self'");
+  expect(csp).not.toContain('unsafe-inline');
+
+  const html = await res.text();
+  // 1) Token instructions matching src/cli/cli.ts
+  expect(html).toContain('memex token issue &lt;name&gt; admin --label web');
+  expect(html).toContain('The token is shown once');
+  expect(html).toContain('client');
+  expect(html).toContain('reader');
+  // 2) Original inline SVG + description, no inline style= or <style>
+  expect(html).toContain('<svg class="memex-hero-svg');
+  expect(html).toContain('A live, semantic, AI-backed knowledge base');
+  expect(html).not.toMatch(/\sstyle=/i);
+  expect(html).not.toContain('<style');
+  // 3) Links to memex.work and parf.dev with rel="noopener noreferrer"
+  expect(html).toContain('<a href="https://memex.work" rel="noopener noreferrer">');
+  expect(html).toContain('<a href="https://parf.dev" rel="noopener noreferrer">');
+  // 4) Footer with version and escaped runtime hostname
+  expect(html).toContain('memex 0.1.0 (abc1234) installed at kb-box.&lt;script&gt;');
+  expect(html).not.toContain('kb-box.<script>');
+
+  // Runtime hostname is never hardcoded in source or baked into dist/web.js
+  const realHost = osHostname();
+  for (const rel of ['./ui.ts', '../../bin/memex-web.ts', '../../packages/memex-web/dist/web.js']) {
+    const p = resolve(import.meta.dir, rel);
+    if (existsSync(p) && realHost.length >= 4) {
+      expect(readFileSync(p, 'utf8')).not.toContain(realHost);
+    }
+  }
 });

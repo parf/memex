@@ -3,6 +3,9 @@
 // content: item text is shown as inert text. A session starts from a token; every write carries a
 // one-time form token (H33). Everything goes through the API relay.
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { hostname as osHostname } from 'node:os';
+import { resolve } from 'node:path';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
@@ -29,11 +32,40 @@ const NAV_ITEMS: { href: string; label: string }[] = [
 ];
 const ADMIN_NAV = [{ href: '/users', label: 'Users' }];
 
+declare const __MEMEX_VERSION__: string | undefined;
+declare const __MEMEX_GIT_SHA__: string | undefined;
+
+let cachedPkgVersion: string | null = null;
+function fallbackPkgVersion(): string {
+  if (cachedPkgVersion !== null) return cachedPkgVersion;
+  try {
+    const raw = JSON.parse(readFileSync(resolve(import.meta.dir, '../../package.json'), 'utf8'));
+    cachedPkgVersion = typeof raw?.version === 'string' && raw.version ? raw.version : '0.1.0';
+  } catch {
+    cachedPkgVersion = '0.1.0';
+  }
+  return cachedPkgVersion ?? '0.1.0';
+}
+
+export function memexVersion(): string {
+  const v = typeof __MEMEX_VERSION__ === 'string' && __MEMEX_VERSION__ ? __MEMEX_VERSION__ : fallbackPkgVersion();
+  const sha = typeof __MEMEX_GIT_SHA__ === 'string' && __MEMEX_GIT_SHA__ ? __MEMEX_GIT_SHA__ : '';
+  return sha ? `${v} (${sha})` : v;
+}
+
+export interface WebUiMeta { version?: string; hostname?: string }
+
 export class WebUi {
   private sessions = new Map<string, Session>();
   private readonly names: LocalNames;
+  private readonly version: string;
+  private readonly host: string;
   /** `localRealm`: the bus realm memex runs in, for telling local names from another realm's (M27). */
-  constructor(private relay: Relay, private secureCookie = false, localRealm = '') { this.names = new LocalNames(localRealm); }
+  constructor(private relay: Relay, private secureCookie = false, localRealm = '', meta: WebUiMeta = {}) {
+    this.names = new LocalNames(localRealm);
+    this.version = meta.version ?? memexVersion();
+    this.host = meta.hostname ?? osHostname();
+  }
 
   readonly handle = async (req: Request, url: URL): Promise<Response | null> => {
     const path = url.pathname;
@@ -43,7 +75,7 @@ export class WebUi {
       if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
       return serveAsset(path);
     }
-    if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm());
+    if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host });
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
     if (!s || s.expires < Date.now()) { if (sid) this.sessions.delete(sid); return redirect('/login'); }
@@ -299,10 +331,10 @@ export class WebUi {
   private async login(req: Request): Promise<Response> {
     const fd = await req.formData().catch(() => null);
     const token = String(fd?.get('token') ?? '').trim();
-    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401);
+    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401, { version: this.version, hostname: this.host });
     const hash = sha256(token);
     const r = await this.relay(hash, 'web', 'help', {});
-    if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401);
+    if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401, { version: this.version, hostname: this.host });
     const sid = randomBytes(24).toString('base64url');
     this.sessions.set(sid, { hash, forms: new Set(), expires: Date.now() + 7 * DAY, who: whoOf(r.data) });
     return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 86400}${this.secureCookie ? '; Secure' : ''}`);
@@ -633,8 +665,60 @@ function htmlResponse(html: string, status = 200): Response {
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' } });
 }
 
-function authPage(title: string, body: string, status = 200): Response {
-  const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-tight py-4"><div class="text-center mb-4"><a href="/" class="navbar-brand navbar-brand-autodark fs-2 fw-bold text-reset text-decoration-none">memex</a></div><div class="card card-md"><div class="card-body"><h2 class="h2 text-center mb-4">${esc(title)}</h2>${body}</div></div></div></div></body></html>`;
+const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 320 200" width="320" height="200" fill="none" role="img" aria-label="Memex connected knowledge trails illustration">
+  <rect x="8" y="8" width="304" height="184" rx="16" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <path d="M72 64 C112 64, 120 100, 160 100" stroke="#4299e1" stroke-width="2" stroke-dasharray="4 4"/>
+  <path d="M72 138 C112 138, 120 100, 160 100" stroke="#4299e1" stroke-width="2"/>
+  <path d="M160 100 C200 100, 208 62, 248 62" stroke="#206bc4" stroke-width="2"/>
+  <path d="M160 100 C200 100, 208 140, 248 140" stroke="#667eea" stroke-width="2" stroke-dasharray="4 4"/>
+  <rect x="34" y="44" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <line x1="44" y1="58" x2="68" y2="58" stroke="#206bc4" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="44" y1="67" x2="64" y2="67" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+  <line x1="44" y1="74" x2="58" y2="74" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+  <rect x="34" y="118" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <circle cx="50" cy="134" r="6" stroke="#206bc4" stroke-width="2"/>
+  <line x1="54.5" y1="138.5" x2="64" y2="148" stroke="#206bc4" stroke-width="2" stroke-linecap="round"/>
+  <rect x="242" y="42" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <line x1="252" y1="56" x2="276" y2="56" stroke="#4299e1" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="252" y1="65" x2="272" y2="65" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
+  <line x1="252" y1="72" x2="266" y2="72" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+  <rect x="242" y="120" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <path d="M264 130 L267 137 L274 140 L267 143 L264 150 L261 143 L254 140 L261 137 Z" fill="#667eea"/>
+  <circle cx="160" cy="100" r="30" fill="#206bc4"/>
+  <circle cx="160" cy="100" r="38" stroke="#206bc4" stroke-width="1.5" opacity="0.25"/>
+  <path d="M148 92 H172 M148 100 H172 M148 108 H164" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
+</svg>`;
+
+const loginHelp = () => `<hr class="my-4">
+  <h3 class="h4 mb-2">How to get a token</h3>
+  <p class="text-secondary small mb-2">On the memex host, run:</p>
+  <code class="memex-login-cmd mb-2">memex token issue &lt;name&gt; admin --label web</code>
+  <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
+  <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>`;
+
+function authPage(title: string, body: string, status = 200, meta: { version: string; hostname: string } = { version: memexVersion(), hostname: osHostname() }): Response {
+  const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
+    <div class="row align-items-center g-4">
+      <div class="col-lg text-center text-lg-start">
+        <div class="mb-3"><a href="/" class="navbar-brand navbar-brand-autodark fs-1 fw-bold text-reset text-decoration-none">memex</a></div>
+        ${MEMEX_HERO_SVG}
+        <p class="text-secondary mb-3">A live, semantic, AI-backed knowledge base for teams or localhost. Memex collects notes, links, mail, chat and folders into one searchable memory, with AI summaries, bidirectional links and sourced research.</p>
+        <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
+          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
+          <span class="text-secondary">·</span>
+          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
+        </div>
+      </div>
+      <div class="col-lg">
+        <div class="card card-md"><div class="card-body">
+          <h2 class="h2 text-center mb-4">${esc(title)}</h2>
+          ${body}
+          ${loginHelp()}
+        </div></div>
+      </div>
+    </div>
+    <footer class="text-center text-secondary small mt-4">memex ${esc(meta.version)} installed at ${esc(meta.hostname)}</footer>
+  </div></div></body></html>`;
   return htmlResponse(html, status);
 }
 
