@@ -803,18 +803,27 @@ test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<
   const privCite = await ingest(core.store, {
     kind: 'note', source: 'note', sourceKey: 'priv-c', title: 'Hidden Diary', text: 'DIARY-SECRET', original: new TextEncoder().encode('DIARY-SECRET'),
   }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  const sharedCite = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'shared-c', title: 'Shared Ref Note', text: 'SHARED-REF-EXCERPT', original: new TextEncoder().encode('SHARED-REF-EXCERPT'),
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
+  const parentReq = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'parent-r', title: 'Parent Request', text: 'PARENT-REQ-SECRET', original: new TextEncoder().encode('PARENT-REQ-SECRET'),
+  }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
   const rep = await ingest(core.store, {
     kind: 'report', source: 'research', sourceKey: 'rep-g', title: 'Shared Report', text: 'Report summary', original: new TextEncoder().encode('Report summary'),
-    extra: { citations: [{ url: `memex:item/${privCite.id}`, title: 'Hidden Diary' }] },
+    parentId: parentReq.id!,
+    extra: { citations: [{ url: `memex:item/${privCite.id}`, title: 'Hidden Diary' }, { url: `memex:item/${sharedCite.id}`, title: 'Shared Ref Note' }] },
   }, { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
 
   const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
   const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+  const rssAuth = { authorization: 'Basic ' + btoa('me:' + reader) };
 
-  // Non-admin gets 403 on /groups
+  // Non-admin gets 403 on /groups; /feed.xml is empty before reader joins `team`
   expect((await req('/groups', { headers: clientCookie })).status).toBe(403);
+  expect(await (await req('/feed.xml', { headers: rssAuth })).text()).not.toContain('Shared Folder Doc');
 
   // Admin creates group `team`, adds `claude-code` (client) and `feeds` (reader)
   const gHtml0 = await (await req('/groups', { headers: adminCookie })).text();
@@ -841,7 +850,14 @@ test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<
     body: new URLSearchParams({ _f: fSrcShare, action: 'add', group: 'team' }),
   })).status).toBe(303);
 
-  // Share report via /item/<rep.id>/share -> redirects with warning about 1 unshared private citation
+  // Share sharedCite with `team`, then share report via /item/<rep.id>/share -> warns about the 1 remaining unshared private citation
+  const scAdminHtml = await (await req(`/item/${sharedCite.id}`, { headers: adminCookie })).text();
+  const fScShare = scAdminHtml.match(new RegExp(`action="/item/${sharedCite.id}/share"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  expect((await req(`/item/${sharedCite.id}/share`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fScShare, action: 'add', group: 'team' }),
+  })).status).toBe(303);
+
   const repAdminHtml = await (await req(`/item/${rep.id}`, { headers: adminCookie })).text();
   const fRepShare = repAdminHtml.match(new RegExp(`action="/item/${rep.id}/share"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
   const shareRes = await req(`/item/${rep.id}/share`, {
@@ -853,19 +869,37 @@ test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<
   const warnHtml = await (await req(shareRes.headers.get('location')!, { headers: adminCookie })).text();
   expect(warnHtml).toContain('cites 1 private item not shared with group team');
 
-  // Client sees Shared Folder Doc in feed and Shared Report with hidden diary excerpt NOT leaked
+  // Client sees Shared Folder Doc in feed; report shared without parent request is 200 with no parent text;
+  // sharedCite excerpt SHOWS while privCite excerpt is hidden
   const clientFeed = await (await req('/', { headers: clientCookie })).text();
   expect(clientFeed).toContain('Shared Folder Doc');
   expect(clientFeed).not.toContain('Hidden Diary');
-  const clientRep = await (await req(`/item/${rep.id}`, { headers: clientCookie })).text();
+  const clientRepRes = await req(`/item/${rep.id}`, { headers: clientCookie });
+  expect(clientRepRes.status).toBe(200);
+  const clientRep = await clientRepRes.text();
   expect(clientRep).toContain('Report summary');
+  expect(clientRep).toContain('SHARED-REF-EXCERPT');
   expect(clientRep).not.toContain('DIARY-SECRET');
+  expect(clientRep).not.toContain('PARENT-REQ-SECRET');
   expect(clientRep).toContain(`#${privCite.id} (not visible)`);
 
-  // Reader (member of `team`) sees Shared Folder Doc in /feed.xml
-  const rss = await (await req('/feed.xml', { headers: { authorization: 'Basic ' + btoa('me:' + reader) } })).text();
+  // Unsharing sharedCite immediately hides its excerpt on the report page
+  const scAdminHtml2 = await (await req(`/item/${sharedCite.id}`, { headers: adminCookie })).text();
+  const fScUnshare = scAdminHtml2.match(new RegExp(`action="/item/${sharedCite.id}/share"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  expect((await req(`/item/${sharedCite.id}/share`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fScUnshare, action: 'remove', group: 'team' }),
+  })).status).toBe(303);
+  const clientRepAfter = await (await req(`/item/${rep.id}`, { headers: clientCookie })).text();
+  expect(clientRepAfter).not.toContain('SHARED-REF-EXCERPT');
+  expect(clientRepAfter).toContain(`#${sharedCite.id} (not visible)`);
+
+  // Reader (member of `team`) sees Shared Folder Doc in /feed.xml; absent after removemember
+  const rss = await (await req('/feed.xml', { headers: rssAuth })).text();
   expect(rss).toContain('Shared Folder Doc');
   expect(rss).not.toContain('Hidden Diary');
+  expect((await postGroup({ action: 'removemember', name: 'team', principal: 'feeds' })).status).toBe(303);
+  expect(await (await req('/feed.xml', { headers: rssAuth })).text()).not.toContain('Shared Folder Doc');
 
   // Remove claude-code from team -> immediately loses access to Shared Folder Doc and Shared Report
   expect((await postGroup({ action: 'removemember', name: 'team', principal: 'claude-code' })).status).toBe(303);
