@@ -387,7 +387,7 @@ export class Api {
     if (cat && r.id && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);
     if (!research || !r.id || r.status === 'refused') return r;
     if (r.status === 'stored' && allowed) return { ...r, research: 'after-fetch' };
-    const it = await this.d.store.items.get(p, r.id);
+    const it = r.status === 'stored' ? await this.d.store.items.internal(r.id) : await this.d.store.items.get(p, r.id);
     if (!it) return r;
     const out = await this.researchItem(p, it);
     return { ...r, research: out.research };

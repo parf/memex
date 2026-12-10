@@ -114,3 +114,22 @@ test('M13 CLI completeness: research asked via CLI, suggestion→confirm without
 
   await core.close();
 });
+
+test('M16 desktop capture: clipboard link or text becomes a stored item with surface=desktop through the bus door', async () => {
+  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const sendCap = async (clip: string, research: boolean) => {
+    const cmd = captureCommand(clip, research);
+    const out = await core.command({ from: 'parf', body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: String(Math.random()) });
+    expect(out?.startsWith('error:')).toBe(false);
+    return JSON.parse(out!);
+  };
+  const ownerP = await core.access.ofBusSender('parf');
+  const linkRes = await sendCap('  https://tea.example.org/gyokuro  \n', false);
+  const linkItem = await core.store.items.get(ownerP, linkRes.id);
+  expect(linkItem).toMatchObject({ kind: 'page', surface: 'desktop', url: 'https://tea.example.org/gyokuro' });
+
+  const noteRes = await sendCap('clipboard quick thought', true);
+  const noteItem = await core.store.items.get(ownerP, noteRes.id);
+  expect(noteItem).toMatchObject({ kind: 'note', surface: 'desktop', research_marker: true });
+  await core.close();
+});

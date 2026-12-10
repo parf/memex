@@ -22,7 +22,7 @@ export const VOTES = { searchWeight: 0.004, importance: 1, cap: 3 } as const;
 const voteBonus = (t: Tally | undefined) => Math.min(Math.max((t?.up ?? 0) - (t?.down ?? 0), 0), VOTES.cap);
 
 export interface Hit {
-  id: number; kind: string; title: string; url: string | null; source: string; created_at: string;
+  id: number; kind: string; title: string; ai_title?: string | null; url: string | null; source: string; created_at: string;
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null;
   read?: boolean; starred?: boolean;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
@@ -33,7 +33,7 @@ const ex = (r: ItemRow) => (r.extra ?? {}) as Record<string, any>;
 function toHit(r: ItemRow, snippet: string, score: number, via: string[], state?: { read: boolean; starred: boolean }, tally?: Tally | null): Hit {
   const e = ex(r).enrich ?? {};
   return {
-    id: r.id, kind: r.kind, title: e.summarize?.title && r.kind !== 'file' ? `${r.title}` : r.title, url: r.url, source: r.source,
+    id: r.id, kind: r.kind, title: r.title, ai_title: e.summarize?.title ?? null, url: r.url, source: r.source,
     created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary ?? null, category: e.categorize?.category ?? null,
     read: state?.read ?? false, starred: state?.starred ?? false,
     ...(tally !== null ? { votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
