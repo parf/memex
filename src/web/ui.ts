@@ -11,6 +11,7 @@ import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
+import { DEFAULT_WEB_SCOPE, TIME_SCOPES, parseScope, scopeInfo, type TimeScope } from '../core/scope.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { normTag, normTags } from '../core/tags.js';
 import { safeHttpUrl, shortUrl } from '../core/url.js';
@@ -147,7 +148,7 @@ export class WebUi {
       }
     };
     const wide = cookie(req, 'mx_wide') === '1';
-    const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean } = {}) =>
+    const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean; setCookie?: string } = {}) =>
       page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), wide, ...extraOpts });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
@@ -400,8 +401,13 @@ export class WebUi {
       const order = q
         ? (orderParam === 'newest' || orderParam === 'important' ? orderParam : 'relevant')
         : (orderParam === 'important' ? 'important' : 'newest');
+      const paramScope = parseScope(url.searchParams.get('since'));
+      const cookieScope = parseScope(cookie(req, 'mx_scope'));
+      const scope: TimeScope = paramScope ?? cookieScope ?? DEFAULT_WEB_SCOPE;
+      const scopeCookie = paramScope ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
       const filterArgs: Record<string, unknown> = {};
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
+      if (scope !== 'all') filterArgs.since = scope;
       const activeTags = normTags(url.searchParams.getAll('tag'));
       if (activeTags.length) filterArgs.tag = activeTags;
       if (showArchived) filterArgs.archived = true;
@@ -448,17 +454,17 @@ export class WebUi {
         if (!bar && !mr) return '';
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
-      const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+      const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
       const shell = `<div class="mx-feed-shell${panelCollapsed ? ' mx-panel-collapsed' : ''}">` +
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order) +
+        filterBar(url, '/', q, isAdmin, order, scope) +
         pagerWrap(topPager, 'top') +
-        hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters }) +
+        hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope }) +
         pagerWrap(bottomPager, 'bottom') +
         `</div></div>`;
-      return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed });
+      return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed, setCookie: scopeCookie });
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
@@ -850,6 +856,7 @@ function filterBar(
   q = '',
   isAdmin = false,
   order: 'relevant' | 'newest' | 'important' = 'newest',
+  scope: TimeScope = DEFAULT_WEB_SCOPE,
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -858,7 +865,22 @@ function filterBar(
   const isStarred = starredParam === 'true';
   const isArchived = archivedParam === 'true';
   const activeTags = normTags(url.searchParams.getAll('tag'));
-  const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+  const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+
+  const primaryScopes = TIME_SCOPES.filter(s => s.primary);
+  const moreScopes = TIME_SCOPES.filter(s => !s.primary);
+  const activeMore = moreScopes.find(s => s.key === scope) ?? null;
+  const scopeButtons = primaryScopes.map(s => {
+    const active = scope === s.key;
+    const cls = active ? 'btn-primary' : 'btn-outline-secondary';
+    return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls} mx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
+  }).join('');
+  const scopeDropdown = `<details class="mx-more-menu mx-scope-menu d-inline-block">` +
+    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : '…'}</summary>` +
+    `<div class="dropdown-menu dropdown-menu-start mx-more-dropdown">` +
+      moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join('') +
+    `</div></details>`;
+  const scopeSwitch = `<div class="d-inline-flex align-items-center gap-1" data-mx-scope-switch role="group" aria-label="Time scope"><div class="btn-group btn-group-sm">${scopeButtons}</div>${scopeDropdown}</div>`;
 
   const orderButtons = q
     ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
@@ -884,7 +906,7 @@ function filterBar(
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
     `</div></details>`;
-  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', ...(isAdmin ? ['archived'] : [])];
+  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
     return val ? `<input type=hidden name=${k} value="${esc(val)}">` : '';
@@ -894,11 +916,13 @@ function filterBar(
   const activeTagChips = activeTags.map(t =>
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
+  const clearHref = scope !== DEFAULT_WEB_SCOPE ? `${action}?since=${DEFAULT_WEB_SCOPE}` : action;
 
   return `<div class="card mb-2"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
+    ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
-    ${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
+    ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
   </div></div></div>`;
 }
 
@@ -1027,16 +1051,28 @@ function hits(
   list: any[],
   form?: () => string,
   backUrl: string | null = null,
-  opts: { canVote: boolean; isAdmin: boolean; q?: string; order?: string; url?: URL; hasFilters?: boolean } = { canVote: false, isAdmin: false },
+  opts: { canVote: boolean; isAdmin: boolean; q?: string; order?: string; url?: URL; hasFilters?: boolean; scope?: TimeScope } = { canVote: false, isAdmin: false },
 ): string {
   if (!list.length) {
     const q = opts.q ?? '';
+    if (!q && opts.scope && opts.scope !== 'all') {
+      const phrase = scopeInfo(opts.scope).phrase;
+      const wider: { key: TimeScope; label: string } | null =
+        opts.scope === '1w' || opts.scope === '2w' ? { key: '1m', label: 'Show 1 month' }
+          : opts.scope === '1m' ? { key: '3m', label: 'Show 3 months' }
+            : null;
+      const u = opts.url ?? new URL('http://localhost/');
+      const widerLink = wider ? ` · <a href="${esc(toggleHref(u, '/', 'since', wider.key))}">${wider.label}</a>` : '';
+      const allLink = ` · <a href="${esc(toggleHref(u, '/', 'since', 'all'))}">Show all</a>`;
+      return `<div class="card"><div class="card-body text-secondary py-4 text-center">Nothing in ${esc(phrase)}${widerLink}${allLink}</div></div>`;
+    }
     const clearBtns: string[] = [];
     if (q && opts.url) {
       clearBtns.push(`<a href="${esc(toggleHref(opts.url, '/', 'q', null))}" class="btn btn-outline-secondary btn-sm">Remove search</a>`);
     }
     if (opts.hasFilters) {
-      clearBtns.push(`<a href="/" class="btn btn-primary btn-sm">Clear filters</a>`);
+      const clearHref = opts.scope && opts.scope !== DEFAULT_WEB_SCOPE ? `/?since=${DEFAULT_WEB_SCOPE}` : '/';
+      clearBtns.push(`<a href="${clearHref}" class="btn btn-primary btn-sm">Clear filters</a>`);
     } else {
       clearBtns.push(`<a href="/add" class="btn btn-primary btn-sm">Add something</a>`);
     }
@@ -1374,8 +1410,8 @@ function head(title: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
 }
 
-function htmlResponse(html: string, status = 200): Response {
-  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' } });
+function htmlResponse(html: string, status = 200, setCookie?: string): Response {
+  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store', ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
 }
 
 const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 320 200" width="320" height="200" fill="none" role="img" aria-label="Memex connected knowledge trails illustration">
@@ -1462,6 +1498,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
               <dt class="col-4"><kbd>g</kbd> <kbd>t</kbd></dt><dd class="col-8 mb-1">Status</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>,</kbd></dt><dd class="col-8 mb-1">Categories</dd>
               <dt class="col-4"><kbd>w</kbd></dt><dd class="col-8 mb-1">Full width</dd>
+              <dt class="col-4"><kbd>t</kbd></dt><dd class="col-8 mb-1">Time scope</dd>
             </dl>
           </div>
           <div class="col-sm-6">
@@ -1484,7 +1521,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; setCookie?: string } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
   const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => {
@@ -1520,5 +1557,5 @@ function page(
       <div class="page-body"><div class="${ctr}" data-mx-container>${body}</div></div>
     </div>
   </div>${SHORTCUTS_MODAL}</body></html>`;
-  return htmlResponse(html, status);
+  return htmlResponse(html, status, opts.setCookie);
 }

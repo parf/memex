@@ -716,6 +716,14 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       toggleWide();
       return;
     }
+    if (key === 't') {
+      var scopeEl = document.querySelector('[data-mx-scope-switch] a[aria-current="true"], [data-mx-scope-switch] a, [data-mx-scope-switch] summary');
+      if (scopeEl instanceof HTMLElement) {
+        e.preventDefault();
+        scopeEl.focus();
+      }
+      return;
+    }
 
     var cards = getCards();
     if (cards.length) {

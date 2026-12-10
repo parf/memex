@@ -2176,3 +2176,54 @@ test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, so
 
   await core.close();
 });
+
+test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch + mx_scope cookie + empty state + t shortcut', async () => {
+  const { core, req, admin } = await setup();
+  const recent = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'p-1', contentHash: 'ph-1', title: 'Fresh Note', body: 'recent content',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('recent content'), truncated: false },
+  });
+  const old = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'p-2', contentHash: 'ph-2', title: 'Old Note', body: 'old content',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('old content'), truncated: false },
+  });
+  await core.store.db.query(`update items set created_at = now() - interval '45 days' where id = $1`, [old.id]);
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  // Default web scope is 2W: shows Fresh Note, hides 45-day-old Old Note; navbar [?] before [+ Add]; "Archived" switch
+  const defRes = await req('/', { headers: { cookie: sidCookie } });
+  const defHtml = await defRes.text();
+  expect(defHtml).toContain('Fresh Note');
+  expect(defHtml).not.toContain('Old Note');
+  expect(defHtml.indexOf('data-shortcuts-open')).toBeLessThan(defHtml.indexOf('href="/add"'));
+  expect(defHtml).toContain('data-tip="Include archived items"');
+  expect(defHtml).toContain('data-mx-scope-switch');
+  expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
+  expect(defHtml).toContain('data-tip="More periods">…<');
+  expect(defHtml).toContain('<kbd>t</kbd>');
+
+  // ?since=3m overrides default, shows both, sets mx_scope=3m cookie, highlights "3M ▾" in dropdown summary
+  const m3Res = await req('/?since=3m', { headers: { cookie: sidCookie } });
+  expect(m3Res.headers.get('set-cookie')).toContain('mx_scope=3m');
+  const m3Html = await m3Res.text();
+  expect(m3Html).toContain('Fresh Note');
+  expect(m3Html).toContain('Old Note');
+  expect(m3Html).toContain('3M ▾</summary>');
+  expect(m3Html).toContain('href="/?since=2w"'); // Clear resets to 2W
+
+  // mx_scope=all cookie remembered server-side without ?since=
+  const cookieAllHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_scope=all` } })).text();
+  expect(cookieAllHtml).toContain('Old Note');
+  expect(cookieAllHtml).toContain('All ▾</summary>');
+
+  // Empty state for 2W when all items are older: "Nothing in the last 2 weeks · Show 1 month · Show all"
+  await core.store.db.query(`update items set created_at = now() - interval '45 days' where id = $1`, [recent.id]);
+  const emptyHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
+  expect(emptyHtml).toContain('Nothing in the last 2 weeks');
+  expect(emptyHtml).toContain('Show 1 month</a>');
+  expect(emptyHtml).toContain('Show all</a>');
+
+  await core.close();
+});
