@@ -90,7 +90,11 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.until) add(`${alias}.created_at < ?`, o.until);
   if (o.parentId !== undefined) add(`${alias}.parent_id = ?`, o.parentId);
   // M30: membership in the item's category list (only entries of at least 0.30 are stored); served by items_cat_list
-  if (o.category) add(`${alias}.extra #> '{enrich,categorize,list}' @> jsonb_build_array(jsonb_build_object('category', ?::text))`, o.category);
+  if (o.category === '__uncategorized__') {
+    w.push(`(jsonb_typeof(coalesce(${alias}.extra #> '{enrich,categorize,list}', 'null'::jsonb)) <> 'array' or (${alias}.extra #> '{enrich,categorize,list}') = '[]'::jsonb)`);
+  } else if (o.category) {
+    add(`${alias}.extra #> '{enrich,categorize,list}' @> jsonb_build_array(jsonb_build_object('category', ?::text))`, o.category);
+  }
   if (o.minImportance !== undefined) add(`coalesce((${alias}.extra->'enrich'->'rank'->>'importance')::int, 0) >= ?`, o.minImportance);
   if (o.read !== undefined || o.starred !== undefined) {
     params.push(p.user);
@@ -253,20 +257,78 @@ export class Items {
     return r.rows[0].n;
   }
 
-  /** Visibility-filtered item counts per source and per category (same filter as feed/search). */
-  async facets(p: Principal, o: { includeArchived?: boolean } = {}): Promise<{ sources: { name: string; count: number }[]; categories: { name: string; count: number }[] }> {
+  /**
+   * Visibility-filtered item counts per source, category (+ uncategorized), kind, route, and total.
+   * Each facet dimension applies all OTHER active filters plus optional keyword query `q`.
+   * Note: under `q`, counts use keyword match (`tsv @@ websearch_to_tsquery`) as an approximation
+   * of hybrid search (keyword + vector), keeping facet counts and result-range `total` on the same basis.
+   */
+  async facets(
+    p: Principal,
+    o: ListOptions & { q?: string } = {},
+  ): Promise<{
+    sources: { name: string; title?: string; count: number }[];
+    categories: { name: string; count: number }[];
+    uncategorized: number;
+    kinds: { name: string; count: number }[];
+    routes: { name: string; count: number }[];
+    total: number;
+  }> {
+    const q = o.q?.trim() || '';
+    const buildWhere = (opts: ListOptions, params: unknown[]) => {
+      const base = filterSql(p, opts, params);
+      if (!q) return base;
+      params.push(q);
+      return `i.tsv @@ websearch_to_tsquery('simple',$${params.length}) and ${base}`;
+    };
+
+    // Total matching ALL active filters
+    const tp: unknown[] = [];
+    const tWhere = buildWhere(o, tp);
+    const totalRes = await this.db.query<{ n: number }>(`select count(*)::int as n from items i where ${tWhere}`, tp);
+
+    // Sources (excluding source filter, joined with sources table for optional display title)
     const sp: unknown[] = [];
-    const sWhere = filterSql(p, { includeArchived: o.includeArchived }, sp);
-    const sources = await this.db.query<{ name: string; count: number }>(
-      `select i.source as name, count(*)::int as count from items i where ${sWhere} group by i.source order by count desc, name asc`, sp);
+    const sWhere = buildWhere({ ...o, source: undefined }, sp);
+    const sourcesRes = await this.db.query<{ name: string; title: string | null; count: number }>(
+      `select i.source as name, nullif(s.settings->>'title', '') as title, count(*)::int as count
+       from items i left join sources s on s.name = i.source
+       where ${sWhere} group by i.source, s.settings->>'title' order by count desc, name asc`, sp);
+    const sources = sourcesRes.rows.map(r => (r.title ? { name: r.name, title: r.title, count: r.count } : { name: r.name, count: r.count }));
+
+    // Categories + uncategorized (excluding category filter)
     const cp: unknown[] = [];
-    const cWhere = filterSql(p, { includeArchived: o.includeArchived }, cp);
+    const cWhere = buildWhere({ ...o, category: undefined }, cp);
     const categories = await this.db.query<{ name: string; count: number }>(
       `select c->>'category' as name, count(*)::int as count
        from items i, jsonb_array_elements(case when jsonb_typeof(i.extra #> '{enrich,categorize,list}') = 'array' then i.extra #> '{enrich,categorize,list}' else '[]'::jsonb end) c
        where ${cWhere} and coalesce(c->>'category', '') <> ''
        group by name order by count desc, name asc`, cp);
-    return { sources: sources.rows, categories: categories.rows };
+    const up: unknown[] = [];
+    const uWhere = buildWhere({ ...o, category: undefined }, up);
+    const uncatRes = await this.db.query<{ n: number }>(
+      `select count(*)::int as n from items i where ${uWhere} and (jsonb_typeof(coalesce(i.extra #> '{enrich,categorize,list}', 'null'::jsonb)) <> 'array' or (i.extra #> '{enrich,categorize,list}') = '[]'::jsonb)`, up);
+
+    // Kinds (excluding kind filter)
+    const kp: unknown[] = [];
+    const kWhere = buildWhere({ ...o, kind: undefined }, kp);
+    const kinds = await this.db.query<{ name: string; count: number }>(
+      `select i.kind as name, count(*)::int as count from items i where ${kWhere} group by i.kind order by count desc, name asc`, kp);
+
+    // Routes (excluding route filter)
+    const rp: unknown[] = [];
+    const rWhere = buildWhere({ ...o, route: undefined }, rp);
+    const routes = await this.db.query<{ name: string; count: number }>(
+      `select i.route as name, count(*)::int as count from items i where ${rWhere} and coalesce(i.route, '') <> '' group by i.route order by count desc, name asc`, rp);
+
+    return {
+      sources,
+      categories: categories.rows,
+      uncategorized: uncatRes.rows[0]?.n ?? 0,
+      kinds: kinds.rows,
+      routes: routes.rows,
+      total: totalRes.rows[0]?.n ?? 0,
+    };
   }
 
   /** Visible non-archived items that share an original content_hash (D40) or near-copy link with id. */

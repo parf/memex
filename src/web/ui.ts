@@ -212,16 +212,27 @@ export class WebUi {
         const back = v('back');
         if (op === 'archive') {
           this.notices.set(noticeKey, { kind: 'archived', id, title: itemTitle });
-          return redirect(safeLocalBack(back, '/'));
+          return redirect(safeLocalBackWithAnchor(back, '/', id));
         }
         if (op === 'unarchive') {
           this.notices.set(noticeKey, { kind: 'unarchived', id, title: itemTitle });
-          return redirect(safeLocalBack(back, `/item/${id}`));
+          return redirect(safeLocalBackWithAnchor(back, `/item/${id}`, id));
         }
         if (op === 'vote' || op === 'mark') {
-          return redirect(safeLocalBack(back, `/item/${id}`));
+          return redirect(safeLocalBackWithAnchor(back, `/item/${id}`, id));
+        }
+        if (op === 'research' && back) {
+          return redirect(safeLocalBackWithAnchor(back, `/item/${id}`, id));
         }
         return redirect(`/item/${id}`);
+      }
+      if (path === '/feed/mark-read') {
+        const rawIds = (v('ids') ?? '').split(',').map(x => Number(x.trim())).filter(n => Number.isInteger(n) && n > 0).slice(0, 100);
+        if (rawIds.length) {
+          const r = await call('mark', { ids: rawIds, read: true });
+          if (!r.ok) return err(r);
+        }
+        return redirect(safeLocalBack(v('back'), '/'));
       }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
@@ -331,22 +342,65 @@ export class WebUi {
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
       const showArchived = isAdmin && url.searchParams.get('archived') === 'true';
-      const args: Record<string, unknown> = { limit: pageSize + 1, offset: (pageNum - 1) * pageSize };
-      for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
-      if (showArchived) args.archived = true;
+      const orderParam = url.searchParams.get('order') ?? '';
+      const order = q
+        ? (orderParam === 'newest' || orderParam === 'important' ? orderParam : 'relevant')
+        : (orderParam === 'important' ? 'important' : 'newest');
+      const filterArgs: Record<string, unknown> = {};
+      for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
+      if (showArchived) filterArgs.archived = true;
+      const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
       if (q) args.q = q;
-      else { const order = url.searchParams.get('order'); if (order) args.order = order; }
-      const [r, fac] = await Promise.all([call(q ? 'search' : 'feed', args), call('facets', showArchived ? { archived: true } : {})]);
+      const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}) };
+      const [r, fac, srcsRes] = await Promise.all([
+        call(q ? 'search' : 'feed', args),
+        call('facets', facetArgs),
+        isAdmin ? call('sources') : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+      ]);
       if (!r.ok) return err(r);
       const rows = r.data as any[];
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
-      const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      const total = feedTotal(url, facets, q);
+      const facets: Facets = fac.ok
+        ? { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0, ...(fac.data as Partial<Facets>) }
+        : { sources: [], categories: [], uncategorized: 0, kinds: [], routes: [], total: 0 };
+      const sourceStatus = new Map<string, 'ok' | 'paused' | 'error'>();
+      if (isAdmin && srcsRes.ok) {
+        for (const src of ((srcsRes.data as any)?.sources ?? [])) {
+          sourceStatus.set(src.name, src.last_error ? 'error' : !src.enabled ? 'paused' : 'ok');
+        }
+      }
+      const total = typeof facets.total === 'number' ? facets.total : null;
+      const startIdx = items.length > 0 ? (pageNum - 1) * pageSize + 1 : 0;
+      const endIdx = items.length > 0 ? startIdx + items.length - 1 : 0;
+      const rangeText = items.length === 0
+        ? (total !== null ? `0 of ${total}` : '0 items')
+        : total !== null ? `${startIdx}–${endIdx} of ${total}` : `${startIdx}–${endIdx}${hasNext ? '+' : ''}`;
+      const panelCollapsed = cookie(req, 'mx_panel') === '0';
+      const closedSections = new Set(decodeURIComponent(cookie(req, 'mx_panel_sec') ?? '').split(',').filter(Boolean));
       const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
       const topPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'top');
       const bottomPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'bottom');
-      return P('Feed', noticeHtml + filterBar(url, '/', facets, q, isAdmin) + topPager + hits(items, form, currentUrl, { canVote, isAdmin }) + bottomPager, 200, '/');
+      const unreadIds = items.filter(it => !it.read).map(it => it.id);
+      const markReadBtn = () => isAdmin && unreadIds.length
+        ? `<form method=post action="/feed/mark-read" class="memex-inline">${hidden(form())}<input type=hidden name=ids value="${unreadIds.join(',')}"><input type=hidden name=back value="${esc(currentUrl)}"><button class="btn btn-outline-secondary btn-sm memex-icon-btn" title="Mark items on this page read">${icon('checks')}Mark page read</button></form>`
+        : '';
+      const pagerWrap = (bar: string, pos: 'top' | 'bottom') => {
+        const mr = markReadBtn();
+        if (!bar && !mr) return '';
+        return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
+      };
+      const hasFilters = Boolean(q || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+      const shell = `<div class="mx-feed-shell${panelCollapsed ? ' mx-panel-collapsed' : ''}">` +
+        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
+        `<div class="mx-feed-main">` +
+        noticeHtml +
+        filterBar(url, '/', q, isAdmin, rangeText, panelCollapsed, order) +
+        pagerWrap(topPager, 'top') +
+        hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters }) +
+        pagerWrap(bottomPager, 'bottom') +
+        `</div></div>`;
+      return P('Feed', shell, 200, '/');
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
@@ -506,7 +560,14 @@ const hidden = (f: string) => `<input type=hidden name=_f value="${f}">`;
 const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
 
 function safeLocalBack(raw: string | null | undefined, fallback: string): string {
-  return raw && /^\/(?!\/)/.test(raw) ? raw : fallback;
+  const clean = typeof raw === 'string' ? raw.split('#')[0] : '';
+  return clean && /^\/(?!\/)/.test(clean) ? clean : fallback;
+}
+
+function safeLocalBackWithAnchor(raw: string | null | undefined, fallback: string, anchorId: number): string {
+  const clean = typeof raw === 'string' ? raw.split('#')[0] : '';
+  if (clean && /^\/(?!\/)/.test(clean)) return `${clean}#i${anchorId}`;
+  return fallback;
 }
 
 function refererBack(req: Request, currentUrl: URL, excludePath: string): string | null {
@@ -549,14 +610,59 @@ function deleteConfirmView(it: any, form: () => string, backUrl: string): string
   </div></div>`;
 }
 
-interface FacetBucket { name: string; count: number }
-interface Facets { sources: FacetBucket[]; categories: FacetBucket[] }
+interface FacetBucket { name: string; title?: string; count: number }
+interface Facets {
+  sources: FacetBucket[];
+  categories: FacetBucket[];
+  uncategorized: number;
+  kinds: FacetBucket[];
+  routes: FacetBucket[];
+  total: number;
+}
 
-function facetSelect(name: string, label: string, buckets: FacetBucket[], selected: string): string {
-  const seen = new Set(buckets.map(b => b.name));
-  const opts = buckets.map(b => `<option value="${esc(b.name)}"${selected === b.name ? ' selected' : ''}>${esc(b.name)} (${b.count})</option>`);
-  if (selected && !seen.has(selected)) opts.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} (0)</option>`);
-  return `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${label}" data-autosubmit><option value="">${label}</option>${opts.join('')}</select></div>`;
+function kindIcon(kind: string): string {
+  switch (kind) {
+    case 'mail': return icon('mail');
+    case 'message': return icon('message');
+    case 'file': return icon('file-text');
+    case 'page': return icon('world');
+    case 'report': return icon('report');
+    default: return icon('note');
+  }
+}
+
+export function highlightSnippet(raw: string): string {
+  // Escape all HTML first, then convert only Postgres ts_headline <b>...</b> markers to <mark>
+  return esc(raw).replace(/&lt;b&gt;([\s\S]*?)&lt;\/b&gt;/g, '<mark>$1</mark>');
+}
+
+export function relativeDate(iso: string, nowMs = Date.now()): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return String(iso ?? '').slice(0, 10);
+  const diffSec = Math.floor((nowMs - ts) / 1000);
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return 'Yesterday';
+  if (diffDay < 7) return `${diffDay}d ago`;
+  const d = new Date(ts);
+  const now = new Date(nowMs);
+  const sameYear = d.getUTCFullYear() === now.getUTCFullYear();
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }), timeZone: 'UTC' });
+}
+
+function dayHeaderLabel(iso: string, now = new Date()): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return String(iso ?? '').slice(0, 10) || 'Unknown';
+  const d = new Date(ts);
+  const dayKey = (x: Date) => `${x.getUTCFullYear()}-${x.getUTCMonth()}-${x.getUTCDate()}`;
+  if (dayKey(d) === dayKey(now)) return 'Today';
+  const y = new Date(now.getTime() - 864e5);
+  if (dayKey(d) === dayKey(y)) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
 function toggleHref(url: URL, basePath: string, key: string, val: string | null): string {
@@ -567,36 +673,121 @@ function toggleHref(url: URL, basePath: string, key: string, val: string | null)
   return s ? `${basePath}?${s}` : basePath;
 }
 
-function filterBar(url: URL, action: string, facets: Facets, q = '', isAdmin = false): string {
-  const sel = (name: string, opts: readonly string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}" data-autosubmit><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
-  const orderParam = url.searchParams.get('order') ?? '';
+function facetPanel(
+  url: URL,
+  basePath: string,
+  facets: Facets,
+  opts: { isAdmin: boolean; sourceStatus: Map<string, 'ok' | 'paused' | 'error'>; closedSections: Set<string> },
+): string {
+  const renderSection = (
+    secKey: string,
+    title: string,
+    paramKey: string,
+    items: { value: string; label: string; count: number; prefixHtml?: string }[],
+  ) => {
+    const selected = url.searchParams.get(paramKey) ?? '';
+    const openAttr = opts.closedSections.has(secKey) ? '' : ' open';
+    const seen = new Set(items.map(i => i.value));
+    const list = [...items];
+    if (selected && !seen.has(selected)) {
+      list.unshift({ value: selected, label: selected === '__uncategorized__' ? 'Uncategorized' : selected, count: 0 });
+    }
+    const allActive = !selected;
+    const rows = [
+      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link${allActive ? ' active' : ''}"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">All</span></a></li>`,
+      ...list.map(it => {
+        const active = selected === it.value;
+        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mx-facet-label">${it.prefixHtml ?? ''}${esc(it.label)}</span><span class="badge bg-secondary-lt">${it.count}</span></a></li>`;
+      }),
+    ].join('');
+    return `<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}</ul></details>`;
+  };
+
+  const catItems = facets.categories.map(b => ({ value: b.name, label: b.name, count: b.count }));
+  if (facets.uncategorized > 0 || url.searchParams.get('category') === '__uncategorized__') {
+    catItems.push({ value: '__uncategorized__', label: 'Uncategorized', count: facets.uncategorized });
+  }
+
+  const srcItems = facets.sources.map(b => {
+    let dot = '';
+    if (opts.isAdmin) {
+      const st = opts.sourceStatus.get(b.name);
+      if (st) {
+        const cls = st === 'error' ? 'bg-danger' : st === 'paused' ? 'bg-warning' : 'bg-green';
+        const lbl = st === 'error' ? 'error' : st === 'paused' ? 'paused' : 'ok';
+        dot = `<span class="mx-src-dot ${cls}" title="Source ${lbl}" aria-label="Source ${lbl}"></span>`;
+      }
+    }
+    return { value: b.name, label: b.title || b.name, count: b.count, prefixHtml: dot };
+  });
+
+  const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
+  const routeItems = facets.routes.map(b => ({ value: b.name, label: b.name, count: b.count }));
+
+  const body = renderSection('category', 'Category', 'category', catItems) +
+    renderSection('source', 'Source', 'source', srcItems) +
+    renderSection('kind', 'Kind', 'kind', kindItems) +
+    renderSection('route', 'Route', 'route', routeItems);
+
+  return `<aside id="mx-facets-drawer" class="mx-panel offcanvas-xl offcanvas-start" tabindex="-1" aria-label="Facets">
+    <div class="offcanvas-header border-bottom">
+      <h2 class="offcanvas-title h4 mb-0">Filters</h2>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#mx-facets-drawer" aria-label="Close"></button>
+    </div>
+    <div class="offcanvas-body">
+      <div class="card w-100"><div class="card-body p-2">${body}</div></div>
+    </div>
+  </aside>`;
+}
+
+function filterBar(
+  url: URL,
+  action: string,
+  q = '',
+  isAdmin = false,
+  rangeText = '',
+  panelCollapsed = false,
+  order: 'relevant' | 'newest' | 'important' = 'newest',
+): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
   const archivedParam = isAdmin ? (url.searchParams.get('archived') ?? '') : '';
-  const isImportant = orderParam === 'important';
   const isUnread = readParam === 'false';
   const isStarred = starredParam === 'true';
   const isArchived = archivedParam === 'true';
   const hasFilters = Boolean(q || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
-  const orderToggle = q ? '' : `<div class="col-auto"><div class="btn-group btn-group-sm" role="group" aria-label="Order">` +
-    `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${!isImportant ? 'btn-primary' : 'btn-outline-secondary'}"${!isImportant ? ' aria-current="true"' : ''}>Newest</a>` +
-    `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${isImportant ? 'btn-primary' : 'btn-outline-secondary'}"${isImportant ? ' aria-current="true"' : ''}>Important</a>` +
-    `</div></div>`;
-  const readToggle = `<div class="col-auto"><div class="btn-group btn-group-sm" role="group" aria-label="Read">` +
+  const mobilePanelBtn = `<button type="button" class="btn btn-outline-secondary btn-sm btn-icon d-xl-none" data-bs-toggle="offcanvas" data-bs-target="#mx-facets-drawer" aria-controls="mx-facets-drawer" aria-label="Open filters" title="Open filters">${icon('menu-2')}</button>`;
+  const desktopPanelBtn = `<button type="button" class="btn btn-outline-secondary btn-sm btn-icon d-none d-xl-inline-flex" data-mx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-label="Toggle filter panel" title="Toggle panel (Ctrl+B or \\)">${icon(panelCollapsed ? 'layout-sidebar-left-expand' : 'layout-sidebar-left-collapse')}</button>`;
+
+  const orderButtons = q
+    ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'newest'))}" class="btn ${order === 'newest' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'newest' ? ' aria-current="true"' : ''}>Newest</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`
+    : `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order !== 'important' ? 'btn-primary' : 'btn-outline-secondary'}"${order !== 'important' ? ' aria-current="true"' : ''}>Newest</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'}"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`;
+  const orderToggle = `<div class="btn-group btn-group-sm" role="group" aria-label="Order">${orderButtons}</div>`;
+  const readToggle = `<div class="btn-group btn-group-sm" role="group" aria-label="Read">` +
     `<a href="${esc(toggleHref(url, action, 'read', null))}" class="btn ${!isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${!isUnread ? ' aria-current="true"' : ''}>All</a>` +
     `<a href="${esc(toggleHref(url, action, 'read', 'false'))}" class="btn ${isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${isUnread ? ' aria-current="true"' : ''}>Unread</a>` +
-    `</div></div>`;
-  const starSwitch = `<div class="col-auto"><a href="${esc(toggleHref(url, action, 'starred', isStarred ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a></div>`;
+    `</div>`;
+  const starSwitch = `<a href="${esc(toggleHref(url, action, 'starred', isStarred ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>`;
   const archivedSwitch = isAdmin
-    ? `<div class="col-auto"><a href="${esc(toggleHref(url, action, 'archived', isArchived ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a></div>`
+    ? `<a href="${esc(toggleHref(url, action, 'archived', isArchived ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a>`
     : '';
-  const keepHidden = `${!q && isImportant ? '<input type=hidden name=order value="important">' : ''}${readParam ? `<input type=hidden name=read value="${esc(readParam)}">` : ''}${isStarred ? '<input type=hidden name=starred value="true">' : ''}${isArchived ? '<input type=hidden name=archived value="true">' : ''}`;
+  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', ...(isAdmin ? ['archived'] : [])];
+  const keepHidden = hiddenKeys.map(k => {
+    const val = url.searchParams.get(k);
+    return val ? `<input type=hidden name=${k} value="${esc(val)}">` : '';
+  }).join('') + (url.searchParams.get('order') ? `<input type=hidden name=order value="${esc(url.searchParams.get('order')!)}">` : '');
 
-  return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}">${keepHidden}
-    <div class="input-group mb-2"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" aria-label="Search"><button class="btn btn-primary">Search</button>${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary">Clear</a>` : ''}</div>
-    <div class="row g-2 align-items-center">${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${sel('kind', ITEM_KINDS)}${sel('route', ROUTES)}<noscript><div class="col-auto"><button class="btn btn-outline-primary btn-sm">Filter</button></div></noscript></div>
-  </form></div></div>`;
+  return `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
+    ${mobilePanelBtn}${desktopPanelBtn}
+    <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
+    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}
+    ${rangeText ? `<span class="text-secondary small text-nowrap">${esc(rangeText)}</span>` : ''}
+    ${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
+  </div></div></div>`;
 }
 
 export function pageNumbers(current: number, totalPages: number | null): (number | '…')[] {
@@ -682,7 +873,7 @@ export function paginationBar(url: URL, basePath: string, o: PaginationOpts, pos
 
 interface Votes { up: number; down: number; mine: 'up' | 'down' | null }
 
-function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => string, backUrl: string | null, canVote: boolean): string {
+function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => string, backUrl: string | null, canVote: boolean, cardMode = false): string {
   const up = Number(raw?.up ?? 0);
   const down = Number(raw?.down ?? 0);
   const mine = raw?.mine === 'up' || raw?.mine === 'down' ? raw.mine : null;
@@ -693,8 +884,8 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   const back = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const upVal = mine === 'up' ? 'none' : 'up';
   const downVal = mine === 'down' ? 'none' : 'down';
-  const upCls = mine === 'up' ? 'btn btn-sm btn-success memex-icon-btn' : 'btn btn-sm btn-outline-secondary memex-icon-btn';
-  const downCls = mine === 'down' ? 'btn btn-sm btn-danger memex-icon-btn' : 'btn btn-sm btn-outline-secondary memex-icon-btn';
+  const upCls = `btn btn-sm ${mine === 'up' ? 'btn-success mx-act-pressed' : `btn-outline-secondary${cardMode ? ' mx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mx-act-btn' : ''}`;
+  const downCls = `btn btn-sm ${mine === 'down' ? 'btn-danger mx-act-pressed' : `btn-outline-secondary${cardMode ? ' mx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mx-act-btn' : ''}`;
   return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}<span>${up}</span></button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" title="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}<span>${down}</span></button></form>`;
 }
 
@@ -720,44 +911,101 @@ function displayItemTitle(it: any): string {
   return (typed ? it.title : (it.extra?.enrich?.summarize?.title || it.title)) || '(no title)';
 }
 
-function hits(list: any[], form?: () => string, backUrl: string | null = null, perms: { canVote: boolean; isAdmin: boolean } = { canVote: false, isAdmin: false }): string {
-  if (!list.length) return '<div class="card"><div class="card-body text-secondary">Nothing here.</div></div>';
+function hits(
+  list: any[],
+  form?: () => string,
+  backUrl: string | null = null,
+  opts: { canVote: boolean; isAdmin: boolean; q?: string; order?: string; url?: URL; hasFilters?: boolean } = { canVote: false, isAdmin: false },
+): string {
+  if (!list.length) {
+    const q = opts.q ?? '';
+    const clearBtns: string[] = [];
+    if (q && opts.url) {
+      clearBtns.push(`<a href="${esc(toggleHref(opts.url, '/', 'q', null))}" class="btn btn-outline-secondary btn-sm">Remove search</a>`);
+    }
+    if (opts.hasFilters) {
+      clearBtns.push(`<a href="/" class="btn btn-primary btn-sm">Clear filters</a>`);
+    } else {
+      clearBtns.push(`<a href="/add" class="btn btn-primary btn-sm">Add something</a>`);
+    }
+    const msg = q
+      ? `No results for "${esc(q)}".`
+      : opts.hasFilters
+        ? 'No items match these filters.'
+        : 'Nothing here yet.';
+    return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary mb-3">${msg}</p><div class="btn-list justify-content-center">${clearBtns.join('')}</div></div></div>`;
+  }
+
   const backField = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const delBack = backUrl ? `?back=${encodeURIComponent(backUrl)}` : '';
-  return `<div class="card"><div class="list-group list-group-flush">${list.map(h => {
+  const renderCard = (h: any) => {
     const unread = !h.read;
     const starred = Boolean(h.starred);
     const archived = Boolean(h.archived);
     const demoted = Boolean(h.demoted);
-    const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, perms.canVote) : '';
-    const actionsHtml = form && perms.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
-      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-shortcut-action="star">${icon('star', starred)}</button></form>` +
-      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
-      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
-      `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon btn-outline-danger" aria-label="Delete" title="Delete">${icon('trash')}</a>` +
+    const isReport = h.kind === 'report';
+    const citeCount = typeof h.citations_count === 'number' ? h.citations_count : null;
+    const starBtn = form && opts.isAdmin
+      ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mx-act-btn ${starred ? 'btn-warning' : 'btn-ghost-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
+      : (starred ? `<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">${icon('star', true)}</span>` : '');
+    const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, opts.canVote, true) : '';
+    const adminActions = form && opts.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon mx-act-btn btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
+      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mx-act-btn btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
+      `<form method=post action="/item/${h.id}/research" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mx-act-btn btn-outline-secondary" aria-label="Research this" title="Research this">${icon('flask')}</button></form>` +
+      `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon mx-act-btn btn-outline-danger" aria-label="Delete" title="Delete">${icon('trash')}</a>` +
       `</span>` : '';
-    return `<div class="list-group-item${demoted ? ' opacity-75' : ''}" data-shortcut-card>
-    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <div class="d-flex flex-wrap align-items-center gap-2">
-        ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span>' : ''}
-        <a data-shortcut-open href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(displayHitTitle(h))}</a>
-        ${starred ? `<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">${icon('star', true)}</span>` : ''}
-        ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
-        ${demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
-      </div>
-      <div class="d-flex flex-wrap align-items-center gap-2 text-secondary small">
-        <div class="d-flex flex-wrap align-items-center gap-1">
-          <span class="badge bg-azure-lt">${esc(h.kind)}</span>
-          ${catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : [])}
-          <span>${esc(h.source)}</span> · <span>${esc(String(h.created_at).slice(0, 10))}</span>
+    const summaryHtml = opts.q && h.snippet
+      ? `<p class="mx-summary mx-clamp-3 mb-2">${highlightSnippet(String(h.snippet))}</p>`
+      : (h.summary || h.snippet ? `<p class="mx-summary mx-clamp-3 mb-2">${esc(String(h.summary || h.snippet).replace(/<\/?b>/g, ''))}</p>` : '');
+
+    const tags: string[] = Array.isArray(h.tags) ? h.tags : [];
+    const shownTags = tags.slice(0, 2).map(t => `<span class="badge bg-secondary-lt">#${esc(t)}</span>`).join('');
+    const moreTags = tags.length > 2 ? `<span class="badge bg-secondary-lt">+${tags.length - 2}</span>` : '';
+    const catsHtml = catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : []);
+    const sourceLabel = h.source_title || h.source;
+    const fullTs = String(h.created_at ?? '');
+    const relDate = relativeDate(fullTs);
+
+    return `<article id="i${h.id}" class="card mx-card${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
+      <div class="card-body d-flex flex-column p-3">
+        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
+          <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
+            <span class="d-inline-flex align-items-center" title="${esc(h.kind)}">${kindIcon(h.kind)}</span>
+            ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span><span class="fw-medium text-primary">Unread</span>' : ''}
+            ${isReport ? `<span class="badge bg-purple-lt">Report${citeCount !== null ? ` · ${citeCount} source${citeCount === 1 ? '' : 's'}` : ''}</span>` : ''}
+            ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
+          </div>
+          ${starBtn}
         </div>
-        ${actionsHtml}
-        ${votesHtml}
+        <h3 class="mx-title mx-clamp-2 mb-2"><a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
+        ${summaryHtml}
+        <div class="mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
+            <span>${esc(sourceLabel)}</span>
+            <span>·</span>
+            <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
+            ${catsHtml}
+            ${shownTags}${moreTags}
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-1">${votesHtml}${adminActions}</div>
+        </div>
       </div>
-    </div>
-    ${h.summary || h.snippet ? `<div class="text-secondary small mt-1">${esc(String(h.summary ?? h.snippet).replace(/<\/?b>/g, ''))}</div>` : ''}
-  </div>`;
-  }).join('')}</div></div>`;
+    </article>`;
+  };
+
+  // Group by day headers in Newest order (when not searching)
+  if (!opts.q && opts.order === 'newest') {
+    const groups: { label: string; cards: string[] }[] = [];
+    for (const h of list) {
+      const label = dayHeaderLabel(String(h.created_at ?? ''));
+      const last = groups[groups.length - 1];
+      if (last && last.label === label) last.cards.push(renderCard(h));
+      else groups.push({ label, cards: [renderCard(h)] });
+    }
+    return groups.map(g => `<h2 class="mx-day-hdr">${esc(g.label)}</h2><div class="mx-grid">${g.cards.join('')}</div>`).join('');
+  }
+  return `<div class="mx-grid">${list.map(renderCard).join('')}</div>`;
 }
 
 const fmtCost = (c: unknown): string | null =>

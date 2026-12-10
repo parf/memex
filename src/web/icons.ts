@@ -18,7 +18,19 @@ export type IconName =
   | 'trash'
   | 'plus'
   | 'flask'
-  | 'chevron-down';
+  | 'chevron-down'
+  | 'mail'
+  | 'message'
+  | 'file-text'
+  | 'world'
+  | 'note'
+  | 'report'
+  | 'menu-2'
+  | 'layout-sidebar-left-collapse'
+  | 'layout-sidebar-left-expand'
+  | 'search'
+  | 'checks'
+  | 'x';
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down']);
 
@@ -37,6 +49,18 @@ export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'plus', filled: false },
   { name: 'flask', filled: false },
   { name: 'chevron-down', filled: false },
+  { name: 'mail', filled: false },
+  { name: 'message', filled: false },
+  { name: 'file-text', filled: false },
+  { name: 'world', filled: false },
+  { name: 'note', filled: false },
+  { name: 'report', filled: false },
+  { name: 'menu-2', filled: false },
+  { name: 'layout-sidebar-left-collapse', filled: false },
+  { name: 'layout-sidebar-left-expand', filled: false },
+  { name: 'search', filled: false },
+  { name: 'checks', filled: false },
+  { name: 'x', filled: false },
 ];
 
 const iconKey = (name: IconName, filled: boolean) => `${filled ? 'filled' : 'outline'}/${name}`;

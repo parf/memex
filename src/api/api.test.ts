@@ -358,6 +358,75 @@ test('source titles: add, set, clear, length/control validation, admin-only, aud
   await store.close();
 });
 
+test('feed-redesign backend: cross-filtered facets under q/filters/visibility, uncategorized, and batch mark ids[]', async () => {
+  const { api, admin, store } = await setup();
+  const raw = new TextEncoder().encode('x');
+  await api.call(admin, 'source', { action: 'set', name: 'note', title: 'Quick Notes' });
+  const a = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'fr-1', contentHash: 'h-fr-1', title: 'Sencha Guide', body: 'matcha sencha tea',
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    extra: {
+      enrich: {
+        categorize: { category: 'ai', list: [{ category: 'ai', weight: 0.9 }, { category: 'science', weight: 0.55 }] },
+        summarize: { title: 'Sencha Guide', summary: 'Steep at 70C.', tags: ['tea', 'green', 'japan'] },
+      },
+    },
+    original: { bytes: raw, truncated: false },
+  });
+  const b = await store.items.store({
+    kind: 'report', source: 'link', sourceKey: 'fr-2', contentHash: 'h-fr-2', title: 'Oolong Report', body: 'oolong tea study',
+    owner: 'owner', visibility: 'private', trust: 'trusted', route: 'content',
+    extra: { citations: [{ url: 'https://a.example' }, { url: 'https://b.example' }], enrich: { categorize: { category: null, list: [] } } },
+    original: { bytes: raw, truncated: false },
+  });
+
+  // Admin facets with no filter: sees both, multi-category item overlaps across ai & science, empty list counts as uncategorized
+  const fAll: any = await api.call(admin, 'facets', {});
+  expect(fAll.ok).toBe(true);
+  expect(fAll.data.total).toBe(2);
+  expect(fAll.data.uncategorized).toBe(1);
+  expect(fAll.data.categories).toEqual([{ name: 'ai', count: 1 }, { name: 'science', count: 1 }]);
+  expect(fAll.data.sources).toContainEqual({ name: 'note', title: 'Quick Notes', count: 1 });
+  expect(fAll.data.kinds).toEqual(expect.arrayContaining([{ name: 'note', count: 1 }, { name: 'report', count: 1 }]));
+
+  // Secondary category filter uses M30 list membership (@>)
+  const sciFeed: any = await api.call(admin, 'feed', { category: 'science' });
+  expect(sciFeed.ok).toBe(true);
+  expect(sciFeed.data.map((x: any) => x.id)).toEqual([a.id]);
+
+  // Cross-filtering: selecting source=note keeps other sources in sources[], narrows categories/kinds/total
+  const fNote: any = await api.call(admin, 'facets', { source: 'note' });
+  expect(fNote.data.total).toBe(1);
+  expect(fNote.data.sources).toHaveLength(2);
+  expect(fNote.data.uncategorized).toBe(0);
+  expect(fNote.data.kinds).toEqual([{ name: 'note', count: 1 }]);
+
+  // Uncategorized filter works in feed
+  const uncatFeed: any = await api.call(admin, 'feed', { category: '__uncategorized__' });
+  expect(uncatFeed.ok).toBe(true);
+  expect(uncatFeed.data.map((x: any) => x.id)).toEqual([b.id]);
+  expect(uncatFeed.data[0].citations_count).toBe(2);
+
+  // Keyword q narrows facets and respects M28 visibility
+  const fQ: any = await api.call(admin, 'facets', { q: 'tea' });
+  expect(fQ.data.total).toBe(2);
+  const c = client({ seesPrivate: false });
+  const fClientQ: any = await api.call(c, 'facets', { q: 'tea' });
+  expect(fClientQ.data.total).toBe(1);
+  expect(fClientQ.data.uncategorized).toBe(0);
+
+  // Batch mark ids[] marks only visible existing ids, skips missing silently, rejects >100
+  const mBatch: any = await api.call(admin, 'mark', { ids: [a.id, 999999], read: true });
+  expect(mBatch.ok).toBe(true);
+  expect(mBatch.data).toMatchObject({ marked: 1, ids: [a.id], read: true });
+  expect((await store.items.userState('owner', a.id)).read).toBe(true);
+  expect((await store.items.userState('owner', b.id)).read).toBe(false);
+  const mTooMany: any = await api.call(admin, 'mark', { ids: Array.from({ length: 101 }, (_, i) => i + 1), read: true });
+  expect(mTooMany.ok).toBe(false);
+  expect(mTooMany.error).toBe('bad-request');
+  await store.close();
+});
+
 test('unarchive op + Archive soft-delete: hidden everywhere when off, shown+marked when admin archived=true, ignored for non-admin, clears removed_upstream', async () => {
   const { api, admin, store } = await setup();
   const a = await store.items.store({

@@ -445,29 +445,29 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  // Feed page 1: 50 items, Next link to page=2, source/category dropdowns with counts, unread dot
+  // Feed page 1: 50 items, Next link to page=2, left facet panel with counts, unread dot
   const p1 = await (await req('/', { headers: cookie })).text();
   expect(p1).toContain('Paged note 50');
   expect(p1).not.toContain('Duplicate Alpha');
   expect(p1).toContain('href="/?page=2"');
-  expect(p1).toContain('note (52)');
-  expect(p1).toContain('ai (1)');
+  expect(p1).toContain('href="/?source=note"');
+  expect(p1).toContain('<span class="badge bg-secondary-lt">52</span>');
+  expect(p1).toContain('href="/?category=ai"');
   expect(p1).toContain('aria-label="Unread"');
 
-  // Feed page 2: remaining 2 items, starred badge on Duplicate Alpha, Previous link
+  // Feed page 2: remaining 2 items, starred button on Duplicate Alpha, Previous link
   const p2 = await (await req('/?page=2', { headers: cookie })).text();
   expect(p2).toContain('Duplicate Alpha');
   expect(p2).toContain('Duplicate Beta');
-  expect(p2).toContain('aria-label="Starred"');
+  expect(p2).toContain('aria-label="Unstar"');
   expect(p2).toContain('href="/"');
 
-  // Search query on / has source/category/kind filter selects with counts
+  // Search query on / has left facet panel links preserving q (no duplicate top selects)
   const searchHtml = await (await req('/?q=Duplicate', { headers: cookie })).text();
-  expect(searchHtml).toContain('<select name=source');
-  expect(searchHtml).toContain('note (52)');
-  expect(searchHtml).toContain('<select name=category');
-  expect(searchHtml).toContain('ai (1)');
-  expect(searchHtml).toContain('<select name=kind');
+  expect(searchHtml).not.toContain('<select name=source');
+  expect(searchHtml).toContain('href="/?q=Duplicate&amp;source=note"');
+  expect(searchHtml).toContain('href="/?q=Duplicate&amp;category=ai"');
+  expect(searchHtml).toContain('href="/?q=Duplicate&amp;kind=note"');
   expect(searchHtml).toContain('Duplicate Alpha');
 
   // Item page shows Duplicates card + route & category forms; submitting both persists
@@ -643,7 +643,7 @@ test('M15: read, unread and starred work through /item/:id/mark and survive relo
   expect(afterStar).toContain('Unstar');
   const feedHtml = await (await req('/?starred=true&read=true', { headers: cookie })).text();
   expect(feedHtml).toContain('Gyokuro Brewing');
-  expect(feedHtml).toContain('aria-label="Starred"');
+  expect(feedHtml).toContain('aria-label="Unstar"');
 
   // Mark unread + reload
   const rUnread = await req(`/item/${id}/mark`, {
@@ -788,12 +788,12 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
     body: new URLSearchParams({ _f: f1, value: 'up', back: '/?source=note' }),
   });
   expect(rUp.status).toBe(303);
-  expect(rUp.headers.get('location')).toBe('/?source=note');
+  expect(rUp.headers.get('location')).toBe(`/?source=note#i${second.id}`);
 
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
   expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
   expect(itemAfterUp).toContain('<span>1</span>');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success memex-icon-btn" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="true"');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mx-act-pressed memex-icon-btn" aria-label="Thumbs up" title="Thumbs up (+)" aria-pressed="true"');
   expect(itemAfterUp).toContain('Mark read');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
@@ -833,7 +833,8 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   expect(clientItem2).toContain('aria-label="Demoted"');
 
   const clientFeed2 = await (await req('/', { headers: clientCookie })).text();
-  expect(clientFeed2).toContain('aria-label="Demoted"');
+  expect(clientFeed2).toContain('mx-demoted');
+  expect(clientFeed2).not.toContain('opacity-75');
   // Demoted newer item (second) sorts after non-demoted older item (first)
   expect(clientFeed2.indexOf('First Tea Note')).toBeLessThan(clientFeed2.indexOf('Second Tea Note'));
   expect(first.id).toBeLessThan(second.id);
@@ -1181,11 +1182,12 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
   expect(feedHtml).toContain('name=q');
   expect(feedHtml).toContain('Alpha Oolong');
   expect(feedHtml).toContain('Beta Oolong');
-  expect(feedHtml).toContain('aria-label="Starred"');
-  // One-click switches (no selects for order, read, starred)
+  expect(feedHtml).toContain('aria-label="Unstar"');
+  // One-click switches (no selects for order, read, starred, source, category, kind, route)
   expect(feedHtml).not.toContain('<select name=order');
   expect(feedHtml).not.toContain('<select name=read');
   expect(feedHtml).not.toContain('<select name=starred');
+  expect(feedHtml).not.toContain('<select name=source');
   expect(feedHtml).toContain('aria-label="Order"');
   expect(feedHtml).toContain('aria-current="true">Newest</a>');
   expect(feedHtml).toContain('aria-current="true">All</a>');
@@ -1193,7 +1195,7 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
   expect(feedHtml).toContain('Starred</a>');
   expect(feedHtml).not.toContain('★');
 
-  // One-click switch links keep q and other filters while toggling only their own param; Order hidden when q active
+  // One-click switch links keep q and other filters while toggling only their own param; Relevant is default Order when q active
   const comboFeed = await (await req('/?source=note&order=important', { headers: cookie })).text();
   expect(comboFeed).toContain('aria-current="true">Important</a>');
   expect(comboFeed).toContain('href="/?source=note"'); // Newest clears order, keeps source
@@ -1201,7 +1203,7 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
   expect(comboFeed).toContain('href="/?source=note&amp;order=important&amp;starred=true"'); // Starred adds starred=true, keeps source+order
 
   const comboSearch = await (await req('/?q=oolong&source=note&starred=true', { headers: cookie })).text();
-  expect(comboSearch).not.toContain('aria-label="Order"'); // Order hidden during search
+  expect(comboSearch).toContain('aria-current="true">Relevant</a>'); // Relevant default during search
   expect(comboSearch).toContain('aria-pressed="true"');
   expect(comboSearch).toContain('icon-tabler-star memex-icon-filled');
   expect(comboSearch).toContain('Starred</a>');
@@ -1256,10 +1258,10 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
     }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
   }
   const sp1 = await (await req('/?q=senchapage', { headers: cookie })).text();
-  expect(sp1).toContain('1–50+ ·');
+  expect(sp1).toContain('1–50 of 52 ·');
   expect(sp1).toContain('q=senchapage&amp;page=2');
   const sp2 = await (await req('/?q=senchapage&page=2', { headers: cookie })).text();
-  expect(sp2).toContain('51–52 ·');
+  expect(sp2).toContain('51–52 of 52 ·');
   expect(sp2).toContain('Sencha Item');
   await core.close();
 });
@@ -1282,8 +1284,8 @@ test('title precedence: AI title wins when untyped; typed title wins over AI tit
 
   // Feed
   const feedHtml = await (await req('/', { headers: cookie })).text();
-  expect(feedHtml).toContain(`href="/item/${untyped.id}" class="text-reset fw-semibold">AI Generated Title</a>`);
-  expect(feedHtml).toContain(`href="/item/${typed.id}" class="text-reset fw-semibold">My Typed Title</a>`);
+  expect(feedHtml).toContain(`href="/item/${untyped.id}" class="text-reset">AI Generated Title</a>`);
+  expect(feedHtml).toContain(`href="/item/${typed.id}" class="text-reset">My Typed Title</a>`);
   expect(feedHtml).not.toContain('AI Title Should Lose');
 
   // Item pages (<title> and <h1>)
@@ -1525,11 +1527,9 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
 
-  // 2. Feed has Tabler SVG icons, hover/focus card actions for admin, Show archived switch, data-autosubmit, <noscript> fallback, NO raw ★/👍/👎
+  // 2. Feed has Tabler SVG icons, hover/focus card actions for admin, Show archived switch, NO raw ★/👍/👎
   const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
   expect(feedHtml).toContain('/assets/memex.js');
-  expect(feedHtml).toContain('data-autosubmit');
-  expect(feedHtml).toContain('<noscript>');
   expect(feedHtml).toContain('Show archived');
   expect(feedHtml).toContain('memex-card-actions');
   expect(feedHtml).toContain('icon-tabler-plus');
@@ -1543,14 +1543,14 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(feedHtml).not.toContain('👍');
   expect(feedHtml).not.toContain('👎');
 
-  // 3. Archive from feed with safe back -> redirects back to /?source=note with escaped notice "Archived: <title> · Undo"
+  // 3. Archive from feed with safe back -> redirects back to /?source=note#i<id> with escaped notice "Archived: <title> · Undo"
   const archTok = feedHtml.match(new RegExp(`action="/item/${a.id}/archive"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
   const archRes = await req(`/item/${a.id}/archive`, {
     method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ _f: archTok, back: '/?source=note' }),
   });
   expect(archRes.status).toBe(303);
-  expect(archRes.headers.get('location')).toBe('/?source=note');
+  expect(archRes.headers.get('location')).toBe(`/?source=note#i${a.id}`);
 
   const afterArch = await (await req('/?source=note', { headers: adminCookie })).text();
   expect(afterArch).toContain('Archived: <strong>Tea &lt;Script&gt; &amp; Co</strong> · ');
@@ -1785,5 +1785,95 @@ test('M32 UI fallback: empty summary shows body snippet (never duplicate title) 
   // RSS description falls back to snippet
   const feedXml = await (await req('/feed.xml', { token: admin })).text();
   expect(feedXml).toContain('<description>Steep at 90C for 45 seconds using a gaiwan.</description>');
+  await core.close();
+});
+
+test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies, card layout, highlights escaping, #i<id> anchor, mark-page-read', async () => {
+  const { highlightSnippet } = await import('./ui');
+  // 1. Highlight escaping: raw HTML escaped first, only <b> -> <mark>
+  const hl = highlightSnippet('Intro <script>alert(1)</script> <b>sencha</b> &amp; tea');
+  expect(hl).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(hl).toContain('<mark>sencha</mark>');
+  expect(hl).not.toContain('<script>');
+
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
+  const raw = new TextEncoder().encode('x');
+
+  // Set a human-readable source title
+  await core.command({ from: 'parf', body: JSON.stringify({ op: 'source', action: 'set', name: 'note', title: 'Quick Notes' }), message_id: 'fr-st' });
+
+  // Seed 2 items on page 1 + 1 report + 1 uncategorized
+  const a = await core.store.items.store({
+    kind: 'report', source: 'note', sourceKey: 'fr-a', contentHash: 'h-fr-a', title: 'Tea Research Report', body: 'matcha <script>bad()</script> findings',
+    owner: 'owner', visibility: 'private', trust: 'trusted', route: 'content',
+    extra: { citations: [{ url: 'https://a.example' }, { url: 'https://b.example' }], enrich: { categorize: { category: 'science' }, summarize: { title: 'Tea Research Report', summary: 'Matcha summary.', tags: ['tea', 'green', 'japan'] } } },
+    original: { bytes: raw, truncated: false },
+  });
+  const b = await core.store.items.store({
+    kind: 'note', source: 'link', sourceKey: 'fr-b', contentHash: 'h-fr-b', title: 'Uncat Note', body: 'matcha plain note',
+    owner: 'owner', visibility: 'private', trust: 'trusted', route: 'unclear',
+    original: { bytes: raw, truncated: false },
+  });
+
+  // 2. Left panel SSR open by default; mx_panel=0 collapses server-side; mx_panel_sec closes named section
+  const openHtml = await (await req('/?category=science', { headers: { cookie: sidCookie } })).text();
+  expect(openHtml).toContain('<div class="mx-feed-shell">');
+  expect(openHtml).toContain('id="mx-facets-drawer"');
+  expect(openHtml).not.toContain('<select name=source');
+  expect(openHtml).not.toContain('<select name=category');
+  expect(openHtml).not.toContain('<select name=kind');
+  expect(openHtml).not.toContain('<select name=route');
+  // Every facet link preserves other filters (category=science) and shows source title + status dot (admin)
+  expect(openHtml).toContain('href="/?category=science&amp;source=note"');
+  expect(openHtml).toContain('Quick Notes');
+  expect(openHtml).toContain('mx-src-dot');
+  expect(openHtml).toContain('href="/?category=__uncategorized__"');
+  expect(openHtml).toContain('Uncategorized');
+  // Card hooks, Report · N sources badge, <=2 tags + +1, day header
+  expect(openHtml).toContain(`id="i${a.id}"`);
+  expect(openHtml).toContain(`data-item-id="${a.id}"`);
+  expect(openHtml).toContain('Report · 2 sources');
+  expect(openHtml).toContain('class="hb p');
+  expect(openHtml).toContain('#tea');
+  expect(openHtml).toContain('#green');
+  expect(openHtml).toContain('+1');
+  expect(openHtml).toContain('mx-day-hdr');
+
+  const collapsedHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_panel=0; mx_panel_sec=route` } })).text();
+  expect(collapsedHtml).toContain('<div class="mx-feed-shell mx-panel-collapsed">');
+  expect(collapsedHtml).toContain('<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="route"><summary>');
+  expect(collapsedHtml).toContain('<details class="mx-facet-sec border-bottom mb-2" data-mx-sec="category" open>');
+
+  // 3. Search highlights escaped <mark> and Relevant default order
+  const qHtml = await (await req('/?q=matcha', { headers: { cookie: sidCookie } })).text();
+  expect(qHtml).toContain('<mark>matcha</mark>');
+  expect(qHtml).not.toContain('<script>bad()</script>');
+  expect(qHtml).toContain('aria-current="true">Relevant</a>');
+
+  // 4. Mark page read only marks the ids on that page
+  const pageHtml = await (await req('/?category=science', { headers: { cookie: sidCookie } })).text();
+  const mrTok = pageHtml.match(/action="\/feed\/mark-read"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const mrRes = await req('/feed/mark-read', {
+    method: 'POST',
+    headers: { cookie: sidCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: mrTok, ids: String(a.id), back: '/?category=science' }),
+  });
+  expect(mrRes.status).toBe(303);
+  expect(mrRes.headers.get('location')).toBe('/?category=science');
+  expect((await core.store.items.userState('owner', a.id)).read).toBe(true);
+  expect((await core.store.items.userState('owner', b.id)).read).toBe(false);
+
+  // 5. Empty state with one-click clear
+  const emptyHtml = await (await req('/?q=nonexistentwordxyz', { headers: { cookie: sidCookie } })).text();
+  expect(emptyHtml).toContain('No results for "nonexistentwordxyz".');
+  expect(emptyHtml).toContain('Clear filters');
+
+  // 6. memex.js registers ctrl+b, meta+b, and backslash through window.memexShortcuts.register
+  const mjs = await (await req('/assets/memex.js')).text();
+  expect(mjs).toContain("window.memexShortcuts.register('ctrl+b'");
+  expect(mjs).toContain("window.memexShortcuts.register('meta+b'");
+  expect(mjs).toContain("window.memexShortcuts.register('\\\\'");
   await core.close();
 });

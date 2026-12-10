@@ -166,7 +166,11 @@ export class Api {
       }
 
       // ---- find ----
-      case 'search': return search(store, p, str(a, 'q')!, filters(a, p), this.d.embedQuery ?? null);
+      case 'search': {
+        const order = str(a, 'order', false);
+        if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
+        return search(store, p, str(a, 'q')!, { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' }, this.d.embedQuery ?? null);
+      }
       case 'feed': {
         const order = str(a, 'order', false);
         if (order && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is newest or important');
@@ -188,7 +192,10 @@ export class Api {
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
       case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
       case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
-      case 'facets': return store.items.facets(p, { includeArchived: p.role === 'admin' && bool(a, 'archived') === true });
+      case 'facets': {
+        const q = str(a, 'q', false);
+        return store.items.facets(p, { ...filters(a, p), ...(q ? { q } : {}) });
+      }
       case 'runs': {
         const it = await this.item(p, a);
         const rows = await store.runs.ofItem(it.id);
@@ -220,9 +227,27 @@ export class Api {
 
       // ---- mark ----
       case 'mark': {
-        const it = await this.item(p, a);
         const read = bool(a, 'read'); const starred = bool(a, 'starred');
         if (read === undefined && starred === undefined) throw new Bad('bad-request', 'give read or starred');
+        if (Array.isArray(a.ids)) {
+          if (!a.ids.length || a.ids.length > 100) throw new Bad('bad-request', 'ids must have 1 to 100 items');
+          const seen = new Set<number>();
+          const ids: number[] = [];
+          for (const raw of a.ids) {
+            const n = typeof raw === 'number' ? raw : Number(raw);
+            if (!Number.isInteger(n) || n <= 0) throw new Bad('bad-request', 'ids must be positive integers');
+            if (!seen.has(n)) { seen.add(n); ids.push(n); }
+          }
+          const marked: number[] = [];
+          for (const id of ids) {
+            const it = await store.items.get(p, id);
+            if (!it) continue; // skip invisible or non-existent ids silently
+            await store.items.setUserState(p.user, it.id, { read, starred });
+            marked.push(it.id);
+          }
+          return { marked: marked.length, ids: marked, ...(read !== undefined ? { read } : {}), ...(starred !== undefined ? { starred } : {}) };
+        }
+        const it = await this.item(p, a);
         await store.items.setUserState(p.user, it.id, { read, starred });
         return store.items.userState(p.user, it.id);
       }
