@@ -695,3 +695,100 @@ test('M15: requests without a session are refused even from 127.0.0.1; cross-sit
   expect(count).toBe(0);
   await core.close();
 });
+
+test('M29 web: search starred filter narrows results and renders starred select', async () => {
+  const { core, req, admin } = await setup();
+  const a = await (await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'matcha ceremonial grade' }) })).json();
+  const b = await (await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'matcha culinary grade' }) })).json();
+  await core.store.items.setUserState('owner', a.data.id, { starred: true });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const all = await (await req('/search?q=matcha', { headers: cookie })).text();
+  expect(all).toContain('<select name=starred');
+  expect(all).toContain('matcha ceremonial grade');
+  expect(all).toContain('matcha culinary grade');
+
+  const onlyStarred = await (await req('/search?q=matcha&starred=true', { headers: cookie })).text();
+  expect(onlyStarred).toContain('matcha ceremonial grade');
+  expect(onlyStarred).not.toContain('matcha culinary grade');
+  expect(b.data.id).toBeTruthy();
+  await core.close();
+});
+
+test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & ordering, back redirect, and admin vs client controls', async () => {
+  const { core, req, admin, client } = await setup();
+  // Seed two public items so both admin and non-private client can view and vote on them
+  const first = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'v-1', contentHash: 'vh-1', title: 'First Tea Note', body: 'oolong first',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong first'), truncated: false },
+  });
+  const second = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'v-2', contentHash: 'vh-2', title: 'Second Tea Note', body: 'oolong second',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong second'), truncated: false },
+  });
+
+  // Admin: vote up from Feed with safe back URL -> redirects back, shows count + active toggle ('none')
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  const feed1 = await (await req('/?source=note', { headers: adminCookie })).text();
+  expect(feed1).toContain(`action="/item/${second.id}/vote"`);
+  expect(feed1).toContain('👍 0');
+  expect(feed1).toContain('👎 0');
+  const f1 = feed1.match(new RegExp(`action="/item/${second.id}/vote"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const rUp = await req(`/item/${second.id}/vote`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f1, value: 'up', back: '/?source=note' }),
+  });
+  expect(rUp.status).toBe(303);
+  expect(rUp.headers.get('location')).toBe('/?source=note');
+
+  const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
+  expect(itemAfterUp).toContain('👍 1');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success" aria-label="Thumbs up" aria-pressed="true"');
+  expect(itemAfterUp).toContain('Mark read');
+  expect(itemAfterUp).toContain('Star');
+  expect(itemAfterUp).not.toContain('aria-label="Demoted"');
+
+  // Toggle off ('none') and ensure unsafe back URL falls back to /item/<id>
+  const f2 = itemAfterUp.match(new RegExp(`action="/item/${second.id}/vote"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const rNone = await req(`/item/${second.id}/vote`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: f2, value: 'none', back: '//evil.example/phish' }),
+  });
+  expect(rNone.status).toBe(303);
+  expect(rNone.headers.get('location')).toBe(`/item/${second.id}`);
+
+  // Client: can vote down on the newer item (demotes it -> badge shown + sorts after First Tea Note),
+  // while admin-only mark/star/archive/route/category controls are hidden
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  const clientItem1 = await (await req(`/item/${second.id}`, { headers: clientCookie })).text();
+  expect(clientItem1).toContain(`action="/item/${second.id}/vote"`);
+  expect(clientItem1).toContain('Research this');
+  expect(clientItem1).not.toContain(`action="/item/${second.id}/mark"`);
+  expect(clientItem1).not.toContain(`action="/item/${second.id}/archive"`);
+  expect(clientItem1).not.toContain(`action="/item/${second.id}/route"`);
+  expect(clientItem1).not.toContain(`action="/item/${second.id}/category"`);
+
+  const fc = clientItem1.match(new RegExp(`action="/item/${second.id}/vote"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const rDown = await req(`/item/${second.id}/vote`, {
+    method: 'POST', headers: { ...clientCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fc, value: 'down' }),
+  });
+  expect(rDown.status).toBe(303);
+
+  const clientItem2 = await (await req(`/item/${second.id}`, { headers: clientCookie })).text();
+  expect(clientItem2).toContain('👎 1');
+  expect(clientItem2).toContain('aria-label="Demoted"');
+
+  const clientFeed2 = await (await req('/', { headers: clientCookie })).text();
+  expect(clientFeed2).toContain('aria-label="Demoted"');
+  // Demoted newer item (second) sorts after non-demoted older item (first)
+  expect(clientFeed2.indexOf('First Tea Note')).toBeLessThan(clientFeed2.indexOf('Second Tea Note'));
+  expect(first.id).toBeLessThan(second.id);
+  await core.close();
+});
