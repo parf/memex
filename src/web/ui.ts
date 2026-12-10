@@ -11,14 +11,20 @@ import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { isShortRequest } from '../research/marker.js';
-import { serveAsset } from './assets.js';
+import { assetUrl, serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
+import { icon } from './icons.js';
 import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 
 import { Sessions, SESSION_DAYS } from './sessions.js';
+
+type Notice =
+  | { kind: 'archived'; id: number; title: string }
+  | { kind: 'unarchived'; id: number; title: string }
+  | { kind: 'deleted'; title: string };
 
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -87,6 +93,7 @@ export interface WebUiMeta { version?: string; hostname?: string;
 
 export class WebUi {
   private readonly sessions: Sessions;
+  private readonly notices = new Map<string, Notice>();
   private readonly names: LocalNames;
   private readonly version: string;
   private readonly host: string;
@@ -102,21 +109,26 @@ export class WebUi {
     const path = url.pathname;
     // Static UI assets (Tabler CSS/JS + memex.css) are served before session auth so the
     // unauthenticated /login screen renders with Tabler styling. Still gated by gateway hostAllowed.
+    if (path === '/favicon.ico') {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
+      return new Response(null, { status: 302, headers: { location: assetUrl('memex-mark.svg'), 'cache-control': 'no-cache' } });
+    }
     if (path.startsWith('/assets/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('method not allowed', { status: 405 });
-      return serveAsset(path);
+      return serveAsset(path, url.searchParams.get('v'));
     }
     if (path === '/login') return req.method === 'POST' ? this.login(req) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host });
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
     if (!s) return redirect('/login');
+    const noticeKey = sha256(sid!);
     // the relay checks the token on every request: a refused (revoked) token ends its sessions
     const call = async (op: string, args: Record<string, unknown> = {}) => {
       const r = await this.relay(s.hash, 'web', op, args);
       if (!r.ok && r.message === 'no valid token') this.sessions.endToken(s.hash);
       return r;
     };
-    const form = () => { const f = randomBytes(12).toString('hex'); s.forms.add(f); if (s.forms.size > 200) s.forms.delete(s.forms.values().next().value!); return f; };
+    const form = () => { const f = randomBytes(12).toString('hex'); s.forms.add(f); if (s.forms.size > 1000) s.forms.delete(s.forms.values().next().value!); return f; };
     let statusCache: Promise<ApiResult> | null = null;
     const getStatus = () => (statusCache ??= call('status'));
     const confirmCount = async (): Promise<number | null> => {
@@ -167,18 +179,46 @@ export class WebUi {
         const unc = Number((r.data as any)?.unshared_private_citations ?? 0);
         return redirect(unc > 0 ? `/item/${id}?unshared_cites=${unc}&shared_group=${encodeURIComponent(group)}` : `/item/${id}`);
       }
-      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive|vote)$/);
+      const itemDel = path.match(/^\/item\/(\d+)\/delete$/);
+      if (itemDel) {
+        const id = Number(itemDel[1]);
+        const prev = await call('get', { id });
+        const title = prev.ok ? displayItemTitle(prev.data) : `#${id}`;
+        const r = await call('purge', { id });
+        if (!r.ok) return err(r);
+        this.notices.set(noticeKey, { kind: 'deleted', title });
+        const back = v('back');
+        return redirect(safeLocalBack(back, '/'));
+      }
+      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive|unarchive|vote)$/);
       if (im) {
         const id = Number(im[1]);
+        const op = im[2];
         const args: Record<string, unknown> = { id };
-        if (im[2] === 'mark') { const k = v('what'); if (k === 'read' || k === 'unread') args.read = k === 'read'; else args.starred = k === 'star'; }
-        if (im[2] === 'route') args.route = v('route');
-        if (im[2] === 'category') args.category = v('category');
-        if (im[2] === 'vote') args.value = v('value');
-        const r = await call(im[2], args);
+        if (op === 'mark') { const k = v('what'); if (k === 'read' || k === 'unread') args.read = k === 'read'; else args.starred = k === 'star'; }
+        if (op === 'route') args.route = v('route');
+        if (op === 'category') args.category = v('category');
+        if (op === 'vote') args.value = v('value');
+        let itemTitle = `#${id}`;
+        if (op === 'archive' || op === 'unarchive') {
+          const prev = await call('get', { id });
+          if (prev.ok) itemTitle = displayItemTitle(prev.data);
+        }
+        const r = await call(op, args);
+        if (!r.ok) return err(r);
         const back = v('back');
-        const safeBack = back && /^\/(?!\/)/.test(back) ? back : `/item/${id}`;
-        return r.ok ? redirect(im[2] === 'vote' ? safeBack : `/item/${id}`) : err(r);
+        if (op === 'archive') {
+          this.notices.set(noticeKey, { kind: 'archived', id, title: itemTitle });
+          return redirect(safeLocalBack(back, '/'));
+        }
+        if (op === 'unarchive') {
+          this.notices.set(noticeKey, { kind: 'unarchived', id, title: itemTitle });
+          return redirect(safeLocalBack(back, `/item/${id}`));
+        }
+        if (op === 'vote' || op === 'mark') {
+          return redirect(safeLocalBack(back, `/item/${id}`));
+        }
+        return redirect(`/item/${id}`);
       }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
@@ -286,21 +326,36 @@ export class WebUi {
       const q = (url.searchParams.get('q') ?? '').trim();
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
+      const showArchived = isAdmin && url.searchParams.get('archived') === 'true';
       const args: Record<string, unknown> = { limit: pageSize + 1, offset: (pageNum - 1) * pageSize };
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) args[k] = x; }
+      if (showArchived) args.archived = true;
       if (q) args.q = q;
       else { const order = url.searchParams.get('order'); if (order) args.order = order; }
-      const [r, fac] = await Promise.all([call(q ? 'search' : 'feed', args), call('facets')]);
+      const [r, fac] = await Promise.all([call(q ? 'search' : 'feed', args), call('facets', showArchived ? { archived: true } : {})]);
       if (!r.ok) return err(r);
       const rows = r.data as any[];
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok ? fac.data as Facets : { sources: [], categories: [] };
-      return P('Feed', filterBar(url, '/', facets, q) + hits(items, form, currentUrl, canVote) + pager(url, '/', pageNum, hasNext), 200, '/');
+      const total = feedTotal(url, facets, q);
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
+      const topPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'top');
+      const bottomPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'bottom');
+      return P('Feed', noticeHtml + filterBar(url, '/', facets, q, isAdmin) + topPager + hits(items, form, currentUrl, { canVote, isAdmin }) + bottomPager, 200, '/');
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
       return new Response(null, { status: 302, headers: { location: to } });
+    }
+    const delGet = path.match(/^\/item\/(\d+)\/delete$/);
+    if (delGet) {
+      if (!isAdmin) return P('Not possible', '<div class="alert alert-danger" role="alert">purge is not allowed for your role</div>', 403, '/', true);
+      const id = Number(delGet[1]);
+      const r = await call('get', { id });
+      if (!r.ok) return err(r);
+      const back = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`), '/');
+      return P('Delete item', deleteConfirmView(r.data as any, form, back), 200, '/', true);
     }
     const it = path.match(/^\/item\/(\d+)(\/original)?$/);
     if (it) {
@@ -347,7 +402,9 @@ export class WebUi {
         : undefined;
       const itemGroups = gr?.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string), warning: shareWarn } : null;
       const itemTitle = displayItemTitle(item);
-      return P(itemTitle, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups), 200, '/', true);
+      const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`), '/');
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -443,6 +500,51 @@ function cookie(req: Request, name: string): string | null {
 const redirect = (to: string, setCookie?: string) => new Response(null, { status: 303, headers: { location: to, ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
 const hidden = (f: string) => `<input type=hidden name=_f value="${f}">`;
 const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
+
+function safeLocalBack(raw: string | null | undefined, fallback: string): string {
+  return raw && /^\/(?!\/)/.test(raw) ? raw : fallback;
+}
+
+function refererBack(req: Request, currentUrl: URL, excludePath: string): string | null {
+  const ref = req.headers.get('referer');
+  if (!ref) return null;
+  try {
+    const u = new URL(ref);
+    if (u.origin !== currentUrl.origin) return null;
+    if (u.pathname === excludePath || u.pathname.startsWith(`${excludePath}/`)) return null;
+    const candidate = `${u.pathname}${u.search}`;
+    return /^\/(?!\/)/.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderNotice(notices: Map<string, Notice>, key: string, form: () => string, backUrl: string): string {
+  const n = notices.get(key);
+  if (!n) return '';
+  notices.delete(key);
+  if (n.kind === 'archived') {
+    return `<div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" role="status"><span>Archived: <strong>${esc(n.title)}</strong> · <form method=post action="/item/${n.id}/unarchive" class="memex-inline">${hidden(form())}<input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-link btn-sm p-0 align-baseline">Undo</button></form></span></div>`;
+  }
+  if (n.kind === 'unarchived') {
+    return `<div class="alert alert-success mb-3" role="status">Unarchived: <strong>${esc(n.title)}</strong></div>`;
+  }
+  return `<div class="alert alert-info mb-3" role="status">Deleted: <strong>${esc(n.title)}</strong></div>`;
+}
+
+function deleteConfirmView(it: any, form: () => string, backUrl: string): string {
+  const title = displayItemTitle(it);
+  return `<div class="card"><div class="card-status-top bg-danger"></div><div class="card-body">
+    <h2 class="card-title mb-2">Delete for good?</h2>
+    <p class="mb-2"><strong>${esc(title)}</strong></p>
+    <p class="text-secondary mb-3">Delete for good? This removes the text, the original and the vectors</p>
+    <div class="btn-list">
+      <form method=post action="/item/${it.id}/delete" class="memex-inline">${hidden(form())}<input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-danger memex-icon-btn">${icon('trash')}Delete for good</button></form>
+      <a href="${esc(backUrl)}" class="btn btn-outline-secondary">Cancel</a>
+    </div>
+  </div></div>`;
+}
+
 interface FacetBucket { name: string; count: number }
 interface Facets { sources: FacetBucket[]; categories: FacetBucket[] }
 
@@ -450,7 +552,7 @@ function facetSelect(name: string, label: string, buckets: FacetBucket[], select
   const seen = new Set(buckets.map(b => b.name));
   const opts = buckets.map(b => `<option value="${esc(b.name)}"${selected === b.name ? ' selected' : ''}>${esc(b.name)} (${b.count})</option>`);
   if (selected && !seen.has(selected)) opts.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} (0)</option>`);
-  return `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${label}"><option value="">${label}</option>${opts.join('')}</select></div>`;
+  return `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${label}" data-autosubmit><option value="">${label}</option>${opts.join('')}</select></div>`;
 }
 
 function toggleHref(url: URL, basePath: string, key: string, val: string | null): string {
@@ -461,15 +563,17 @@ function toggleHref(url: URL, basePath: string, key: string, val: string | null)
   return s ? `${basePath}?${s}` : basePath;
 }
 
-function filterBar(url: URL, action: string, facets: Facets, q = ''): string {
-  const sel = (name: string, opts: readonly string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}"><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
+function filterBar(url: URL, action: string, facets: Facets, q = '', isAdmin = false): string {
+  const sel = (name: string, opts: readonly string[]) => `<div class="col-6 col-sm-auto"><select name=${name} class="form-select form-select-sm" aria-label="${name}" data-autosubmit><option value="">${name}</option>${opts.map(o => `<option${url.searchParams.get(name) === o ? ' selected' : ''}>${o}</option>`).join('')}</select></div>`;
   const orderParam = url.searchParams.get('order') ?? '';
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
+  const archivedParam = isAdmin ? (url.searchParams.get('archived') ?? '') : '';
   const isImportant = orderParam === 'important';
   const isUnread = readParam === 'false';
   const isStarred = starredParam === 'true';
-  const hasFilters = Boolean(q || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route'].some(k => url.searchParams.get(k)));
+  const isArchived = archivedParam === 'true';
+  const hasFilters = Boolean(q || ['source', 'category', 'kind', 'order', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
   const orderToggle = q ? '' : `<div class="col-auto"><div class="btn-group btn-group-sm" role="group" aria-label="Order">` +
     `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${!isImportant ? 'btn-primary' : 'btn-outline-secondary'}"${!isImportant ? ' aria-current="true"' : ''}>Newest</a>` +
@@ -479,28 +583,95 @@ function filterBar(url: URL, action: string, facets: Facets, q = ''): string {
     `<a href="${esc(toggleHref(url, action, 'read', null))}" class="btn ${!isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${!isUnread ? ' aria-current="true"' : ''}>All</a>` +
     `<a href="${esc(toggleHref(url, action, 'read', 'false'))}" class="btn ${isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${isUnread ? ' aria-current="true"' : ''}>Unread</a>` +
     `</div></div>`;
-  const starSwitch = `<div class="col-auto"><a href="${esc(toggleHref(url, action, 'starred', isStarred ? null : 'true'))}" class="btn btn-sm ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">★ Starred</a></div>`;
-  const keepHidden = `${!q && isImportant ? '<input type=hidden name=order value="important">' : ''}${readParam ? `<input type=hidden name=read value="${esc(readParam)}">` : ''}${isStarred ? '<input type=hidden name=starred value="true">' : ''}`;
+  const starSwitch = `<div class="col-auto"><a href="${esc(toggleHref(url, action, 'starred', isStarred ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a></div>`;
+  const archivedSwitch = isAdmin
+    ? `<div class="col-auto"><a href="${esc(toggleHref(url, action, 'archived', isArchived ? null : 'true'))}" class="btn btn-sm memex-icon-btn ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Show archived</a></div>`
+    : '';
+  const keepHidden = `${!q && isImportant ? '<input type=hidden name=order value="important">' : ''}${readParam ? `<input type=hidden name=read value="${esc(readParam)}">` : ''}${isStarred ? '<input type=hidden name=starred value="true">' : ''}${isArchived ? '<input type=hidden name=archived value="true">' : ''}`;
 
   return `<div class="card mb-3"><div class="card-body py-2"><form action="${action}">${keepHidden}
     <div class="input-group mb-2"><input name=q value="${esc(q)}" class="form-control" placeholder="Search" aria-label="Search"><button class="btn btn-primary">Search</button>${hasFilters ? `<a href="${action}" class="btn btn-outline-secondary">Clear</a>` : ''}</div>
-    <div class="row g-2 align-items-center">${orderToggle}${readToggle}${starSwitch}${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${sel('kind', ITEM_KINDS)}${sel('route', ROUTES)}<div class="col-auto"><button class="btn btn-outline-primary btn-sm">Filter</button></div></div>
+    <div class="row g-2 align-items-center">${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${facetSelect('source', 'source', facets.sources, url.searchParams.get('source') ?? '')}${facetSelect('category', 'category', facets.categories, url.searchParams.get('category') ?? '')}${sel('kind', ITEM_KINDS)}${sel('route', ROUTES)}<noscript><div class="col-auto"><button class="btn btn-outline-primary btn-sm">Filter</button></div></noscript></div>
   </form></div></div>`;
 }
 
-function pager(url: URL, basePath: string, pageNum: number, hasNext: boolean): string {
-  if (pageNum <= 1 && !hasNext) return '';
+export function pageNumbers(current: number, totalPages: number | null): (number | '…')[] {
+  if (totalPages === null) {
+    if (current <= 1) return [1];
+    if (current === 2) return [1, 2];
+    if (current === 3) return [1, 2, 3];
+    return [1, '…', current - 1, current];
+  }
+  if (totalPages <= 1) return [1];
+  const pages = new Set<number>([1, totalPages]);
+  for (let p = current - 1; p <= current + 1; p++) {
+    if (p >= 1 && p <= totalPages) pages.add(p);
+  }
+  const sorted = [...pages].sort((a, b) => a - b);
+  const out: (number | '…')[] = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
+function feedTotal(url: URL, facets: Facets, q: string): number | null {
+  if (q) return null;
+  const active = ['source', 'category', 'kind', 'read', 'starred', 'route'].filter(k => url.searchParams.get(k));
+  if (active.length === 0) return facets.sources.reduce((s, b) => s + b.count, 0);
+  if (active.length === 1 && active[0] === 'source') {
+    const src = url.searchParams.get('source')!;
+    return facets.sources.find(b => b.name === src)?.count ?? 0;
+  }
+  if (active.length === 1 && active[0] === 'category') {
+    const cat = url.searchParams.get('category')!;
+    return facets.categories.find(b => b.name === cat)?.count ?? 0;
+  }
+  return null;
+}
+
+export interface PaginationOpts {
+  page: number;
+  pageSize: number;
+  count: number;
+  hasNext: boolean;
+  total: number | null;
+}
+
+export function paginationBar(url: URL, basePath: string, o: PaginationOpts, pos: 'top' | 'bottom' = 'bottom'): string {
+  if (o.count <= 0 && o.page <= 1) return '';
+  const start = o.count > 0 ? (o.page - 1) * o.pageSize + 1 : 0;
+  const end = o.count > 0 ? start + o.count - 1 : 0;
+  const totalPages = o.total !== null ? Math.max(1, Math.ceil(o.total / o.pageSize)) : null;
+  const rangeText = o.count === 0
+    ? (o.total !== null ? `0 of ${o.total}` : '0 items')
+    : o.total !== null
+      ? `${start}–${end} of ${o.total}`
+      : `${start}–${end}${o.hasNext ? '+' : ''}`;
+  const singlePage = o.page <= 1 && !o.hasNext && (totalPages === null || totalPages <= 1);
+  if (singlePage) {
+    return pos === 'top' ? `<div class="text-secondary small mb-2">${esc(rangeText)}</div>` : '';
+  }
   const href = (p: number) => {
     const q = new URLSearchParams(url.searchParams);
     if (p <= 1) q.delete('page'); else q.set('page', String(p));
     const s = q.toString();
     return s ? `${basePath}?${s}` : basePath;
   };
-  return `<nav aria-label="Feed pages" class="mt-3 d-flex align-items-center justify-content-between">
-    <span class="text-secondary small">Page ${pageNum}</span>
-    <ul class="pagination m-0">
-      <li class="page-item${pageNum <= 1 ? ' disabled' : ''}">${pageNum > 1 ? `<a class="page-link" href="${esc(href(pageNum - 1))}">Previous</a>` : '<span class="page-link">Previous</span>'}</li>
-      <li class="page-item${hasNext ? '' : ' disabled'}">${hasNext ? `<a class="page-link" href="${esc(href(pageNum + 1))}">Next</a>` : '<span class="page-link">Next</span>'}</li>
+  const prevDisabled = o.page <= 1;
+  const nextDisabled = totalPages !== null ? o.page >= totalPages : !o.hasNext;
+  const nums = pageNumbers(o.page, totalPages).map(n => {
+    if (n === '…') return '<li class="page-item disabled"><span class="page-link" aria-hidden="true">…</span></li>';
+    if (n === o.page) return `<li class="page-item active" aria-current="page"><span class="page-link">${n}</span></li>`;
+    return `<li class="page-item"><a class="page-link" href="${esc(href(n))}">${n}</a></li>`;
+  }).join('');
+  return `<nav aria-label="Feed pages" class="d-flex flex-wrap align-items-center gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">
+    <span class="text-secondary small">${esc(rangeText)} ·</span>
+    <ul class="pagination pagination-sm m-0">
+      <li class="page-item${prevDisabled ? ' disabled' : ''}">${prevDisabled ? '<span class="page-link" aria-disabled="true">« Previous</span>' : `<a class="page-link" href="${esc(href(o.page - 1))}">« Previous</a>`}</li>
+      ${nums}
+      <li class="page-item${nextDisabled ? ' disabled' : ''}">${nextDisabled ? '<span class="page-link" aria-disabled="true">Next »</span>' : `<a class="page-link" href="${esc(href(o.page + 1))}">Next »</a>`}</li>
     </ul>
   </nav>`;
 }
@@ -513,14 +684,14 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   const mine = raw?.mine === 'up' || raw?.mine === 'down' ? raw.mine : null;
   if (!canVote) {
     if (!up && !down) return '';
-    return `<span class="text-secondary small" aria-label="Votes">👍 ${up} · 👎 ${down}</span>`;
+    return `<span class="text-secondary small d-inline-flex align-items-center gap-1" aria-label="Votes">${icon('thumb-up')}<span>${up}</span> · ${icon('thumb-down')}<span>${down}</span></span>`;
   }
   const back = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const upVal = mine === 'up' ? 'none' : 'up';
   const downVal = mine === 'down' ? 'none' : 'down';
-  const upCls = mine === 'up' ? 'btn btn-sm btn-success' : 'btn btn-sm btn-outline-secondary';
-  const downCls = mine === 'down' ? 'btn btn-sm btn-danger' : 'btn btn-sm btn-outline-secondary';
-  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" aria-pressed="${mine === 'up'}">👍 ${up}</button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" aria-pressed="${mine === 'down'}">👎 ${down}</button></form>`;
+  const upCls = mine === 'up' ? 'btn btn-sm btn-success memex-icon-btn' : 'btn btn-sm btn-outline-secondary memex-icon-btn';
+  const downCls = mine === 'down' ? 'btn btn-sm btn-danger memex-icon-btn' : 'btn btn-sm btn-outline-secondary memex-icon-btn';
+  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" title="Thumbs up" aria-pressed="${mine === 'up'}">${icon('thumb-up', mine === 'up')}<span>${up}</span></button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" title="Thumbs down" aria-pressed="${mine === 'down'}">${icon('thumb-down', mine === 'down')}<span>${down}</span></button></form>`;
 }
 
 function displayHitTitle(h: any): string {
@@ -533,19 +704,29 @@ function displayItemTitle(it: any): string {
   return (typed ? it.title : (it.extra?.enrich?.summarize?.title || it.title)) || '(no title)';
 }
 
-function hits(list: any[], form?: () => string, backUrl: string | null = null, canVote = false): string {
+function hits(list: any[], form?: () => string, backUrl: string | null = null, perms: { canVote: boolean; isAdmin: boolean } = { canVote: false, isAdmin: false }): string {
   if (!list.length) return '<div class="card"><div class="card-body text-secondary">Nothing here.</div></div>';
+  const backField = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
+  const delBack = backUrl ? `?back=${encodeURIComponent(backUrl)}` : '';
   return `<div class="card"><div class="list-group list-group-flush">${list.map(h => {
     const unread = !h.read;
     const starred = Boolean(h.starred);
+    const archived = Boolean(h.archived);
     const demoted = Boolean(h.demoted);
-    const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, canVote) : '';
+    const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, perms.canVote) : '';
+    const actionsHtml = form && perms.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar' : 'Star'}">${icon('star', starred)}</button></form>` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read' : 'Mark unread'}">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
+      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive' : 'Archive'}">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
+      `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon btn-outline-danger" aria-label="Delete" title="Delete">${icon('trash')}</a>` +
+      `</span>` : '';
     return `<div class="list-group-item${demoted ? ' opacity-75' : ''}">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
         ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span>' : ''}
         <a href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(displayHitTitle(h))}</a>
-        ${starred ? '<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">★</span>' : ''}
+        ${starred ? `<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">${icon('star', true)}</span>` : ''}
+        ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
         ${demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
       </div>
       <div class="d-flex flex-wrap align-items-center gap-2 text-secondary small">
@@ -554,6 +735,7 @@ function hits(list: any[], form?: () => string, backUrl: string | null = null, c
           ${h.category ? `<span class="badge bg-secondary-lt">${esc(h.category)}</span>` : ''}
           <span>${esc(h.source)}</span> · <span>${esc(String(h.created_at).slice(0, 10))}</span>
         </div>
+        ${actionsHtml}
         ${votesHtml}
       </div>
     </div>
@@ -571,12 +753,19 @@ function itemView(
   cats: string[] = Object.keys(DEFAULT_LABELS.category),
   perms: { isAdmin: boolean; canVote: boolean } = { isAdmin: true, canVote: true },
   itemGroups: { shared: string[]; all: string[]; warning?: string } | null = null,
+  backUrl = '/',
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
   const curCategory: string = e.enrich?.categorize?.category ?? '';
   const curRoute: string = it.route ?? '';
-  const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm') => `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}">${label}</button></form>`;
+  const archived = Boolean(it.archived_at);
+  const starred = Boolean(it.state?.starred);
+  const read = Boolean(it.state?.read);
+  const iconBtn = (action: string, svg: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm btn-icon') =>
+    `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}" aria-label="${esc(label)}" title="${esc(label)}">${svg}</button></form>`;
+  const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn') =>
+    `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}">${label}</button></form>`;
   const cites: { url: string; title?: string; picked_from?: string }[] = Array.isArray(e.citations) ? e.citations : [];
   const citeTitleByUrl = new Map<string, string>();
   for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
@@ -600,8 +789,10 @@ function itemView(
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
   const research = e.research ? `<div class="alert alert-secondary mb-3" role="alert"><strong>Research:</strong> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</div>` : '';
-  const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto">${ROUTES.map(r => `<option value="${r}"${curRoute === r ? ' selected' : ''}>${r}</option>`).join('')}</select><button class="btn btn-outline-secondary btn-sm">Set</button></form>`;
-  const categoryForm = `<form method=post action="/item/${it.id}/category" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-category">Category</label><select id="item-category" name=category class="form-select form-select-sm w-auto"><option value=""${curCategory ? '' : ' selected'} disabled>choose…</option>${cats.map(c => `<option value="${esc(c)}"${curCategory === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><button class="btn btn-outline-secondary btn-sm">Set</button></form>`;
+  const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto" data-autosubmit>${ROUTES.map(r => `<option value="${r}"${curRoute === r ? ' selected' : ''}>${r}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
+  const categoryForm = `<form method=post action="/item/${it.id}/category" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-category">Category</label><select id="item-category" name=category class="form-select form-select-sm w-auto" data-autosubmit><option value=""${curCategory ? '' : ' selected'} disabled>choose…</option>${cats.map(c => `<option value="${esc(c)}"${curCategory === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
+  const backField = `<input type=hidden name=back value="${esc(backUrl)}">`;
+  const delHref = `/item/${it.id}/delete?back=${encodeURIComponent(backUrl)}`;
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="badge bg-azure-lt">${esc(it.kind)}</span>
     ${curCategory ? `<span class="badge bg-secondary-lt">${esc(curCategory)}</span>` : ''}
@@ -609,6 +800,7 @@ function itemView(
     <span>from <strong>${esc(it.source_title || it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
+    ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
     ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
   </div>
@@ -619,10 +811,13 @@ function itemView(
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
     <div class="btn-list align-items-center">
       ${voteControls(it.id, it.votes, form, null, perms.canVote)}
-      ${perms.isAdmin ? btn('mark', it.state?.read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${it.state?.read ? 'unread' : 'read'}">`) : ''}
-      ${perms.isAdmin ? btn('mark', it.state?.starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${it.state?.starred ? 'unstar' : 'star'}">`) : ''}
-      ${btn('research', 'Research this', '', 'btn btn-outline-primary btn-sm')}
-      ${perms.isAdmin ? btn('archive', 'Archive') : ''}
+      ${perms.isAdmin ? iconBtn('mark', icon(read ? 'eye-off' : 'eye'), read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${read ? 'unread' : 'read'}">`) : ''}
+      ${perms.isAdmin ? iconBtn('mark', icon('star', starred), starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${starred ? 'unstar' : 'star'}">`, `btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}`) : ''}
+      ${btn('research', `${icon('flask')}Research this`, '', 'btn btn-outline-primary btn-sm memex-icon-btn')}
+      ${perms.isAdmin ? (archived
+        ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn')
+        : iconBtn('archive', icon('archive'), 'Archive', backField)) : ''}
+      ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
@@ -678,8 +873,8 @@ function addView(form: () => string, vals: { text?: string; title?: string; note
       </div>
     </details>
     <div class="btn-list">
-      <button name="action" value="add" class="btn btn-primary">Add</button>
-      <button name="action" value="research" class="btn btn-outline-primary">Research</button>
+      <button name="action" value="add" class="btn btn-primary memex-icon-btn">${icon('plus')}Add</button>
+      <button name="action" value="research" class="btn btn-outline-primary memex-icon-btn">${icon('flask')}Research</button>
     </div>
   </form></div></div>`;
 }
@@ -785,7 +980,7 @@ function sourcesView(d: any, form: () => string): string {
 }
 
 function head(title: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg"><link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png"><link rel="stylesheet" href="/assets/tabler.min.css"><link rel="stylesheet" href="/assets/memex.css"><script src="/assets/tabler.min.js" defer></script></head>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
 }
 
 function htmlResponse(html: string, status = 200): Response {
@@ -827,7 +1022,7 @@ function authPage(title: string, body: string, status = 200, meta: { version: st
   const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
     <div class="row align-items-center g-4">
       <div class="col-lg text-center text-lg-start">
-        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="/assets/memex-mark.svg" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
+        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
         ${MEMEX_HERO_SVG}
         <p class="text-secondary mb-3">A live, semantic, AI-backed knowledge base for teams or localhost. Memex collects notes, links, mail, chat and folders into one searchable memory, with AI summaries, bidirectional links and sourced research.</p>
         <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
@@ -872,7 +1067,7 @@ function page(
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
-        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="/assets/memex-mark.svg" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
+        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         ${form ? userBlock(who, form) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
       </div>

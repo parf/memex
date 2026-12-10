@@ -747,7 +747,9 @@ test('M29 web: search starred filter narrows results and renders starred select'
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
   const all = await (await req('/?q=matcha', { headers: cookie })).text();
-  expect(all).toContain('★ Starred');
+  expect(all).toContain('icon-tabler-star');
+  expect(all).toContain('Starred</a>');
+  expect(all).not.toContain('★');
   expect(all).toContain('matcha ceremonial grade');
   expect(all).toContain('matcha culinary grade');
 
@@ -776,8 +778,10 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
 
   const feed1 = await (await req('/?source=note', { headers: adminCookie })).text();
   expect(feed1).toContain(`action="/item/${second.id}/vote"`);
-  expect(feed1).toContain('👍 0');
-  expect(feed1).toContain('👎 0');
+  expect(feed1).toContain('icon-tabler-thumb-up');
+  expect(feed1).toContain('icon-tabler-thumb-down');
+  expect(feed1).not.toContain('👍');
+  expect(feed1).not.toContain('👎');
   const f1 = feed1.match(new RegExp(`action="/item/${second.id}/vote"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
   const rUp = await req(`/item/${second.id}/vote`, {
     method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
@@ -787,8 +791,9 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   expect(rUp.headers.get('location')).toBe('/?source=note');
 
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
-  expect(itemAfterUp).toContain('👍 1');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success" aria-label="Thumbs up" aria-pressed="true"');
+  expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
+  expect(itemAfterUp).toContain('<span>1</span>');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success memex-icon-btn" aria-label="Thumbs up" title="Thumbs up" aria-pressed="true"');
   expect(itemAfterUp).toContain('Mark read');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
@@ -823,7 +828,8 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   expect(rDown.status).toBe(303);
 
   const clientItem2 = await (await req(`/item/${second.id}`, { headers: clientCookie })).text();
-  expect(clientItem2).toContain('👎 1');
+  expect(clientItem2).toContain('icon-tabler-thumb-down memex-icon-filled');
+  expect(clientItem2).toContain('<span>1</span>');
   expect(clientItem2).toContain('aria-label="Demoted"');
 
   const clientFeed2 = await (await req('/', { headers: clientCookie })).text();
@@ -1183,7 +1189,9 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
   expect(feedHtml).toContain('aria-label="Order"');
   expect(feedHtml).toContain('aria-current="true">Newest</a>');
   expect(feedHtml).toContain('aria-current="true">All</a>');
-  expect(feedHtml).toContain('aria-pressed="false">★ Starred</a>');
+  expect(feedHtml).toContain('aria-pressed="false"');
+  expect(feedHtml).toContain('Starred</a>');
+  expect(feedHtml).not.toContain('★');
 
   // One-click switch links keep q and other filters while toggling only their own param; Order hidden when q active
   const comboFeed = await (await req('/?source=note&order=important', { headers: cookie })).text();
@@ -1194,7 +1202,9 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
 
   const comboSearch = await (await req('/?q=oolong&source=note&starred=true', { headers: cookie })).text();
   expect(comboSearch).not.toContain('aria-label="Order"'); // Order hidden during search
-  expect(comboSearch).toContain('aria-pressed="true">★ Starred</a>');
+  expect(comboSearch).toContain('aria-pressed="true"');
+  expect(comboSearch).toContain('icon-tabler-star memex-icon-filled');
+  expect(comboSearch).toContain('Starred</a>');
   expect(comboSearch).toContain('href="/?q=oolong&amp;source=note"'); // Starred toggle off keeps q+source
   expect(comboSearch).toContain('href="/?q=oolong&amp;source=note&amp;starred=true&amp;read=false"'); // Unread keeps q+source+starred
 
@@ -1246,10 +1256,10 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
     }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, { maxOriginalBytes: 1e6 });
   }
   const sp1 = await (await req('/?q=senchapage', { headers: cookie })).text();
-  expect(sp1).toContain('Page 1');
+  expect(sp1).toContain('1–50+ ·');
   expect(sp1).toContain('q=senchapage&amp;page=2');
   const sp2 = await (await req('/?q=senchapage&page=2', { headers: cookie })).text();
-  expect(sp2).toContain('Page 2');
+  expect(sp2).toContain('51–52 ·');
   expect(sp2).toContain('Sencha Item');
   await core.close();
 });
@@ -1471,17 +1481,223 @@ test('logo: serves static SVG mark and 180px PNG apple-touch-icon, wires favicon
   expect(Array.from(pngBytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
 
   // Login page has favicon links, 64px mark above "memex", and preserves the hero illustration
+  const { assetUrl } = await import('./assets');
+  const markUrl = assetUrl('memex-mark.svg');
+  const touchUrl = assetUrl('apple-touch-icon.png');
   const loginHtml = await (await req('/login')).text();
-  expect(loginHtml).toContain('<link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg">');
-  expect(loginHtml).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">');
-  expect(loginHtml).toContain('<img src="/assets/memex-mark.svg" alt="" width="64" height="64" class="memex-brand-mark">');
+  expect(loginHtml).toContain(`<link rel="icon" type="image/svg+xml" href="${markUrl}">`);
+  expect(loginHtml).toContain(`<link rel="apple-touch-icon" sizes="180x180" href="${touchUrl}">`);
+  expect(loginHtml).toContain(`<img src="${markUrl}" alt="" width="64" height="64" class="memex-brand-mark">`);
   expect(loginHtml).toContain('memex-hero-svg');
 
   // Signed-in shell navbar brand has 30px mark + HTML text "memex" linking to /
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
   const homeHtml = await (await req('/', { headers: cookie })).text();
-  expect(homeHtml).toContain('<link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg">');
-  expect(homeHtml).toContain('<a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="/assets/memex-mark.svg" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>');
+  expect(homeHtml).toContain(`<link rel="icon" type="image/svg+xml" href="${markUrl}">`);
+  expect(homeHtml).toContain(`<a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${markUrl}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>`);
+  await core.close();
+});
+
+test('item-actions web: archive redirect+Undo notice, archived item page, Show archived switch, delete confirmation, Tabler icons, memex.js autosubmit', async () => {
+  const { core, req, admin, client } = await setup();
+  const a = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ia-1', contentHash: 'iah-1',
+    title: 'Tea <Script> & Co', body: 'matcha notes alpha',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('matcha notes alpha'), truncated: false },
+  });
+  const b = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ia-2', contentHash: 'iah-2',
+    title: 'Second Item To Delete', body: 'sencha notes beta',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('sencha notes beta'), truncated: false },
+  });
+
+  // 1. /assets/memex.js is served locally with application/javascript
+  const mjs = await req('/assets/memex.js');
+  expect(mjs.status).toBe(200);
+  expect(mjs.headers.get('content-type')).toContain('javascript');
+  expect(await mjs.text()).toContain('data-autosubmit');
+
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  // 2. Feed has Tabler SVG icons, hover/focus card actions for admin, Show archived switch, data-autosubmit, <noscript> fallback, NO raw ★/👍/👎
+  const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
+  expect(feedHtml).toContain('/assets/memex.js');
+  expect(feedHtml).toContain('data-autosubmit');
+  expect(feedHtml).toContain('<noscript>');
+  expect(feedHtml).toContain('Show archived');
+  expect(feedHtml).toContain('memex-card-actions');
+  expect(feedHtml).toContain('icon-tabler-plus');
+  expect(feedHtml).toContain('icon-tabler-star');
+  expect(feedHtml).toContain('icon-tabler-eye');
+  expect(feedHtml).toContain('icon-tabler-archive');
+  expect(feedHtml).toContain('icon-tabler-trash');
+  expect(feedHtml).toContain('aria-label="Archive" title="Archive"');
+  expect(feedHtml).toContain('aria-label="Delete" title="Delete"');
+  expect(feedHtml).not.toContain('★');
+  expect(feedHtml).not.toContain('👍');
+  expect(feedHtml).not.toContain('👎');
+
+  // 3. Archive from feed with safe back -> redirects back to /?source=note with escaped notice "Archived: <title> · Undo"
+  const archTok = feedHtml.match(new RegExp(`action="/item/${a.id}/archive"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const archRes = await req(`/item/${a.id}/archive`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: archTok, back: '/?source=note' }),
+  });
+  expect(archRes.status).toBe(303);
+  expect(archRes.headers.get('location')).toBe('/?source=note');
+
+  const afterArch = await (await req('/?source=note', { headers: adminCookie })).text();
+  expect(afterArch).toContain('Archived: <strong>Tea &lt;Script&gt; &amp; Co</strong> · ');
+  expect(afterArch).toContain(`action="/item/${a.id}/unarchive"`);
+  expect(afterArch).toContain('>Undo</button>');
+  expect(afterArch).not.toContain(`href="/item/${a.id}"`); // hidden from default feed
+
+  // Notice is one-shot: gone on next reload
+  const afterReload = await (await req('/?source=note', { headers: adminCookie })).text();
+  expect(afterReload).not.toContain('Archived: <strong>');
+
+  // 4. Show archived switch ON -> archived item listed & marked "Archived"
+  const withArchived = await (await req('/?source=note&archived=true', { headers: adminCookie })).text();
+  expect(withArchived).toContain(`href="/item/${a.id}"`);
+  expect(withArchived).toContain('>Archived</span>');
+  expect(withArchived).toContain('icon-tabler-archive-off');
+  expect(withArchived).toContain('aria-label="Unarchive" title="Unarchive"');
+
+  // Non-admin client cannot see Show archived switch or archived items even with ?archived=true
+  const clientFeed = await (await req('/?archived=true', { headers: clientCookie })).text();
+  expect(clientFeed).not.toContain('Show archived');
+  expect(clientFeed).not.toContain(`href="/item/${a.id}"`);
+  expect(clientFeed).not.toContain('memex-card-actions');
+
+  // 5. Archived item page directly at /item/N shows Archived badge + Unarchive button + data-autosubmit selects
+  const archivedPage = await (await req(`/item/${a.id}`, { headers: adminCookie })).text();
+  expect(archivedPage).toContain('>Archived</span>');
+  expect(archivedPage).toContain(`action="/item/${a.id}/unarchive"`);
+  expect(archivedPage).toContain('Unarchive</button>');
+  expect(archivedPage).toContain('id="item-route"');
+  expect(archivedPage).toContain('data-autosubmit');
+  expect(archivedPage).toContain('<noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript>');
+  expect(archivedPage).toContain('icon-tabler-flask');
+
+  // Unarchive via POST restores item
+  const unarchTok = archivedPage.match(new RegExp(`action="/item/${a.id}/unarchive"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const unarchRes = await req(`/item/${a.id}/unarchive`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: unarchTok }),
+  });
+  expect(unarchRes.status).toBe(303);
+  expect(unarchRes.headers.get('location')).toBe(`/item/${a.id}`);
+  expect((await core.store.items.get({ name: 'owner', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true }, a.id))!.archived_at).toBeNull();
+
+  // Unsafe back on archive falls back to /
+  const itemPageFresh = await (await req(`/item/${a.id}`, { headers: adminCookie })).text();
+  const archTok2 = itemPageFresh.match(new RegExp(`action="/item/${a.id}/archive"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const unsafeArch = await req(`/item/${a.id}/archive`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: archTok2, back: '//evil.example/x' }),
+  });
+  expect(unsafeArch.status).toBe(303);
+  expect(unsafeArch.headers.get('location')).toBe('/');
+
+  // 6. Delete confirmation flow (admin only)
+  const clientDel = await req(`/item/${b.id}/delete`, { headers: clientCookie });
+  expect(clientDel.status).toBe(403);
+
+  const delConfirm = await (await req(`/item/${b.id}/delete?back=%2F%3Fsource%3Dnote`, { headers: adminCookie })).text();
+  expect(delConfirm).toContain('Delete for good? This removes the text, the original and the vectors');
+  expect(delConfirm).toContain('Second Item To Delete');
+  const delTok = delConfirm.match(new RegExp(`action="/item/${b.id}/delete"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
+  const delPost = await req(`/item/${b.id}/delete`, {
+    method: 'POST', headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: delTok, back: '/?source=note' }),
+  });
+  expect(delPost.status).toBe(303);
+  expect(delPost.headers.get('location')).toBe('/?source=note');
+
+  const afterDel = await (await req('/?source=note', { headers: adminCookie })).text();
+  expect(afterDel).toContain('Deleted: <strong>Second Item To Delete</strong>');
+  expect(afterDel).not.toContain(`href="/item/${b.id}"`);
+  expect(await core.store.items.get({ name: 'owner', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true }, b.id)).toBeNull();
+
+  await core.close();
+});
+
+test('live fixes: asset content-hash cache busting, user menu caret/hover/focus, /favicon.ico 204, left-aligned top+bottom pagination', async () => {
+  const { assetHash, assetUrl, contentHash } = await import('./assets');
+  const { pageNumbers, paginationBar } = await import('./ui');
+  const { core, req, admin } = await setup();
+
+  // 1. Asset content-hash cache busting (including logo mark & apple-touch-icon)
+  const loginPage = await (await req('/login')).text();
+  for (const name of ['tabler.min.css', 'memex.css', 'tabler.min.js', 'memex.js', 'memex-mark.svg', 'apple-touch-icon.png']) {
+    const h = assetHash(name);
+    expect(h).toMatch(/^[0-9a-f]{10}$/);
+    expect(loginPage).toContain(`/assets/${name}?v=${h}`);
+    const versioned = await req(assetUrl(name));
+    expect(versioned.status).toBe(200);
+    expect(versioned.headers.get('cache-control')).toContain('immutable');
+    expect(versioned.headers.get('cache-control')).toContain('max-age=31536000');
+    const unversioned = await req(`/assets/${name}`);
+    expect(unversioned.status).toBe(200);
+    expect(unversioned.headers.get('cache-control')).toBe('no-cache');
+    const stale = await req(`/assets/${name}?v=0000000000`);
+    expect(stale.headers.get('cache-control')).toBe('no-cache');
+  }
+  expect(contentHash('body{color:red}')).not.toBe(contentHash('body{color:blue}'));
+
+  // 2. /favicon.ico redirects to versioned memex-mark.svg (no 404)
+  const fav = await req('/favicon.ico');
+  expect(fav.status).toBe(302);
+  expect(fav.headers.get('location')).toBe(assetUrl('memex-mark.svg'));
+
+  // 3. User menu caret + hover/focus-within CSS + Escape/click-outside close in memex.js
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  expect(feedHtml).toContain('icon-tabler-chevron-down');
+  const css = await (await req(assetUrl('memex.css'))).text();
+  expect(css).toContain('.memex-user-menu:hover > .memex-user-dropdown');
+  expect(css).toContain('.memex-user-menu:focus-within > .memex-user-dropdown');
+  expect(css).toContain('top: 100%');
+  const js = await (await req(assetUrl('memex.js'))).text();
+  expect(js).toContain('details.memex-user-menu[open]');
+
+  // 4. Reusable left-aligned pagination component (numbers, ellipses, range, filters, top+bottom)
+  expect(pageNumbers(3, 6)).toEqual([1, 2, 3, 4, '…', 6]);
+  expect(pageNumbers(5, 10)).toEqual([1, '…', 4, 5, 6, '…', 10]);
+  expect(pageNumbers(1, 2)).toEqual([1, 2]);
+  const bar = paginationBar(new URL('http://localhost/?source=rss&page=3'), '/', { page: 3, pageSize: 50, count: 50, hasNext: true, total: 281 }, 'top');
+  expect(bar).not.toContain('justify-content-center');
+  expect(bar).not.toContain('justify-content-between');
+  expect(bar).toContain('101–150 of 281 ·');
+  expect(bar).toContain('href="/?source=rss&amp;page=2">« Previous</a>');
+  expect(bar).toContain('aria-current="page"><span class="page-link">3</span>');
+  expect(bar).toContain('href="/?source=rss&amp;page=6">6</a>');
+  expect(bar).toContain('…');
+
+  const barStart = paginationBar(new URL('http://localhost/?source=rss'), '/', { page: 1, pageSize: 50, count: 50, hasNext: true, total: 281 }, 'bottom');
+  expect(barStart).toContain('1–50 of 281 ·');
+  expect(barStart).toContain('aria-disabled="true">« Previous</span>');
+  const barEnd = paginationBar(new URL('http://localhost/?source=rss&page=6'), '/', { page: 6, pageSize: 50, count: 31, hasNext: false, total: 281 }, 'bottom');
+  expect(barEnd).toContain('251–281 of 281 ·');
+  expect(barEnd).toContain('aria-disabled="true">Next »</span>');
+
+  // Seed 52 items and verify both top and bottom pagers appear on /
+  for (let i = 1; i <= 52; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `pgfix-${i}`, contentHash: `pgfixh-${i}`, title: `Paged Item ${i}`, body: `body ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode(`body ${i}`), truncated: false },
+    });
+  }
+  const pagedFeed = await (await req('/', { headers: cookie })).text();
+  expect((pagedFeed.match(/aria-label="Feed pages"/g) ?? []).length).toBe(2);
+  expect(pagedFeed).toContain('1–50 of 52 ·');
+
   await core.close();
 });

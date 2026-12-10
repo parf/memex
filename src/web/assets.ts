@@ -4,6 +4,7 @@
 //   1. <module dir>/assets/<file> — populated by `bun run build:web` into packages/memex-web/dist/assets/
 //      so the runner package (which only sees its own directory) serves assets without node_modules.
 //   2. node_modules/@tabler/core/dist/<subdir>/<file> — used directly in dev and `bun test`.
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -54,15 +55,18 @@ const MEMEX_CSS = `.memex-body {
 .memex-user-menu > summary::-webkit-details-marker {
   display: none;
 }
-.memex-user-menu[open] > .memex-user-dropdown {
+.memex-user-menu[open] > .memex-user-dropdown,
+.memex-user-menu:hover > .memex-user-dropdown,
+.memex-user-menu:focus-within > .memex-user-dropdown {
   display: block;
   position: absolute;
   right: 0;
-  top: calc(100% + 0.25rem);
+  top: 100%;
+  margin-top: 0;
   min-width: 11rem;
   z-index: 1050;
 }
-.memex-user-menu:not([open]) > .memex-user-dropdown {
+.memex-user-menu:not([open]):not(:hover):not(:focus-within) > .memex-user-dropdown {
   display: none;
 }
 .memex-md {
@@ -109,6 +113,57 @@ const MEMEX_CSS = `.memex-body {
   display: block;
   flex-shrink: 0;
 }
+.memex-icon {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  vertical-align: -0.125em;
+}
+.memex-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+}
+.memex-card-actions {
+  opacity: 0;
+  transition: opacity 0.12s ease-in-out;
+}
+.list-group-item:hover .memex-card-actions,
+.list-group-item:focus-within .memex-card-actions,
+.memex-card-actions:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .memex-card-actions {
+    opacity: 1;
+  }
+}
+`;
+
+const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
+document.addEventListener('change', function (e) {
+  var t = e.target;
+  if (!(t instanceof HTMLElement) || !t.matches('[data-autosubmit]')) return;
+  var form = t.closest('form');
+  if (!form) return;
+  if (typeof form.requestSubmit === 'function') form.requestSubmit();
+  else form.submit();
+});
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
+  if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu')) {
+    document.activeElement.blur();
+  }
+});
+document.addEventListener('click', function (e) {
+  var t = e.target;
+  document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) {
+    if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+  });
+});
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
@@ -139,7 +194,8 @@ function loadLocalAsset(filename: string): Uint8Array<ArrayBuffer> {
   throw new Error(`memex web asset not found: ${filename} (searched ${candidates.join(', ')})`);
 }
 
-const cache = new Map<string, string | Uint8Array<ArrayBuffer>>();
+type AssetBody = string | Uint8Array<ArrayBuffer>;
+const cache = new Map<string, { body: AssetBody; hash: string }>();
 
 const ASSETS: Record<string, AssetSpec> = {
   'tabler.min.css': {
@@ -162,22 +218,54 @@ const ASSETS: Record<string, AssetSpec> = {
     contentType: 'image/png',
     body: () => loadLocalAsset('apple-touch-icon.png'),
   },
+  'memex.js': {
+    contentType: 'application/javascript; charset=utf-8',
+    body: () => MEMEX_JS,
+  },
 };
 
-export function serveAsset(pathname: string): Response | null {
+export function contentHash(body: string | Uint8Array): string {
+  const h = createHash('sha256');
+  if (typeof body === 'string') h.update(body, 'utf8');
+  else h.update(body);
+  return h.digest('hex').slice(0, 10);
+}
+
+function getAsset(name: string): { spec: AssetSpec; body: AssetBody; hash: string } | null {
+  const spec = Object.prototype.hasOwnProperty.call(ASSETS, name) ? ASSETS[name] : undefined;
+  if (!spec) return null;
+  let entry = cache.get(name);
+  if (!entry) {
+    const body = spec.body();
+    entry = { body, hash: contentHash(body) };
+    cache.set(name, entry);
+  }
+  return { spec, ...entry };
+}
+
+/** Content-hashed asset URL (`/assets/<name>?v=<10-hex>`) so deploys never serve stale CSS/JS. */
+export function assetHash(name: string): string {
+  const a = getAsset(name);
+  if (!a) throw new Error(`unknown memex web asset: ${name}`);
+  return a.hash;
+}
+
+export function assetUrl(name: string): string {
+  return `/assets/${name}?v=${assetHash(name)}`;
+}
+
+export function serveAsset(pathname: string, version?: string | null): Response | null {
   if (!pathname.startsWith('/assets/')) return null;
   const name = pathname.slice('/assets/'.length);
-  const spec = Object.prototype.hasOwnProperty.call(ASSETS, name) ? ASSETS[name] : undefined;
-  if (!spec) return new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
-  let body = cache.get(name);
-  if (body === undefined) {
-    body = spec.body();
-    cache.set(name, body);
-  }
-  return new Response(body, {
+  const a = getAsset(name);
+  if (!a) return new Response('not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  const cacheControl = version && version === a.hash
+    ? 'private, max-age=31536000, immutable'
+    : 'no-cache';
+  return new Response(a.body, {
     headers: {
-      'content-type': spec.contentType,
-      'cache-control': 'private, max-age=3600',
+      'content-type': a.spec.contentType,
+      'cache-control': cacheControl,
     },
   });
 }

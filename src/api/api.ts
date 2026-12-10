@@ -76,7 +76,7 @@ const bool = (a: Record<string, unknown>, k: string): boolean | undefined => {
 };
 
 /** The filters a caller may pass to search and feed. */
-function filters(a: Record<string, unknown>): ListOptions {
+function filters(a: Record<string, unknown>, p: Principal): ListOptions {
   const o: ListOptions = {};
   for (const k of ['kind', 'source', 'route', 'trust', 'since', 'until', 'category'] as const) { const v = str(a, k, false); if (v) o[k] = v; }
   const lim = num(a, 'limit', false); if (lim !== undefined) o.limit = Math.max(1, Math.min(lim, 100));
@@ -84,7 +84,8 @@ function filters(a: Record<string, unknown>): ListOptions {
   const mi = num(a, 'min_importance', false); if (mi !== undefined) o.minImportance = mi;
   const rd = bool(a, 'read'); if (rd !== undefined) o.read = rd;
   const st = bool(a, 'starred'); if (st !== undefined) o.starred = st;
-  const ar = bool(a, 'archived'); if (ar) o.includeArchived = true;
+  // Archived items are hidden unless requested by an admin (ignored for all other roles).
+  const ar = bool(a, 'archived'); if (ar && p.role === 'admin') o.includeArchived = true;
   return o;
 }
 
@@ -160,11 +161,11 @@ export class Api {
       }
 
       // ---- find ----
-      case 'search': return search(store, p, str(a, 'q')!, filters(a), this.d.embedQuery ?? null);
+      case 'search': return search(store, p, str(a, 'q')!, filters(a, p), this.d.embedQuery ?? null);
       case 'feed': {
         const order = str(a, 'order', false);
         if (order && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is newest or important');
-        return feed(store, p, { ...filters(a), order: (order as 'newest' | 'important') ?? 'newest' });
+        return feed(store, p, { ...filters(a, p), order: (order as 'newest' | 'important') ?? 'newest' });
       }
       case 'get': {
         const it = await this.item(p, a);
@@ -182,7 +183,7 @@ export class Api {
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
       case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
       case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
-      case 'facets': return store.items.facets(p);
+      case 'facets': return store.items.facets(p, { includeArchived: p.role === 'admin' && bool(a, 'archived') === true });
       case 'runs': {
         const it = await this.item(p, a);
         const rows = await store.runs.ofItem(it.id);
@@ -234,6 +235,7 @@ export class Api {
         return { id: it.id, category };
       }
       case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
+      case 'unarchive': { const it = await this.item(p, a); await store.items.unarchive(it.id); return { id: it.id, archived: false }; }
       case 'trace': {
         const t = await trace(store, this.d.owner, num(a, 'id')!);
         if (!t) throw new Bad('not-found', `no item ${a.id}`);
