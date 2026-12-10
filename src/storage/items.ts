@@ -209,7 +209,9 @@ export class Items {
   /** The last item of one chat author, for joining short messages into one (merge window in minutes). */
   async lastChatItem(source: string, chatId: string, author: string | null, minutes: number): Promise<{ id: number; source_key: string; title: string; body: string } | null> {
     const r = await this.db.query<any>(`select id, source_key, title, body from items where source = $1 and extra->'chat'->>'id' = $2
-      and author is not distinct from $3 and archived_at is null and not held and updated_at > now() - make_interval(mins => $4)
+      and author is not distinct from $3 and archived_at is null and not held
+      and not (research_marker and coalesce((extra->>'short_request')::boolean, false) = false)
+      and updated_at > now() - make_interval(mins => $4)
       order by updated_at desc limit 1`, [source, chatId, author, minutes]);
     return r.rows.length ? { ...r.rows[0], id: Number(r.rows[0].id) } : null;
   }

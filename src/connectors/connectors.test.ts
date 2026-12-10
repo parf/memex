@@ -250,6 +250,12 @@ test('chat: short messages of one author in a row are one item; a resend changes
   expect(await s.items.get(admin, r5.id!)).toMatchObject({ research_marker: true });
   const long = await cs.deliver('chat', tg(6, 'we talked about the new mail server yesterday and it went well overall', '@d'), O);
   expect(await s.items.get(admin, long[0].id!)).toMatchObject({ research_marker: false });
+  // a message from the same author arriving after merge_minutes stays a separate item (and never joins an explicit research: request)
+  await s.db.query(`update items set updated_at = now() - interval '10 minutes' where id = $1`, [r1.id]);
+  const [r7] = await cs.deliver('chat', tg(7, 'later follow up from same author'), O);
+  expect(r7.status).toBe('stored');
+  expect(r7.id).not.toBe(r1.id);
+  expect(r7.id).not.toBe(r3.id);
   await s.close();
 });
 

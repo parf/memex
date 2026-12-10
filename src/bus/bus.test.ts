@@ -336,3 +336,68 @@ test('job results: accepted only from the dispatched executor (bare or qualified
   expect((await core2.store.jobs.get(Number(job2.topic!.slice(4))))?.state).toBe('done');
   await core2.close();
 });
+
+test('M24: junk-purge schedule respects junk_days, starred & held; junk is out of feed; ask_per_day cap; task/research/purge replies & digest schedule', async () => {
+  const A = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100', ask_per_day: 2, junk_days: 30 }) });
+  const f = fakeBus();
+  const core = await Core.open(A, f.bus, () => {}, await Store.open(':memory:'));
+  f.setCore(core);
+  const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
+
+  // 1. Junk hidden from both search and feed; scheduled junk-purge deletes old junk only, keeping recent, starred, and held
+  const oldJ = await add('old spam promo');
+  const recentJ = await add('recent spam promo');
+  const starredJ = await add('starred old spam');
+  const heldJ = await add('held old spam');
+  const keepN = await add('real content item');
+  for (const id of [oldJ, recentJ, starredJ, heldJ]) await core.store.items.setRoute(id, 'ignore', { label: 'junk' });
+  await core.store.items.setUserState('owner', starredJ, { starred: true });
+  await core.store.db.query(`update items set held = true where id = $1`, [heldJ]);
+  await core.store.db.query(`update items set updated_at = now() - interval '35 days' where id = any($1)`, [[oldJ, starredJ, heldJ]]);
+
+  const feedIds = JSON.parse((await core.command(msg('parf', 'feed')))!).map((x: any) => x.id);
+  expect(feedIds).toEqual([keepN]);
+  const searchIds = JSON.parse((await core.command(msg('parf', 'search spam')))!).map((x: any) => x.id);
+  expect(searchIds).toEqual([]);
+
+  await core.command(msg('#bus@t', 'junk-purge', { topic: 'schedule' }));
+  expect(await core.store.items.internal(oldJ)).toBeNull();
+  expect(await core.store.items.internal(recentJ)).not.toBeNull();
+  expect(await core.store.items.internal(starredJ)).not.toBeNull();
+  expect(await core.store.items.internal(heldJ)).not.toBeNull();
+
+  // 2. ask schedule enforces ask_per_day (2), and typed replies decide task, research, purge
+  const u1 = await add('unclear one');
+  const u2 = await add('unclear two');
+  const u3 = await add('unclear three');
+  for (const id of [u1, u2, u3]) await core.store.items.setRoute(id, 'unclear', { label: 'note' });
+
+  const beforeAsk = f.sent.length;
+  await core.command(msg('#bus@t', 'ask', { topic: 'schedule' }));
+  const askedPosts = f.sent.slice(beforeAsk).filter(x => x.to === '#telegram/o@t');
+  expect(askedPosts).toHaveLength(2);                                        // capped by ask_per_day = 2
+  const beforeAsk2 = f.sent.length;
+  await core.command(msg('#bus@t', 'ask', { topic: 'schedule' }));
+  expect(f.sent.slice(beforeAsk2).filter(x => x.to === '#telegram/o@t')).toHaveLength(0);
+
+  const idOf = (p: (typeof f.sent)[number]) => `m${f.sent.indexOf(p) + 1}`;
+  expect(await core.command(msg('#telegram/o@t', '[parf (TG)] task', { re: idOf(askedPosts[0]) }))).toBe(`✅ #${u1} → task`);
+  expect(((await core.store.items.internal(u1))!.extra as any).decision?.label).toBe('task');
+  expect(await core.command(msg('#telegram/o@t', '[parf (TG)] purge', { re: idOf(askedPosts[1]) }))).toBe(`✅ #${u2} → purge`);
+  expect(await core.store.items.internal(u2)).toBeNull();
+
+  // 3. digest schedule includes unclear + proposals, and multi-line reply applies each <id> <decision>
+  const prop = await add('interesting paper to study');
+  await core.store.items.mergeExtra(prop, { research: { state: 'suggested', reason: 'triage' } });
+  const beforeDig = f.sent.length;
+  await core.command(msg('#bus@t', 'digest', { topic: 'schedule' }));
+  const digPost = f.sent.slice(beforeDig).find(x => x.to === '#telegram/o@t')!;
+  expect(digPost.body).toContain(`#${u3}`);
+  expect(digPost.body).toContain(`#${prop}`);
+  const digReply = await core.command(msg('#telegram/o@t', `[parf (TG)] ${u3} junk\n${prop} research`, { re: idOf(digPost) }));
+  expect(digReply).toContain(`#${u3} → junk`);
+  expect(digReply).toContain(`#${prop} → research`);
+  expect((await core.store.items.internal(u3))!.route).toBe('ignore');
+  expect(((await core.store.items.internal(prop))!.extra as any).research?.state).toBe('queued');
+  await core.close();
+});
