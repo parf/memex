@@ -115,4 +115,18 @@ export class Jobs {
     const r = await this.db.query<any>(`select job_id,step,state,attempt,error,at from job_history where item_id=$1 order by id`, [itemId]);
     return r.rows.map((x: any) => ({ ...x, job_id: Number(x.job_id) }));
   }
+
+  /** Research jobs for a batch of items (one row per item, since (item_id, step) is unique). */
+  async researchForItems(itemIds: number[]): Promise<Map<number, { id: number; state: string; wait_reason: string | null; error: string | null }>> {
+    const out = new Map<number, { id: number; state: string; wait_reason: string | null; error: string | null }>();
+    if (!itemIds.length) return out;
+    const r = await this.db.query<any>(
+      `select id, item_id, state, wait_reason, error from jobs where step='research' and item_id = any($1)`,
+      [itemIds],
+    );
+    for (const x of r.rows) {
+      out.set(Number(x.item_id), { id: Number(x.id), state: String(x.state), wait_reason: x.wait_reason ?? null, error: x.error ?? null });
+    }
+    return out;
+  }
 }

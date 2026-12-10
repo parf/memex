@@ -131,6 +131,10 @@ export class Core {
     if (lists.done) this.log(`categories: ${lists.done} items given a weighted list, ${lists.empty} of them with none at 30% or more (uncategorized)`);
     const inherited = await this.store.items.inheritCategories();
     if (inherited) this.log(`categories: ${inherited} research items given their request's categories`);
+    const rb = await this.store.runs.backfill();
+    if (rb.runs || rb.reports || rb.requests || rb.urls) {
+      this.log(`research backfill: ${rb.runs} runs, ${rb.reports} reports, ${rb.requests} requests, ${rb.urls} report urls`);
+    }
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
   }

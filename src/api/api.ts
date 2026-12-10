@@ -231,9 +231,22 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        const [votes, src] = await Promise.all([store.votes.tally(p.user, it.id), store.sources.get(it.source)]);
+        const [votes, src, rJobs] = await Promise.all([
+          store.votes.tally(p.user, it.id),
+          store.sources.get(it.source),
+          store.jobs.researchForItems([it.id]),
+        ]);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
-        return { ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize), state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
+        const rj = rJobs.get(it.id);
+        const research_job = rj
+          ? { ...(p.role === 'admin' ? { id: rj.id } : {}), state: rj.state, wait_reason: rj.wait_reason, error: rj.error ? rj.error.slice(0, 160) : null }
+          : null;
+        return {
+          ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize),
+          state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes),
+          originals: await store.items.originals(p, it.id),
+          ...(research_job ? { research_job } : {}),
+        };
       }
       case 'original': {
         const it = await this.item(p, a);
@@ -261,15 +274,22 @@ export class Api {
         const it = await this.item(p, a);
         const rows = await store.runs.ofItem(it.id);
         return Promise.all(rows.map(async r => {
-          const [cost, reportVisible, refs] = await Promise.all([
+          const [cost, rep, refs] = await Promise.all([
             store.runs.cost(r.id),
-            r.report_item !== null ? store.items.get(p, r.report_item).then(Boolean) : Promise.resolve(false),
-            Promise.all((r.refs ?? []).map(async ref => (await store.items.get(p, ref.item_id)) ? ref : null)),
+            r.report_item !== null ? store.items.get(p, r.report_item) : Promise.resolve(null),
+            Promise.all((r.refs ?? []).map(async ref => {
+              const refItem = await store.items.get(p, ref.item_id);
+              return refItem ? { ...ref, title: refItem.title } : null;
+            })),
           ]);
+          const citesCount = rep && Array.isArray((rep.extra as any)?.citations) ? (rep.extra as any).citations.length : null;
           return {
             ...r,
-            report_item: reportVisible ? r.report_item : null,
-            refs: refs.filter((x): x is { item_id: number; url: string } => x !== null),
+            report_item: rep ? r.report_item : null,
+            report_title: rep ? rep.title : null,
+            report_created_at: rep ? rep.created_at : null,
+            report_citations_count: citesCount,
+            refs: refs.filter((x): x is { item_id: number; url: string; title: string } => x !== null),
             cost_usd: Math.round(cost * 1e6) / 1e6,
           };
         }));
