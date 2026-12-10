@@ -453,7 +453,8 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   expect(p1).toContain('href="/?source=note"');
   expect(p1).toContain('<span class="badge bg-secondary-lt">52</span>');
   expect(p1).toContain('href="/?category=ai"');
-  expect(p1).toContain('aria-label="Unread"');
+  expect(p1).toContain('<span class="visually-hidden">Unread </span>');
+  expect(p1).not.toContain('class="status-dot bg-primary" title="Unread"');
 
   // Feed page 2: remaining 2 items, starred button on Duplicate Alpha, Previous link
   const p2 = await (await req('/?page=2', { headers: cookie })).text();

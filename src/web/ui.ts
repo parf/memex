@@ -971,22 +971,19 @@ function hits(
 
     return `<article id="i${h.id}" class="card mx-card${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
       <div class="card-body d-flex flex-column p-3">
-        <div class="d-flex align-items-center justify-content-between gap-2 mb-1">
-          <div class="d-flex flex-wrap align-items-center gap-1 text-secondary small">
-            <span class="d-inline-flex align-items-center" title="${esc(h.kind)}">${kindIcon(h.kind)}</span>
-            ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span><span class="fw-medium text-primary">Unread</span>' : ''}
-            ${isReport ? `<span class="badge bg-purple-lt">Report${citeCount !== null ? ` · ${citeCount} source${citeCount === 1 ? '' : 's'}` : ''}</span>` : ''}
-            ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
-          </div>
+        <div class="mx-card-head d-flex align-items-start gap-2 mb-2">
+          <span class="mx-kind-icon text-secondary d-inline-flex align-items-center" title="${esc(h.kind)}">${kindIcon(h.kind)}</span>
+          <h3 class="mx-title mx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
           ${starBtn}
         </div>
-        <h3 class="mx-title mx-clamp-2 mb-2"><a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
         ${summaryHtml}
         <div class="mx-card-footer mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
           <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
             <span>${esc(sourceLabel)}</span>
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
+            ${isReport ? `<span class="badge bg-purple-lt">Report${citeCount !== null ? ` · ${citeCount} source${citeCount === 1 ? '' : 's'}` : ''}</span>` : ''}
+            ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
             ${shownTags}${moreTags}
           </div>

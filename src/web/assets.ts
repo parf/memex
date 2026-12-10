@@ -312,14 +312,30 @@ const MEMEX_CSS = `.memex-body {
 .mx-card.mx-archived {
   border-style: dashed;
 }
+:root {
+  --mx-title-read: #596574;
+}
+[data-bs-theme="dark"] {
+  --mx-title-read: #9aa7b8;
+}
+.mx-card-head {
+  position: relative;
+}
+.mx-kind-icon {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+}
 .mx-title {
   font-size: 1.0625rem;
   line-height: 1.35;
-  font-weight: 500;
+  font-weight: 400;
+  color: var(--mx-title-read, var(--tblr-secondary));
   margin: 0;
+  min-width: 0;
 }
 .mx-card.mx-unread .mx-title {
   font-weight: 600;
+  color: var(--tblr-body-color);
 }
 .mx-summary {
   font-size: 0.9375rem;
