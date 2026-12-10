@@ -19,13 +19,14 @@ export const noteConnector: Connector = {
     if (!rawText) return [{ kind: 'skip', reason: 'empty note' }];
     const note = a.note?.trim() || undefined;
     const text = note ? `${rawText}\n\n${note}` : rawText;
-    const baseTitle = (a.title?.trim() || rawText.split('\n')[0]).slice(0, 200);
+    const typedTitle = a.title?.trim() || '';
+    const baseTitle = (typedTitle || rawText.split('\n')[0]).slice(0, 200);
     const marker = Boolean(a.research) || hasResearchMarker(baseTitle, rawText);
     return [{ kind: 'candidate', candidate: {
       kind: 'note', source: 'note', sourceKey: `${a.surface}:${a.addId}`,
       title: a.research && !hasResearchMarker(baseTitle) ? `research: ${baseTitle}` : baseTitle,
       text, original: new TextEncoder().encode(text), surface: a.surface, researchMarker: marker,
-      extra: { added_by: a.by, ...(note ? { note } : {}) },
+      extra: { added_by: a.by, ...(note ? { note } : {}), ...(typedTitle ? { title_by_person: true } : {}) },
     } }];
   },
 };

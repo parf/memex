@@ -56,9 +56,15 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const spent7 = (await store.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where at > now() - interval '7 days'`)).rows[0].s;
   const arrived7 = arrivals.reduce((n, a) => n + a.items, 0);
   const failedIngest = (await store.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where at > now() - interval '1 day'`)).rows[0].n;
+  const parked = await store.jobs.parked(10);
+  const estimates = await store.sources.estimates();
+  const held_items = (await store.db.query<{ n: number }>(`select count(*)::int n from items where held and archived_at is null`)).rows[0].n;
+  const suggestions = (await store.db.query<{ n: number }>(`select count(*)::int n from items where extra->'research'->>'state' = 'suggested' and archived_at is null`)).rows[0].n;
+  const parked_count = Number((base.jobs as any)?.failed ?? parked.length);
   return {
-    ...base, sources, parked: await store.jobs.parked(10), estimates: await store.sources.estimates(),
-    held_items: (await store.db.query<{ n: number }>(`select count(*)::int n from items where held`)).rows[0].n,
+    ...base, sources, parked, estimates, held_items,
+    suggestions_count: suggestions,
+    confirm_count: suggestions + estimates.length + parked_count + held_items,
     could_not_ingest_24h: failedIngest,
     arrivals, cost_per_item_usd: arrived7 ? Math.round(Number(spent7) / arrived7 * 1e6) / 1e6 : null,
     last_backup: b ? { at: b.at, items: b.items, checked_at: b.checked_at, check_ok: b.check_ok } : null,

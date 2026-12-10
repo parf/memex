@@ -10,6 +10,7 @@ import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
+import { isShortRequest } from '../research/marker.js';
 import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
 import { esc } from './rss.js';
@@ -22,13 +23,41 @@ const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 's
 
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
-  { href: '/add', label: 'Add' },
-  { href: '/confirm', label: 'To confirm' },
   { href: '/sources', label: 'Sources' },
   { href: '/config/categories', label: 'Categories' },
   { href: '/status', label: 'Status' },
 ];
-const ADMIN_NAV = [{ href: '/users', label: 'Users' }, { href: '/groups', label: 'Groups' }];
+const ADMIN_NAV = [
+  { href: '/confirm', label: 'To confirm' },
+  { href: '/users', label: 'Users' },
+  { href: '/groups', label: 'Groups' },
+];
+
+/** Classify a /add submission into an API call (link vs add, research true vs false). */
+export function classifyAddInput(
+  rawText: string,
+  action: 'add' | 'research' = 'add',
+  optionalNote?: string,
+): { op: 'link'; url: string; research: boolean; note?: string } | { op: 'add'; text: string; research: boolean; note?: string } {
+  const text = rawText.trim();
+  const urlMatch = text.match(/<?(https?:\/\/[^\s<>]+)>?/i);
+  const url = urlMatch ? urlMatch[1].replace(/[.,;)]+$/, '') : null;
+  const rest = url && urlMatch ? `${text.slice(0, urlMatch.index!)}${text.slice(urlMatch.index! + urlMatch[0].length)}`.replace(/\s+/g, ' ').trim() : text;
+  const combineNote = (extra: string) => [extra, optionalNote?.trim()].filter(Boolean).join('\n\n') || undefined;
+
+  if (action === 'research') {
+    if (url) return { op: 'link', url, research: true, ...(combineNote(rest) ? { note: combineNote(rest) } : {}) };
+    return { op: 'add', text, research: true, ...(optionalNote?.trim() ? { note: optionalNote.trim() } : {}) };
+  }
+  // action === 'add': research automatically for URL, short text (marker.ts), or URL + short text; store only for longer text
+  if (url && (!rest || isShortRequest(rest))) {
+    return { op: 'link', url, research: true, ...(combineNote(rest) ? { note: combineNote(rest) } : {}) };
+  }
+  if (!url && isShortRequest(text)) {
+    return { op: 'add', text, research: true, ...(optionalNote?.trim() ? { note: optionalNote.trim() } : {}) };
+  }
+  return { op: 'add', text, research: false, ...(optionalNote?.trim() ? { note: optionalNote.trim() } : {}) };
+}
 
 declare const __MEMEX_VERSION__: string | undefined;
 declare const __MEMEX_GIT_SHA__: string | undefined;
@@ -87,40 +116,45 @@ export class WebUi {
       return r;
     };
     const form = () => { const f = randomBytes(12).toString('hex'); s.forms.add(f); if (s.forms.size > 200) s.forms.delete(s.forms.values().next().value!); return f; };
-    // every page shows who is signed in (M26 T4); the Users entry is a hint only, the API's roles decide
-    const P = (title: string, body: string, status = 200, active = '') => page(title, body, status, active, s.who, form);
-    const err = (r: ApiResult) => this.err(r, P);
+    let statusCache: Promise<ApiResult> | null = null;
+    const getStatus = () => (statusCache ??= call('status'));
+    const confirmCount = async (): Promise<number | null> => {
+      if (s.who?.role !== 'admin') return null;
+      try {
+        const st = await getStatus();
+        if (!st.ok) return null;
+        const c = (st.data as any)?.confirm_count;
+        return typeof c === 'number' && Number.isFinite(c) ? c : null;
+      } catch {
+        return null;
+      }
+    };
+    const P = async (title: string, body: string, status = 200, active = '', showHeader = false) =>
+      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount() });
+    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
     if (req.method === 'POST') {
       const fd = await req.formData().catch(() => null);
       const f = String(fd?.get('_f') ?? '');
-      if (!fd || !s.forms.delete(f)) return P('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403);
+      if (!fd || !s.forms.delete(f)) return P('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403, '', true);
       const v = (k: string) => { const x = fd.get(k); return x === null ? undefined : String(x); };
       if (path === '/logout') { this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
       if (path === '/add') {
-        const mode = v('mode') ?? 'document';
         const text = (v('text') ?? '').trim();
+        const action = v('action') === 'research' ? 'research' : 'add';
         const title = (v('title') ?? '').trim() || undefined;
         const note = (v('note') ?? '').trim() || undefined;
         const category = (v('category') ?? '').trim() || undefined;
-        const isUrl = /^https?:\/\/\S+$/i.test(text);
-        if (mode === 'link-research') {
-          if (!isUrl) {
-            const cr = await call('categories');
-            const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-            return P('Add', '<div class="alert alert-danger" role="alert">Link research requires a single http:// or https:// URL.</div>' + addView(form, { mode, text, title, note, category }, cats), 400, '/add');
-          }
-          const r = await call('link', { url: text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
-          return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
+        if (!text) {
+          const cr = await call('categories');
+          const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
+          return P('Add', '<div class="alert alert-danger" role="alert">Enter a link, topic, or note.</div>' + addView(form, { text, title, note, category }, cats), 400, '/add');
         }
-        if (mode === 'topic-research') {
-          const r = await call('add', { text, research: true, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
-          return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
-        }
-        const research = v('research') === 'on';
-        const r = isUrl
-          ? await call('link', { url: text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) })
-          : await call('add', { text, research, ...(title ? { title } : {}), ...(note ? { note } : {}), ...(category ? { category } : {}) });
+        const plan = classifyAddInput(text, action, note);
+        const common = { ...(title ? { title } : {}), ...(category ? { category } : {}), ...(plan.note ? { note: plan.note } : {}) };
+        const r = plan.op === 'link'
+          ? await call('link', { url: plan.url, research: plan.research, ...common })
+          : await call('add', { text: plan.text, research: plan.research, ...common });
         return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
       }
       const itemShare = path.match(/^\/item\/(\d+)\/share$/);
@@ -309,7 +343,8 @@ export class WebUi {
         ? `This report cites ${unsharedCites} private item${unsharedCites === 1 ? '' : 's'} not shared with group ${sharedGroup}; their excerpts stay hidden, but the report text may summarize them.`
         : undefined;
       const itemGroups = gr?.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string), warning: shareWarn } : null;
-      return P(item.title, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups), 200, '/');
+      const itemTitle = displayItemTitle(item);
+      return P(itemTitle, itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -317,7 +352,7 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held] = await Promise.all([call('status'), call('suggestions'), call('held')]);
+      const [st, sug, held] = await Promise.all([getStatus(), call('suggestions'), call('held')]);
       if (!st.ok) return err(st);
       return P('To confirm', confirmView(st.data as any, sug.ok ? sug.data as any[] : [], held.ok ? held.data as any[] : [], form), 200, '/confirm');
     }
@@ -334,7 +369,7 @@ export class WebUi {
       const src = ((r.data as any).sources ?? []).find((x: any) => x.name === name);
       if (!src) return P('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
       const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
-      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups), 200, '/sources');
+      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups), 200, '/sources', true);
     }
     if (path === '/config/categories') {
       const r = await call('categories');
@@ -343,7 +378,7 @@ export class WebUi {
       return P('Categories', categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
     }
     if (path === '/status') {
-      const r = await call('status');
+      const r = await getStatus();
       if (!r.ok) return err(r);
       const admin = s.who?.role === 'admin';
       const usage = admin ? await call('usage', { days: 7 }) : null;
@@ -354,7 +389,7 @@ export class WebUi {
       if (!r.ok) return err(r);
       s.who = whoOf(r.data) ?? s.who;   // the shell refreshes here; elsewhere it shows what sign-in read
       this.sessions.refresh(sid!, s.who);
-      return P('Signed in', meView(r.data as any), 200, '/me');
+      return P('Signed in', meView(r.data as any), 200, '/me', true);
     }
     if (path === '/groups') {
       const [gr, pr, sr] = await Promise.all([call('groups'), call('principals'), call('sources')]);
@@ -368,7 +403,7 @@ export class WebUi {
     if (path === '/users/audit') {
       const before = Number(url.searchParams.get('before'));
       const r = await call('audit', { limit: 50, ...(Number.isInteger(before) && before > 0 ? { before } : {}) });
-      return r.ok ? P('Audit log', auditView(r.data as any[], 50), 200, '/users') : err(r);
+      return r.ok ? P('Audit log', auditView(r.data as any[], 50), 200, '/users', true) : err(r);
     }
     return null;
   };
@@ -389,7 +424,7 @@ export class WebUi {
     return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}${this.secureCookie ? '; Secure' : ''}`);
   }
 
-  private err(r: ApiResult, P: (title: string, body: string, status?: number) => Response = page): Response {
+  private err(r: ApiResult, P: (title: string, body: string, status?: number) => Response | Promise<Response> = page): Response | Promise<Response> {
     if (r.ok) return P('OK', '');
     if (r.message === 'no valid token') return redirect('/login');
     return P('Not possible', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>`, r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500);
@@ -485,6 +520,16 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls}" aria-label="Thumbs up" aria-pressed="${mine === 'up'}">👍 ${up}</button><button name=value value="${downVal}" class="${downCls}" aria-label="Thumbs down" aria-pressed="${mine === 'down'}">👎 ${down}</button></form>`;
 }
 
+function displayHitTitle(h: any): string {
+  const typed = Boolean(h.title_by_person);
+  return (typed ? h.title : (h.ai_title || h.title)) || '(no title)';
+}
+
+function displayItemTitle(it: any): string {
+  const typed = Boolean(it.extra?.title_by_person || it.extra?.link?.title);
+  return (typed ? it.title : (it.extra?.enrich?.summarize?.title || it.title)) || '(no title)';
+}
+
 function hits(list: any[], form?: () => string, backUrl: string | null = null, canVote = false): string {
   if (!list.length) return '<div class="card"><div class="card-body text-secondary">Nothing here.</div></div>';
   return `<div class="card"><div class="list-group list-group-flush">${list.map(h => {
@@ -496,7 +541,7 @@ function hits(list: any[], form?: () => string, backUrl: string | null = null, c
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
         ${unread ? '<span class="status-dot bg-primary" title="Unread" aria-label="Unread"></span>' : ''}
-        <a href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(h.title || '(no title)')}</a>
+        <a href="/item/${h.id}" class="text-reset ${unread ? 'fw-semibold' : 'fw-normal'}">${esc(displayHitTitle(h))}</a>
         ${starred ? '<span class="badge bg-yellow-lt" title="Starred" aria-label="Starred">★</span>' : ''}
         ${demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
       </div>
@@ -601,45 +646,37 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string): stri
     card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);
 }
 
-function addView(form: () => string, vals: { mode?: string; text?: string; title?: string; note?: string; category?: string } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
-  const mode = vals.mode ?? 'document';
-  const opt = (val: string, label: string, hint: string) => `<label class="form-selectgroup-item flex-fill">
-    <input type="radio" name="mode" value="${val}" class="form-selectgroup-input"${mode === val ? ' checked' : ''}>
-    <span class="form-selectgroup-label d-flex flex-column align-items-start text-start p-3">
-      <span class="fw-semibold">${label}</span>
-      <span class="text-secondary small">${hint}</span>
-    </span>
-  </label>`;
+function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
   const cats = Object.entries(categoryMap)
     .map(([k, desc]) => `<option value="${esc(k)}"${vals.category === k ? ' selected' : ''}>${esc(k)} — ${esc(desc)}</option>`).join('');
+  const hasOpts = Boolean(vals.title || vals.note || vals.category);
   return `<div class="card"><div class="card-body"><form method=post action="/add">${hidden(form())}
     <div class="mb-3">
-      <label class="form-label">What are you submitting?</label>
-      <div class="form-selectgroup form-selectgroup-boxes d-flex flex-column flex-md-row gap-2">
-        ${opt('document', 'Document', 'Save a note or fetch a web link')}
-        ${opt('link-research', 'Link research', 'Fetch a URL and run AI research on it')}
-        ${opt('topic-research', 'Topic research', 'Research a bare topic or question on the web + your KB')}
+      <label class="form-label" for="add-text">Link, topic, or note</label>
+      <textarea id="add-text" name="text" class="form-control" rows="6" placeholder="Paste a link, a short topic to research, or a longer note" required autofocus>${esc(vals.text ?? '')}</textarea>
+      <div class="form-hint">Add automatically researches a link or short topic, and stores longer text as a note. Research always starts research.</div>
+    </div>
+    <details class="mb-3"${hasOpts ? ' open' : ''}>
+      <summary class="text-secondary small mb-2">Optional: title, note, category</summary>
+      <div class="row g-3 mb-3 mt-1">
+        <div class="col-md-6">
+          <label class="form-label" for="add-title">Title <span class="text-secondary fw-normal">(optional)</span></label>
+          <input id="add-title" name="title" class="form-control" placeholder="auto-generated if empty" value="${esc(vals.title ?? '')}">
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="add-category">Category <span class="text-secondary fw-normal">(optional)</span></label>
+          <select id="add-category" name="category" class="form-select"><option value="">Auto (triage)</option>${cats}</select>
+        </div>
       </div>
-    </div>
-    <div class="mb-3">
-      <label class="form-label" for="add-text">Link, text, or research topic</label>
-      <textarea id="add-text" name="text" class="form-control" rows="6" placeholder="Paste a URL, write a note, or state a topic to research" required>${esc(vals.text ?? '')}</textarea>
-    </div>
-    <div class="row g-3 mb-3">
-      <div class="col-md-6">
-        <label class="form-label" for="add-title">Title <span class="text-secondary fw-normal">(optional)</span></label>
-        <input id="add-title" name="title" class="form-control" placeholder="Optional title" value="${esc(vals.title ?? '')}">
+      <div>
+        <label class="form-label" for="add-note">Note <span class="text-secondary fw-normal">(optional)</span></label>
+        <textarea id="add-note" name="note" class="form-control" rows="2" placeholder="Optional context or why this matters">${esc(vals.note ?? '')}</textarea>
       </div>
-      <div class="col-md-6">
-        <label class="form-label" for="add-category">Category <span class="text-secondary fw-normal">(optional)</span></label>
-        <select id="add-category" name="category" class="form-select"><option value="">Auto (triage)</option>${cats}</select>
-      </div>
+    </details>
+    <div class="btn-list">
+      <button name="action" value="add" class="btn btn-primary">Add</button>
+      <button name="action" value="research" class="btn btn-outline-primary">Research</button>
     </div>
-    <div class="mb-3">
-      <label class="form-label" for="add-note">Note <span class="text-secondary fw-normal">(optional)</span></label>
-      <textarea id="add-note" name="note" class="form-control" rows="2" placeholder="Optional context or why this matters">${esc(vals.note ?? '')}</textarea>
-    </div>
-    <button class="btn btn-primary">Add</button>
   </form></div></div>`;
 }
 
@@ -804,8 +841,19 @@ function whoOf(d: unknown): Who | null {
   return y ? { name: String(y.name), role: String(y.role) } : null;
 }
 
-function page(title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string): Response {
-  const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('');
+function page(
+  title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
+  opts: { showHeader?: boolean; confirmCount?: number | null } = {},
+): Response {
+  const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => {
+    let badge = '';
+    if (n.href === '/confirm' && typeof opts.confirmCount === 'number') {
+      const cls = opts.confirmCount > 0 ? 'bg-red text-red-fg' : 'bg-secondary-lt';
+      badge = ` <span class="badge ${cls} ms-1" aria-label="To confirm count">${opts.confirmCount}</span>`;
+    }
+    return `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
+  }).join('');
+  const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const html = `${head(title)}<body><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
@@ -816,7 +864,7 @@ function page(title: string, body: string, status = 200, active = '', who: Who |
       </div>
     </header>
     <div class="page-wrapper">
-      <div class="page-header d-print-none"><div class="container-xl"><h2 class="page-title">${esc(title)}</h2></div></div>
+      ${header}
       <div class="page-body"><div class="container-xl">${body}</div></div>
     </div>
   </div></body></html>`;

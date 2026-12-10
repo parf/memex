@@ -76,16 +76,18 @@ test('the admin: signed in as, /me, /users issue shown once, revoke, scope; /use
   const { core, admin, client, signIn, call } = await setup();
   const a = await signIn(admin.token);
   const feed = await a.get('/');
-  expect(feed.html).toContain('signed in as</span><strong>boss</strong>');
+  expect(feed.html).toContain('<details class="memex-user-menu">');
+  expect(feed.html).toContain('<span>boss</span>');
+  expect(feed.html).toContain('<span class="dropdown-header">admin</span>');
   expect(feed.html).toContain('href="/users"');
   expect(feed.html).toContain('action="/logout"');
   expect((await a.get('/me')).html).toContain('>purge<');
   // a role read at sign-in is refreshed when /me opens
   const c = await signIn(client.token);
   await core.store.access.upsertPrincipal({ name: 'claude-code', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
-  expect((await c.get('/')).html).toContain('<span class="badge bg-azure-lt ms-1">client</span>');
+  expect((await c.get('/')).html).toContain('<span class="dropdown-header">client</span>');
   await c.get('/me');
-  expect((await c.get('/')).html).toContain('<span class="badge bg-azure-lt ms-1">admin</span>');
+  expect((await c.get('/')).html).toContain('<span class="dropdown-header">admin</span>');
   await core.store.access.upsertPrincipal({ name: 'claude-code', user_name: 'owner', role: 'client', sees_private: false, may_research: false });
 
   const users = await a.get('/users');
@@ -166,8 +168,11 @@ test('a client session is refused on every admin page and action by the API, wit
   const { core, client, signIn } = await setup();
   const c = await signIn(client.token);
   const feed = await c.get('/');
-  expect(feed.html).toContain('signed in as</span><strong>claude-code</strong>');
+  expect(feed.html).toContain('<details class="memex-user-menu">');
+  expect(feed.html).toContain('<span>claude-code</span>');
+  expect(feed.html).toContain('<span class="dropdown-header">client</span>');
   expect(feed.html).not.toContain('href="/users"');
+  expect(feed.html).not.toContain('href="/confirm"');
   for (const p of ['/users', '/users/audit', '/users/audit?before=10']) {
     const r = await c.get(p);
     expect(r.status).toBe(403);

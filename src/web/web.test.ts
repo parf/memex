@@ -203,61 +203,99 @@ test('no web screen references an external host, CSP forbids inline style/script
   await core.close();
 });
 
-test('M26 T3a /add: document, link research, topic research with optional title, note, and category', async () => {
-  const { core, req, admin } = await setup();
+test('/add simplified: one input + Add/Research buttons, auto-research rules, rights (H25), and optional title/note/category', async () => {
+  const { core, req, admin, client } = await setup();
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
-  const getForm = async () => {
-    const html = await (await req('/add', { headers: cookie })).text();
-    expect(html).toContain('value="document"');
-    expect(html).toContain('value="link-research"');
-    expect(html).toContain('value="topic-research"');
+  const getForm = async (ck = cookie) => {
+    const html = await (await req('/add', { headers: ck })).text();
+    expect(html).not.toContain('name="mode"');
+    expect(html).toContain('name="action" value="add"');
+    expect(html).toContain('name="action" value="research"');
+    expect(html).toContain('placeholder="auto-generated if empty"');
     expect(html).toContain('name="title"');
     expect(html).toContain('name="category"');
     expect(html).toContain('name="note"');
-    return html.match(/name=_f value="([0-9a-f]+)"/)![1];
+    return html.match(/action="\/add"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
   };
-  const postAdd = async (fields: Record<string, string>) => {
-    const _f = await getForm();
-    return req('/add', { method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f, ...fields }) });
+  const postAdd = async (fields: Record<string, string>, ck = cookie) => {
+    const _f = await getForm(ck);
+    return req('/add', { method: 'POST', headers: { ...ck, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f, ...fields }) });
   };
 
-  // 1. Document with optional title, note, category
-  const docRes = await postAdd({ mode: 'document', text: 'gyokuro shade-grown notes', title: 'Gyokuro Guide', note: 'first harvest', category: 'science' });
+  // 1. Add + longer text -> store only (no research), keeps typed title, note, category
+  const longText = 'These are detailed harvest notes about shade-grown gyokuro tea from Uji farms this spring.';
+  const docRes = await postAdd({ action: 'add', text: longText, title: 'Gyokuro Guide', note: 'first harvest', category: 'science' });
   expect(docRes.status).toBe(303);
   const docId = Number(docRes.headers.get('location')!.split('/').pop());
   const docItem = await core.store.items.internal(docId);
   expect(docItem?.title).toBe('Gyokuro Guide');
-  expect(docItem?.body).toContain('gyokuro shade-grown notes');
+  expect((docItem?.extra as any)?.title_by_person).toBe(true);
+  expect(docItem?.research_marker).toBe(false);
   expect(docItem?.body).toContain('first harvest');
   expect((docItem?.extra as any)?.enrich?.categorize).toMatchObject({ category: 'science', by_person: 'boss' });
+  expect((await core.store.jobs.ofItem(docId)).map(j => j.step)).not.toContain('research');
 
-  // 2. Topic research with optional title, note, category
-  const topRes = await postAdd({ mode: 'topic-research', text: 'Compare Taiwanese high mountain oolongs', title: 'Taiwan Oolong', note: 'focus on Alishan', category: 'other' });
-  expect(topRes.status).toBe(303);
-  const topId = Number(topRes.headers.get('location')!.split('/').pop());
-  const topItem = await core.store.items.internal(topId);
-  expect(topItem?.title).toBe('research: Taiwan Oolong');
-  expect(topItem?.research_marker).toBe(true);
-  expect((topItem?.extra as any)?.enrich?.categorize).toMatchObject({ category: 'other', by_person: 'boss' });
-  expect((await core.store.jobs.ofItem(topId)).map(j => j.step)).toContain('research');
+  // 2. Add + longer text WITH a link -> store only (no research)
+  const longWithLink = 'Detailed comparison notes from our meeting today referencing https://tea.example.org/spec for future review.';
+  const longLinkRes = await postAdd({ action: 'add', text: longWithLink });
+  expect(longLinkRes.status).toBe(303);
+  const longLinkId = Number(longLinkRes.headers.get('location')!.split('/').pop());
+  const longLinkItem = await core.store.items.internal(longLinkId);
+  expect(longLinkItem?.kind).toBe('note');
+  expect(longLinkItem?.research_marker).toBe(false);
 
-  // 3. Link research with non-URL rejected with 400
-  const badLink = await postAdd({ mode: 'link-research', text: 'not a url' });
-  expect(badLink.status).toBe(400);
-  expect(await badLink.text()).toContain('Link research requires a single http:// or https:// URL');
+  // 3. Add + short text -> auto topic research
+  const shortRes = await postAdd({ action: 'add', text: 'Taiwanese high mountain oolong', category: 'other' });
+  expect(shortRes.status).toBe(303);
+  const shortId = Number(shortRes.headers.get('location')!.split('/').pop());
+  const shortItem = await core.store.items.internal(shortId);
+  expect(shortItem?.research_marker).toBe(true);
+  expect((await core.store.jobs.ofItem(shortId)).map(j => j.step)).toContain('research');
 
-  // 4. Link research with valid URL, title, note, category
-  const linkRes = await postAdd({ mode: 'link-research', text: 'https://tea.example.org/alishan', title: 'Alishan Article', note: 'check altitude', category: 'news' });
-  expect(linkRes.status).toBe(303);
-  const linkId = Number(linkRes.headers.get('location')!.split('/').pop());
-  const linkItem = await core.store.items.internal(linkId);
-  expect(linkItem?.kind).toBe('page');
-  expect(linkItem?.title).toBe('Alishan Article');
-  expect((linkItem?.extra as any)?.link).toMatchObject({ research: true, note: 'check altitude', title: 'Alishan Article' });
-  expect((linkItem?.extra as any)?.enrich?.categorize).toMatchObject({ category: 'news', by_person: 'boss' });
+  // 4. Add + bare URL -> auto link research
+  const urlRes = await postAdd({ action: 'add', text: 'https://tea.example.org/alishan', title: 'Alishan Article', category: 'news' });
+  expect(urlRes.status).toBe(303);
+  const urlId = Number(urlRes.headers.get('location')!.split('/').pop());
+  const urlItem = await core.store.items.internal(urlId);
+  expect(urlItem?.kind).toBe('page');
+  expect(urlItem?.title).toBe('Alishan Article');
+  expect((urlItem?.extra as any)?.link).toMatchObject({ research: true, title: 'Alishan Article' });
 
-  // 5. Invalid category rejected by API
+  // 5. Add + URL + short text -> link research with remaining text as question/note
+  const urlShortRes = await postAdd({ action: 'add', text: 'https://tea.example.org/wuyi compare roasting levels' });
+  expect(urlShortRes.status).toBe(303);
+  const urlShortId = Number(urlShortRes.headers.get('location')!.split('/').pop());
+  const urlShortItem = await core.store.items.internal(urlShortId);
+  expect(urlShortItem?.kind).toBe('page');
+  expect((urlShortItem?.extra as any)?.link).toMatchObject({ research: true, note: 'compare roasting levels' });
+
+  // 6. Research button on longer text -> always researches (topic research)
+  const forceRes = await postAdd({ action: 'research', text: 'Please investigate how different water mineral profiles affect green tea extraction over multiple infusions.' });
+  expect(forceRes.status).toBe(303);
+  const forceId = Number(forceRes.headers.get('location')!.split('/').pop());
+  expect((await core.store.jobs.ofItem(forceId)).map(j => j.step)).toContain('research');
+
+  // 7. Research button on longer text with URL -> link research
+  const forceLinkRes = await postAdd({ action: 'research', text: 'Check whether this detailed paper explains oxidation curves: https://tea.example.org/paper-ox' });
+  expect(forceLinkRes.status).toBe(303);
+  const forceLinkId = Number(forceLinkRes.headers.get('location')!.split('/').pop());
+  const forceLinkItem = await core.store.items.internal(forceLinkId);
+  expect(forceLinkItem?.kind).toBe('page');
+  expect((forceLinkItem?.extra as any)?.link?.research).toBe(true);
+
+  // 8. Caller without research right -> suggestion, not a research job (H25)
+  await core.command({ from: 'parf', body: 'scope claude-code private', message_id: 's1' });
+  const cLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cCookie = { cookie: cLogin.headers.get('set-cookie')!.split(';')[0] };
+  const cRes = await postAdd({ action: 'research', text: 'https://tea.example.org/client-link' }, cCookie);
+  expect(cRes.status).toBe(303);
+  const cId = Number(cRes.headers.get('location')!.split('/').pop());
+  const cItem = await core.store.items.internal(cId);
+  expect((cItem?.extra as any)?.link?.research).toBe(false);
+  expect((cItem?.extra as any)?.research?.state).toBe('suggested');
+
+  // 9. Invalid category rejected by API
   const badCat = await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'x', category: 'bogus' }) });
   expect(badCat.status).toBe(400);
   await core.close();
@@ -604,7 +642,7 @@ test('M15: read, unread and starred work through /item/:id/mark and survive relo
   const afterStar = await (await req(`/item/${id}`, { headers: cookie })).text();
   expect(afterStar).toContain('Unstar');
   const feedHtml = await (await req('/?starred=true&read=true', { headers: cookie })).text();
-  expect(feedHtml).toContain('gyokuro brewing temperature notes');
+  expect(feedHtml).toContain('Gyokuro Brewing');
   expect(feedHtml).toContain('aria-label="Starred"');
 
   // Mark unread + reload
@@ -1144,5 +1182,130 @@ test('merged Feed + Search (/): empty q=feed, q=search, all filters on both, pag
   const sp2 = await (await req('/?q=senchapage&page=2', { headers: cookie })).text();
   expect(sp2).toContain('Page 2');
   expect(sp2).toContain('Sencha Item');
+  await core.close();
+});
+
+test('title precedence: AI title wins when untyped; typed title wins over AI title across Feed, Item, RSS, and CLI', async () => {
+  const { core, req, admin, reader } = await setup();
+  const { format } = await import('../cli/cli');
+  await core.command({ from: 'parf', body: 'scope feeds private', message_id: 'tp-1' });
+
+  // Item 1: untyped title + AI summary title -> AI title wins everywhere
+  const untyped = (await (await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'raw untyped first line for testing' }) })).json()).data;
+  await core.store.items.mergeExtra(untyped.id, { enrich: { summarize: { title: 'AI Generated Title', summary: 'AI summary.' } } });
+
+  // Item 2: typed title + AI summary title -> typed title wins everywhere
+  const typed = (await (await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'raw body line', title: 'My Typed Title' }) })).json()).data;
+  await core.store.items.mergeExtra(typed.id, { enrich: { summarize: { title: 'AI Title Should Lose', summary: 'AI summary 2.' } } });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Feed
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  expect(feedHtml).toContain(`href="/item/${untyped.id}" class="text-reset fw-semibold">AI Generated Title</a>`);
+  expect(feedHtml).toContain(`href="/item/${typed.id}" class="text-reset fw-semibold">My Typed Title</a>`);
+  expect(feedHtml).not.toContain('AI Title Should Lose');
+
+  // Item pages (<title> and <h1>)
+  const untypedItemHtml = await (await req(`/item/${untyped.id}`, { headers: cookie })).text();
+  expect(untypedItemHtml).toContain('<title>AI Generated Title · memex</title>');
+  expect(untypedItemHtml).toContain('<h1 class="page-title">AI Generated Title</h1>');
+  const typedItemHtml = await (await req(`/item/${typed.id}`, { headers: cookie })).text();
+  expect(typedItemHtml).toContain('<title>My Typed Title · memex</title>');
+  expect(typedItemHtml).toContain('<h1 class="page-title">My Typed Title</h1>');
+
+  // RSS (/feed.xml)
+  const xml = await (await req('/feed.xml', { headers: { authorization: 'Basic ' + btoa('me:' + reader) } })).text();
+  expect(xml).toContain('<title>AI Generated Title</title>');
+  expect(xml).toContain('<title>My Typed Title</title>');
+  expect(xml).not.toContain('<title>AI Title Should Lose</title>');
+
+  // CLI format(feed) and format(get)
+  const feedData = (await (await req('/api/feed', { method: 'POST', token: admin, body: '{}' })).json()).data;
+  const cliFeed = format('feed', feedData);
+  expect(cliFeed).toContain('AI Generated Title');
+  expect(cliFeed).toContain('My Typed Title');
+  expect(cliFeed).not.toContain('AI Title Should Lose');
+
+  const getUntyped = (await (await req('/api/get', { method: 'POST', token: admin, body: JSON.stringify({ id: untyped.id }) })).json()).data;
+  const getTyped = (await (await req('/api/get', { method: 'POST', token: admin, body: JSON.stringify({ id: typed.id }) })).json()).data;
+  expect(format('get', getUntyped)).toContain('— AI Generated Title');
+  expect(format('get', getTyped)).toContain('— My Typed Title');
+  await core.close();
+});
+
+test('nav shell: Add button, To confirm admin-only badge, no-JS user chip dropdown, and no useless repeated headers', async () => {
+  const { core, req, admin, client } = await setup();
+  const aLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const aCookie = { cookie: aLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  // Admin with 0 items to confirm: Add primary button, muted badge 0, user chip <details>, no repeated page-header
+  const feed0 = await (await req('/', { headers: aCookie })).text();
+  expect(feed0).toContain('<a href="/add" class="btn btn-primary btn-sm');
+  expect(feed0).toContain('To confirm <span class="badge bg-secondary-lt ms-1" aria-label="To confirm count">0</span>');
+  expect(feed0).toContain('<details class="memex-user-menu">');
+  expect(feed0).toContain('>B</span>');
+  expect(feed0).toContain('<span>boss</span>');
+  expect(feed0).toContain('<span class="dropdown-header">admin</span>');
+  expect(feed0).toContain('<a class="dropdown-item" href="/me">Me</a>');
+  expect(feed0).not.toContain('class="page-header');
+  expect(feed0).not.toContain('<h1');
+  expect(feed0).toContain('<title>Feed · memex</title>');
+
+  // Add a held item + suggestion -> To confirm badge turns highlighted (bg-red) with count 2
+  const heldRes = await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'secret AKIA' + 'ABCDEFGHIJKLMNOP' }) });
+  expect(heldRes.status).toBe(200);
+  const sugAdd = await (await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'long enough note to hold a research suggestion later' }) })).json();
+  await core.store.items.mergeExtra(sugAdd.data.id, { research: { state: 'suggested', reason: 'test' } });
+  const feed2 = await (await req('/', { headers: aCookie })).text();
+  expect(feed2).toContain('To confirm <span class="badge bg-red text-red-fg ms-1" aria-label="To confirm count">2</span>');
+
+  // Sign out via the dropdown's POST /logout form with its one-time _f token
+  const logoutToken = feed2.match(/action="\/logout"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const outRes = await req('/logout', {
+    method: 'POST', headers: { ...aCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: logoutToken }),
+  });
+  expect(outRes.status).toBe(303);
+  expect(outRes.headers.get('location')).toBe('/login');
+
+  // Nav-tab pages have no repeated page-header; item page DOES have <h1>
+  const aLogin2 = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const aCookie2 = { cookie: aLogin2.headers.get('set-cookie')!.split(';')[0] };
+  for (const p of ['/add', '/confirm', '/sources', '/config/categories', '/status', '/users']) {
+    const html = await (await req(p, { headers: aCookie2 })).text();
+    expect(html).not.toContain('class="page-header');
+  }
+  const itemHtml = await (await req(`/item/${sugAdd.data.id}`, { headers: aCookie2 })).text();
+  expect(itemHtml).toContain('<h1 class="page-title">');
+
+  // Client: no To confirm nav item or badge, user chip shows client role
+  const cLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cCookie = { cookie: cLogin.headers.get('set-cookie')!.split(';')[0] };
+  const cFeed = await (await req('/', { headers: cCookie })).text();
+  expect(cFeed).toContain('<a href="/add" class="btn btn-primary btn-sm');
+  expect(cFeed).toContain('<span class="dropdown-header">client</span>');
+  expect(cFeed).not.toContain('aria-label="To confirm count"');
+  expect(cFeed).not.toContain('href="/confirm"');
+
+  // Status failure in nav badge never breaks a page (omits badge cleanly)
+  const failRelay: Relay = async (_h, _s, op) => {
+    if (op === 'help') return { ok: true, data: { you: { name: 'boss', role: 'admin' }, operations: ['feed'] } };
+    if (op === 'status') return { ok: false, error: 'failed', message: 'db busy' };
+    if (op === 'feed') return { ok: true, data: [] };
+    if (op === 'facets') return { ok: true, data: { sources: [], categories: [] } };
+    return { ok: false, error: 'denied', message: 'no' };
+  };
+  const failUi = new WebUi(failRelay);
+  const fh = gateway({ relay: failRelay, allowedHosts: ['localhost'], ui: failUi.handle });
+  const fReq = (p: string, init: RequestInit = {}) => { const hd = new Headers(init.headers); hd.set('host', 'localhost:7377'); return fh(new Request(`http://localhost:7377${p}`, { ...init, headers: hd })); };
+  const fLogin = await fReq('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const fCookie = { cookie: fLogin.headers.get('set-cookie')!.split(';')[0] };
+  const fFeedRes = await fReq('/', { headers: fCookie });
+  expect(fFeedRes.status).toBe(200);
+  const fFeedHtml = await fFeedRes.text();
+  expect(fFeedHtml).toContain('To confirm');
+  expect(fFeedHtml).not.toContain('aria-label="To confirm count"');
   await core.close();
 });

@@ -3,12 +3,13 @@
 
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-interface FeedHit { id: number; title: string; ai_title?: string | null; kind: string; source: string; created_at: string; summary?: string | null; extra?: any; snippet?: string }
+interface FeedHit { id: number; title: string; ai_title?: string | null; title_by_person?: boolean; kind: string; source: string; created_at: string; summary?: string | null; extra?: any; snippet?: string }
 
 export function rss(title: string, base: string, items: FeedHit[]): string {
   const entries = items.map(it => {
     const sum = it.summary ?? it.extra?.enrich?.summarize?.summary ?? '';
-    const t = it.ai_title ?? it.extra?.enrich?.summarize?.title ?? it.title;
+    const typed = Boolean(it.title_by_person || it.extra?.title_by_person || it.extra?.link?.title);
+    const t = (typed ? it.title : (it.ai_title ?? it.extra?.enrich?.summarize?.title ?? it.title)) || '(no title)';
     const link = `${base}/item/${it.id}`;
     return `<item><title>${esc(t)}</title><link>${esc(link)}</link><guid isPermaLink="false">memex-${it.id}</guid>` +
       `<pubDate>${new Date(it.created_at).toUTCString()}</pubDate><category>${esc(it.kind)}</category><category>${esc(it.source)}</category>` +

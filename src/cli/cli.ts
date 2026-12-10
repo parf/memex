@@ -141,7 +141,10 @@ const one = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').replace(/<\/?b>
 export function format(op: string, data: any): string {
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
     if (!Array.isArray(data) || !data.length) return '(nothing)';
-    return data.map((r: any) => `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(r.title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`).join('\n');
+    return data.map((r: any) => {
+      const title = (r.title_by_person ? r.title : (r.ai_title || r.title)) || '(no title)';
+      return `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`;
+    }).join('\n');
   }
   if (op === 'related') return Array.isArray(data) && data.length ? data.map((r: any) => `${String(r.id).padStart(6)}  ${one(r.title)}  (${r.how})`).join('\n') : '(nothing)';
   if (op === 'runs') {
@@ -154,7 +157,9 @@ export function format(op: string, data: any): string {
   }
   if (op === 'get') {
     const sum = data.extra?.enrich?.summarize;
-    return [`#${data.id} ${data.kind} from ${data.source}${data.author ? ` by ${data.author}` : ''} — ${data.title}`, data.url ?? '',
+    const typed = Boolean(data.extra?.title_by_person || data.extra?.link?.title);
+    const title = (typed ? data.title : (sum?.title || data.title)) || '(no title)';
+    return [`#${data.id} ${data.kind} from ${data.source}${data.author ? ` by ${data.author}` : ''} — ${title}`, data.url ?? '',
       sum ? `\n${sum.title}\n${sum.summary}` : '', data.extra?.research ? `research: ${data.extra.research.state}` : '', '', data.body].filter(x => x !== '').join('\n');
   }
   if (op === 'original') return data.text ?? `(binary, ${data.size} bytes)`;

@@ -26,7 +26,7 @@ export const linkConnector: Connector = {
     return [{ kind: 'candidate', candidate: {
       kind: 'page', source: 'link', sourceKey: url, title: customTitle ?? url, text: a.note ? a.note : '', url,
       original: new TextEncoder().encode(url), surface: a.surface, researchMarker: false, route: 'content', jobs: ['fetch'],
-      extra: { added_by: a.by, link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null, ...(customTitle ? { title: customTitle } : {}) } },
+      extra: { added_by: a.by, ...(customTitle ? { title_by_person: true } : {}), link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null, ...(customTitle ? { title: customTitle } : {}) } },
     } }];
   },
 };
