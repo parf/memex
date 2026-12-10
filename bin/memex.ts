@@ -23,6 +23,7 @@ const WANTED: Record<(typeof SCHEDULES)[number], string> = {
   ask: '23 * * * *',          // at most one round of questions an hour (parf)
   digest: '0 13 * * *',
   'junk-purge': '41 4 * * *',
+  'filescan-status': '37 * * * *',   // FileScan's delete guard, read-only (folder sources)
 };
 
 async function ensureSchedules(bus: Bus): Promise<void> {

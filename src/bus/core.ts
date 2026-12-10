@@ -25,6 +25,7 @@ import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
 import { LocalNames } from './names.js';
+import { readStatus, lastWatch, saveWatch, pausedText, WATCH_TIMEOUT_MS, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 
 /** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
@@ -36,7 +37,7 @@ export interface CoreBus {
 
 export type InboxKind = 'mail' | 'folder' | 'chat';
 
-export const SCHEDULES = ['mail-catchup', 'backup', 'backup-check', 'rescan', 'ask', 'digest', 'junk-purge'] as const;
+export const SCHEDULES = ['mail-catchup', 'backup', 'backup-check', 'rescan', 'ask', 'digest', 'junk-purge', 'filescan-status'] as const;
 
 /** A send that the bus refused because the inbox is full: flow control, not a failure (D44). */
 export function isBusy(e: unknown): boolean {
@@ -335,11 +336,50 @@ export class Core {
     return ids.length;
   }
 
+  /**
+   * Ask each folder source's FileScan agent for its status (read-only) and keep the answer. An agent that
+   * does not answer is noted, not fatal. A newly paused one is told to the owner once, until it un-pauses;
+   * memex never releases FileScan's delete guard.
+   */
+  async watchFolders(): Promise<FolderWatch[]> {
+    const done: FolderWatch[] = [];
+    for (const src of await this.store.sources.list()) {
+      if (src.connector !== 'folder' || !src.enabled) continue;
+      const agent = String((src.settings as Record<string, unknown>)?.filescan_agent ?? '');
+      if (!agent) continue;
+      const prev = await lastWatch(this.store, src.name);
+      const at = new Date().toISOString();
+      let r: ReturnType<typeof readStatus>;
+      try { r = readStatus((await this.bus.call(agent, 'status', WATCH_TIMEOUT_MS)).body, this.s.name, this.names); }
+      catch (e) { r = { ok: false, error: `unreachable: ${String((e as Error)?.message ?? e).slice(0, 160)}` }; }
+      let w: FolderWatch;
+      if (!r.ok) {
+        // the last answer is kept; only the error and the time of this check change
+        w = { source: src.name, agent, at, error: r.error, answered_at: prev?.answered_at ?? null, paused: prev?.paused ?? null,
+          pending: prev?.pending ?? null, tracked: prev?.tracked ?? null, effective_mode: prev?.effective_mode ?? null, asked: prev?.asked ?? false };
+        this.log(`filescan ${src.name}: ${r.error}`);
+      } else {
+        w = { source: src.name, agent, at, error: null, answered_at: at, paused: r.paused, pending: r.pending, tracked: r.tracked,
+          effective_mode: r.effective_mode,
+          // asked once per pause: a pause released and tripped again between two checks has another `at`
+          asked: Boolean(r.paused && prev?.asked && prev.paused && String(prev.paused.at) === String(r.paused.at) && prev.paused.kind === r.paused.kind) };
+        if (r.paused && !w.asked) {
+          this.log(`filescan ${src.name}: paused (${r.paused.reason})`);
+          if (await this.post(pausedText(src.name, r.paused.reason), `filescan-${src.name}`)) w.asked = true;
+        }
+      }
+      await saveWatch(this.store, w);
+      done.push(w);
+    }
+    return done;
+  }
+
   /** A schedule firing (Ops.md). */
   async schedule(name: string): Promise<void> {
     try {
       if (name === 'ask') { const n = await this.askUnclear(); if (n) this.log(`asked about ${n} unclear items`); return; }
       if (name === 'digest') { await this.digest(); return; }
+      if (name === 'filescan-status') { await this.watchFolders(); return; }
       if (name === 'junk-purge') { const n = await this.purgeJunk(this.s.junkDays); if (n) this.log(`junk purged: ${n}`); return; }
       if (name === 'mail-catchup') {
         for (const src of await this.store.sources.list()) {

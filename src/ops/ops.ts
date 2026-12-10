@@ -6,6 +6,7 @@ import { Store } from '../storage/db.js';
 import type { Budget } from '../models/budget.js';
 import type { Principal } from '../core/model.js';
 import { adminPrincipal } from '../core/model.js';
+import { folderWatchStatus } from '../bus/filescan.js';
 
 export interface BackupResult { id: number; path: string; size: number; items: number }
 
@@ -62,6 +63,7 @@ export async function status(store: Store, budget: Budget, p: Principal) {
     arrivals, cost_per_item_usd: arrived7 ? Math.round(Number(spent7) / arrived7 * 1e6) / 1e6 : null,
     last_backup: b ? { at: b.at, items: b.items, checked_at: b.checked_at, check_ok: b.check_ok } : null,
     schema: await store.schemaVersion(),
+    folders: await folderWatchStatus(store),
   };
 }
 
