@@ -1071,6 +1071,11 @@ function hits(
     const fullTs = String(h.created_at ?? '');
     const relDate = relativeDate(fullTs);
 
+    const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', h.source) : `/?source=${encodeURIComponent(h.source)}`;
+    const sourcesBadge = isReport && citeCount !== null
+      ? `<span class="badge bg-purple-lt">${citeCount} source${citeCount === 1 ? '' : 's'}</span>`
+      : '';
+
     return `<article id="i${h.id}" class="card mx-card${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
       <div class="card-body d-flex flex-column p-3">
         <div class="mx-card-head d-flex align-items-start gap-2 mb-2">
@@ -1081,10 +1086,10 @@ function hits(
         ${summaryHtml}
         <div class="mx-card-footer mt-auto pt-2 border-top">
           <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
-            <span>${esc(sourceLabel)}</span>
+            <a href="${esc(sourceHref)}" class="text-reset text-decoration-none">${esc(sourceLabel)}</a>
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
-            ${isReport ? `<span class="badge bg-purple-lt">Report${citeCount !== null ? ` · ${citeCount} source${citeCount === 1 ? '' : 's'}` : ''}</span>` : ''}
+            ${sourcesBadge}
             ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
             ${shownTags}${moreTags}

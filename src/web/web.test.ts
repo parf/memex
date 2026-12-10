@@ -2063,7 +2063,8 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   expect(cardA).toContain('mx-kind-icon');
   expect(cardA).toContain('<span class="visually-hidden">Unread </span>');
   expect(cardB).not.toContain('visually-hidden">Unread');
-  expect(cardA.indexOf('Report · 2 sources')).toBeGreaterThan(cardA.indexOf('mx-card-footer'));
+  expect(cardA.indexOf('2 sources')).toBeGreaterThan(cardA.indexOf('mx-card-footer'));
+  expect(cardA).not.toContain('Report · 2 sources');
 
   // (C): default "All" is NOT .active; count pills use .mx-facet-count; dot slot reserved
   expect(feedHtml).toContain('class="mx-facet-link mx-facet-all"');
