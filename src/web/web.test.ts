@@ -1127,7 +1127,8 @@ test('md-render: reports, notes, and .md files render safe Markdown with #cite-n
   expect(repHtml).toContain('<a href="https://cdn.example/leaf.png" rel="noopener noreferrer">[image: Leaf]</a>');
   expect(repHtml).toContain('<table class="table table-vcenter table-sm card-table">');
   expect(repHtml).not.toContain('<script>alert(1)</script>');
-  expect(repHtml).not.toContain('<img');
+  const mdBody = repHtml.match(/<div class="memex-md">([\s\S]*?)<\/div><\/div><\/div>/)![1];
+  expect(mdBody).not.toContain('<img');
 
   // /original stays raw text/plain
   const origRes = await req(`/item/${rep.id}/original`, { headers: cookie });
@@ -1448,5 +1449,39 @@ test('source titles: /sources add & display, /sources/<name> edit & clear, XSS e
   expect(srcPage3).toContain('>wiki_dir</a>');
   const itemHtmlAfter = await (await req(`/item/${it.id}`, { headers: clientCookie })).text();
   expect(itemHtmlAfter).toContain('from <strong>wiki_dir</strong>');
+  await core.close();
+});
+
+test('logo: serves static SVG mark and 180px PNG apple-touch-icon, wires favicon links, navbar brand, and login mark', async () => {
+  const { core, req, admin } = await setup();
+
+  // Static SVG mark served with image/svg+xml and no script/foreignObject
+  const svgRes = await req('/assets/memex-mark.svg');
+  expect(svgRes.status).toBe(200);
+  expect(svgRes.headers.get('content-type')).toContain('image/svg+xml');
+  const svg = await svgRes.text();
+  expect(svg).toContain('<svg ');
+  expect(svg).not.toMatch(/<script\b|<foreignObject\b/i);
+
+  // 180px PNG apple-touch-icon served with image/png and valid PNG signature
+  const pngRes = await req('/assets/apple-touch-icon.png');
+  expect(pngRes.status).toBe(200);
+  expect(pngRes.headers.get('content-type')).toBe('image/png');
+  const pngBytes = new Uint8Array(await pngRes.arrayBuffer());
+  expect(Array.from(pngBytes.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+  // Login page has favicon links, 64px mark above "memex", and preserves the hero illustration
+  const loginHtml = await (await req('/login')).text();
+  expect(loginHtml).toContain('<link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg">');
+  expect(loginHtml).toContain('<link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">');
+  expect(loginHtml).toContain('<img src="/assets/memex-mark.svg" alt="" width="64" height="64" class="memex-brand-mark">');
+  expect(loginHtml).toContain('memex-hero-svg');
+
+  // Signed-in shell navbar brand has 30px mark + HTML text "memex" linking to /
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const homeHtml = await (await req('/', { headers: cookie })).text();
+  expect(homeHtml).toContain('<link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg">');
+  expect(homeHtml).toContain('<a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="/assets/memex-mark.svg" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>');
   await core.close();
 });
