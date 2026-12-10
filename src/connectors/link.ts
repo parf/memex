@@ -86,7 +86,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       // at add (the connector sets its route), so its page is triaged here, for its category only.
       if (got.status === 'updated') {
         const now = await ctx.store.items.internal(ctx.item.id);
-        if (now && now.trust === 'trusted' && !now.held && (now.extra as any)?.ingest?.external_models === true) {
+        if (now && now.trust === 'trusted' && !now.held && now.route !== 'ignore' && (now.extra as any)?.ingest?.external_models === true) {
           await ctx.store.jobs.add(ctx.item.id, 'enrich');
           await ctx.store.jobs.add(ctx.item.id, 'triage');
         }
