@@ -35,7 +35,8 @@ export type IconName =
   | 'arrows-horizontal'
   | 'external-link'
   | 'copy'
-  | 'check';
+  | 'check'
+  | 'help';
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down']);
 
@@ -71,6 +72,7 @@ export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'external-link', filled: false },
   { name: 'copy', filled: false },
   { name: 'check', filled: false },
+  { name: 'help', filled: false },
 ];
 
 const iconKey = (name: IconName, filled: boolean) => `${filled ? 'filled' : 'outline'}/${name}`;

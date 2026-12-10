@@ -670,3 +670,42 @@ test('source title defaults on creation + built-in pseudo-source titles (researc
   expect(fac.data.sources.find((x: any) => x.name === 'research').title).toBe('Research');
   await store.close();
 });
+
+test('since relative time scope (1w..1y, all): feed, search, facets follow it; topTags/newTags keep fixed windows; API default stays all', async () => {
+  const { api, admin, store } = await setup();
+  const recent = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'sc-1', contentHash: 'sch-1', title: 'Recent Oolong', body: 'oolong recent note',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong recent note'), truncated: false },
+  });
+  const old = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'sc-2', contentHash: 'sch-2', title: 'Old Oolong', body: 'oolong old note',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong old note'), truncated: false },
+  });
+  await store.items.mergeExtra(recent.id, { enrich: { summarize: { title: 'Recent Oolong', summary: 's', tags: ['fresh-tag'] } } });
+  await store.items.mergeExtra(old.id, { enrich: { summarize: { title: 'Old Oolong', summary: 's', tags: ['vintage-tag'] } } });
+  // Push `old` back 45 days (outside 2w/1m, inside 2m/3m)
+  await store.db.query(`update items set created_at = now() - interval '45 days' where id = $1`, [old.id]);
+
+  // API default (no since) returns all items
+  expect(((await api.call(admin, 'feed', {})) as any).data.map((x: any) => x.id).sort()).toEqual([recent.id, old.id].sort());
+  expect(((await api.call(admin, 'feed', { since: 'all' })) as any).data.map((x: any) => x.id).sort()).toEqual([recent.id, old.id].sort());
+
+  // since=2w filters feed, search, and facet total/sources/kinds, while topTags keeps its 3-month window
+  expect(((await api.call(admin, 'feed', { since: '2w' })) as any).data.map((x: any) => x.id)).toEqual([recent.id]);
+  expect(((await api.call(admin, 'search', { q: 'oolong', since: '2w' })) as any).data.map((x: any) => x.id)).toEqual([recent.id]);
+  const f2w: any = await api.call(admin, 'facets', { since: '2w' });
+  expect(f2w.data.total).toBe(1);
+  expect(f2w.data.sources).toEqual([{ name: 'note', count: 1 }]);
+  expect(f2w.data.topTags.map((t: any) => t.name)).toContain('vintage-tag');
+
+  // since=2m includes both
+  expect(((await api.call(admin, 'feed', { since: '2m' })) as any).data.map((x: any) => x.id).sort()).toEqual([recent.id, old.id].sort());
+  const f2m: any = await api.call(admin, 'facets', { since: '2m' });
+  expect(f2m.data.total).toBe(2);
+
+  // Invalid since rejected with 400 bad-request
+  expect(await api.call(admin, 'feed', { since: 'bogus-scope' })).toMatchObject({ ok: false, error: 'bad-request' });
+  expect(await api.call(admin, 'feed', { since: '2026-01-01T00:00:00Z' })).toMatchObject({ ok: true });
+
+  await store.close();
+});

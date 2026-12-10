@@ -14,6 +14,7 @@ import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery }
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
+import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
@@ -100,6 +101,9 @@ const bool = (a: Record<string, unknown>, k: string): boolean | undefined => {
 function filters(a: Record<string, unknown>, p: Principal): ListOptions {
   const o: ListOptions = {};
   for (const k of ['kind', 'source', 'route', 'trust', 'since', 'until', 'category'] as const) { const v = str(a, k, false); if (v) o[k] = v; }
+  if (o.since && !parseScope(o.since) && !Number.isFinite(Date.parse(o.since))) {
+    throw new Bad('bad-request', 'since must be a scope (1w..1y, all) or ISO date');
+  }
   const lim = num(a, 'limit', false); if (lim !== undefined) o.limit = Math.max(1, Math.min(lim, 100));
   const off = num(a, 'offset', false); if (off !== undefined) o.offset = Math.max(0, off);
   const mi = num(a, 'min_importance', false); if (mi !== undefined) o.minImportance = mi;

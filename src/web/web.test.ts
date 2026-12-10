@@ -192,8 +192,10 @@ test('no web screen references an external host, CSP forbids inline style/script
     expect(html).not.toMatch(/src=["']?(?:https?:)?\/\//i);
     expect(html).not.toMatch(/<link[^>]+href=["']?(?:https?:)?\/\//i);
     expect(html).not.toMatch(/url\(["']?(?:https?:)?\/\//i);
+    const { memexDocsUrl } = await import('./ui');
+    const docsUrl = memexDocsUrl();
     const extHrefs = [...html.matchAll(/href=["']((?:https?:)?\/\/[^"']+)["']/gi)].map(m => m[1]);
-    expect(extHrefs).toEqual(p === '/login' ? ['https://memex.work', 'https://parf.dev'] : []);
+    expect(extHrefs).toEqual(p === '/login' ? ['https://memex.work', 'https://parf.dev'] : (docsUrl ? [docsUrl, docsUrl] : []));
   }
 
   const orig = await req(`/item/${itemId}/original`, { headers: cookie });
@@ -1531,7 +1533,8 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   // 2. Feed has Tabler SVG icons, hover/focus card actions for admin, Show archived switch, NO raw ★/👍/👎
   const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
   expect(feedHtml).toContain('/assets/memex.js');
-  expect(feedHtml).toContain('Show archived');
+  expect(feedHtml).toContain('data-tip="Include archived items"');
+  expect(feedHtml).toContain('Archived</a>');
   expect(feedHtml).toContain('memex-card-actions');
   expect(feedHtml).toContain('icon-tabler-plus');
   expect(feedHtml).toContain('icon-tabler-star');
@@ -1572,7 +1575,7 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
 
   // Non-admin client cannot see Show archived switch or archived items even with ?archived=true
   const clientFeed = await (await req('/?archived=true', { headers: clientCookie })).text();
-  expect(clientFeed).not.toContain('Show archived');
+  expect(clientFeed).not.toContain('data-tip="Include archived items"');
   expect(clientFeed).not.toContain(`href="/item/${a.id}"`);
   expect(clientFeed).not.toContain('memex-card-actions');
 
@@ -1720,7 +1723,10 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
   const feedHtml = await feedRes.text();
   expect(feedRes.headers.get('content-security-policy')).toContain("default-src 'none'");
   expect(feedRes.headers.get('content-security-policy')).toContain("script-src 'self'");
-  expect(feedHtml).toContain('? shortcuts</button>');
+  expect(feedHtml).toContain('data-shortcuts-open');
+  expect(feedHtml).toContain('icon-tabler-help');
+  expect(feedHtml).toContain('<span>Documentation</span>');
+  expect(feedHtml).not.toContain('? shortcuts</button>');
   expect(feedHtml).toContain('id="memex-shortcuts-modal"');
   expect(feedHtml).toContain('Keyboard shortcuts</h3>');
   expect(feedHtml).toContain('data-shortcut-card');
@@ -2267,5 +2273,64 @@ test('panel-toggle-fix: SVGElement click handled via Element, capture-phase wind
   expect(mjs).toContain('if (!(t instanceof Element)) return;');
   expect(mjs).toContain("window.addEventListener('keydown'");
   expect(mjs).toContain("window.matchMedia('(min-width: 1200px)')");
+  await core.close();
+});
+
+test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch + mx_scope cookie + empty state + t shortcut', async () => {
+  const { core, req, admin } = await setup();
+  const recent = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'p-1', contentHash: 'ph-1', title: 'Fresh Note', body: 'recent content',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('recent content'), truncated: false },
+  });
+  const old = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'p-2', contentHash: 'ph-2', title: 'Old Note', body: 'old content',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('old content'), truncated: false },
+  });
+  await core.store.db.query(`update items set created_at = now() - interval '45 days' where id = $1`, [old.id]);
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  // Default web scope is 2W: shows Fresh Note, hides 45-day-old Old Note; navbar [?] before [+ Add]; "Archived" switch
+  const defRes = await req('/', { headers: { cookie: sidCookie } });
+  const defHtml = await defRes.text();
+  expect(defHtml).toContain('Fresh Note');
+  expect(defHtml).not.toContain('Old Note');
+  expect(defHtml.indexOf('data-shortcuts-open')).toBeLessThan(defHtml.indexOf('href="/add"'));
+  expect(defHtml).toContain('data-tip="Include archived items"');
+  expect(defHtml).toContain('data-mx-scope-switch');
+  expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
+  expect(defHtml).toContain('data-tip="More periods">…<');
+  expect(defHtml).toContain('<kbd>t</kbd>');
+
+  // ?since=3m overrides default, shows both, sets mx_scope=3m cookie, highlights "3M ▾" in dropdown summary
+  const m3Res = await req('/?since=3m', { headers: { cookie: sidCookie } });
+  expect(m3Res.headers.get('set-cookie')).toContain('mx_scope=3m');
+  const m3Html = await m3Res.text();
+  expect(m3Html).toContain('Fresh Note');
+  expect(m3Html).toContain('Old Note');
+  expect(m3Html).toContain('3M ▾</summary>');
+  expect(m3Html).toContain('href="/?since=2w"'); // Clear resets to 2W
+
+  // mx_scope=all cookie remembered server-side without ?since=
+  const cookieAllHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_scope=all` } })).text();
+  expect(cookieAllHtml).toContain('Old Note');
+  expect(cookieAllHtml).toContain('All ▾</summary>');
+
+  // Empty state for 2W when all items are older: "Nothing in the last 2 weeks · Show 1 month · Show all"
+  await core.store.db.query(`update items set created_at = now() - interval '45 days' where id = $1`, [recent.id]);
+  const emptyHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
+  expect(emptyHtml).toContain('Nothing in the last 2 weeks');
+  expect(emptyHtml).toContain('Show 1 month</a>');
+  expect(emptyHtml).toContain('Show all</a>');
+
+  // (Q) Unread blue title CSS + (R) Docs link from package.json in ? dropdown & footer
+  const { memexDocsUrl } = await import('./ui');
+  expect(memexDocsUrl()).toBe('https://github.com/parf/memex#readme');
+  expect(defHtml).toContain(`href="${memexDocsUrl()}" target="_blank" rel="noopener noreferrer"`);
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('--mx-title-unread: #1a56a8');
+  expect(css).toContain('--mx-title-unread: #6ea8fe');
+
   await core.close();
 });
