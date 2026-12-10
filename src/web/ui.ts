@@ -789,6 +789,9 @@ function dayHeaderLabel(iso: string, now = new Date()): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
+const ALL_ROUTES = ['content', 'research', 'research-suggested', 'unclear', 'ignore', 'note', 'junk'] as const;
+const SETTABLE_ROUTES = new Set<string>(ROUTES);
+
 export function routeLabel(route: string): string {
   switch (route) {
     case 'content': return 'Content';
@@ -1405,7 +1408,9 @@ function itemView(
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
   const research = renderResearchBlock(it, runs, form, perms.isAdmin);
-  const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto" data-autosubmit>${ROUTES.map(r => `<option value="${r}"${curRoute === r ? ' selected' : ''}>${r}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
+  const routeChoices: string[] = [...ALL_ROUTES];
+  if (curRoute && !routeChoices.includes(curRoute)) routeChoices.push(curRoute);
+  const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto" data-autosubmit>${routeChoices.map(r => `<option value="${esc(r)}"${curRoute === r ? ' selected' : ''}${SETTABLE_ROUTES.has(r) ? '' : ' disabled'}>${esc(routeLabel(r))}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
   const categoryForm = `<form method=post action="/item/${it.id}/category" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-category">Category</label><select id="item-category" name=category class="form-select form-select-sm w-auto" data-autosubmit><option value=""${curCategory ? '' : ' selected'} disabled>choose…</option>${cats.map(c => `<option value="${esc(c)}"${curCategory === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
   const backField = `<input type=hidden name=back value="${esc(backUrl)}">`;
   const delHref = `/item/${it.id}/delete?back=${encodeURIComponent(backUrl)}`;

@@ -2509,3 +2509,27 @@ test('item-render: page/link safe Markdown, parent title link (visibility-checke
 
   await core.close();
 });
+
+test('route-select: lists every route with human labels and selects current route (e.g. research -> Researched)', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const raw = new TextEncoder().encode('r');
+  const it = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'rs-1', contentHash: 'h-rs-1',
+    title: 'Research request', body: 'research: oolong',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  await core.store.items.setRoute(it.id, 'research', { by: 'test' });
+
+  const html = await (await req(`/item/${it.id}`, { headers: cookie })).text();
+  expect(html).toContain('<option value="research" selected disabled>Researched</option>');
+  expect(html).toContain('<option value="content">Content</option>');
+  expect(html).toContain('<option value="research-suggested">Research suggested</option>');
+  expect(html).toContain('<option value="unclear">Unclear</option>');
+  expect(html).toContain('<option value="ignore">Ignored</option>');
+  expect(html).toContain('<option value="note" disabled>Notes</option>');
+  expect(html).toContain('<option value="junk" disabled>Junk</option>');
+  expect(html).not.toContain('<option value="content" selected>');
+  await core.close();
+});
