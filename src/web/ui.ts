@@ -161,7 +161,7 @@ export class WebUi {
       }
     };
     const wide = cookie(req, 'mx_wide') === '1';
-    const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean; setCookie?: string } = {}) =>
+    const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean; setCookie?: string | string[] } = {}) =>
       page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), wide, ...extraOpts });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
@@ -418,6 +418,11 @@ export class WebUi {
       const cookieScope = parseScope(cookie(req, 'mx_scope'));
       const scope: TimeScope = paramScope ?? cookieScope ?? DEFAULT_WEB_SCOPE;
       const scopeCookie = paramScope ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      const paramView = parseView(url.searchParams.get('view'));
+      const cookieView = parseView(cookie(req, 'mx_view'));
+      const view: FeedView = paramView ?? cookieView ?? 'cards';
+      const viewCookie = paramView ? `mx_view=${paramView}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      const setCookies = [scopeCookie, viewCookie].filter((c): c is string => Boolean(c));
       const filterArgs: Record<string, unknown> = {};
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
       if (scope !== 'all') filterArgs.since = scope;
@@ -472,12 +477,12 @@ export class WebUi {
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope) +
+        filterBar(url, '/', q, isAdmin, order, scope, view) +
         pagerWrap(topPager, 'top') +
-        hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope }) +
+        hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         pagerWrap(bottomPager, 'bottom') +
         `</div></div>`;
-      return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed, setCookie: scopeCookie });
+      return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed, setCookie: setCookies.length ? setCookies : undefined });
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
@@ -928,6 +933,12 @@ function facetPanel(
   </aside>`;
 }
 
+type FeedView = 'cards' | 'list';
+function parseView(raw: string | null | undefined): FeedView | null {
+  if (raw === 'cards' || raw === 'list') return raw;
+  return null;
+}
+
 function filterBar(
   url: URL,
   action: string,
@@ -935,6 +946,7 @@ function filterBar(
   isAdmin = false,
   order: 'relevant' | 'newest' | 'important' = 'newest',
   scope: TimeScope = DEFAULT_WEB_SCOPE,
+  view: FeedView = 'cards',
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -984,7 +996,7 @@ function filterBar(
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
     `</div></details>`;
-  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', ...(isAdmin ? ['archived'] : [])];
+  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', 'view', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
     return val ? `<input type=hidden name=${k} value="${esc(val)}">` : '';
@@ -995,12 +1007,17 @@ function filterBar(
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
   const clearHref = scope !== DEFAULT_WEB_SCOPE ? `${action}?since=${DEFAULT_WEB_SCOPE}` : action;
+  const viewSwitch = `<div class="btn-group btn-group-sm ms-auto" role="group" aria-label="View" data-mx-view-switch>` +
+    `<a href="${esc(toggleHref(url, action, 'view', 'cards'))}" class="btn ${view === 'cards' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="cards" aria-label="Cards view" data-tip="Cards view (v)"${view === 'cards' ? ' aria-current="true"' : ''}>${icon('layout-grid')}</a>` +
+    `<a href="${esc(toggleHref(url, action, 'view', 'list'))}" class="btn ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="list" aria-label="List view" data-tip="List view (v)"${view === 'list' ? ' aria-current="true"' : ''}>${icon('list')}</a>` +
+    `</div>`;
 
   return `<div class="card mb-2"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
+    ${viewSwitch}
   </div></div></div>`;
 }
 
@@ -1129,7 +1146,7 @@ function hits(
   list: any[],
   form?: () => string,
   backUrl: string | null = null,
-  opts: { canVote: boolean; isAdmin: boolean; q?: string; order?: string; url?: URL; hasFilters?: boolean; scope?: TimeScope } = { canVote: false, isAdmin: false },
+  opts: { canVote: boolean; isAdmin: boolean; q?: string; order?: string; url?: URL; hasFilters?: boolean; scope?: TimeScope; view?: FeedView; offset?: number } = { canVote: false, isAdmin: false },
 ): string {
   if (!list.length) {
     const q = opts.q ?? '';
@@ -1227,6 +1244,63 @@ function hits(
       </div>
     </article>`;
   };
+
+  // M34 Y-View: dense HN-style list rows without summaries
+  if (opts.view === 'list') {
+    const startRank = (opts.offset ?? 0) + 1;
+    const renderRow = (h: any, idx: number) => {
+      const unread = !h.read;
+      const starred = Boolean(h.starred);
+      const archived = Boolean(h.archived);
+      const demoted = Boolean(h.demoted);
+      const isReport = h.kind === 'report';
+      const citeCount = typeof h.citations_count === 'number' ? h.citations_count : null;
+      const up = Number(h.votes?.up ?? 0);
+      const mine = h.votes?.mine === 'up' || h.votes?.mine === 'down' ? h.votes.mine : null;
+      const upVal = mine === 'up' ? 'none' : 'up';
+      const upCtrl = form && opts.canVote
+        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="mx-list-up${mine === 'up' ? ' active' : ''}" aria-label="${mine === 'up' ? 'Remove upvote' : 'Upvote'}" title="${mine === 'up' ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${mine === 'up'}" data-shortcut-action="up">▲</button></form>`
+        : `<span class="mx-list-up" aria-hidden="true">▲</span>`;
+      const cardSafeUrl = safeHttpUrl(h.url);
+      const domain = cardSafeUrl ? shortUrl(cardSafeUrl).split('/')[0] : '';
+      const domainHtml = cardSafeUrl && domain
+        ? `<a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="mx-list-domain text-secondary text-decoration-none">(${esc(domain)})</a>`
+        : '';
+      const sourceLabel = displaySourceTitle(h.source, h.source_title);
+      const sourceHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'source', h.source);
+      const fullTs = String(h.created_at ?? '');
+      const relDate = relativeDate(fullTs);
+      const primaryCat: string = (Array.isArray(h.categories) && h.categories[0]?.category) || h.category || '';
+      const tags: string[] = Array.isArray(h.tags) ? h.tags.slice(0, 2) : [];
+      const researchBadge = researchStatusBadge(h.research_status);
+      const metaParts: string[] = [
+        `<span>${up} ${up === 1 ? 'point' : 'points'}</span>`,
+        `<a href="${esc(sourceHref)}" class="text-reset text-decoration-none">${esc(sourceLabel)}</a>`,
+        `<time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>`,
+      ];
+      if (primaryCat) {
+        const catHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'category', primaryCat);
+        metaParts.push(`<a href="${esc(catHref)}" class="text-reset text-decoration-none">${esc(primaryCat)}</a>`);
+      }
+      if (tags.length) {
+        metaParts.push(tags.map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="text-reset text-decoration-none">#${esc(t)}</a>`).join(' '));
+      }
+      if (isReport && citeCount !== null && citeCount > 0) {
+        metaParts.push(`<span>${citeCount} source${citeCount === 1 ? '' : 's'}</span>`);
+      }
+      if (researchBadge) metaParts.push(researchBadge);
+      if (archived) metaParts.push('<span class="badge bg-secondary text-secondary-fg">Archived</span>');
+      if (form && opts.isAdmin) {
+        metaParts.push(`<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mx-list-act${starred ? ' text-warning' : ''}" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${starred ? 'unstar' : 'star'}</button></form>`);
+        metaParts.push(`<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="mx-list-act" data-shortcut-action="archive" aria-label="${archived ? 'Unhide' : 'Hide'}" title="${archived ? 'Unhide (e)' : 'Hide (e)'}">${archived ? 'unhide' : 'hide'}</button></form>`);
+      }
+      return `<li id="i${h.id}" class="mx-list-row${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
+        `<div class="mx-list-line1"><span class="mx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span></div>` +
+        `<div class="mx-list-line2">${metaParts.join(' <span aria-hidden="true">·</span> ')}</div>` +
+        `</li>`;
+    };
+    return `<ol class="mx-list card list-unstyled mb-0">${list.map(renderRow).join('')}</ol>`;
+  }
 
   // Group by day headers in Newest order (when not searching)
   if (!opts.q && opts.order === 'newest') {
@@ -1603,8 +1677,11 @@ function head(title: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
 }
 
-function htmlResponse(html: string, status = 200, setCookie?: string): Response {
-  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store', ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
+function htmlResponse(html: string, status = 200, setCookie?: string | string[]): Response {
+  const headers = new Headers({ 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP, 'cache-control': 'no-store' });
+  if (typeof setCookie === 'string') headers.append('set-cookie', setCookie);
+  else if (Array.isArray(setCookie)) for (const c of setCookie) headers.append('set-cookie', c);
+  return new Response(html, { status, headers });
 }
 
 const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 320 200" width="320" height="200" fill="none" role="img" aria-label="Memex connected knowledge trails illustration">
@@ -1691,6 +1768,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
               <dt class="col-4"><kbd>g</kbd> <kbd>t</kbd></dt><dd class="col-8 mb-1">Status</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>,</kbd></dt><dd class="col-8 mb-1">Categories</dd>
               <dt class="col-4"><kbd>w</kbd></dt><dd class="col-8 mb-1">Full width</dd>
+              <dt class="col-4"><kbd>v</kbd></dt><dd class="col-8 mb-1">Cards / List view</dd>
               <dt class="col-4"><kbd>t</kbd></dt><dd class="col-8 mb-1">Time scope</dd>
             </dl>
           </div>
@@ -1714,7 +1792,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; setCookie?: string } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; setCookie?: string | string[] } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
   const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => {

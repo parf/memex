@@ -350,6 +350,96 @@ const MEMEX_CSS = `.page-body,
 .mx-card.mx-demoted .mx-summary {
   color: var(--tblr-secondary);
 }
+.mx-list {
+  overflow: hidden;
+}
+.mx-list-row {
+  padding: 0.28rem 0.65rem;
+  border-bottom: 1px solid var(--tblr-border-color-translucent);
+  line-height: 1.3;
+}
+.mx-list-row:last-child {
+  border-bottom: 0;
+}
+.mx-list-row.memex-card-selected {
+  background: var(--tblr-active-bg);
+  outline: 2px solid var(--tblr-primary);
+  outline-offset: -2px;
+}
+.mx-list-line1 {
+  display: grid;
+  grid-template-columns: 1.85rem auto minmax(0, 1fr);
+  column-gap: 0.35rem;
+  align-items: baseline;
+}
+.mx-list-title-wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mx-list-rank {
+  min-width: 1.85rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+.mx-list-up {
+  background: none;
+  border: 0;
+  padding: 0 0.12rem;
+  color: var(--tblr-secondary);
+  cursor: pointer;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+.mx-list-up:hover,
+.mx-list-up.active {
+  color: var(--tblr-orange, #f76707);
+}
+.mx-list-title {
+  color: var(--tblr-body-color);
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+.mx-list-title:hover {
+  text-decoration: underline;
+}
+.mx-list-row.mx-unread .mx-list-title {
+  color: var(--mx-title-unread);
+  font-weight: 500;
+}
+.mx-list-row.mx-demoted,
+.mx-list-row.mx-demoted .mx-list-title,
+.mx-list-row.mx-demoted.mx-unread .mx-list-title {
+  color: var(--tblr-secondary);
+}
+.mx-list-domain {
+  font-size: 0.78rem;
+}
+.mx-list-domain:hover {
+  text-decoration: underline !important;
+}
+.mx-list-line2 {
+  padding-left: 3.1rem;
+  font-size: 0.76rem;
+  color: var(--tblr-secondary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.mx-list-act {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  font-size: inherit;
+}
+.mx-list-act:hover {
+  text-decoration: underline;
+  color: var(--tblr-body-color);
+}
 .mx-card.mx-archived {
   border-style: dashed;
 }
@@ -734,6 +824,14 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     if (key === 'w') {
       e.preventDefault();
       toggleWide();
+      return;
+    }
+    if (key === 'v') {
+      var nextView = document.querySelector('[data-mx-view-switch] a:not([aria-current="true"])');
+      if (nextView instanceof HTMLAnchorElement) {
+        e.preventDefault();
+        window.location.assign(nextView.href);
+      }
       return;
     }
     if (key === 't') {
