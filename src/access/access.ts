@@ -21,6 +21,7 @@ export const OPS: Record<string, Role[]> = {
   related: ['admin', 'client', 'agent'],
   duplicates: ['admin', 'client', 'agent'],
   facets: ['admin', 'client', 'agent'],
+  tags: ['admin', 'client', 'agent'],
   runs: ['admin', 'client', 'agent'],
   status: ['admin', 'client', 'agent'],
   mark: ['admin'],

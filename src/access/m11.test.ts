@@ -77,7 +77,7 @@ test('clause 1: a client token is refused every admin operation, before any argu
   for (const op of ADMIN_ONLY) {
     for (const p of [c, wide]) expect(await api.call(p, op, { id: 1, name: 'x', usd: 999, action: 'issue', role: 'admin' })).toEqual({ ok: false, error: 'denied', message: `${op} is not allowed for client` });
   }
-  expect(opsOf('client')).toEqual(['add', 'duplicates', 'facets', 'feed', 'get', 'help', 'link', 'original', 'related', 'research', 'runs', 'search', 'similar', 'status', 'vote']);
+  expect(opsOf('client')).toEqual(['add', 'duplicates', 'facets', 'feed', 'get', 'help', 'link', 'original', 'related', 'research', 'runs', 'search', 'similar', 'status', 'tags', 'vote']);
   // nothing changed: no token, no principal, no limit
   expect((await store.access.principals()).map(p => p.name)).toEqual(['claude-code']);
   await store.close();
