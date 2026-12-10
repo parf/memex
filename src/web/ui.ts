@@ -1492,11 +1492,20 @@ function itemView(
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
   const research = renderResearchBlock(it, runs, form, perms.isAdmin);
+  const runTs = (r: any): number => {
+    const raw = r.finished_at || r.report_created_at || r.created_at;
+    if (!raw) return 0;
+    const t = raw instanceof Date ? raw.getTime() : typeof raw === 'string' ? Date.parse(raw) : NaN;
+    return Number.isFinite(t) ? t : 0;
+  };
   const doneRuns = runs.filter(r => r.report_item !== null);
-  const lastRun = doneRuns.length ? doneRuns[doneRuns.length - 1] : null;
+  const lastRun = doneRuns.length
+    ? doneRuns.reduce((best, cur) => (runTs(cur) > runTs(best) ? cur : best))
+    : null;
   const lastResearchedDate = lastRun ? shortMonthDay(lastRun.finished_at || lastRun.report_created_at || lastRun.created_at) : null;
+  const researchAgainTip = lastResearchedDate ? `Last researched ${lastResearchedDate}` : 'Already researched';
   const researchBtnHtml = lastRun
-    ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mx-tip" data-tip="${esc(lastResearchedDate ? `Last researched ${lastResearchedDate}` : 'Already researched')}" title="${esc(lastResearchedDate ? `Last researched ${lastResearchedDate}` : 'Already researched')}">${icon('flask')}Research again</button></form>`
+    ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mx-tip" data-tip="${esc(researchAgainTip)}" aria-label="${esc(`Research again (${researchAgainTip})`)}">${icon('flask')}Research again</button></form>`
     : btn('research', `${icon('flask')}Research this`, '', 'btn btn-outline-primary btn-sm memex-icon-btn');
   const routeChoices: string[] = [...ALL_ROUTES];
   if (curRoute && !routeChoices.includes(curRoute)) routeChoices.push(curRoute);

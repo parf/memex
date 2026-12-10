@@ -2382,9 +2382,24 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   expect(legacyHtml).toContain('3 sources · 1 page fetched');
   expect(legacyHtml).toContain(`href="/item/${citedPage.id}"`);
   expect(legacyHtml).toContain('Tool Docs');
-  // Already-researched item shows "Research again" with "Last researched <date>" tooltip
+  // Already-researched item shows "Research again" with "Last researched <date>" .mx-tip (no native title)
   expect(legacyHtml).toContain('Research again</button>');
-  expect(legacyHtml).toMatch(/data-tip="Last researched [A-Z][a-z]{2} \d+"/);
+  expect(legacyHtml).toMatch(/data-tip="Last researched [A-Z][a-z]{2} \d+" aria-label="Research again \(Last researched [A-Z][a-z]{2} \d+\)">/);
+  expect(legacyHtml).not.toMatch(/data-tip="Last researched[^"]*" title=/);
+
+  // Two runs out of chronological order: "Last researched" picks the latest finished_at, not the last row
+  const rep2 = await ingest(core.store, {
+    kind: 'report', source: 'research', sourceKey: 'rv-legacy-rep-2', title: 'Research: Legacy Tool v2',
+    text: '## Summary\nSecond run.', original: new TextEncoder().encode('r2'), parentId: legacyReq.id!,
+  }, resPol, opts);
+  const firstRunId = (await core.store.runs.ofItem(legacyReq.id!))[0].id;
+  await core.store.db.query(`update research_runs set finished_at = '2026-08-15T12:00:00Z' where id = $1`, [firstRunId]);
+  const secondRunId = await core.store.runs.start(legacyReq.id!, 'owner', 'manual', 'Legacy Tool', 'link');
+  await core.store.runs.finish(secondRunId, 'done', rep2.id!, []);
+  await core.store.db.query(`update research_runs set finished_at = '2026-03-04T12:00:00Z' where id = $1`, [secondRunId]);
+  const multiRunHtml = await (await req(`/item/${legacyReq.id}`, { headers: cookie })).text();
+  expect(multiRunHtml).toContain('data-tip="Last researched Aug 15"');
+  expect(multiRunHtml).not.toContain('data-tip="Last researched Mar 4"');
 
   const repHtml = await (await req(`/item/${legacyRep.id}`, { headers: cookie })).text();
   expect(repHtml).toContain('https://legacy.example.org/tool');
