@@ -13,12 +13,32 @@ const yesNo = (b: unknown) => (b ? '<span class="badge bg-green-lt">yes</span>' 
 const usd = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)} USD` : '—');
 const day = (x: unknown) => esc(String(x ?? '').slice(0, 16).replace('T', ' '));
 
-/** The shell's right-side block: primary Add button + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
-export function userBlock(who: Who | null, form: () => string): string {
+export const SETTINGS_NAV = [
+  { href: '/config/categories', label: 'Categories' },
+  { href: '/users', label: 'Users' },
+  { href: '/groups', label: 'Groups' },
+] as const;
+
+/** The shell's right-side block: primary Add button + admin Settings gear dropdown + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
+export function userBlock(who: Who | null, form: () => string, active = ''): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
+  const settingsActive = SETTINGS_NAV.some(n => n.href === active);
+  const gearMenu = who.role === 'admin'
+    ? `<details class="memex-user-menu d-none d-md-block">
+      <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1" aria-label="Settings" title="Settings (g ,)">
+        ${icon('settings')}
+        ${icon('chevron-down')}
+      </summary>
+      <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
+        <span class="dropdown-header">Settings</span>
+        ${SETTINGS_NAV.map(n => `<a class="dropdown-item${active === n.href ? ' active' : ''}" href="${n.href}">${esc(n.label)}</a>`).join('')}
+      </div>
+    </details>`
+    : '';
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
     <a href="/add" class="btn btn-primary btn-sm memex-icon-btn" title="Add (a)">${icon('plus')}Add</a>
+    ${gearMenu}
     <details class="memex-user-menu">
       <summary class="btn btn-ghost-secondary btn-sm d-inline-flex align-items-center gap-2" aria-label="Account menu for ${esc(who.name)}">
         <span class="avatar avatar-xs rounded-circle bg-primary-lt fw-bold" aria-hidden="true">${initial}</span>

@@ -30,7 +30,8 @@ export type IconName =
   | 'layout-sidebar-left-expand'
   | 'search'
   | 'checks'
-  | 'x';
+  | 'x'
+  | 'settings';
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down']);
 
@@ -61,6 +62,7 @@ export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'search', filled: false },
   { name: 'checks', filled: false },
   { name: 'x', filled: false },
+  { name: 'settings', filled: false },
 ];
 
 const iconKey = (name: IconName, filled: boolean) => `${filled ? 'filled' : 'outline'}/${name}`;

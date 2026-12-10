@@ -19,7 +19,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
+import { userBlock, SETTINGS_NAV, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 
 import { Sessions, SESSION_DAYS } from './sessions.js';
 
@@ -33,13 +33,10 @@ const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 's
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
   { href: '/sources', label: 'Sources' },
-  { href: '/config/categories', label: 'Categories' },
   { href: '/status', label: 'Status' },
 ];
 const ADMIN_NAV = [
   { href: '/confirm', label: 'To confirm' },
-  { href: '/users', label: 'Users' },
-  { href: '/groups', label: 'Groups' },
 ];
 
 /** Classify a /add submission into an API call (link vs add, research true vs false). */
@@ -1335,6 +1332,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
               <dt class="col-4"><kbd>g</kbd> <kbd>c</kbd></dt><dd class="col-8 mb-1">To confirm</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>s</kbd></dt><dd class="col-8 mb-1">Sources</dd>
               <dt class="col-4"><kbd>g</kbd> <kbd>t</kbd></dt><dd class="col-8 mb-1">Status</dd>
+              <dt class="col-4"><kbd>g</kbd> <kbd>,</kbd></dt><dd class="col-8 mb-1">Categories</dd>
             </dl>
           </div>
           <div class="col-sm-6">
@@ -1367,14 +1365,18 @@ function page(
     }
     return `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
   }).join('');
+  const mobileSettings = who?.role === 'admin'
+    ? `<li class="nav-item d-md-none mt-2"><span class="dropdown-header px-0">Settings</span></li>` +
+      SETTINGS_NAV.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
+    : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="container-xl"><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const html = `${head(title)}<body><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
         <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
-        ${form ? userBlock(who, form) : ''}
-        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
+        ${form ? userBlock(who, form, active) : ''}
+        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileSettings}</ul></div>
       </div>
     </header>
     <div class="page-wrapper">

@@ -635,7 +635,7 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
 
     if (gPending) {
       clearG();
-      var dest = key === 'f' ? '/' : key === 'c' ? '/confirm' : key === 's' ? '/sources' : key === 't' ? '/status' : null;
+      var dest = key === 'f' ? '/' : key === 'c' ? '/confirm' : key === 's' ? '/sources' : key === 't' ? '/status' : key === ',' ? '/config/categories' : null;
       if (dest) {
         e.preventDefault();
         window.location.assign(dest);
