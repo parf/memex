@@ -72,7 +72,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const { title, text } = readable(p.text, p.content_type);
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
       // the fetched page enters through the generic ingest as an update of the link item (D38)
-      await ingest(ctx.store, {
+      const got = await ingest(ctx.store, {
         kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (link.title || title || p.title || p.final_url || ctx.item.title).slice(0, 300),
         text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
         originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url },
@@ -84,6 +84,12 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       await ctx.store.items.setRoute(ctx.item.id, 'content', { by: 'link connector' });
       await ctx.store.jobs.add(ctx.item.id, 'enrich');
       if (link.research) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
+      // a link skips triage at add (the connector sets its route): its page, once fetched with new text,
+      // is triaged for its category only (H24: the same text again is not triaged again)
+      if (got.status === 'updated') {
+        const now = await ctx.store.items.internal(ctx.item.id);
+        if (now && now.trust === 'trusted' && !now.held && (now.extra as any)?.ingest?.external_models === true) await ctx.store.jobs.add(ctx.item.id, 'triage');
+      }
     },
   };
 }

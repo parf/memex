@@ -37,6 +37,9 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     },
     async refused(ctx, reason) { await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' }); },
     async apply(ctx, r) {
+      // a link's route is its connector's ('content'), and its research is the person's ask: triage gives
+      // it a category only (no route change, no research suggestion, no second enrich)
+      const categoryOnly = Boolean((ctx.item.extra as any)?.link);
       const label = checkChoice(r.route, Object.keys(labels.route), 'route');
       const storedCats = s.labels?.category ?? await loadCategories(ctx.store);
       const chosen = checkChoice(r.category, Object.keys(storedCats), 'category');
@@ -48,7 +51,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       // not sure what it is: the Unclear folder, where the owner decides (the label is kept)
       const route = sure < (s.unclearBelow ?? 0.6) ? 'unclear' : LABEL_ROUTE[label] ?? 'content';
       const made = { model: r.model, instruction: instrId(TRIAGE), input_hash: ctx.item.content_hash };
-      await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
+      if (!categoryOnly) await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
       const extra = ctx.item.extra as Extra;
       const cur = extra.enrich?.categorize;
       if (!cur?.by_person) {
@@ -57,6 +60,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         // research made before this triage (the run can finish first) takes these categories now
         await ctx.store.items.inheritCategories(ctx.item.id);
       }
+      if (categoryOnly) return;
       // a label alone never starts research (H25): it leaves a suggestion for the owner
       if (route === 'research-suggested' && !extra.research) {
         await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'pre-classification suggests research' } });
