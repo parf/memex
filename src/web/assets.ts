@@ -320,6 +320,7 @@ const MEMEX_CSS = `.memex-body {
 }
 .mx-card-head {
   position: relative;
+  padding-right: 2.5rem;
 }
 .mx-kind-icon {
   flex-shrink: 0;
@@ -364,25 +365,24 @@ const MEMEX_CSS = `.memex-body {
   min-inline-size: 36px;
   min-block-size: 36px;
 }
-.mx-card-footer {
-  position: relative;
-}
-.mx-card-footer-acts {
+.mx-card-head-acts {
   position: absolute;
   right: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  top: -0.25rem;
   padding-left: 0.75rem;
   pointer-events: none;
+  z-index: 2;
 }
-.mx-card-footer-acts .mx-act-pressed {
+.mx-card-head-acts .mx-act-pressed,
+.mx-card-head-acts [data-shortcut-action="star"][aria-pressed="true"] {
   pointer-events: auto;
 }
-.mx-card:hover .mx-card-footer-acts,
-.mx-card:focus-within .mx-card-footer-acts,
-.mx-card.memex-card-selected .mx-card-footer-acts {
+.mx-card:hover .mx-card-head-acts,
+.mx-card:focus-within .mx-card-head-acts,
+.mx-card.memex-card-selected .mx-card-head-acts {
   pointer-events: auto;
   background: var(--tblr-card-bg, var(--tblr-bg-surface));
+  border-radius: var(--tblr-border-radius);
 }
 .mx-card .mx-vote-idle,
 .mx-card [data-shortcut-action="star"][aria-pressed="false"] {
@@ -398,12 +398,18 @@ const MEMEX_CSS = `.memex-body {
   opacity: 1;
 }
 @media (hover: none) and (pointer: coarse) {
-  .mx-card-footer-acts {
+  .mx-card-head {
+    padding-right: 0;
+    flex-wrap: wrap;
+  }
+  .mx-card-head-acts {
     position: static;
-    transform: none;
     padding-left: 0;
     pointer-events: auto;
     background: transparent;
+    flex-wrap: wrap;
+    width: 100%;
+    margin-top: 0.25rem;
   }
   .memex-card-actions,
   .mx-card .mx-vote-idle,

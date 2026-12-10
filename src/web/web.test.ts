@@ -1884,8 +1884,9 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   expect(homeHtml).toContain('aria-label="More filters"');
   const css = await (await req('/assets/memex.css')).text();
   expect(css).toContain('align-items: start;');
-  expect(css).toContain('.mx-card-footer-acts');
-  expect(homeHtml).toContain('mx-card-footer-acts');
+  expect(css).toContain('.mx-card-head-acts');
+  expect(homeHtml).toContain('mx-card-head-acts');
+  expect(homeHtml).not.toContain('mx-card-footer-acts');
   await core.close();
 });
 

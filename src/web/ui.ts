@@ -974,10 +974,10 @@ function hits(
         <div class="mx-card-head d-flex align-items-start gap-2 mb-2">
           <span class="mx-kind-icon text-secondary d-inline-flex align-items-center" title="${esc(h.kind)}">${kindIcon(h.kind)}</span>
           <h3 class="mx-title mx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
-          ${starBtn}
+          <div class="mx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${adminActions}${starBtn}</div>
         </div>
         ${summaryHtml}
-        <div class="mx-card-footer mt-auto pt-2 border-top d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="mx-card-footer mt-auto pt-2 border-top">
           <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
             <span>${esc(sourceLabel)}</span>
             <span>·</span>
@@ -987,7 +987,6 @@ function hits(
             ${catsHtml}
             ${shownTags}${moreTags}
           </div>
-          <div class="mx-card-footer-acts d-flex flex-wrap align-items-center gap-1">${votesHtml}${adminActions}</div>
         </div>
       </div>
     </article>`;
