@@ -2,7 +2,7 @@
 import { test, expect } from 'bun:test';
 import { Store } from '../storage/db';
 import { Budget } from './budget';
-import { mayCallModel, cut, checkChoice, checkSummary, checkVector, cleanSummary, firstSentence, bodySnippet, InvalidModelOutput } from './guard';
+import { mayCallModel, cut, checkChoice, checkSummary, checkVector, cleanSummary, firstSentence, splitSentences, bodySnippet, InvalidModelOutput } from './guard';
 import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, SUMMARIZE, id } from './instructions';
 
 async function jobsFor(s: Store, n: number): Promise<number[]> {
@@ -97,4 +97,17 @@ test('M32 summary guard: drops title copies, keeps substantive rest, enforces fr
   // bodySnippet strips leading title heading and avoids duplicating title
   expect(bodySnippet('# Tea Guide\n\nSteep sencha at 70C for 60 seconds.', 'Tea Guide')).toBe('Steep sencha at 70C for 60 seconds.');
   expect(bodySnippet('Buy milk', 'Buy milk')).toBe('');
+});
+
+test('M32 sentence splitter: Intl.Segmenter handles abbreviations, decimals, versions, parens, and CJK', () => {
+  expect(firstSentence('Meeting moved to (Nov. 12) at 3pm. Bring slides.')).toBe('Meeting moved to (Nov. 12) at 3pm.');
+  expect(firstSentence('Use a fast DB, e.g. SQLite or Postgres. Details follow.')).toBe('Use a fast DB, e.g. SQLite or Postgres.');
+  expect(firstSentence('U.S. exports rose 3.5% in Q3. Imports stayed flat.')).toBe('U.S. exports rose 3.5% in Q3.');
+  expect(firstSentence('Dr. Smith released v1.2.3 today. It fixes the crash.')).toBe('Dr. Smith released v1.2.3 today.');
+  expect(splitSentences('日本語の最初の文です。次の文が続きます。', 'ja')).toEqual(['日本語の最初の文です。', '次の文が続きます。']);
+  // Guard must not cut mid-sentence on an abbreviation when dropping a title-copy first sentence
+  expect(cleanSummary(
+    'Release Notes',
+    'Release Notes. Dr. Smith shipped v1.2.3 on (Nov. 12) with 3.5% lower memory.',
+  )).toBe('Dr. Smith shipped v1.2.3 on (Nov. 12) with 3.5% lower memory.');
 });
