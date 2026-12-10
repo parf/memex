@@ -357,3 +357,78 @@ test('source titles: add, set, clear, length/control validation, admin-only, aud
   expect(audit.data.filter((a: any) => a.op === 'source' && a.target === 'name:wiki').length).toBeGreaterThanOrEqual(3);
   await store.close();
 });
+
+test('unarchive op + Archive soft-delete: hidden everywhere when off, shown+marked when admin archived=true, ignored for non-admin, clears removed_upstream', async () => {
+  const { api, admin, store } = await setup();
+  const a = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ar-1', contentHash: 'arh-1', title: 'Archived Oolong Note', body: 'special oolong brewing guide',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('special oolong brewing guide'), truncated: false },
+  });
+  const b = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ar-2', contentHash: 'arh-2', title: 'Live Oolong Note', body: 'live oolong brewing guide',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('live oolong brewing guide'), truncated: false },
+  });
+  await api.call(admin, 'category', { id: a.id, category: 'science' });
+  await api.call(admin, 'category', { id: b.id, category: 'science' });
+
+  // Seed vectors & related link between a and b
+  await store.vectors.putChunks(a.id, 'emb', 'h1', [{ ord: 0, text: 'oolong', vector: [1, 0, 0] }]);
+  await store.vectors.putChunks(b.id, 'emb', 'h2', [{ ord: 0, text: 'oolong', vector: [0.99, 0.01, 0] }]);
+  await store.vectors.setRelated(b.id, 'link', [{ id: a.id, score: 0.9 }]);
+
+  // Simulate upstream removal (sets archived_at + extra.removed_upstream)
+  await store.items.removeKey('note', 'ar-1');
+  const archivedRow = (await store.items.get(admin, a.id))!;
+  expect(archivedRow.archived_at).not.toBeNull();
+  expect((archivedRow.extra as any).removed_upstream).toBeTruthy();
+
+  // Hidden everywhere when archived is off: feed, search, facets, related, similar, research personal-knowledge build
+  expect(((await api.call(admin, 'feed')) as any).data.map((x: any) => x.id)).toEqual([b.id]);
+  expect(((await api.call(admin, 'search', { q: 'oolong' })) as any).data.map((x: any) => x.id)).toEqual([b.id]);
+  expect(((await api.call(admin, 'facets')) as any).data.categories).toEqual([{ name: 'science', count: 1 }]);
+  expect(((await api.call(admin, 'related', { id: b.id })) as any).data).toEqual([]);
+  expect(((await api.call(admin, 'similar', { id: b.id })) as any).data).toEqual([]);
+
+  // Research personal-knowledge search (known) excludes archived item
+  const { researchSteps } = await import('../research/steps');
+  const [, resStep] = researchSteps({ triageExecutor: '#t', researchExecutor: '#r', triageModel: 'm', searchModel: 'm', textModel: 'm', maxModelChars: 4000, maxOriginalBytes: 1e6, refsCap: 5 });
+  const reqItem = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ar-req', contentHash: 'arh-req', title: 'oolong brewing', body: 'oolong brewing',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong brewing'), truncated: false },
+  });
+  const built: any = await resStep.build!({ store, item: (await store.items.internal(reqItem.id))!, job: { id: 1, item_id: reqItem.id, step: 'research', attempts: 1 } } as any);
+  expect(built.known.map((k: any) => k.id)).toContain(b.id);
+  expect(built.known.map((k: any) => k.id)).not.toContain(a.id);
+
+  // Admin with archived=true sees archived item marked archived: true in feed, search, and facets
+  const adminFeedArch: any = await api.call(admin, 'feed', { archived: true });
+  const archHit = adminFeedArch.data.find((x: any) => x.id === a.id);
+  expect(archHit).toBeTruthy();
+  expect(archHit.archived).toBe(true);
+  const adminSearchArch: any = await api.call(admin, 'search', { q: 'oolong', archived: true });
+  expect(adminSearchArch.data.map((x: any) => x.id)).toContain(a.id);
+  expect(((await api.call(admin, 'facets', { archived: true })) as any).data.categories).toEqual([{ name: 'science', count: 2 }]);
+
+  // Non-admin client: archived=true is silently ignored on feed, search, facets; unarchive is denied
+  const c = client({ seesPrivate: true });
+  expect(((await api.call(c, 'feed', { archived: true })) as any).data.map((x: any) => x.id)).not.toContain(a.id);
+  expect(((await api.call(c, 'search', { q: 'oolong', archived: true })) as any).data.map((x: any) => x.id)).not.toContain(a.id);
+  expect(((await api.call(c, 'facets', { archived: true })) as any).data.categories).toEqual([{ name: 'science', count: 1 }]);
+  expect(await api.call(c, 'unarchive', { id: a.id })).toMatchObject({ ok: false, error: 'denied' });
+
+  // Admin unarchive clears archived_at AND extra.removed_upstream
+  expect(await api.call(admin, 'unarchive', { id: a.id })).toEqual({ ok: true, data: { id: a.id, archived: false } });
+  const restored = (await store.items.get(admin, a.id))!;
+  expect(restored.archived_at).toBeNull();
+  expect((restored.extra as any).removed_upstream).toBeUndefined();
+  expect(((await api.call(admin, 'feed')) as any).data.map((x: any) => x.id)).toContain(a.id);
+
+  // Both archive and unarchive write audit rows
+  expect(await api.call(admin, 'archive', { id: a.id })).toEqual({ ok: true, data: { id: a.id, archived: true } });
+  expect(await api.call(admin, 'unarchive', { id: a.id })).toEqual({ ok: true, data: { id: a.id, archived: false } });
+  const log = await store.access.auditLog(20);
+  expect(log.some(l => l.op === 'archive' && l.target === `id:${a.id}`)).toBe(true);
+  expect(log.some(l => l.op === 'unarchive' && l.target === `id:${a.id}`)).toBe(true);
+
+  await store.close();
+});

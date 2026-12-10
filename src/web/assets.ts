@@ -109,6 +109,44 @@ const MEMEX_CSS = `.memex-body {
   display: block;
   flex-shrink: 0;
 }
+.memex-icon {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  vertical-align: -0.125em;
+}
+.memex-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+}
+.memex-card-actions {
+  opacity: 0;
+  transition: opacity 0.12s ease-in-out;
+}
+.list-group-item:hover .memex-card-actions,
+.list-group-item:focus-within .memex-card-actions,
+.memex-card-actions:focus-within {
+  opacity: 1;
+}
+@media (hover: none) {
+  .memex-card-actions {
+    opacity: 1;
+  }
+}
+`;
+
+const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
+document.addEventListener('change', function (e) {
+  var t = e.target;
+  if (!(t instanceof HTMLElement) || !t.matches('[data-autosubmit]')) return;
+  var form = t.closest('form');
+  if (!form) return;
+  if (typeof form.requestSubmit === 'function') form.requestSubmit();
+  else form.submit();
+});
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
@@ -161,6 +199,10 @@ const ASSETS: Record<string, AssetSpec> = {
   'apple-touch-icon.png': {
     contentType: 'image/png',
     body: () => loadLocalAsset('apple-touch-icon.png'),
+  },
+  'memex.js': {
+    contentType: 'application/javascript; charset=utf-8',
+    body: () => MEMEX_JS,
   },
 };
 

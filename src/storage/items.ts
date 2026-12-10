@@ -126,9 +126,9 @@ export class Items {
 
   /** Facts about an item that ingest needs without a principal (internal). */
   async internal(id: number): Promise<{ id: number; content_hash: string; trust: string; owner: string; visibility: string;
-    held: boolean; source: string; kind: string; title: string; body: string; route: string | null; research_marker: boolean;
+    held: boolean; archived_at: string | null; source: string; kind: string; title: string; body: string; route: string | null; research_marker: boolean;
     author: string | null; url: string | null; parent_id: number | null; extra: Record<string, unknown>; created_at: string; source_key: string } | null> {
-    const r = await this.db.query<any>(`select id,content_hash,trust,owner,visibility,held,source,source_key,kind,title,body,route,research_marker,author,url,parent_id,extra,created_at from items where id=$1`, [id]);
+    const r = await this.db.query<any>(`select id,content_hash,trust,owner,visibility,held,archived_at,source,source_key,kind,title,body,route,research_marker,author,url,parent_id,extra,created_at from items where id=$1`, [id]);
     return r.rows[0] ? { ...r.rows[0], id: Number(r.rows[0].id), parent_id: r.rows[0].parent_id === null ? null : Number(r.rows[0].parent_id) } : null;
   }
 
@@ -231,13 +231,13 @@ export class Items {
   }
 
   /** Visibility-filtered item counts per source and per category (same filter as feed/search). */
-  async facets(p: Principal): Promise<{ sources: { name: string; count: number }[]; categories: { name: string; count: number }[] }> {
+  async facets(p: Principal, o: { includeArchived?: boolean } = {}): Promise<{ sources: { name: string; count: number }[]; categories: { name: string; count: number }[] }> {
     const sp: unknown[] = [];
-    const sWhere = filterSql(p, {}, sp);
+    const sWhere = filterSql(p, { includeArchived: o.includeArchived }, sp);
     const sources = await this.db.query<{ name: string; count: number }>(
       `select i.source as name, count(*)::int as count from items i where ${sWhere} group by i.source order by count desc, name asc`, sp);
     const cp: unknown[] = [];
-    const cWhere = filterSql(p, {}, cp);
+    const cWhere = filterSql(p, { includeArchived: o.includeArchived }, cp);
     const categories = await this.db.query<{ name: string; count: number }>(
       `select i.extra->'enrich'->'categorize'->>'category' as name, count(*)::int as count
        from items i where ${cWhere} and coalesce(i.extra->'enrich'->'categorize'->>'category', '') <> ''
@@ -369,6 +369,11 @@ export class Items {
 
   async archive(id: number): Promise<void> {
     await this.db.query(`update items set archived_at=coalesce(archived_at, now()), updated_at=now() where id=$1`, [id]);
+  }
+
+  /** Restore an archived item; also clears any upstream-removal mark on manual unarchive. */
+  async unarchive(id: number): Promise<void> {
+    await this.db.query(`update items set archived_at=null, extra = extra - 'removed_upstream', updated_at=now() where id=$1`, [id]);
   }
 
   async setHeld(id: number, held: boolean): Promise<void> {

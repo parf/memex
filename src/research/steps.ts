@@ -71,7 +71,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         const known = (await ctx.store.items.findByKey('link', url)) ?? (await ctx.store.items.findByKey('research', url));
         if (known && known !== it.id) {
           const k = await ctx.store.items.internal(known);
-          if (k && k.body) have.push({ url, item_id: known, title: k.title, text: k.body.slice(0, 20000) });
+          if (k && k.body && !k.archived_at) have.push({ url, item_id: known, title: k.title, text: k.body.slice(0, 20000) });
         }
         if (known === it.id && it.body && it.kind === 'page') have.push({ url, item_id: it.id, title: it.title, text: it.body.slice(0, 20000) });
       }

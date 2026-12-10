@@ -28,6 +28,7 @@ export const OPS: Record<string, Role[]> = {
   route: ['admin'],
   category: ['admin'],
   archive: ['admin'],
+  unarchive: ['admin'],
   trace: ['admin'],
   usage: ['admin'],
   sources: ['admin'],
@@ -52,7 +53,7 @@ export const OPS: Record<string, Role[]> = {
 };
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'backup', 'research', 'setcategories', 'group', 'share']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share']);
 
 export function may(p: Principal, op: string): boolean {
   const roles = OPS[op];

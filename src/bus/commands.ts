@@ -13,14 +13,14 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   mark <id> read|unread|star|unstar
   vote <id> up|down|none     thumbs up or down on the document; none takes it back
   status                    counts, jobs, today's spend
-Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, purge <id>,
+Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, unarchive <id>, purge <id>,
   folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit`;
 
-const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'purge']);
+const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'unarchive', 'purge']);
 const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'held', 'principals', 'audit']);
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */

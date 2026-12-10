@@ -3,6 +3,7 @@
 // token (H33), and every refusal comes from the API's roles, not from what is shown here.
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
+import { icon } from './icons.js';
 
 export interface Who { name: string; role: string; sees_private?: boolean; may_research?: boolean }
 
@@ -12,14 +13,12 @@ const yesNo = (b: unknown) => (b ? '<span class="badge bg-green-lt">yes</span>' 
 const usd = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? `${x < 0.01 && x > 0 ? x.toFixed(4) : x.toFixed(2)} USD` : '—');
 const day = (x: unknown) => esc(String(x ?? '').slice(0, 16).replace('T', ' '));
 
-const ADD_PLUS_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-
 /** The shell's right-side block: primary Add button + compact user chip dropdown (no-JS <details>, keyboard-accessible). */
 export function userBlock(who: Who | null, form: () => string): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
-    <a href="/add" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1">${ADD_PLUS_SVG}Add</a>
+    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn">${icon('plus')}Add</a>
     <details class="memex-user-menu">
       <summary class="btn btn-ghost-secondary btn-sm d-inline-flex align-items-center gap-2" aria-label="Account menu for ${esc(who.name)}">
         <span class="avatar avatar-xs rounded-circle bg-primary-lt fw-bold" aria-hidden="true">${initial}</span>

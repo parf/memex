@@ -24,7 +24,7 @@ const voteBonus = (t: Tally | undefined) => Math.min(Math.max((t?.up ?? 0) - (t?
 export interface Hit {
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; created_at: string;
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null;
-  read?: boolean; starred?: boolean;
+  read?: boolean; starred?: boolean; archived?: boolean;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
 }
 
@@ -38,6 +38,7 @@ function toHit(r: ItemRow, snippet: string, score: number, via: string[], state?
     id: r.id, kind: r.kind, title: r.title, ai_title: e.summarize?.title ?? null, ...(titleByPerson ? { title_by_person: true } : {}), url: r.url, source: r.source,
     created_at: r.created_at, snippet, score, via, summary: e.summarize?.summary ?? null, category: e.categorize?.category ?? null,
     read: state?.read ?? false, starred: state?.starred ?? false,
+    ...(r.archived_at ? { archived: true } : {}),
     ...(tally !== null ? { votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
   };
 }

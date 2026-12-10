@@ -103,14 +103,14 @@ export class Vectors {
   async byFileNames(owner: string, names: string[]): Promise<number[]> {
     if (!names.length) return [];
     const r = await this.db.query<{ id: number }>(
-      `select id from items where kind='file' and owner=$1 and regexp_replace(source_key, '^.*/', '') = any($2)`, [owner, names]);
+      `select id from items where kind='file' and owner=$1 and archived_at is null and regexp_replace(source_key, '^.*/', '') = any($2)`, [owner, names]);
     return r.rows.map(x => Number(x.id));
   }
 
   /** Items whose url or source key is one of these (explicit links: wikilinks, URLs). */
   async byKeysOrUrls(keys: string[]): Promise<number[]> {
     if (!keys.length) return [];
-    const r = await this.db.query<{ id: number }>(`select id from items where url = any($1) or source_key = any($1)`, [keys]);
+    const r = await this.db.query<{ id: number }>(`select id from items where archived_at is null and (url = any($1) or source_key = any($1))`, [keys]);
     return r.rows.map(x => Number(x.id));
   }
 }
