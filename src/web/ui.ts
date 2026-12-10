@@ -12,6 +12,7 @@ import { DEFAULT_LABELS } from '../models/instructions.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
+import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { userBlock, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
@@ -534,19 +535,20 @@ function itemView(
   for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
   const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
   const parent = it.parent_id ? `<div class="alert alert-info mb-3" role="alert"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">#${esc(it.parent_id)}</a>${e.mode ? ` <span class="badge bg-azure-lt ms-1">${esc(e.mode)}</span>` : ''}${runCost ? ` · <span class="text-secondary">cost: ${esc(runCost)}</span>` : ''}</div>` : '';
-  const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map(c => {
+  const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map((c, idx) => {
+    const cidAttr = `id="cite-${idx + 1}"`;
     const m = /^memex:item\/(\d+)$/.exec(c.url);
     if (m) {
       const cid = Number(m[1]);
       const resolved = citedItems.get(cid);
-      if (resolved === null) return `<li class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
+      if (resolved === null) return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
       const title = resolved?.title || c.title || c.url;
       const excerpt = resolved?.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
-      return `<li class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}</li>`;
+      return `<li ${cidAttr} class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}</li>`;
     }
     const pickedFromLabel = c.picked_from ? (citeTitleByUrl.get(c.picked_from) || c.picked_from) : '';
     const picked = pickedFromLabel ? ` <span class="badge bg-azure-lt">picked from ${esc(pickedFromLabel)}</span>` : '';
-    return `<li class="mb-2"><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a>${picked} <span class="text-secondary small">${esc(c.url)}</span></li>`;
+    return `<li ${cidAttr} class="mb-2"><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a>${picked} <span class="text-secondary small">${esc(c.url)}</span></li>`;
   }).join('')}</ol></div></div>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
@@ -578,7 +580,7 @@ function itemView(
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
   </div>
-  <div class="card mb-3"><div class="card-body"><pre class="memex-body mb-0">${esc(it.body)}</pre></div></div>
+  <div class="card mb-3"><div class="card-body">${shouldRenderMarkdown(it) ? `<div class="memex-md">${renderMarkdown(String(it.body ?? ''), { citationCount: it.kind === 'report' ? cites.length : 0 })}</div>` : `<pre class="memex-body mb-0">${esc(it.body)}</pre>`}</div></div>
   ${sources}
   ${failedList}
   ${itemGroups && (itemGroups.shared.length || itemGroups.all.length) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}

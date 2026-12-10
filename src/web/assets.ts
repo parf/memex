@@ -44,6 +44,46 @@ const MEMEX_CSS = `.memex-body {
   font-size: 0.8125rem;
   word-break: break-all;
 }
+.memex-md {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  word-break: break-word;
+}
+.memex-md > :last-child {
+  margin-bottom: 0;
+}
+.memex-md h1, .memex-md h2, .memex-md h3, .memex-md h4, .memex-md h5, .memex-md h6 {
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  font-weight: 600;
+}
+.memex-md > h1:first-child, .memex-md > h2:first-child, .memex-md > h3:first-child {
+  margin-top: 0;
+}
+.memex-md h1 { font-size: 1.4rem; }
+.memex-md h2 { font-size: 1.2rem; }
+.memex-md h3 { font-size: 1.05rem; }
+.memex-md blockquote {
+  border-left: 3px solid var(--tblr-border-color);
+  padding-left: 1rem;
+  margin: 0.75rem 0;
+  color: var(--tblr-secondary);
+}
+.memex-md pre {
+  padding: 0.75rem 1rem;
+  border-radius: var(--tblr-border-radius);
+  background: var(--tblr-bg-surface-secondary);
+  overflow-x: auto;
+}
+.memex-md code {
+  font-size: 0.85em;
+}
+.memex-md .memex-cite {
+  font-size: 0.8em;
+  vertical-align: super;
+  text-decoration: none;
+  font-weight: 600;
+}
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
