@@ -57,7 +57,9 @@ export function policyOf(src: SourceRow): SourcePolicy {
 
 export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | null; log?: (m: string) => void; io?: ConnectorIO;
   /** chat: messages of one author closer than this many minutes become one item (0 = never) */
-  mergeMinutes?: number }
+  mergeMinutes?: number;
+  /** throw after recording a failure, so a caller that confirms upstream does not confirm it (folder, H29) */
+  strict?: boolean }
 
 export class Connectors {
   private readonly byName = new Map<string, Connector>();
@@ -119,6 +121,7 @@ export class Connectors {
       o.log?.(`source ${src.name}: ${error.slice(0, 200)}`);
     }
     await this.store.sources.ran(src.name, counts, error);
+    if (error !== null && o.strict) throw new Error(error);
     return results;
   }
 

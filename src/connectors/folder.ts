@@ -41,9 +41,10 @@ export const folderConnector: Connector = {
     const root = String((src.settings as any).root ?? src.name);
     const key = (p: string) => `${root}/${p.replace(/^\/+/, '')}`;
     if (ch.change === 'deleted') return [{ kind: 'removal', key: key(ch.path) }];
-    if (excluded(ch.path, list)) return [{ kind: 'skip', reason: 'excluded path' }];
     const out: Awaited<ReturnType<Connector['parse']>> = [];
+    // the old path goes even when the new one is excluded: a file moved into secrets/ leaves the index (M7)
     if (ch.change === 'renamed' && ch.old_path) out.push({ kind: 'removal', key: key(ch.old_path) });
+    if (excluded(ch.path, list)) return [...out, { kind: 'skip', reason: 'excluded path' }];
     let text = ch.text ?? null;
     let bytes: Uint8Array | null = text !== null ? new TextEncoder().encode(text) : null;
     let note: string | null = null;

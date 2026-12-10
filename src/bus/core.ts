@@ -223,7 +223,12 @@ export class Core {
       return kind === 'folder' ? 'error: no folder source for this sender' : null;
     }
     const d: Delivery = { body: m.body, from: m.from, topic: m.topic, tag: m.tag, messageId: m.message_id };
-    const rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log, mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0 });
+    let rs;
+    try {
+      // FileScan is told ok only once every arrival is stored; a failure is answered as one, and it calls again (H29)
+      rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log,
+        mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, strict: kind === 'folder' });
+    } catch (e) { return `error: not stored: ${String((e as Error).message).slice(0, 160)}`; }
     if (rs.some(r => r.status === 'stored' || r.status === 'updated')) this.worker.wake();
     return kind === 'folder' ? FOLDER_OK : null;
   }
