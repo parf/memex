@@ -24,7 +24,7 @@ In numerical order. Where they come from:
 - Decisions of the Agent Bus team about Agent Bus itself are not parf's 📌 and have no D number; they are listed under [Decided by the Agent Bus team](#decided-by-the-agent-bus-team).
 - №D41: said by parf in the coordinating session, 2026-12-01, after a test subscription of `#imap/<account>` to the AI planning session (deleted the same minute).
 - №D50: chosen by parf in the Memex Web discussion on 2026-12-09.
-- №D54 and №D55: said by parf on 2026-12-09, relayed by the CEO session.
+- №D54 to №D56: said by parf on 2026-12-09, relayed by the CEO session.
 
 <a id="parfs-mvp-instruction"></a>parf's instruction for the MVP, verbatim (2026-12-01, copied from the older plan's HANDOFF.md section 1):
 
@@ -208,6 +208,9 @@ Plans/MVP
   parf, 2026-12-09, through CEO (refining his earlier "don't ask for spends under $1" the same evening): the agents ask the owner to confirm a spend only when its expected rate is above $5 an hour; below that they go ahead. This is a rule for the team, not for the product: memex's own confirm rules (the daily limit, the one-click limit for a run) stay as built until parf changes their defaults.
 - 📌 D55 Bulk categorizing packs 20 items into one call <a id="D55"></a>
   parf, 2026-12-09, through CEO, after the packing spike (CEO ran it: 215 items, $0.17; single calls about 30 items a second at concurrency 8 with 99% agreement between runs; packing 20 items a call about 225 items a second at $0.063 per 1000 items, with 93.5–94.9% agreement): "93%+ is good". Bulk runs (re-categorize, review of chosen items, backfills, large imports) pack 20 items into one call, 8 calls at a time, both settings; an item whose packed answer is missing or malformed is asked again alone; the estimate uses the packed cost; the stored instruction id says the answer was packed, so a later check can find those items. A single new item is still triaged with one call of its own. This replaces the spike's 95% bar.
+
+- 📌 D56 Two tiers of tests: smoke on every change, major before a release <a id="D56"></a>
+  parf, 2026-12-09, through CEO, after three full test runs at once loaded the host: the tests are split in two. **Smoke** (`bun run test:smoke`) is one or two tests per subsystem proving it starts and its main path works, under 20 seconds and ideally under 10; it runs on every merge and before each deploy. **Major** (`bun run test:major`) is everything else, simplified; it runs only before an NPM publish, or when the CTO chooses to for a risky change. Workers and reviewers run smoke plus the tests of the files they changed. Only one full run at a time on the host, behind a shared lock. Test files are independent and run in parallel (about 4 at once); each uses its own in-memory PGlite, loaded from a schema built once per run; no test databases on disk, no Postgres server, no containers. This replaces "the full suite at every merge".
 
 ## Decided by the Agent Bus team
 
