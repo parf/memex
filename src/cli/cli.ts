@@ -95,6 +95,46 @@ export function captureCommand(clip: string, research: boolean): Command {
   return { op: 'add', args: { text: t.slice(0, 100_000), research, surface: 'desktop' } };
 }
 
+export const DEFAULT_MEMEX_URL = 'http://127.0.0.1:7377';
+
+/**
+ * Send a desktop capture command over HTTP using an add-only capture token (Desktop.md).
+ * Never includes the token in any returned value or error message.
+ */
+export async function captureHttp(
+  cmd: Command,
+  env: Record<string, string | undefined> = process.env,
+  fetchFn: typeof fetch = fetch,
+): Promise<unknown> {
+  const token = (env.MEMEX_TOKEN ?? '').trim();
+  if (!token) throw new Error('MEMEX_TOKEN is not set');
+  const base = ((env.MEMEX_URL ?? '').trim() || DEFAULT_MEMEX_URL).replace(/\/+$/, '');
+  const { surface: _s, ...body } = cmd.args;
+  const scrub = (s: string) => s.split(token).join('[redacted]');
+  let res: Response;
+  try {
+    res = await fetchFn(`${base}/api/${cmd.op}`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'x-memex-surface': 'desktop',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    throw new Error(scrub(`memex endpoint unreachable: ${(e as Error)?.message ?? String(e)}`));
+  }
+  const text = await res.text();
+  let parsed: any = null;
+  try { parsed = JSON.parse(text); } catch { /* non-JSON error */ }
+  if (!res.ok || !parsed?.ok) {
+    const msg = typeof parsed?.message === 'string' ? parsed.message : (text.trim().slice(0, 160) || `HTTP ${res.status}`);
+    throw new Error(scrub(`HTTP ${res.status}: ${msg}`));
+  }
+  return parsed.data;
+}
+
 const one = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').replace(/<\/?b>/g, '');
 
 /** Human output for the terminal; --json prints the raw answer. */

@@ -7,7 +7,7 @@ import { test, expect } from 'bun:test';
 import { Store } from '../storage/db';
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
-import { cliRequest, captureCommand, coreName, format, splitArgs } from './cli';
+import { cliRequest, captureCommand, captureHttp, coreName, format, splitArgs } from './cli';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
@@ -132,4 +132,48 @@ test('M16 desktop capture: clipboard link or text becomes a stored item with sur
   const noteItem = await core.store.items.get(ownerP, noteRes.id);
   expect(noteItem).toMatchObject({ kind: 'note', surface: 'desktop', research_marker: true });
   await core.close();
+});
+
+test('M16 desktop capture over HTTP: uses MEMEX_TOKEN + MEMEX_URL with x-memex-surface: desktop and never leaks the token', async () => {
+  const { gateway } = await import('../web/gateway');
+  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const relay = (token_hash: string, surface: any, op: string, args: Record<string, unknown>) =>
+    core.relay(JSON.stringify({ token_hash, surface, op, args }));
+  const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: gateway({ relay, allowedHosts: ['127.0.0.1', 'localhost'] }) });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const capTok = JSON.parse((await core.command({ from: 'parf', body: 'token issue hotkey capture', message_id: 'ch1' }))!).token as string;
+    const ownerP = await core.access.ofBusSender('parf');
+
+    // 1. Link with --research and add-only capture token (may_research=false -> suggested)
+    const linkOut: any = await captureHttp(captureCommand('https://tea.example.org/http-clip', true), { MEMEX_TOKEN: capTok, MEMEX_URL: baseUrl });
+    expect(linkOut.research).toBe('suggested');
+    expect(await core.store.items.get(ownerP, linkOut.id)).toMatchObject({ kind: 'page', surface: 'desktop', url: 'https://tea.example.org/http-clip' });
+
+    // 2. After widening scope to research, note with --research queues research
+    await core.command({ from: 'parf', body: 'scope hotkey research', message_id: 'ch2' });
+    const noteOut: any = await captureHttp(captureCommand('captured via http', true), { MEMEX_TOKEN: capTok, MEMEX_URL: baseUrl });
+    expect(noteOut.research).toBe('queued');
+    expect(await core.store.items.get(ownerP, noteOut.id)).toMatchObject({ kind: 'note', surface: 'desktop', research_marker: true });
+
+    // 3. Refused token returns clear HTTP 401 error and never includes the token
+    const badTok = 'mx_00000000_' + 'Z'.repeat(24);
+    let errMsg = '';
+    try { await captureHttp(captureCommand('x', false), { MEMEX_TOKEN: badTok, MEMEX_URL: baseUrl }); }
+    catch (e) { errMsg = (e as Error).message; }
+    expect(errMsg).toContain('HTTP 401');
+    expect(errMsg).not.toContain(badTok);
+
+    // 4. Network error containing the token is scrubbed and never leaks the token
+    let netErr = '';
+    try {
+      await captureHttp(captureCommand('x', false), { MEMEX_TOKEN: capTok, MEMEX_URL: baseUrl }, (async () => { throw new Error(`boom ${capTok}`); }) as any);
+    } catch (e) { netErr = (e as Error).message; }
+    expect(netErr).toContain('unreachable');
+    expect(netErr).toContain('[redacted]');
+    expect(netErr).not.toContain(capTok);
+  } finally {
+    server.stop();
+    await core.close();
+  }
 });
