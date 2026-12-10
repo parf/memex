@@ -194,3 +194,29 @@ test('a paused folder source answers "error: source is paused", so FileScan keep
   await core.close();
 });
 
+test('M22 & M18: ten changes to one wiki file coalesce into one enrichment job; two mutually linked wiki pages show each other in related', async () => {
+  const { core, send } = await setup();
+  await core.store.sources.update('wiki', { external_models: true });
+  for (let i = 1; i <= 10; i++) {
+    expect(await send(created('topics/fast.md', `# Fast\nversion ${i}`))).toBe(FOLDER_OK);
+  }
+  const fastRow = (await core.store.db.query<{ id: number }>(`select id from items where source_key='wiki/topics/fast.md'`)).rows[0];
+  const jobs = await core.store.jobs.ofItem(fastRow.id);
+  expect(jobs.filter(j => j.step === 'triage').length).toBeLessThanOrEqual(1);
+  expect(jobs.filter(j => j.step === 'enrich').length).toBeLessThanOrEqual(1);
+
+  // Two wiki pages linking each other show each other in related (both directions)
+  expect(await send(created('topics/alpha.md', '# Alpha\nSee [[beta]] for details.'))).toBe(FOLDER_OK);
+  expect(await send(created('topics/beta.md', '# Beta\nBack to [[alpha]].'))).toBe(FOLDER_OK);
+  const alphaId = Number((await core.store.db.query<{ id: number }>(`select id from items where source_key='wiki/topics/alpha.md'`)).rows[0].id);
+  const betaId = Number((await core.store.db.query<{ id: number }>(`select id from items where source_key='wiki/topics/beta.md'`)).rows[0].id);
+  const linkStep = enrichSteps({ enrichExecutor: '#e', nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: 1e5, textModel: 't', embedModel: 'e' }).find(s => s.name === 'link')!;
+  await linkStep.run!({ store: core.store, item: (await core.store.items.internal(alphaId))! } as any);
+  await linkStep.run!({ store: core.store, item: (await core.store.items.internal(betaId))! } as any);
+  const relA = (await core.store.vectors.related(admin, alphaId)).map(r => r.id);
+  const relB = (await core.store.vectors.related(admin, betaId)).map(r => r.id);
+  expect(relA).toContain(betaId);
+  expect(relB).toContain(alphaId);
+  await core.close();
+});
+
