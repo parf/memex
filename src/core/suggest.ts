@@ -58,10 +58,10 @@ export async function selectForSuggest(store: Store, o: { ids?: number[]; mode?:
   const counts = (await store.db.query<{ u: number; l: number; s: number }>(
     `select count(*) filter (where ${UNCATEGORIZED_SQL})::int u, count(*) filter (where ${LOW_SQL})::int l,
             count(*) filter (where coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> '')::int s, count(*)::int n
-     from items i join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${where}`, params)).rows[0] as any;
+     from items i left join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${where}`, params)).rows[0] as any;
   const rows = (await store.db.query<{ id: number; t: string | null; s: string; c: string | null }>(
     `select i.id, i.extra #>> '{enrich,summarize,title}' t, i.extra #>> '{enrich,summarize,summary}' s, i.extra #> '{enrich,categorize,list}' -> 0 ->> 'category' c
-     from items i join sources s on s.name = i.source
+     from items i left join sources s on s.name = i.source
      where ${ELIGIBLE_SQL} and ${where} and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''
      order by ${order} limit ${SUGGEST_LIMIT}`, params)).rows;
   const ids = rows.map(r => Number(r.id));

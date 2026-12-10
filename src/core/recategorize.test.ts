@@ -307,3 +307,19 @@ test('M31 fixes (c): estimates read as ceilings, "up to"', async () => {
   expect(cliText('resummarize', { estimate: 3, items: 2, cost_usd: 0.006, instruction: 'summarize@2' })).toContain('up to 0.0060 USD');
   await x.store.close();
 });
+
+test('an item whose source has no row (added through the web or the API) is eligible by its own flag; a source row that says off still wins', async () => {
+  const x = await setup();
+  const web = await x.note('web-added');
+  const webOff = await x.note('web-off', 'note', false);
+  await x.store.db.query(`update items set source='web' where id = any($1)`, [[web, webOff]]);   // no 'web' row
+  expect(await scopeIds(x.store, { kind: 'all' })).toContain(web);
+  expect(await scopeIds(x.store, { kind: 'all' })).not.toContain(webOff);
+  const r = await x.call('recategorize', {});
+  expect(r.not_eligible).not.toHaveProperty('its source is gone');
+  expect(r.not_eligible['external models off']).toBeGreaterThanOrEqual(1);
+  await x.drain({ news: 1 });
+  expect((await x.cat(web))?.category).toBe('news');                          // built and sent, not skipped
+  expect((await x.cat(webOff))?.category).toBeUndefined();
+  await x.store.close();
+});
