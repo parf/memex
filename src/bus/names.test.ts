@@ -273,3 +273,123 @@ test('the CLI talks to #memex unless MEMEX_CORE says otherwise', () => {
   expect(coreName({ MEMEX_CORE: '' })).toBe('#memex');
   expect(coreName({ MEMEX_CORE: `#memex@${REALM}` })).toBe(`#memex@${REALM}`);
 });
+
+test('M27 SDK 1.1.9: expectName bare spelling succeeds via /lookup; 404/403 on lookup throws IdentityMismatch', async () => {
+  const { Bus, IdentityMismatch } = await import('ai-agent-bus-sdk');
+  let lookupMode: 'match' | 'not-found' | 'forbidden' = 'match';
+  const stub = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname === '/identity') return Response.json({ protocol: 1, protocol_min: 1 });
+      if (u.pathname === '/status') return Response.json({ you: `#memex@${REALM}`, realm: REALM });
+      if (u.pathname === '/lookup') {
+        if (lookupMode === 'match' && u.searchParams.get('name') === '#memex') {
+          return Response.json({ name: `#memex@${REALM}` });
+        }
+        if (lookupMode === 'forbidden') return Response.json({ error: 'forbidden' }, { status: 403 });
+        return Response.json({ error: 'not found' }, { status: 404 });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const addr = `http://127.0.0.1:${stub.port}`;
+  try {
+    // 1. Bare expectName matches registered qualified name via /lookup
+    const okBus = Bus.connect({ expectName: '#memex', addr, token: 'test-tok', timeout: 5000 });
+    expect(await okBus.whoami()).toEqual({ you: `#memex@${REALM}` });
+    await okBus.close();
+
+    // 2. 404 on /lookup -> IdentityMismatch
+    lookupMode = 'not-found';
+    const nfBus = Bus.connect({ expectName: '#memex', addr, token: 'test-tok', timeout: 5000 });
+    await expect(nfBus.whoami()).rejects.toBeInstanceOf(IdentityMismatch);
+    await nfBus.close();
+
+    // 3. 403 on /lookup -> IdentityMismatch
+    lookupMode = 'forbidden';
+    const fbBus = Bus.connect({ expectName: '#memex', addr, token: 'test-tok', timeout: 5000 });
+    await expect(fbBus.whoami()).rejects.toBeInstanceOf(IdentityMismatch);
+    await fbBus.close();
+  } finally {
+    stub.stop(true);
+  }
+});
+
+test('M27 SDK 1.1.9: other spelling of own name is delivered to serve handler; exact own echo of pending call is intercepted', async () => {
+  const { Bus } = await import('ai-agent-bus-sdk');
+  const queue: Record<string, unknown>[] = [];
+  const sent: { to: string; body: string; re?: string; receipt?: string; tag?: string; topic?: string }[] = [];
+  let nextId = 1;
+  let pendingCallTag = '';
+  let pendingCallMsgId = '';
+
+  const stub = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const u = new URL(req.url);
+      if (u.pathname === '/identity') return Response.json({ protocol: 1, protocol_min: 1 });
+      if (u.pathname === '/status') return Response.json({ you: `#memex@${REALM}`, realm: REALM });
+      if (u.pathname === '/lookup') return Response.json({ name: `#memex@${REALM}` });
+      if (u.pathname === '/send') {
+        const body = await req.json() as any;
+        const message_id = `m-${nextId++}`;
+        sent.push(body);
+        // When bus.call() sends a request to #peer, enqueue an exact own echo (from === you, same tag & message_id)
+        // followed by the peer's answer, plus an incoming message from the OTHER spelling (#memex)
+        if (body.to === '#peer') {
+          pendingCallTag = body.tag;
+          pendingCallMsgId = message_id;
+          queue.push(
+            // Exact own echo of the pending call (same from === #memex@realm, same tag, same message_id)
+            { message_id: pendingCallMsgId, from: `#memex@${REALM}`, to: '#peer', topic: body.topic ?? '', tag: pendingCallTag, body: body.body },
+            // Answer to the pending call
+            { message_id: `ans-${nextId++}`, from: '#peer', to: `#memex@${REALM}`, topic: body.topic ?? '', tag: pendingCallTag, re: pendingCallMsgId, body: 'peer-ok' },
+            // Separate message from the OTHER spelling (#memex, bare) — must NOT be dropped as an own echo
+            { message_id: `other-${nextId++}`, from: '#memex', to: `#memex@${REALM}`, topic: 'cmd', body: 'status' },
+          );
+        }
+        return Response.json({ message_id, readers: 1 });
+      }
+      if (u.pathname === '/consume') {
+        const wantTag = u.searchParams.get('tag');
+        const idx = queue.findIndex(m => !wantTag || m.tag === wantTag);
+        const next = idx >= 0 ? queue.splice(idx, 1)[0] : null;
+        if (!next) { await Bun.sleep(20); return new Response(null, { status: 204 }); }
+        return Response.json(next);
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+
+  const addr = `http://127.0.0.1:${stub.port}`;
+  const bus = Bus.connect({ expectName: '#memex', addr, token: 'test-tok', timeout: 5000 });
+  const received: { from: string; body: string; id: string }[] = [];
+  let resolveOther!: () => void;
+  const gotOther = new Promise<void>(r => { resolveOther = r; });
+
+  await bus.whoami();
+  const serving = bus.serve(async m => {
+    received.push({ from: m.from, body: m.body, id: m.message_id });
+    if (m.from === '#memex') resolveOther();
+    return 'handled';
+  }, { workers: 1 });
+  await Bun.sleep(30);
+
+  try {
+    const answer = await bus.call('#peer', 'ping', { timeout: 5000 });
+    expect(answer.kind).toBe('answer');
+    if (answer.kind === 'answer') expect(answer.message.body).toBe('peer-ok');
+    await Promise.race([gotOther, Bun.sleep(2000)]);
+    // Other spelling (#memex) reached the serve handler; exact own echo of pending call did NOT
+    expect(received.some(r => r.from === '#memex' && r.body === 'status')).toBe(true);
+    expect(received.some(r => r.id === pendingCallMsgId)).toBe(false);
+  } finally {
+    bus.stop();
+    await serving;
+    await bus.close();
+    stub.stop(true);
+  }
+});
