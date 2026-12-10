@@ -1753,6 +1753,10 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
   expect(mjs).toContain('e.ctrlKey || e.altKey || e.metaKey');
   expect(mjs).toContain('setTimeout(clearG, 1000)');
   expect(mjs).toContain('data-shortcut-action');
+  expect(mjs).toContain('preventScroll: true');
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('.memex-card-selected');
+  expect(css).toContain('box-shadow: inset 4px 0 0 var(--tblr-primary)');
 
   await core.close();
 });
