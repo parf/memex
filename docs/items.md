@@ -1,0 +1,43 @@
+# Item Page
+
+Opening any item (`/item/<id>`) shows its full details, summary, research history, and actions.
+
+## Summary and metadata
+
+At the top of the page you see the item's title, kind icon, source link (and external URL with a copy button when present), category chips, tags, votes, and quick actions (Star, Mark read/unread, Archive/Unarchive, Research, Delete).
+
+When an item has been summarized, the AI summary is shown above the body.
+
+## Research block and Research again
+
+If research has been suggested, queued, run, or completed for an item, the **Research** block shows its current state:
+
+- **Suggested** — Memex noticed the item looks like a research request; admins can confirm it to start a run.
+- **Queued / Running** — research is in progress.
+- **Done** — links directly to the generated report item and shows the run cost.
+- **Failed / Stopped** — shows why it stopped.
+
+Click **Research** (or **Research again** once a run exists) to start a fresh research run on the item.
+
+## Route
+
+Admins can change an item's route (`Content`, `Task`, `Unclear`, `Junk`, `Ignore`) directly from the **Route** selector on the item page. A route set by a person is kept and not overwritten by later triage.
+
+## Part of (parent items)
+
+When an item belongs to a parent — for example, a research report linked to its request, or a fetched page linked to a note — the page displays a **Part of** banner linking to the parent item.
+
+- If you have permission to view the parent, the link shows the parent's title.
+- If the parent is private and not visible to your account, the link falls back to `#<id>` so private titles never leak.
+
+## Page text and repairing broken pages
+
+Web pages, links, and reports render their body as safe Markdown (headings, lists, code blocks, links, blockquotes), with any raw HTML escaped.
+
+If a fetched web page was stored with broken or empty text (for example after an upstream fetch glitch), admins can inspect and re-fetch affected pages from the CLI:
+
+```sh
+memex pages repair                 # count pages with broken text and show the estimated cost
+memex pages repair go              # re-fetch them and re-summarize any that changed
+memex pages repair go --item 42    # re-fetch one specific page by id
+```

@@ -89,11 +89,17 @@ function fallbackPkgVersion(): string {
   return typeof v === 'string' && v ? v : '0.1.0';
 }
 
+export function docsUrlFromRepo(raw: string): string | null {
+  const clean = raw.trim().replace(/\.git$/, '').replace(/#.*$/, '').replace(/\/+$/, '');
+  if (!clean) return null;
+  return safeHttpUrl(`${clean}/blob/main/docs/README.md`);
+}
+
 export function memexDocsUrl(): string | null {
   if (typeof __MEMEX_DOCS_URL__ === 'string' && __MEMEX_DOCS_URL__) return safeHttpUrl(__MEMEX_DOCS_URL__);
   const pkg = readPkgMeta();
-  const raw = pkg?.homepage || (typeof pkg?.repository === 'string' ? pkg.repository : pkg?.repository?.url) || '';
-  return safeHttpUrl(raw.replace(/\.git$/, ''));
+  const raw = (typeof pkg?.repository === 'string' ? pkg.repository : pkg?.repository?.url) || pkg?.homepage || '';
+  return docsUrlFromRepo(raw);
 }
 
 export function memexVersion(): string {
