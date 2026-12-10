@@ -162,21 +162,25 @@ export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'
     },
   };
 
-  /** #fetch: the raw page, always; with format markdown it is converted here, not by the agent. */
+  /**
+   * #fetch's get: never the raw page. Its answer is the agent's own readable text (block breaks kept, an
+   * element's text on one line) under the content type the SITE sent, so it is recorded as text/markdown
+   * (cleanMarkdown: unescape, tag fragments, lost line breaks) with the site's type as server_content_type.
+   * With format markdown it is converted here.
+   */
   async function rawFetch(url: string, cond?: { etag?: string | null; last_modified?: string | null; format?: 'markdown' }) {
-      const headers: Record<string, string> = {};
-      if (cond?.etag) headers['If-None-Match'] = cond.etag;
-      if (cond?.last_modified) headers['If-Modified-Since'] = cond.last_modified;
-      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true, ...(Object.keys(headers).length ? { headers } : {}) }), 90000);
+      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true,
+        ...(cond?.etag ? { if_none_match: cond.etag } : {}), ...(cond?.last_modified ? { if_modified_since: cond.last_modified } : {}) }), 90000);
       const d = JSON.parse(r.body);
-      const ct = d.content_type ? String(d.content_type) : null;
+      const server = d.content_type ? String(d.content_type) : null;
+      const ct = 'text/markdown';
       const raw = String(d.text ?? d.body ?? '');
       const md = cond?.format === 'markdown' && Number(d.status) !== 304 ? await pageText(raw, ct) : null;
       const page: FetchedPage = {
         url, final_url: d.url ?? d.final_url ?? url, status: Number(d.status ?? 0), title: String(d.title ?? '') || md?.title || '',
         text: md ? md.text : raw, fetched_at: d.fetched_at ?? new Date().toISOString(),
         etag: d.etag ?? null, last_modified: d.last_modified ?? null,
-        content_type: md ? md.content_type : ct,
+        content_type: md ? md.content_type : ct, server_content_type: server,
         ...(Number(d.status) === 304 ? { not_modified: true } : {}),
       };
       return { page, messageId: r.messageId };

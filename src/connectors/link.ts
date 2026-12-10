@@ -61,7 +61,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const got = await ingest(ctx.store, {
         kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (link.title || title || p.title || p.final_url || ctx.item.title).slice(0, 300),
         text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
-        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url },
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, final_url: p.final_url },
       }, policy, { maxOriginalBytes: o.maxOriginalBytes });
       // the same page under its final address is the same item (H45)
       const fin = canonicalUrl(p.final_url ?? '');
@@ -106,11 +106,16 @@ export function refetchStep(o: { researchExecutor: string; maxOriginalBytes: num
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'],
         externalModels: ex.ingest?.external_models !== false, acceptsResearch: false };
       const body = ex.link?.note ? `${ex.link.note}\n\n${text}` : text;
-      await ingest(ctx.store, {
+      const res = await ingest(ctx.store, {
         kind: ctx.item.kind as 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: ctx.item.title, text: body, url: ctx.item.url,
         original: new TextEncoder().encode(p.text),
-        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url, repaired: REPAIR_MARK },
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, final_url: p.final_url, repaired: REPAIR_MARK },
       }, policy, { maxOriginalBytes: o.maxOriginalBytes, rederive: true });   // the same page, converted better, is new text
+      // the same text again: nothing to store, but this converter has seen the page; mark its newest original
+      // so the repair does not count it again (meta only, no paid work)
+      if (res.status === 'unchanged' && res.id === ctx.item.id)
+        await ctx.store.db.query(`update originals set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('repaired', $2::text)
+          where id = (select id from originals where item_id = $1 order by id desc limit 1)`, [ctx.item.id, REPAIR_MARK]);
     },
   };
 }

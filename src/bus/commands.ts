@@ -89,8 +89,15 @@ export function parseCommand(body: string): Command {
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
     case 'pages': {
-      if (parts[0] !== 'repair' || (parts[1] && parts[1] !== 'go')) throw new Error('usage: pages repair [go]');
-      return { op: 'repairpages', args: parts[1] === 'go' ? { go: true } : {} };
+      const usage = 'usage: pages repair [go] [--item <id>]';
+      if (parts[0] !== 'repair') throw new Error(usage);
+      const rest = parts.slice(1), args: Record<string, unknown> = {};
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === 'go') args.go = true;
+        else if (rest[i] === '--item' && /^\d+$/.test(rest[i + 1] ?? '')) args.item = Number(rest[++i]);
+        else throw new Error(usage);
+      }
+      return { op: 'repairpages', args };
     }
     case 'categories': {
       // M31: categorize again, its status and stop; renames and merges

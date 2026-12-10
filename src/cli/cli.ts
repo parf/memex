@@ -24,7 +24,7 @@ export const CLI_HELP = `memex <command> [options]
   resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
   categories recategorize [all|uncategorized|low] [--source s|--category c|--filter '<feed query>' --limit N] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
-  pages repair [go]   count pages stored with broken text; go fetches them again
+  pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
