@@ -24,6 +24,7 @@ export const OPS: Record<string, Role[]> = {
   runs: ['admin', 'client', 'agent'],
   status: ['admin', 'client', 'agent'],
   mark: ['admin'],
+  vote: ['admin', 'client'],   // M29: thumbs up or down, kept on the document
   route: ['admin'],
   category: ['admin'],
   archive: ['admin'],

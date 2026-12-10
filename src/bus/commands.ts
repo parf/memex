@@ -11,7 +11,8 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   recent [n] | important [n] the newest or most important items
   get <id> | original <id> | similar <id> | related <id> | runs <id>
   mark <id> read|unread|star|unstar
-  status                     counts, jobs, today's spend
+  vote <id> up|down|none     thumbs up or down on the document; none takes it back
+  status                    counts, jobs, today's spend
 Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, purge <id>,
   folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset> <name> [connector],
@@ -60,6 +61,11 @@ export function parseCommand(body: string): Command {
       const m: Record<string, Record<string, boolean>> = { read: { read: true }, unread: { read: false }, star: { starred: true }, unstar: { starred: false } };
       if (!m[parts[1]]) throw new Error('usage: mark <id> read|unread|star|unstar');
       return { op: 'mark', args: { id: Number(parts[0]), ...m[parts[1]] } };
+    }
+    case 'vote': {
+      need(2, 'vote <id> up|down|none');
+      if (!['up', 'down', 'none'].includes(parts[1])) throw new Error('usage: vote <id> up|down|none');
+      return { op: 'vote', args: { id: Number(parts[0]), value: parts[1] } };
     }
     case 'folder': need(1, 'folder junk|unclear|proposals'); return { op: 'folder', args: { name: parts[0], ...(parts[1] ? { limit: Number(parts[1]) } : {}) } };
     case 'junk': case 'unclear': case 'proposals': return { op: 'folder', args: { name: cmd, ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
