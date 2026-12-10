@@ -2929,3 +2929,52 @@ test('theme: Light/Dark/Auto cookie -> html attr, Sec-CH hint, blocking theme.js
 
   await core.close();
 });
+
+test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filters + limit 25/50/100/200 with up-to cost, non-admin refused', async () => {
+  const { core, req, admin, client } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'rev-1', contentHash: 'h-rev-1',
+    title: 'Uncategorized Note', body: 'Oolong review body',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('rv1'), truncated: false },
+  });
+
+  // Admin sees quiet Review… menu in top row with current feed filters (excluding since/view) and count 25/50/100/200 (default 50)
+  const adminHtml = await (await req('/?source=note&order=important&since=1m&view=list', { headers: adminCookie })).text();
+  expect(adminHtml).toContain('data-mx-review-menu');
+  expect(adminHtml).toContain('action="/feed/review"');
+  expect(adminHtml).toContain('name=filter value="source=note&amp;order=important"');
+  expect(adminHtml).toContain('<option value="25">25</option><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option>');
+  expect(adminHtml).toContain('Re-categorize (up to ');
+  expect(adminHtml).toContain('Suggest categories (up to ');
+
+  // Non-admin does NOT see Review… menu and is refused on POST /feed/review
+  const clientHtml = await (await req('/?source=note', { headers: clientCookie })).text();
+  expect(clientHtml).not.toContain('data-mx-review-menu');
+  const clientTok = /name=_f value="([^"]+)"/.exec(clientHtml)![1];
+  const clientPost = await req('/feed/review', {
+    method: 'POST',
+    headers: { ...clientCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: clientTok, op: 'recategorize', filter: 'source=note', limit: '25' }),
+  });
+  expect(clientPost.status).toBe(403);
+
+  // Admin POST /feed/review starts filtered re-categorize run
+  const revTok = /action="\/feed\/review"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(adminHtml)![1];
+  const adminPost = await req('/feed/review', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: revTok, op: 'recategorize', filter: 'source=note&order=important', limit: '25' }),
+  });
+  expect(adminPost.status).toBe(303);
+  expect(adminPost.headers.get('location')).toBe('/config/categories');
+  const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catHtml).toContain('Re-categorize run #');
+
+  await core.close();
+});

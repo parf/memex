@@ -8,7 +8,7 @@ import { hostname as osHostname } from 'node:os';
 import { resolve } from 'node:path';
 import type { ApiResult } from '../api/api.js';
 import { sha256 } from '../access/access.js';
-import { DEFAULT_LABELS } from '../models/instructions.js';
+import { DEFAULT_LABELS, ESTIMATE_USD } from '../models/instructions.js';
 import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
 import { DEFAULT_WEB_SCOPE, TIME_SCOPES, parseScope, scopeInfo, type TimeScope } from '../core/scope.js';
@@ -23,6 +23,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
+import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
@@ -257,6 +258,31 @@ export class WebUi {
         }
         return redirect(safeLocalBack(v('back'), '/'));
       }
+      if (path === '/feed/review') {
+        const op = v('op') ?? 'recategorize';
+        const filter = v('filter') ?? '';
+        const limit = Number(v('limit') ?? '50');
+        if (op === 'recategorize') {
+          const r = await call('recategorize', { filter, limit });
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            return redirect(`/config/categories?recat_err=${encodeURIComponent(r.message)}`);
+          }
+          const d = r.data as any;
+          if (d?.state === 'nothing') return redirect(`/config/categories?recat_note=${encodeURIComponent('No eligible items to re-categorize.')}`);
+          return redirect('/config/categories');
+        }
+        if (op === 'suggest') {
+          const r = await call('categorysuggest', { go: true, filter, limit });
+          if (!r.ok) {
+            if (r.error === 'denied') return err(r);
+            const [pr, sug] = await Promise.all([call('categoryproposals'), call('categorysuggest')]);
+            return P('Category proposals', proposalsView(pr.ok ? pr.data as ProposalsData : null, form, { suggest: sug.ok ? sug.data as SuggestSummary : null, error: r.message }), 400, '/config/categories');
+          }
+          return redirect('/config/categories/suggest');
+        }
+        return P('Not found', '<div class="alert alert-warning" role="alert">Unknown review action.</div>', 404, '/');
+      }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
         for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
@@ -486,7 +512,7 @@ export class WebUi {
         expandBtn +
         `<div class="mx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view) +
+        filterBar(url, '/', q, isAdmin, order, scope, view, form) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         pagerWrap(bottomPager, 'bottom') +
@@ -953,6 +979,18 @@ function parseView(raw: string | null | undefined): FeedView | null {
   return null;
 }
 
+const REVIEW_FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order'] as const;
+
+function reviewFilterQuery(url: URL): string {
+  const out = new URLSearchParams();
+  for (const k of REVIEW_FILTER_KEYS) {
+    for (const v of url.searchParams.getAll(k)) {
+      if (v) out.append(k, v);
+    }
+  }
+  return out.toString();
+}
+
 function filterBar(
   url: URL,
   action: string,
@@ -961,6 +999,7 @@ function filterBar(
   order: 'relevant' | 'newest' | 'important' = 'newest',
   scope: TimeScope = DEFAULT_WEB_SCOPE,
   view: FeedView = 'cards',
+  form?: () => string,
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -1031,13 +1070,30 @@ function filterBar(
     `<a href="${esc(toggleHref(url, action, 'view', 'cards'))}" class="btn ${view === 'cards' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="cards" aria-label="Cards view" data-tip="Cards view (v)"${view === 'cards' ? ' aria-current="true"' : ''}>${icon('layout-grid')}</a>` +
     `<a href="${esc(toggleHref(url, action, 'view', 'list'))}" class="btn ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="list" aria-label="List view" data-tip="List view (v)"${view === 'list' ? ' aria-current="true"' : ''}>${icon('list')}</a>` +
     `</div>`;
+  let reviewMenu = '';
+  if (isAdmin && form) {
+    const rf = reviewFilterQuery(url);
+    const recatCost = upTo(runCost(50, ESTIMATE_USD.categorize));
+    const sugCost = upTo(ESTIMATE_USD.suggest ?? 0.02);
+    reviewMenu = `<details class="mx-more-menu" data-mx-review-menu>` +
+      `<summary class="btn btn-sm btn-icon btn-outline-secondary mx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
+      `<div class="dropdown-menu dropdown-menu-end mx-more-dropdown p-2">` +
+        `<div class="dropdown-header px-1 py-1">Review filtered items</div>` +
+        `<form method=post action="/feed/review" class="d-flex flex-column gap-2 px-1">` +
+          `${hidden(form())}<input type=hidden name=filter value="${esc(rf)}">` +
+          `<div class="d-flex align-items-center gap-2"><label class="form-label mb-0 small text-secondary" for="mx-review-limit">Items</label><select id="mx-review-limit" name=limit class="form-select form-select-sm w-auto"><option value="25">25</option><option value="50" selected>50</option><option value="100">100</option><option value="200">200</option></select></div>` +
+          `<button name=op value=recategorize class="btn btn-primary btn-sm text-nowrap">Re-categorize (${esc(recatCost)})</button>` +
+          `<button name=op value=suggest class="btn btn-outline-primary btn-sm text-nowrap">Suggest categories (${esc(sugCost)})</button>` +
+        `</form>` +
+      `</div></details>`;
+  }
 
   return `<div class="mx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
-    ${viewSwitch}
+    ${viewSwitch}${reviewMenu}
   </div></div>`;
 }
 
