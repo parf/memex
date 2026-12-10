@@ -647,3 +647,26 @@ test('tag filter: repeatable AND semantics, normalised case/trim matching, param
 
   await store.close();
 });
+
+test('source title defaults on creation + built-in pseudo-source titles (research, web)', async () => {
+  const { defaultSourceTitle, displaySourceTitle } = await import('../core/sources');
+  expect(defaultSourceTitle('chat', { agent: '#telegram/bot' })).toBe('Telegram');
+  expect(defaultSourceTitle('chat', { agent: '#slack/workspace' })).toBe('Slack');
+  expect(defaultSourceTitle('folder', { root: 'work/notes/' })).toBe('Notes');
+  expect(defaultSourceTitle('mail', {})).toBe('Mail');
+  expect(displaySourceTitle('research')).toBe('Research');
+  expect(displaySourceTitle('web')).toBe('Added on web');
+
+  const { api, admin, store } = await setup();
+  const resItem = await store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'r-1', contentHash: 'rh-1', title: 'Report', body: 'body',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('body'), truncated: false },
+  });
+  const got: any = await api.call(admin, 'get', { id: resItem.id });
+  expect(got.data.source_title).toBe('Research');
+  const feedRes: any = await api.call(admin, 'feed', {});
+  expect(feedRes.data.find((x: any) => x.id === resItem.id).source_title).toBe('Research');
+  const fac: any = await api.call(admin, 'facets', {});
+  expect(fac.data.sources.find((x: any) => x.name === 'research').title).toBe('Research');
+  await store.close();
+});

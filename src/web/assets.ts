@@ -13,7 +13,11 @@ interface AssetSpec {
   body: () => string | Uint8Array<ArrayBuffer>;
 }
 
-const MEMEX_CSS = `.memex-body {
+const MEMEX_CSS = `.page-body,
+.page-header {
+  margin-top: 0.625rem;
+}
+.memex-body {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: var(--tblr-font-sans-serif);
@@ -302,6 +306,11 @@ const MEMEX_CSS = `.memex-body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@media (min-width: 1800px) {
+  body.mx-wide .mx-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 .mx-card {
   scroll-margin-top: 4.5rem;
   overflow-wrap: anywhere;
@@ -343,6 +352,37 @@ const MEMEX_CSS = `.memex-body {
 }
 [data-bs-theme="dark"] {
   --mx-title-read: #9aa7b8;
+}
+.mx-tip {
+  position: relative;
+}
+.mx-tip[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  background: #182433;
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 1080;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.mx-tip[data-tip]:hover::after,
+.mx-tip[data-tip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
 }
 .mx-card-head {
   position: relative;
@@ -671,6 +711,11 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       window.location.assign('/add');
       return;
     }
+    if (key === 'w') {
+      e.preventDefault();
+      toggleWide();
+      return;
+    }
 
     var cards = getCards();
     if (cards.length) {
@@ -725,6 +770,21 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   function togglePanel() {
     var shell = document.querySelector('.mx-feed-shell');
     if (!shell) return;
+    if (window.innerWidth < 1200) {
+      var drawer = document.getElementById('mx-facets-drawer');
+      if (!drawer) return;
+      var bs = window.bootstrap && window.bootstrap.Offcanvas;
+      if (bs) {
+        bs.getOrCreateInstance(drawer).toggle();
+      } else {
+        var open = drawer.classList.toggle('show');
+        drawer.setAttribute('aria-modal', open ? 'true' : 'false');
+        document.querySelectorAll('[data-mx-panel-toggle]').forEach(function (b) {
+          b.setAttribute('aria-expanded', open ? 'true' : 'false');
+        });
+      }
+      return;
+    }
     var collapsed = shell.classList.toggle('mx-panel-collapsed');
     document.cookie = 'mx_panel=' + (collapsed ? '0' : '1') + '; Path=/; Max-Age=31536000; SameSite=Lax';
     document.querySelectorAll('[data-mx-panel-toggle]').forEach(function (b) {
@@ -735,12 +795,49 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   window.memexShortcuts.register('meta+b', togglePanel);
   window.memexShortcuts.register('\\\\', togglePanel);
 
+  function toggleWide() {
+    var wide = document.body.classList.toggle('mx-wide');
+    document.cookie = 'mx_wide=' + (wide ? '1' : '0') + '; Path=/; Max-Age=31536000; SameSite=Lax';
+    document.querySelectorAll('[data-mx-container]').forEach(function (el) {
+      if (wide) {
+        el.classList.remove('container-xl');
+        el.classList.add('container-fluid', 'px-3', 'px-xl-4');
+      } else {
+        el.classList.remove('container-fluid', 'px-3', 'px-xl-4');
+        el.classList.add('container-xl');
+      }
+    });
+    document.querySelectorAll('[data-mx-wide-toggle]').forEach(function (b) {
+      b.setAttribute('aria-pressed', wide ? 'true' : 'false');
+      b.classList.toggle('btn-primary', wide);
+      b.classList.toggle('btn-ghost-secondary', !wide);
+    });
+  }
+
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (!(t instanceof HTMLElement)) return;
     if (t.closest('[data-mx-panel-toggle]')) {
       e.preventDefault();
       togglePanel();
+      return;
+    }
+    if (t.closest('[data-mx-wide-toggle]')) {
+      e.preventDefault();
+      toggleWide();
+      return;
+    }
+    var copyBtn = t.closest('[data-mx-copy]');
+    if (copyBtn instanceof HTMLElement) {
+      e.preventDefault();
+      var val = copyBtn.getAttribute('data-mx-copy') || '';
+      if (val && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(val).then(function () {
+          var prev = copyBtn.getAttribute('data-tip') || 'Copy URL';
+          copyBtn.setAttribute('data-tip', 'Copied');
+          window.setTimeout(function () { copyBtn.setAttribute('data-tip', prev); }, 1500);
+        }).catch(function () {});
+      }
     }
   });
 

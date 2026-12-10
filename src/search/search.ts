@@ -3,6 +3,7 @@
 // filter is inside both queries. Search returns evidence, not a written answer (H15).
 import { listOf, type CatEntry } from '../core/catlist.js';
 import type { Principal } from '../core/model.js';
+import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import type { Store } from '../storage/db.js';
 import type { ListOptions, ItemRow } from '../storage/items.js';
 import { isDemoted, type Tally, type VoteValue } from '../storage/votes.js';
@@ -34,7 +35,7 @@ export interface Hit {
 const ex = (r: ItemRow) => (r.extra ?? {}) as Record<string, any>;
 
 async function sourceTitleMap(store: Store): Promise<Map<string, string>> {
-  const m = new Map<string, string>();
+  const m = new Map<string, string>(Object.entries(BUILTIN_SOURCE_TITLES));
   for (const s of await store.sources.list()) {
     const t = typeof s.settings?.title === 'string' ? s.settings.title.trim() : '';
     if (t) m.set(s.name, t);
