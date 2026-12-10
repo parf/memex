@@ -15,6 +15,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
+import { isDemoted } from '../storage/votes.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -156,7 +157,8 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        return { ...it, state: await store.items.userState(p.user, it.id), originals: await store.items.originals(p, it.id) };
+        const votes = await store.votes.tally(p.user, it.id);
+        return { ...it, state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
       }
       case 'original': {
         const it = await this.item(p, a);
@@ -187,6 +189,16 @@ export class Api {
         }));
       }
       case 'status': return status(store, this.d.budget, p);
+
+      // ---- votes (M29): one per person on the document; `none` takes it back ----
+      case 'vote': {
+        const it = await this.item(p, a);
+        const value = typeof a.value === 'string' ? a.value : undefined;
+        if (value !== 'up' && value !== 'down' && value !== 'none') throw new Bad('bad-request', 'value is up, down or none');
+        await store.votes.set(p.user, it.id, value === 'none' ? null : value);
+        const votes = await store.votes.tally(p.user, it.id);
+        return { id: it.id, votes, starred: (await store.items.userState(p.user, it.id)).starred, demoted: isDemoted(votes) };
+      }
 
       // ---- mark ----
       case 'mark': {

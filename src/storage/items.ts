@@ -2,6 +2,7 @@
 // visibility filter below (H54): nothing reads items around it.
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
+import { demotedSql } from './votes.js';
 
 type Q = PGlite | Transaction;
 
@@ -142,7 +143,8 @@ export class Items {
     const params: unknown[] = [];
     const where = filterSql(p, o, params);
     params.push(Math.min(o.limit ?? 20, 200), o.offset ?? 0);
-    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where ${where} order by i.id desc limit $${params.length - 1} offset $${params.length}`, params);
+    // demoted items (more downs than ups, M29) come after every other item, in SQL so paging stays correct
+    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where ${where} order by (${demotedSql('i')}) asc, i.id desc limit $${params.length - 1} offset $${params.length}`, params);
     return r.rows.map(norm);
   }
 

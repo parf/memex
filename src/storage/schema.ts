@@ -248,6 +248,18 @@ create table if not exists backups(
   check_items int,
   check_ok boolean
 );`,
+
+  // v8: Votes (M29): thumbs up or down on an item, one per person, kept on the document. A star in
+  // user_state counts as that person's upvote unless they voted down; both are combined when read.
+  `
+create table if not exists votes(
+  item_id bigint not null references items(id),
+  user_name text not null,
+  value text not null check (value in ('up','down')),
+  at timestamptz not null default now(),
+  primary key(item_id, user_name)
+);
+create index if not exists user_state_starred_item on user_state(item_id) where starred;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

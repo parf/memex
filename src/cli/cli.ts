@@ -10,7 +10,8 @@ export const CLI_HELP = `memex <command> [options]
   search <words> [--kind k] [--source s] [--limit n]
   recent [n] | important [n]
   show <id> | original <id> | related <id> | similar <id> | runs <id> | trace <id>
-  mark <id> read|unread|star|unstar       route <id> <route>    archive <id>    purge <id>
+  mark <id> read|unread|star|unstar       vote <id> up|down|none
+  route <id> <route>    archive <id>    purge <id>
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
