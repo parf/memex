@@ -20,7 +20,7 @@ import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, SUGGEST_CATEGORIES, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
-import { selectForSuggest, suggestInput, checkProposals, storedProposals, saveProposals, checkCategory } from '../core/suggest.js';
+import { selectForSuggest, suggestInput, checkProposals, storedProposals, saveProposals, checkCategory, type SuggestMode } from '../core/suggest.js';
 import { RECAT_SOURCE, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
@@ -65,6 +65,14 @@ const num = (a: Record<string, unknown>, k: string, required = true): number | u
   if (v === undefined || v === null || v === '') { if (required) throw new Bad('bad-request', `${k} is required`); return undefined; }
   const n = typeof v === 'number' ? v : Number(v);
   if (!Number.isFinite(n)) throw new Bad('bad-request', `${k} must be a number`);
+  return n;
+};
+/** The feed query-string keys a "review N filtered items" takes (the feed page's own; page is ignored). */
+const FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order'];
+/** limit for "review N filtered items": 1 to 500, default 50. */
+const reviewLimit = (a: Record<string, unknown>): number => {
+  const n = num(a, 'limit', false) ?? 50;
+  if (!Number.isInteger(n) || n < 1 || n > 500) throw new Bad('bad-request', 'limit is 1 to 500');
   return n;
 };
 const MAX_SOURCE_TITLE = 80;
@@ -137,6 +145,37 @@ export class Api {
       this.d.log?.(`api ${op}: ${(e as Error).message}`);
       return { ok: false, error: 'failed', message: `${op} failed` };
     }
+  }
+
+  /**
+   * "Review N filtered items": the first `limit` items of a feed query string (the feed page's own keys),
+   * in its order, through the same feed/search path the page uses: exactly what the feed shows.
+   */
+  private async filtered(p: Principal, filter: string, limit: number): Promise<{ filter: string; limit: number; ids: number[] }> {
+    const qs = new URLSearchParams(filter.trim().replace(/^[^?]*\?/, ''));
+    const a: Record<string, unknown> = {};
+    for (const [k, v] of qs) {
+      if (k === 'page') continue;
+      if (!FILTER_KEYS.includes(k)) throw new Bad('bad-request', `filter: ${k.slice(0, 40)} is not a feed filter (${FILTER_KEYS.join(', ')})`);
+      if (v !== '') a[k] = v;
+    }
+    if (a.unread !== undefined) { if (bool(a, 'unread')) a.read = 'false'; delete a.unread; }
+    const o = filters(a, p);
+    if (a.tag !== undefined && !('tag' in o)) throw new Bad('bad-request', 'filter: the tag filter is not in this build');
+    const q = str(a, 'q', false)?.trim();
+    const ord = str(a, 'order', false) ?? '';
+    if (ord && !(q ? ['relevant', 'newest', 'important'] : ['newest', 'important']).includes(ord)) throw new Bad('bad-request', `filter: order is ${q ? 'relevant, ' : ''}newest or important`);
+    const order = (ord || (q ? 'relevant' : 'newest')) as 'relevant' | 'newest' | 'important';
+    const ids: number[] = [];
+    for (let off = 0; ids.length < limit; off += 100) {
+      const page = Math.min(100, limit - ids.length);
+      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.d.embedQuery ?? null)
+        : await feed(this.d.store, p, { ...o, order: order as 'newest' | 'important', limit: page, offset: off });
+      for (const h of hits) if (!ids.includes(h.id)) ids.push(h.id);
+      if (hits.length < page) break;
+    }
+    const canon = new URLSearchParams(Object.entries(a).map(([k, v]) => [k, String(v)])).toString();
+    return { filter: canon, limit, ids: ids.slice(0, limit) };
   }
 
   private async item(p: Principal, a: Record<string, unknown>) {
@@ -477,9 +516,11 @@ export class Api {
       // ---- M31: categorize again ----
       case 'recategorize': {
         const source = str(a, 'source', false), category = str(a, 'category', false), sc = str(a, 'scope', false) ?? 'all';
-        if ([source, category, sc !== 'all' ? sc : undefined].filter(Boolean).length > 1) throw new Bad('bad-request', 'give one scope: all, uncategorized, low, source or category');
+        const filter = typeof a.filter === 'string' ? a.filter : undefined;
+        if ([source, category, filter !== undefined ? 'f' : undefined, sc !== 'all' ? sc : undefined].filter(Boolean).length > 1) throw new Bad('bad-request', 'give one scope: all, uncategorized, low, source, category or filter');
         if (!['all', 'uncategorized', 'low'].includes(sc)) throw new Bad('bad-request', 'scope is all, uncategorized or low');
-        const scope: RecatScope = source ? { kind: 'source', source } : category ? { kind: 'category', category } : { kind: sc as 'all' | 'uncategorized' | 'low' };
+        const scope: RecatScope = filter !== undefined ? { kind: 'filter', ...(await this.filtered(p, filter, reviewLimit(a))) }
+          : source ? { kind: 'source', source } : category ? { kind: 'category', category } : { kind: sc as 'all' | 'uncategorized' | 'low' };
         const reason = `recat:${scopeText(scope)}`;
         return serially(async () => {
         const active = await activeRun(store);
@@ -490,7 +531,7 @@ export class Api {
         const inherited = await store.items.inheritCategories();
         const ids = await scopeIds(store, scope);
         const not_eligible = await notEligible(store, scope);
-        if (!ids.length) return { run: null, scope: scopeText(scope), items: 0, cost_usd: 0, state: 'nothing', not_eligible, inherited };
+        if (!ids.length) return { run: null, scope: scopeText(scope), ...(scope.kind === 'filter' ? { selected: scope.ids.length } : {}), items: 0, cost_usd: 0, state: 'nothing', not_eligible, inherited };
         const per = await costPerItem(store);
         const cost = Number((ids.length * per).toFixed(6));
         const run = await store.sources.openEstimate(RECAT_SOURCE, reason);
@@ -500,7 +541,7 @@ export class Api {
         const above = this.d.recategorizeConfirmAboveUsd ?? 1;
         let state = 'waiting';
         if (cost <= Math.min(left, above)) { await store.sources.decide(run, true, p.name); state = 'confirmed'; this.d.wake?.(); }
-        return { run, scope: scopeText(scope), items: ids.length, calls: ids.length, cost_usd: cost, cost_label: upTo(cost), per_item_usd: per, state, not_eligible, inherited,
+        return { run, scope: scopeText(scope), ...(scope.kind === 'filter' ? { selected: scope.ids.length } : {}), items: ids.length, calls: ids.length, cost_usd: cost, cost_label: upTo(cost), per_item_usd: per, state, not_eligible, inherited,
           ...(state === 'waiting' ? { reason: cost > left ? 'more than today\'s remaining budget' : `more than ${above} USD`, confirm: `confirm estimate ${run} yes` } : {}) };
         });
       }
@@ -520,20 +561,26 @@ export class Api {
       }
       case 'categorysuggest': {
         // counting is free; the call happens only with go (the admin's go), once per set of items and list
-        const sel = await selectForSuggest(store);
+        const mode = str(a, 'mode', false) ?? 'new';
+        if (mode !== 'new' && mode !== 'expand') throw new Bad('bad-request', 'mode is new or expand');
+        const filter = typeof a.filter === 'string' ? await this.filtered(p, a.filter, reviewLimit(a)) : null;
+        const sel = await selectForSuggest(store, { mode: mode as SuggestMode, ...(filter ? { ids: filter.ids } : {}) });
         const stored = await storedProposals(store);
         const cost = ESTIMATE_USD.suggest ?? 0.02;
-        const base = { uncategorized: sel.uncategorized, low: sel.low, with_summary: sel.with_summary, not_summarized: sel.not_summarized,
-          selected: sel.ids.length, cost_usd: cost, instruction: instrId(SUGGEST_CATEGORIES) };
+        const base = { mode, ...(filter ? { scope: `filter: ${filter.filter || '(none)'}, ${filter.limit} items`, filtered: filter.ids.length } : {}),
+          uncategorized: sel.uncategorized, low: sel.low, with_summary: sel.with_summary, not_summarized: sel.not_summarized,
+          selected: sel.ids.length, cost_usd: cost, instruction: instrId(SUGGEST_CATEGORIES),
+          categories: sel.stats, over_share: sel.big };
         const same = stored?.key === sel.key ? stored : null;
         if (!bool(a, 'go')) return { ...base, state: same ? 'ready' : sel.ids.length ? 'can-suggest' : 'nothing', ...(same ? { proposals: same } : {}) };
         if (same) return { ...base, state: 'ready', cached: true, proposals: same };
-        if (!sel.ids.length) throw new Bad('bad-request', 'no uncategorized or weakly categorized item with an AI summary to suggest from');
+        if (!sel.ids.length) throw new Bad('bad-request', filter ? 'none of the filtered items is eligible with an AI summary'
+          : mode === 'expand' ? 'no category holds over 30% of items (or none of its items has an AI summary)' : 'no uncategorized or weakly categorized item with an AI summary to suggest from');
         if (!this.d.suggestCategories) throw new Bad('failed', 'suggestions are not available on this surface');
         if ((await this.d.budget.state()).left_usd < cost) throw new Bad('failed', 'today\'s remaining budget is below the cost of a suggestion');
         const r = await this.d.suggestCategories(suggestInput(sel));
         let checked;
-        try { checked = checkProposals(r.text, sel.categories, sel.ids); } catch (e) { throw new Bad('failed', `${(e as Error).message}; nothing stored (spent ${r.cost.toFixed(4)} USD)`); }
+        try { checked = checkProposals(r.text, sel.categories, sel.ids, { mode: sel.mode, stats: sel.stats }); } catch (e) { throw new Bad('failed', `${(e as Error).message}; nothing stored (spent ${r.cost.toFixed(4)} USD)`); }
         const pr = { key: sel.key, at: new Date().toISOString(), model: r.model, cost_usd: r.cost, sent: sel.ids, ...checked };
         await saveProposals(store, pr);
         return { ...base, state: 'ready', cached: false, proposals: pr };
@@ -545,7 +592,7 @@ export class Api {
         if (!action) return pr;
         if (action === 'accept' || action === 'reject') {
           const id = str(a, 'id')!;
-          const item = [...pr.proposals, ...pr.renames].find(x => x.id === id);
+          const item = [...pr.proposals, ...pr.renames, ...(pr.splits ?? [])].find(x => x.id === id);
           if (!item) throw new Bad('not-found', `no proposal ${id}`);
           if (item.state === 'applied') throw new Bad('bad-request', `${id} is already applied`);
           if (action === 'accept' && 'description' in item) {
@@ -563,15 +610,18 @@ export class Api {
           // the accepted new names join the stored list; accepted renames and merges run; nothing is categorized yet
           const add = pr.proposals.filter(x => x.state === 'accepted');
           const moves = pr.renames.filter(x => x.state === 'accepted');
-          if (!add.length && !moves.length) throw new Bad('bad-request', 'nothing accepted');
+          const splits = (pr.splits ?? []).filter(x => x.state === 'accepted');
+          if (!add.length && !moves.length && !splits.length) throw new Bad('bad-request', 'nothing accepted');
           const cats = await loadCategories(store);
-          const clash = add.filter(x => x.name in cats).map(x => x.name);
+          // a split adds its narrower categories; the split category stays, and its items are offered a re-categorize
+          const newCats: { name: string; description: string }[] = [...add, ...splits.flatMap(x => x.into)];
+          const clash = newCats.filter((x, i) => x.name in cats || newCats.findIndex(y => y.name === x.name) !== i).map(x => x.name);
           if (clash.length) throw new Bad('bad-request', `already categories: ${clash.join(', ')}`);
-          if (add.length) {
-            const parsed = parseCategoriesYaml(formatCategoriesYaml({ ...cats, ...Object.fromEntries(add.map(x => [x.name, x.description])) }));
+          if (newCats.length) {
+            const parsed = parseCategoriesYaml(formatCategoriesYaml({ ...cats, ...Object.fromEntries(newCats.map(x => [x.name, x.description])) }));
             if (!parsed.ok) throw new Bad('bad-request', parsed.error);
             await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
-            for (const x of add) x.state = 'applied';
+            for (const x of [...add, ...splits]) x.state = 'applied';
           }
           const renamed: string[] = [];
           for (const m of moves) {
@@ -582,8 +632,16 @@ export class Api {
           const stopped = await stopActiveRuns(store, p.name);
           const offer = await scopeIds(store, { kind: 'uncategorized' });
           const per = await costPerItem(store);
-          return { added: add.map(x => x.name), renamed, ...(stopped ? { stopped_run: stopped } : {}),
-            next: { recategorize: 'uncategorized', items: offer.length, cost_usd: Number((offer.length * per).toFixed(6)) }, proposals: pr };
+          // offers only: each split category's items, re-categorized under the same estimate rule when asked
+          const split_offers = [];
+          for (const x of splits) {
+            const n = (await scopeIds(store, { kind: 'category', category: x.category })).length;
+            const c = Number((n * per).toFixed(6));
+            split_offers.push({ recategorize: `category:${x.category}`, into: x.into.map(y => y.name), items: n, cost_usd: c, cost_label: upTo(c) });
+          }
+          return { added: newCats.map(x => x.name), renamed, ...(stopped ? { stopped_run: stopped } : {}),
+            next: { recategorize: 'uncategorized', items: offer.length, cost_usd: Number((offer.length * per).toFixed(6)) },
+            ...(split_offers.length ? { split_offers } : {}), proposals: pr };
         }
         throw new Bad('bad-request', 'action is accept, reject or apply');
       }

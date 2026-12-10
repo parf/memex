@@ -97,7 +97,11 @@ export function parseCommand(body: string): Command {
         if (!['all', 'uncategorized', 'low'].includes(sc)) throw new Error('usage: categories recategorize [all|uncategorized|low]');
         return { op: 'recategorize', args: { scope: sc } };
       }
-      if (sub === 'suggest') return { op: 'categorysuggest', args: parts[1] === 'go' ? { go: true } : {} };
+      if (sub === 'suggest') {
+        const words = parts.slice(1);
+        if (words.some(w => w !== 'go' && w !== 'expand')) throw new Error('usage: categories suggest [expand] [go]');
+        return { op: 'categorysuggest', args: { ...(words.includes('go') ? { go: true } : {}), ...(words.includes('expand') ? { mode: 'expand' } : {}) } };
+      }
       if (sub === 'proposals') return { op: 'categoryproposals', args: {} };
       if (sub === 'accept' || sub === 'reject') { need(2, `categories ${sub} <id> [new-name]`); return { op: 'categoryproposals', args: { action: sub, id: parts[1], ...(sub === 'accept' && parts[2] ? { name: parts[2] } : {}) } }; }
       if (sub === 'apply') return { op: 'categoryproposals', args: { action: 'apply' } };
