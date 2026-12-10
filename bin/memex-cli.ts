@@ -3,7 +3,7 @@
 // (`agent-bus call`). It never opens the database. Run `memex help` for the commands.
 // The core's name: MEMEX_CORE, else the bare local name #memex (M27).
 import { spawnSync } from 'node:child_process';
-import { cliRequest, captureCommand, format, coreName, CLI_HELP } from '../src/cli/cli.js';
+import { cliRequest, captureCommand, captureHttp, format, coreName, CLI_HELP } from '../src/cli/cli.js';
 import type { Command } from '../src/bus/commands.js';
 
 function busJson(args: string[]): any {
@@ -25,17 +25,22 @@ const argv = process.argv.slice(2);
 let cmd: Command; let json = false;
 try {
   if (argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') { console.log(CLI_HELP); process.exit(0); }
-  if (argv[0] === 'capture') cmd = captureCommand(clipboard(), argv.includes('--research'));
+  if (argv[0] === 'capture') { cmd = captureCommand(clipboard(), argv.includes('--research')); json = argv.includes('--json'); }
   else ({ cmd, json } = cliRequest(argv));
 } catch (e) { console.error(`memex: ${(e as Error).message}`); process.exit(2); }
 if (cmd.op === 'help') { console.log(CLI_HELP); process.exit(0); }
 
-const core = coreName();
-const wait = ['add', 'link', 'research', 'backup', 'source', 'purge'].includes(cmd.op) ? '120s' : '60s';
-const reply = busJson(['call', core, '--wait', wait, JSON.stringify({ op: cmd.op, ...cmd.args })]);
-const body: string = reply.body ?? '';
-if (body.startsWith('error:')) { console.error(body); process.exit(3); }
 let data: unknown;
-try { data = JSON.parse(body); } catch { console.log(body); process.exit(0); }
+if (argv[0] === 'capture' && (process.env.MEMEX_TOKEN ?? '').trim()) {
+  try { data = await captureHttp(cmd); }
+  catch (e) { console.error(`memex: ${(e as Error).message}`); process.exit(3); }
+} else {
+  const core = coreName();
+  const wait = ['add', 'link', 'research', 'backup', 'source', 'purge'].includes(cmd.op) ? '120s' : '60s';
+  const reply = busJson(['call', core, '--wait', wait, JSON.stringify({ op: cmd.op, ...cmd.args })]);
+  const body: string = reply.body ?? '';
+  if (body.startsWith('error:')) { console.error(body); process.exit(3); }
+  try { data = JSON.parse(body); } catch { console.log(body); process.exit(0); }
+}
 console.log(json ? JSON.stringify(data, null, 2) : format(cmd.op, data));
 if (argv[0] === 'capture') spawnSync('notify-send', ['memex', format(cmd.op, data)]);

@@ -117,7 +117,8 @@ feed reader as the password of basic authentication for `http://<listen>/feed.xm
 
 Desktop capture: bind `memex capture` (or `memex capture --research`) to a keyboard shortcut.
 It reads the clipboard with the first of `wl-paste`, `xclip`, `xsel` or `pbpaste` that works, and shows the
-result with `notify-send` when that is installed.
+result with `notify-send` when that is installed. With `MEMEX_TOKEN` set to an add-only capture token
+(`memex token issue hotkey capture`), it posts to `MEMEX_URL` (default `http://127.0.0.1:7377`) over HTTP instead of the bus.
 
 ## 4. Sources
 
