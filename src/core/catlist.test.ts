@@ -237,7 +237,7 @@ test('8b. the pages: chips on the feed and the item page, every ball class in me
 test('8. web chips: a ball class per weight, labels for screen readers, no inline style; a person\'s choice is full', () => {
   const html = catChips([{ category: 'software', weight: 1, by_person: 'owner' }, { category: 'ai', weight: 0.72 }, { category: '<b>x</b>', weight: 0.31 }]);
   expect(html).toContain('class="hb p100"');
-  expect(html).toContain('aria-label="software, chosen by you"');
+  expect(html).toContain('aria-label="software, chosen by a person"');
   expect(html).toContain('class="hb p70"');
   expect(html).toContain('title="ai, 72% confidence"');
   expect(html).toContain('class="hb p30"');

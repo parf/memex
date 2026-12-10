@@ -699,12 +699,12 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
 
 /**
  * M30: one chip per category of an item, with a Harvey ball for its weight (classes from memex.css; the
- * page allows no inline style). A person's choice is the full ball, "chosen by you".
+ * page allows no inline style). A person's choice is the full ball, "chosen by a person".
  */
 export function catChips(list: readonly CatEntry[]): string {
   return list.map(c => {
     const p = Math.min(100, Math.max(30, Math.round(c.weight * 20) * 5));
-    const label = c.by_person ? `${c.category}, chosen by you` : `${c.category}, ${Math.round(c.weight * 100)}% confidence`;
+    const label = c.by_person ? `${c.category}, chosen by a person` : `${c.category}, ${Math.round(c.weight * 100)}% confidence`;
     return `<span class="badge bg-secondary-lt cat" title="${esc(label)}" aria-label="${esc(label)}"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
   }).join(' ');
 }

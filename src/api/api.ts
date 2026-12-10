@@ -357,9 +357,12 @@ export class Api {
         const parsed = parseCategoriesYaml(yaml);
         if (!parsed.ok) throw new Bad('bad-request', parsed.error);
         const preview = await previewCategoryImpact(store, p, parsed.categories);
-        await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
-        // M30: no item keeps a category that no longer exists (hidden and archived items too)
-        await store.items.keepOnlyCategories(Object.keys(parsed.categories));
+        // M30: the settings and the lists change together: no item keeps a category that no longer exists
+        // (hidden and archived items too), and a failure leaves both as they were
+        await store.tx(async tx => {
+          await tx.query(`insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`, [CATEGORIES_META_KEY, JSON.stringify(parsed.categories)]);
+          await store.items.keepOnlyCategories(Object.keys(parsed.categories), tx);
+        });
         return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
       }
     }

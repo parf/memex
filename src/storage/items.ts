@@ -353,9 +353,9 @@ export class Items {
    * first entry. A person's pick of a removed category is no longer pinned, so triage may set one. Every
    * name not in `known` goes, so a save always leaves what the preview counted removed, gone.
    */
-  async keepOnlyCategories(known: readonly string[]): Promise<number> {
+  async keepOnlyCategories(known: readonly string[], q: Q = this.db): Promise<number> {
     const ok = new Set(known);
-    const rows = (await this.db.query<{ id: number; c: any }>(
+    const rows = (await q.query<{ id: number; c: any }>(
       `select id, extra #> '{enrich,categorize}' c from items
        where jsonb_typeof(extra #> '{enrich,categorize}') = 'object'
          and (not (coalesce(extra #>> '{enrich,categorize,category}', '') = any($1) or extra #>> '{enrich,categorize,category}' is null) or exists (
@@ -366,7 +366,7 @@ export class Items {
       const { by_person, ...keep } = row.c;
       const stillPinned = typeof by_person === 'string' && list[0]?.by_person === by_person;
       const val = { ...keep, list, category: list[0]?.category ?? null, ...(stillPinned ? { by_person } : {}) };
-      await this.db.query(`update items set extra = jsonb_set(extra, '{enrich,categorize}', $2::jsonb, true), updated_at=now() where id=$1`, [row.id, JSON.stringify(val)]);
+      await q.query(`update items set extra = jsonb_set(extra, '{enrich,categorize}', $2::jsonb, true), updated_at=now() where id=$1`, [row.id, JSON.stringify(val)]);
     }
     return rows.length;
   }
