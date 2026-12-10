@@ -2,6 +2,7 @@
 // A link is stored at once (keyed by its canonical address, across sources); the page is fetched once
 // by the research executor through #fetch; readable text becomes the body, the fetched page the
 // original, with fetch time, ETag and Last-Modified. A refetch is conditional: "not modified" changes nothing.
+import { pageText } from './pagetext.js';
 import type { Connector } from './contract.js';
 import type { StepSpec } from '../enrichment/worker.js';
 import type { Surface, SourcePolicy } from '../core/model.js';
@@ -32,21 +33,6 @@ export const linkConnector: Connector = {
 };
 
 /** A page parsed from an HTML answer: title and readable text (no remote content, no script). */
-export function readable(html: string, contentType: string | null): { title: string; text: string } {
-  if (contentType && !/html/i.test(contentType)) return { title: '', text: html };
-  const title = (html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? '').replace(/\s+/g, ' ').trim();
-  const text = html
-    .replace(/<head[\s>][\s\S]*?<\/head>/gi, ' ')
-    .replace(/<(script|style|noscript|svg|template|iframe|title)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<(nav|footer|header|aside)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d|section|article|blockquote|pre)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
-  return { title: decodeEntities(title), text };
-}
-const decodeEntities = (s: string) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-
 export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: number }): StepSpec {
   return {
     name: 'fetch', paid: true, executor: o.researchExecutor, leaseSec: 180,
@@ -69,7 +55,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const p = r.page;
       if (p.status === 304 || p.not_modified) { await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', checked_at: new Date().toISOString() } }); return; }
       if (p.status < 200 || p.status >= 300 || !p.text) throw new Error(`HTTP ${p.status}`);
-      const { title, text } = readable(p.text, p.content_type);
+      const { title, text } = await pageText(p.text, p.content_type);
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
       // the fetched page enters through the generic ingest as an update of the link item (D38)
       const got = await ingest(ctx.store, {
@@ -93,6 +79,38 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       }
       // the person's research ask runs once: never again on a refetch, changed text or not
       if (link.research && !(await ctx.store.jobs.ofItem(ctx.item.id)).some(j => j.step === 'research')) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
+    },
+  };
+}
+
+/**
+ * fetch-text repair: fetch a stored page again (no conditional request: the whole page) and store its text
+ * through pageText. An ingest update with new text re-runs enrich (H24: only a changed text does).
+ */
+export function refetchStep(o: { researchExecutor: string; maxOriginalBytes: number }): StepSpec {
+  return {
+    name: 'refetch', paid: true, executor: o.researchExecutor, leaseSec: 180,
+    async build(ctx) {
+      const url = ctx.item.url ?? canonicalUrl(ctx.item.source_key);
+      if (!url) return { skip: 'no address' };
+      return { url };
+    },
+    async apply(ctx, r) {
+      if (r?.skipped) return;
+      if (r.refused) return;
+      const p = r.page;
+      if (p.status < 200 || p.status >= 300 || !p.text) throw new Error(`HTTP ${p.status}`);
+      const { text } = await pageText(p.text, p.content_type);
+      if (!text) throw new Error('no text in the page');
+      const ex = (ctx.item.extra as any) ?? {};
+      const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'],
+        externalModels: ex.ingest?.external_models !== false, acceptsResearch: false };
+      const body = ex.link?.note ? `${ex.link.note}\n\n${text}` : text;
+      await ingest(ctx.store, {
+        kind: ctx.item.kind as 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: ctx.item.title, text: body, url: ctx.item.url,
+        original: new TextEncoder().encode(p.text),
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, status: p.status, final_url: p.final_url, repaired: 'fetch-text' },
+      }, policy, { maxOriginalBytes: o.maxOriginalBytes });
     },
   };
 }

@@ -164,33 +164,51 @@ test('the mail source is made at start with the owner\'s external-models answer'
   await off.close();
 });
 
-test('pages: #fetch by default; #tinyfish first only when the setting is on, #fetch when it fails', async () => {
+test('pages: #fetch first, its raw page converted here; #tinyfish (cleaned) only when #fetch fails or gives a thin page', async () => {
   const { busDoors } = await import('./executor');
   const at = (cfg: object) => loadSettings({ AGENT_BUS_NAME: '#memex/research@t', AGENT_BUS_CONFIG: JSON.stringify(cfg) });
   expect(at({}).tinyfish).toBe('');
   expect(at({ tinyfish: true }).tinyfish).toBe('#tinyfish@t');
-  const make = (tf: 'ok' | 'fail') => {
-    const calls: string[] = [];
+  const LONG = '<html><head><title>F</title></head><body><h2>Features</h2><ul><li>JMAP</li><li>IMAP4</li></ul><p>' + 'Stalwart is a mail server. '.repeat(4) + '</p></body></html>';
+  const make = (tf: 'ok' | 'fail', f: 'good' | 'thin' | 'fail') => {
+    const calls: { to: string; body: any }[] = [];
     const bus = {
       async call(to: string, body: string) {
-        calls.push(to);
+        calls.push({ to, body: JSON.parse(body) });
         const b = to === '#tinyfish@t'
-          ? (tf === 'ok' ? JSON.stringify({ results: [{ url: 'https://a.example.org/', final_url: 'https://a.example.org/x', title: 'A', text: '# A' }], errors: [] }) : 'error: TinyFish HTTP 429')
-          : JSON.stringify({ url: 'https://a.example.org/', status: 200, title: 'F', text: 'plain' });
+          ? (tf === 'ok' ? JSON.stringify({ results: [{ url: 'https://a.example.org/', final_url: 'https://a.example.org/x', title: 'A', text: '</a </p> # A \\*\\*bold\\*\\*' }], errors: [] }) : 'error: TinyFish HTTP 429')
+          : f === 'fail' ? 'error: fetch failed'
+          : JSON.stringify({ url: 'https://a.example.org/', status: 200, title: 'F', content_type: 'text/html', text: f === 'good' ? LONG : '<p>Loading…</p>' });
         return { kind: 'answer', message: { body: b, message_id: 'm' + calls.length } };
       },
     } as any;
-    return { calls, bus };
+    return { calls, bus, to: () => calls.map(c => c.to) };
   };
-  let m = make('ok');
-  let r = await busDoors(m.bus, at({})).fetch('https://a.example.org/');
-  expect(m.calls).toEqual(['#fetch@t']); expect(r.page.title).toBe('F');
-  m = make('ok');
+  // no tinyfish: #fetch; research asks Markdown and gets our conversion of the raw page (never the agent's)
+  let m = make('ok', 'good');
+  let r = await busDoors(m.bus, at({})).fetch('https://a.example.org/', { format: 'markdown' });
+  expect(m.to()).toEqual(['#fetch@t']);
+  expect(m.calls[0].body).not.toHaveProperty('format');
+  expect(r.page).toMatchObject({ title: 'F', content_type: 'text/markdown' });
+  expect(r.page.text).toStartWith('## Features\n\n- JMAP\n- IMAP4\n\nStalwart is');
+  // the link path asks no format: the raw page, converted in the core
+  m = make('ok', 'good');
   r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/');
-  expect(m.calls).toEqual(['#tinyfish@t']); expect(r.page.text).toBe('# A'); expect(r.page.final_url).toBe('https://a.example.org/x');
-  m = make('fail');
+  expect(m.to()).toEqual(['#fetch@t']); expect(r.page.text).toBe(LONG);
+  // a thin page or a failed #fetch: #tinyfish, its Markdown cleaned
+  for (const f of ['thin', 'fail'] as const) {
+    m = make('ok', f);
+    r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/', { format: 'markdown' });
+    expect(m.to()).toEqual(['#fetch@t', '#tinyfish@t']);
+    expect(r.page.text).toBe('# A **bold**');
+    expect(r.page.final_url).toBe('https://a.example.org/x');
+  }
+  // both fail: #fetch's own answer when it had one, else its error
+  m = make('fail', 'thin');
   r = await busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/');
-  expect(m.calls).toEqual(['#tinyfish@t', '#fetch@t']); expect(r.page.title).toBe('F');
+  expect(m.to()).toEqual(['#fetch@t', '#tinyfish@t']); expect(r.page.title).toBe('F');
+  m = make('fail', 'fail');
+  await expect(busDoors(m.bus, at({ tinyfish: true })).fetch('https://a.example.org/')).rejects.toThrow('fetch failed');
 });
 
 test('pages: a linear.app issue link goes through #linear when the setting is on, the usual fetch when it fails', async () => {

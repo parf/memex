@@ -5,7 +5,8 @@ import { Store } from '../storage/db';
 import { Budget } from '../models/budget';
 import { Connectors, type Connector, type ConnectorIO, type Delivery } from './contract';
 import { noteConnector } from './note';
-import { linkConnector, fetchStep, readable } from './link';
+import { linkConnector, fetchStep } from './link';
+import { pageText } from './pagetext';
 import { mailConnector, splitForward } from './mail';
 import { folderConnector, frontMatter, FOLDER_OK } from './folder';
 import { chatConnector } from './chat';
@@ -200,7 +201,7 @@ test('link: one item per canonical page; private addresses refused; fetched once
   expect(it!.body).toBe('Widgets are small.');
   expect((await s.usage.ofItem(l.id!)).map(u => u.purpose)).toEqual(['fetch']);
   expect(await s.items.findByKey('link', 'https://example.org/page2')).toBe(l.id!);
-  expect(readable('<p>a</p><style>x</style>', 'text/html').text).toBe('a');
+  expect((await pageText('<p>a</p><style>x</style>', 'text/html')).text).toBe('a');
   // a refetch is conditional and "not modified" changes nothing
   await s.jobs.add(l.id!, 'fetch');
   await w.tick(); await Bun.sleep(20);
