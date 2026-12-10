@@ -9,6 +9,14 @@ import { CATEGORIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.
 import { cut } from '../models/guard.js';
 
 export const RECAT_SOURCE = 'recategorize';
+
+let lock: Promise<unknown> = Promise.resolve();
+/** One start at a time in this core: two clicks cannot both hold jobs and double the estimate. */
+export function serially<T>(fn: () => Promise<T>): Promise<T> {
+  const next = lock.then(fn, fn);
+  lock = next.catch(() => undefined);
+  return next;
+}
 /** Top weight below this (and not a person's pick) is "low" (CTO, 2026-12-09). */
 export const LOW_WEIGHT = 0.5;
 
@@ -30,7 +38,12 @@ export const LOW_SQL = `(jsonb_typeof(${LIST}) = 'array' and ${LIST} <> '[]'::js
 export const ELIGIBLE_SQL = `i.trust = 'trusted' and not i.held and i.archived_at is null and i.source <> 'research'
   and (i.extra #>> '{ingest,external_models}') = 'true' and s.external_models
   and (not (i.extra ? 'link') or (i.extra #>> '{link,state}') = 'fetched')
+  and i.route is distinct from 'ignore'
+  and not exists (select 1 from jobs t where t.item_id = i.id and t.step = 'triage' and t.state in ('held','ready','running','waiting'))
   and not ${PERSON_SQL}`;
+
+/** Job states of a run that are not finished (waiting = for the daily limit). */
+const OPEN = `('held','ready','running','waiting')`;
 
 export async function scopeIds(store: Store, scope: RecatScope): Promise<number[]> {
   const params: unknown[] = [];
@@ -63,7 +76,7 @@ async function runRow(store: Store, id: number): Promise<RunRow | null> {
 export async function activeRun(store: Store): Promise<RunRow | null> {
   const r = await store.db.query<{ id: number }>(
     `select e.id from estimates e where e.source=$1 and (e.state='waiting' or (e.state='confirmed' and exists (
-       select 1 from jobs j where j.estimate_id=e.id and j.step='categorize' and j.state in ('held','ready','running'))))
+       select 1 from jobs j where j.estimate_id=e.id and j.step='categorize' and j.state in ${OPEN})))
      order by e.id desc limit 1`, [RECAT_SOURCE]);
   return r.rows[0] ? runRow(store, Number(r.rows[0].id)) : null;
 }
@@ -74,7 +87,7 @@ export async function runStatus(store: Store, id: number) {
   const jobs = await store.db.query<{ state: string; n: number }>(`select state, count(*)::int n from jobs where estimate_id=$1 and step='categorize' group by state`, [id]);
   const counts: Record<string, number> = {};
   for (const j of jobs.rows) counts[j.state] = Number(j.n);
-  const open = (counts.held ?? 0) + (counts.ready ?? 0) + (counts.running ?? 0);
+  const open = (counts.held ?? 0) + (counts.ready ?? 0) + (counts.running ?? 0) + (counts.waiting ?? 0);
   const state = run.state === 'confirmed' && !open ? 'done' : run.state;
   return { run: run.id, scope: run.reason.replace(/^recat:/, ''), state, items: run.items, cost_usd: Number(run.cost_usd),
     spent_usd: Number((await runSpent(store, run)).toFixed(6)), jobs: counts, created_at: run.created_at, decided_at: run.decided_at };
@@ -91,7 +104,7 @@ export async function stopRun(store: Store, id: number, state: 'stopped' | 'capp
   return store.db.transaction(async tx => {
     const e = await tx.query(`update estimates set state=$2, decided_at=coalesce(decided_at, now()), decided_by=coalesce(decided_by, $3) where id=$1 and source=$4 and state in ('waiting','confirmed')`, [id, state, by, RECAT_SOURCE]);
     if (!(e.affectedRows ?? 0)) return 0;
-    const j = await tx.query(`update jobs set state='dropped', updated_at=now() where estimate_id=$1 and step='categorize' and state in ('held','ready')`, [id]);
+    const j = await tx.query(`update jobs set state='dropped', updated_at=now() where estimate_id=$1 and step='categorize' and state in ('held','ready','waiting')`, [id]);
     return j.affectedRows ?? 0;
   });
 }
@@ -108,12 +121,17 @@ export async function stopActiveRuns(store: Store, by: string): Promise<number |
  * The ceiling of the run a categorize job belongs to: its confirmed cost. Null when the job is not part
  * of a confirmed run (a re-categorize job always is).
  */
-export async function runCeiling(store: Store, jobId: number): Promise<{ estimateId: number; usd: number; since: string; perItem: number } | null> {
-  const r = await store.db.query<any>(`select e.id, e.cost_usd, e.items, e.decided_at from jobs j join estimates e on e.id = j.estimate_id
-    where j.id=$1 and j.step='categorize' and e.source=$2 and e.state='confirmed'`, [jobId, RECAT_SOURCE]);
+export async function runCeiling(store: Store, jobId: number): Promise<{ estimateId: number; state: string; usd: number; since: string; perItem: number } | null> {
+  const r = await store.db.query<any>(`select e.id, e.state, e.cost_usd, e.items, e.decided_at from jobs j join estimates e on e.id = j.estimate_id
+    where j.id=$1 and j.step='categorize' and e.source=$2`, [jobId, RECAT_SOURCE]);
   const x = r.rows[0];
-  if (!x || !x.decided_at) return null;
-  return { estimateId: Number(x.id), usd: Number(x.cost_usd), since: x.decided_at, perItem: Number(x.items) ? Number(x.cost_usd) / Number(x.items) : 0 };
+  if (!x) return null;
+  const since = x.decided_at ?? x.created_at ?? new Date().toISOString();
+  // each call reserves the costliest call of the run so far (at least the estimate per item), so the calls
+  // in flight cannot pass the ceiling unless one costs more than any before it
+  const worst = x.decided_at ? Number((await store.db.query<{ m: number }>(`select coalesce(max(cost_usd),0)::float8 m from usage where purpose='categorize' and at >= $1`, [x.decided_at])).rows[0].m) : 0;
+  const per = Number(x.items) ? Number(x.cost_usd) / Number(x.items) : 0;
+  return { estimateId: Number(x.id), state: String(x.state), usd: Number(x.cost_usd), since, perItem: Math.max(per, worst) };
 }
 
 /** The category-only step, on the triage executor. */
@@ -121,7 +139,12 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
   return {
     name: 'categorize', paid: true, executor: o.executor, leaseSec: 180,
     async build(ctx) {
+      // checked again at send time: a waiting run can sit for days
       if ((ctx.item.extra as any)?.enrich?.categorize?.by_person) return { skip: 'a person chose its category' };
+      if (ctx.item.archived_at) return { skip: 'archived' };
+      if (ctx.item.route === 'ignore') return { skip: 'routed to ignore' };
+      const src = await ctx.store.db.query<{ x: boolean }>(`select external_models x from sources where name=$1`, [ctx.item.source]);
+      if (!src.rows[0]?.x) return { skip: 'external models are off for its source' };
       const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, Math.min(o.maxModelChars, 6000));
       return { text: c.text, cut: c.cut, model: o.model, instruction: CATEGORIZE, labels: { category: o.labels ?? await loadCategories(ctx.store) } };
     },
@@ -129,7 +152,9 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
       if (r?.skipped) return;
       const known = Object.keys(o.labels ?? await loadCategories(ctx.store));
       const scores: Record<string, number> | null = r.scores ?? null;
-      const list: CatEntry[] = scores ? categoryList(scores, known) : known.includes(r.category) ? [{ category: r.category, weight: CAT_UNSCORED }] : [];
+      // an answer outside the list with no scores is refused (the job retries), never stored as "no category"
+      if (!scores && !known.includes(r?.category)) throw new Error(`categorize: ${String(r?.category).slice(0, 40)} is not a stored category`);
+      const list: CatEntry[] = scores ? categoryList(scores, known) : [{ category: r.category, weight: CAT_UNSCORED }];
       const val = { category: list[0]?.category ?? null, list, scores, model: r.model, instruction: instrId(CATEGORIZE), input_hash: ctx.item.content_hash,
         at: new Date().toISOString(), recategorized: ctx.job.id };
       // a person's pick that landed while the job was queued wins: the write is guarded

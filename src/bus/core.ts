@@ -94,7 +94,7 @@ export class Core {
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars }),
     ];
     this.worker = new Worker(store, this.budget, transport, {
-      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel },
+      concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel, triage: 2 },
       log: m => { log(m); if (/^job \d+ \S+ parked:/.test(m)) void this.alert('job-parked', m.split(':')[0]); },
     }, steps);
     this.api = new Api({

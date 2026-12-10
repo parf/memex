@@ -33,7 +33,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -98,6 +98,8 @@ export function cliRequest(argv: string[]): CliRequest {
     if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
   }
   if (cmd.op === 'recategorize') {
+    if (flags.uncategorized) a.scope = 'uncategorized';
+    if (flags.low) a.scope = 'low';
     if (typeof flags.source === 'string') { a.source = flags.source; delete a.scope; }
     if (typeof flags.category === 'string') { a.category = flags.category; delete a.scope; }
   }

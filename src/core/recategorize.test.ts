@@ -42,8 +42,12 @@ async function setup(o: { confirmAbove?: number; cap?: number; limit?: number } 
       for (const x of open) { x.answered = true; await w.onResult(x.id, answer(scores, cost)); }
     }
   };
-  const note = async (key: string, source = 'note', externalModels = true, extra: Record<string, unknown> = {}) =>
-    (await ingest(store, { kind: 'note', source, sourceKey: key, title: key, text: `about ${key}`, original: enc(key), extra }, pol(source, externalModels), O)).id!;
+  /** a note whose own triage has run (its arrival job done) */
+  const note = async (key: string, source = 'note', externalModels = true, extra: Record<string, unknown> = {}) => {
+    const id = (await ingest(store, { kind: 'note', source, sourceKey: key, title: key, text: `about ${key}`, original: enc(key), extra }, pol(source, externalModels), O)).id!;
+    await store.db.query(`update jobs set state='done' where item_id=$1 and step='triage'`, [id]);
+    return id;
+  };
   const setCat = (id: number, c: unknown) => store.db.query(`update items set extra = jsonb_set(extra, '{enrich}', jsonb_build_object('categorize', $2::jsonb)) where id=$1`, [id, JSON.stringify(c)]);
   const cat = async (id: number) => ((await store.items.internal(id))!.extra as any).enrich?.categorize;
   const call = async (op: string, args: Record<string, unknown> = {}) => { const r: any = await api.call(admin, op, args); if (!r.ok) throw new Error(`${op}: ${r.message}`); return r.data; };
@@ -63,13 +67,18 @@ test('eligibility: no item from a source without external models, no person\'s p
     extra: { link: { state: 'to-fetch' } } }, pol('link'), O)).id!;
   const fetched = (await ingest(x.store, { kind: 'page', source: 'link', sourceKey: 'https://example.org/b', title: 'b', text: 'b page', url: 'https://example.org/b', original: enc('b'),
     extra: { link: { state: 'fetched' } } }, pol('link'), O)).id!;
+  await x.store.db.query(`update jobs set state='done' where item_id=$1 and step='triage'`, [fetched]);
   const rep = (await ingest(x.store, { kind: 'report', source: 'research', sourceKey: 'run:1:report', title: 'r', text: 'r', original: enc('r'), inheritFrom: ok, extra: { request_item: ok } },
     { ...pol('research'), acceptsResearch: false }, O)).id!;
+  const ignored = await x.note('ignored'); await x.store.db.query(`update items set route='ignore' where id=$1`, [ignored]);
+  const untriaged = (await ingest(x.store, { kind: 'note', source: 'note', sourceKey: 'untriaged', title: 'u', text: 'u', original: enc('u') }, pol('note'), O)).id!;   // its own triage still queued
   const all = await scopeIds(x.store, { kind: 'all' });
   expect(all).toEqual([ok, fetched]);
-  for (const id of [flagOff, srcOff, person, archived, held, untrusted, link, rep]) expect(all).not.toContain(id);
-  // "uncategorized" is the feed's own: the button's count equals the facet's for eligible items
+  for (const id of [flagOff, srcOff, person, archived, held, untrusted, link, rep, ignored, untriaged]) expect(all).not.toContain(id);
+  // "uncategorized" is the feed's own: the eligible part of the feed's uncategorized list
   await x.setCat(fetched, { category: 'news', list: [{ category: 'news', weight: 0.9 }] });
+  const feedUncat = (await x.store.items.list(admin, { category: '__uncategorized__', limit: 100 } as any)).map((i: any) => i.id);
+  expect(await scopeIds(x.store, { kind: 'uncategorized' })).toEqual(feedUncat.filter((id: number) => all.includes(id)).sort((a: number, b: number) => a - b));
   expect(await scopeIds(x.store, { kind: 'uncategorized' })).toEqual([ok]);
   // "low": top weight under 0.50, never a person's pick
   await x.setCat(ok, { category: 'ai', list: [{ category: 'ai', weight: 0.45 }, { category: 'news', weight: 0.35 }] });
@@ -103,7 +112,7 @@ test('a run under the threshold starts on one click; it writes M30 lists only, k
   expect(it.route).toBe('content');
   expect((it.extra as any).research).toBeUndefined();
   // no enrich and no triage from it: the item's own triage job from its arrival is untouched
-  expect((await x.store.jobs.ofItem(a)).map(j => `${j.step}:${j.state}`).sort()).toEqual(['categorize:done', 'free:ready', 'triage:ready']);
+  expect((await x.store.jobs.ofItem(a)).map(j => `${j.step}:${j.state}`).sort()).toEqual(['categorize:done', 'free:ready', 'triage:done']);
   expect(await x.call('recatstatus', { run: r.run })).toMatchObject({ run: r.run, state: 'done', jobs: { done: 2 } });   // b: skipped, a person chose
   await x.store.close();
 });
@@ -127,6 +136,33 @@ test('above the threshold the run waits for a confirm; a second click joins it, 
   await x.store.close(); await y.store.close();
 });
 
+test('checked again at send: a source turned off, an item archived or ignored after the hold is not sent; a bad answer is refused, not stored', async () => {
+  const x = await setup({ confirmAbove: 0 });
+  const a = await x.note('a'), b = await x.note('b'), c = await x.note('c'), d = await x.note('d');
+  await x.setCat(d, { category: 'news', list: [{ category: 'news', weight: 0.9 }], scores: { news: 0.9 } });
+  const r = await x.call('recategorize', {});
+  await x.store.db.query(`update sources set external_models=false where name='note'`);
+  await x.call('confirm', { estimate: r.run, yes: true });
+  await x.drain({ ai: 1 });
+  expect(x.sent).toHaveLength(0);
+  await x.store.db.query(`update sources set external_models=true where name='note'`);
+  const y = await setup({ confirmAbove: 0 });
+  const e = await y.note('e'), f = await y.note('f'), g = await y.note('g');
+  await y.setCat(g, { category: 'news', list: [{ category: 'news', weight: 0.9 }], scores: { news: 0.9 } });
+  const r2 = await y.call('recategorize', {});
+  await y.store.db.query(`update items set archived_at=now() where id=$1`, [e]);
+  await y.store.db.query(`update items set route='ignore' where id=$1`, [f]);
+  await y.call('confirm', { estimate: r2.run, yes: true });
+  await y.w.tick(); await Bun.sleep(5);
+  const sentIds = y.sent.map(s => s.id);
+  expect(sentIds).toHaveLength(1);                                                // only g
+  await y.w.onResult(sentIds[0], JSON.stringify({ ok: true, result: { category: 'gardening', scores: null, model: 'jev' }, usage: [] }));
+  expect(await y.cat(g)).toMatchObject({ category: 'news', list: [{ category: 'news', weight: 0.9 }] });   // kept
+  expect((await y.store.jobs.ofItem(g)).find(j => j.step === 'categorize')!.state).toBe('ready');          // retries
+  void a; void b; void c;
+  await x.store.close(); await y.store.close();
+});
+
 test('the run stops at its ceiling (the confirmed cost); the rest is dropped; spend overshoots by at most the calls in flight', async () => {
   const x = await setup({ cap: 1 });
   for (const k of ['a', 'b', 'c', 'd', 'e']) await x.note(k);
@@ -136,7 +172,8 @@ test('the run stops at its ceiling (the confirmed cost); the rest is dropped; sp
   const st = await x.call('recatstatus', { run: r.run });
   expect(st.state).toBe('capped');
   expect(st.jobs.dropped).toBeGreaterThan(0);
-  expect(st.spent_usd).toBeLessThanOrEqual(0.01 + 1 * (0.004 - 0.002) + 1e-9);
+  expect(st.spent_usd).toBeLessThanOrEqual(0.01 + 1e-9);                         // each call reserves the costliest so far
+  expect(st.jobs.done).toBe(2);
   await x.store.close();
 });
 
@@ -183,6 +220,8 @@ test('admin only, and the CLI words', async () => {
   for (const op of ['recategorize', 'recatstatus', 'recatstop', 'renamecategory']) expect(await x.api.call(client, op, {})).toMatchObject({ ok: false, error: 'denied' });
   expect(cliRequest(['categories', 'recategorize', 'uncategorized']).cmd).toEqual({ op: 'recategorize', args: { scope: 'uncategorized' } });
   expect(cliRequest(['categories', 'recategorize', '--source', 'mail']).cmd).toEqual({ op: 'recategorize', args: { source: 'mail' } });
+  expect(cliRequest(['categories', 'recategorize', '--uncategorized']).cmd).toEqual({ op: 'recategorize', args: { scope: 'uncategorized' } });
+  expect(cliRequest(['categories', 'recategorize', '--low']).cmd).toEqual({ op: 'recategorize', args: { scope: 'low' } });
   expect(cliRequest(['categories', 'status', '7']).cmd).toEqual({ op: 'recatstatus', args: { run: 7 } });
   expect(cliRequest(['categories', 'stop', '7']).cmd).toEqual({ op: 'recatstop', args: { run: 7 } });
   expect(cliRequest(['categories', 'rename', 'ai,software', 'tech']).cmd).toEqual({ op: 'renamecategory', args: { from: ['ai', 'software'], to: 'tech' } });

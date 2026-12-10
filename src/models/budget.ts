@@ -16,6 +16,7 @@ export class Budget {
    */
   async reserve(jobId: number, itemId: number | null, step: string): Promise<boolean | 'capped'> {
     const run = step === 'categorize' ? await runCeiling(this.store, jobId) : null;
+    if (run && run.state !== 'confirmed') return 'capped';          // stopped or capped while this job was leased
     const amount = run ? run.perItem : this.estimate(step);
     if (amount <= 0) return true;
     const r = await this.store.usage.reserve(jobId, itemId, step, amount, this.limitUsd(), run ? { usd: run.usd, since: run.since } : undefined);

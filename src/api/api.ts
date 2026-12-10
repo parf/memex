@@ -19,7 +19,7 @@ import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
-import { RECAT_SOURCE, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
+import { RECAT_SOURCE, serially, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -462,6 +462,7 @@ export class Api {
         if (!['all', 'uncategorized', 'low'].includes(sc)) throw new Bad('bad-request', 'scope is all, uncategorized or low');
         const scope: RecatScope = source ? { kind: 'source', source } : category ? { kind: 'category', category } : { kind: sc as 'all' | 'uncategorized' | 'low' };
         const reason = `recat:${scopeText(scope)}`;
+        return serially(async () => {
         const active = await activeRun(store);
         if (active?.state === 'confirmed') return { ...(await runStatus(store, active.id)), note: 'a run is going: wait for it or stop it' };
         if (active && active.reason !== reason) throw new Bad('bad-request', `run ${active.id} (${active.reason.replace(/^recat:/, '')}) is waiting: confirm or stop it first`);
@@ -479,6 +480,7 @@ export class Api {
         if (cost <= Math.min(left, above)) { await store.sources.decide(run, true, p.name); state = 'confirmed'; this.d.wake?.(); }
         return { run, scope: scopeText(scope), items: ids.length, calls: ids.length, cost_usd: cost, per_item_usd: per, state,
           ...(state === 'waiting' ? { reason: cost > left ? 'more than today\'s remaining budget' : `more than ${above} USD`, confirm: `confirm estimate ${run} yes` } : {}) };
+        });
       }
       case 'recatstatus': {
         const id = num(a, 'run', false) ?? (await activeRun(store))?.id
