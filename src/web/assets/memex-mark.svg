@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="memex">
+  <defs>
+    <linearGradient id="mxg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f46e5"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#mxg)"/>
+  <path d="M14 46 V24 Q14 18 20 18 Q26 18 26 24 V34 Q26 40 32 40 Q38 40 38 34 V24 Q38 18 44 18 Q50 18 50 24 V46"
+        fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="14" cy="46" r="5" fill="#fff"/>
+  <circle cx="32" cy="40" r="5" fill="#fde68a" stroke="#fff" stroke-width="2"/>
+  <circle cx="50" cy="46" r="5" fill="#fff"/>
+</svg>

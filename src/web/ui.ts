@@ -785,7 +785,7 @@ function sourcesView(d: any, form: () => string): string {
 }
 
 function head(title: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="stylesheet" href="/assets/tabler.min.css"><link rel="stylesheet" href="/assets/memex.css"><script src="/assets/tabler.min.js" defer></script></head>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><link rel="icon" type="image/svg+xml" href="/assets/memex-mark.svg"><link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png"><link rel="stylesheet" href="/assets/tabler.min.css"><link rel="stylesheet" href="/assets/memex.css"><script src="/assets/tabler.min.js" defer></script></head>`;
 }
 
 function htmlResponse(html: string, status = 200): Response {
@@ -827,7 +827,7 @@ function authPage(title: string, body: string, status = 200, meta: { version: st
   const html = `${head(title)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
     <div class="row align-items-center g-4">
       <div class="col-lg text-center text-lg-start">
-        <div class="mb-3"><a href="/" class="navbar-brand navbar-brand-autodark fs-1 fw-bold text-reset text-decoration-none">memex</a></div>
+        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="/assets/memex-mark.svg" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
         ${MEMEX_HERO_SVG}
         <p class="text-secondary mb-3">A live, semantic, AI-backed knowledge base for teams or localhost. Memex collects notes, links, mail, chat and folders into one searchable memory, with AI summaries, bidirectional links and sourced research.</p>
         <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
@@ -872,7 +872,7 @@ function page(
     <header class="navbar navbar-expand-md d-print-none">
       <div class="container-xl">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
-        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold">memex</a>
+        <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="/assets/memex-mark.svg" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         ${form ? userBlock(who, form) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}</ul></div>
       </div>

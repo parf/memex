@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path';
 
 interface AssetSpec {
   contentType: string;
-  body: () => string;
+  body: () => string | Uint8Array<ArrayBuffer>;
 }
 
 const MEMEX_CSS = `.memex-body {
@@ -105,6 +105,10 @@ const MEMEX_CSS = `.memex-body {
   text-decoration: none;
   font-weight: 600;
 }
+.memex-brand-mark {
+  display: block;
+  flex-shrink: 0;
+}
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
@@ -119,7 +123,23 @@ function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
   throw new Error(`memex web asset not found: ${filename} (searched ${candidates.join(', ')})`);
 }
 
-const cache = new Map<string, string>();
+function loadLocalAsset(filename: string): Uint8Array<ArrayBuffer> {
+  const candidates = [
+    join(import.meta.dir, 'assets', filename),
+    resolve(process.cwd(), 'src/web/assets', filename),
+  ];
+  for (const p of candidates) {
+    if (existsSync(p)) {
+      const raw = readFileSync(p);
+      const out = new Uint8Array(raw.byteLength);
+      out.set(raw);
+      return out;
+    }
+  }
+  throw new Error(`memex web asset not found: ${filename} (searched ${candidates.join(', ')})`);
+}
+
+const cache = new Map<string, string | Uint8Array<ArrayBuffer>>();
 
 const ASSETS: Record<string, AssetSpec> = {
   'tabler.min.css': {
@@ -133,6 +153,14 @@ const ASSETS: Record<string, AssetSpec> = {
   'memex.css': {
     contentType: 'text/css; charset=utf-8',
     body: () => MEMEX_CSS,
+  },
+  'memex-mark.svg': {
+    contentType: 'image/svg+xml; charset=utf-8',
+    body: () => loadLocalAsset('memex-mark.svg'),
+  },
+  'apple-touch-icon.png': {
+    contentType: 'image/png',
+    body: () => loadLocalAsset('apple-touch-icon.png'),
   },
 };
 
