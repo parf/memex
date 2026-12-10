@@ -54,7 +54,13 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   const dup = await store.items.findByHash(hash, size);
   if (dup !== null) {
     const known = await store.items.findByKey(c.source, c.sourceKey);
-    if (known === null) await store.items.sighting(dup, c.source, c.sourceKey);
+    // the file is back after its removal upstream: at its old key, or moved to a new one
+    if (known === dup && await store.items.restoreRemoved(dup, hash)) return { status: 'updated', id: dup };
+    if (known === null) {
+      if (await store.items.restoreRemoved(dup, hash, { source: c.source, key: c.sourceKey })) return { status: 'updated', id: dup };
+      await store.items.sighting(dup, c.source, c.sourceKey);
+      if (await store.items.restoreRemoved(dup, hash)) return { status: 'updated', id: dup };   // back through another source
+    }
     return { status: known === dup ? 'unchanged' : 'duplicate', id: dup };
   }
 
@@ -66,7 +72,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   if (known !== null) {
     const cur = await store.items.internal(known);
     if (!cur) return { status: 'refused', id: null, reason: 'item vanished' };
-    if (cur.content_hash === hash) return { status: 'unchanged', id: known };
+    if (cur.content_hash === hash) return { status: await store.items.restoreRemoved(known, hash) ? 'updated' : 'unchanged', id: known };
     if (cur.author && c.author && cur.author !== c.author) {
       return { status: 'refused', id: known, reason: 'update from a different sender' }; // H40
     }
@@ -119,12 +125,10 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}) };
 }
 
-/** A removal upstream archives the item (H13). */
+/** A removal upstream takes that key away; the item is archived once no key of it is left (H13). */
 export async function ingestRemoval(store: Store, source: string, key: string): Promise<IngestResult> {
-  const id = await store.items.findByKey(source, key);
-  if (id === null) return { status: 'unchanged', id: null };
-  await store.items.archive(id);
-  return { status: 'updated', id };
+  const r = await store.items.removeKey(source, key);
+  return r === null ? { status: 'unchanged', id: null } : { status: 'updated', id: r.id };
 }
 
 /** The free re-scan after the patterns changed (Secrets.md): over the derived texts, no model. */

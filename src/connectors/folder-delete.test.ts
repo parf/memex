@@ -44,6 +44,7 @@ test('1. a delete for a known file archives its item: gone from feed, search and
   const keep = (await t.idOf('tea/keep.md'))!;
   await t.cmd(`mark ${id} star`);
   await t.cmd(`vote ${id} up`);
+  const tally = await t.core.store.votes.tally('owner', id);
   expect(await t.ids('search gyokuro')).toEqual([id]);
   expect(await t.ids('recent 10')).toContain(id);
   expect(await t.researchSees('gyokuro', 'gyokuro')).toEqual({ search: [id], wikilink: id });
@@ -64,7 +65,8 @@ test('1. a delete for a known file archives its item: gone from feed, search and
   expect(archived.archived_at).not.toBeNull();
   expect((await t.core.store.items.originals(admin, id)).length).toBe(2);
   expect((await t.core.store.items.userState('owner', id)).starred).toBe(true);
-  expect(JSON.stringify(await t.core.store.votes.tally('owner', id))).toContain('1');
+  expect(await t.core.store.votes.tally('owner', id)).toEqual(tally);
+  expect(JSON.stringify(tally)).not.toBe(JSON.stringify(await t.core.store.votes.tally('owner', keep)));
   await t.core.close();
 });
 
@@ -90,6 +92,8 @@ test('3. a file created again at the same path comes back as the same item, with
   await t.file('tea/sencha.md', '# Sencha\nSteamed green tea.');
   const id = (await t.idOf('tea/sencha.md'))!;
   await t.cmd(`mark ${id} star`);
+  await t.cmd(`vote ${id} up`);
+  const tally = await t.core.store.votes.tally('owner', id);
   await t.del('tea/sencha.md');
   expect(await t.ids('search sencha')).toEqual([]);
   // new text: the item is restored with one more original
@@ -101,12 +105,12 @@ test('3. a file created again at the same path comes back as the same item, with
   expect(got.body).toContain('second flush');
   expect(got.state.starred).toBe(true);
   expect(got.originals.length).toBe(2);
+  expect(got.votes).toEqual(tally);
   expect((await t.researchSees('sencha', 'sencha'))).toEqual({ search: [id], wikilink: id });
   await t.core.close();
 });
 
-// FAILS on dev 743c5a3: ingest answers `unchanged` for the same content hash and leaves the item archived.
-test.todo('3b. a file restored with exactly the text it had comes back too', async () => {
+test('3b. a file restored with exactly the text it had comes back too', async () => {
   const t = await start();
   const text = '# Bancha\nEveryday green tea.';
   await t.file('tea/bancha.md', text);
@@ -140,18 +144,64 @@ test('4. a delete from a sender that is not the folder\'s FileScan agent is refu
   await t.core.close();
 });
 
-// FAILS on dev 743c5a3: the second file is a sighting of the first file's item, and a delete of either
-// path archives that one item although the other file still exists.
-test.todo('5. two files with the same text: deleting one keeps the other findable', async () => {
+test('5. two files with the same text: a delete takes only that file away, in either order', async () => {
+  for (const order of [['archive/hojicha-copy.md', 'tea/hojicha.md'], ['tea/hojicha.md', 'archive/hojicha-copy.md']]) {
+    const t = await start();
+    const text = '# Hojicha\nRoasted green tea.';
+    await t.file('tea/hojicha.md', text);
+    await t.file('archive/hojicha-copy.md', text);
+    const [id] = await t.ids('search hojicha');
+    expect(await t.del(order[0]!)).toBe(FOLDER_OK);
+    expect(await t.ids('search hojicha')).toEqual([id]);          // the other file is still there
+    expect(await t.idOf(order[0]!)).toBeNull();
+    expect(await t.idOf(order[1]!)).toBe(id);
+    expect(await t.del(order[0]!)).toBe(FOLDER_OK);               // a repeat changes nothing
+    expect(await t.ids('search hojicha')).toEqual([id]);
+    expect(await t.del(order[1]!)).toBe(FOLDER_OK);
+    expect(await t.ids('search hojicha')).toEqual([]);            // both files are gone now
+    expect(await t.ids('recent 10')).toEqual([]);
+    await t.core.close();
+  }
+});
+
+test('5b. a rename that keeps the text, as one event or as a delete and a create in either order, keeps the page', async () => {
+  const text = '# Genmaicha\nGreen tea with roasted rice.';
+  const ways: ((t: Awaited<ReturnType<typeof start>>) => Promise<unknown>)[] = [
+    t => t.from(WIKI, { change: 'renamed', path: 'tea/rice-tea.md', old_path: 'tea/genmaicha.md', size: text.length, mtime_ns: 1764633600000000777, sha256: 'a'.repeat(64), text }),
+    async t => { await t.del('tea/genmaicha.md'); await t.file('tea/rice-tea.md', text); },
+    async t => { await t.file('tea/rice-tea.md', text); await t.del('tea/genmaicha.md'); },
+  ];
+  for (const way of ways) {
+    const t = await start();
+    await t.file('tea/genmaicha.md', text);
+    const id = (await t.idOf('tea/genmaicha.md'))!;
+    await t.cmd(`mark ${id} star`);
+    await way(t);
+    expect(await t.ids('search genmaicha')).toEqual([id]);
+    expect(await t.idOf('tea/genmaicha.md')).toBeNull();
+    expect(await t.idOf('tea/rice-tea.md')).toBe(id);
+    expect((await t.cmd(`get ${id}`)).state.starred).toBe(true);
+    expect(await t.del('tea/rice-tea.md')).toBe(FOLDER_OK);
+    expect(await t.ids('search genmaicha')).toEqual([]);
+    await t.core.close();
+  }
+});
+
+test('5c. an item the owner archived stays archived when FileScan sends the same file again; an edit brings it back', async () => {
   const t = await start();
-  const text = '# Hojicha\nRoasted green tea.';
-  await t.file('tea/hojicha.md', text);
-  await t.file('archive/hojicha-copy.md', text);
-  expect((await t.ids('search hojicha')).length).toBeGreaterThan(0);
-  expect(await t.del('archive/hojicha-copy.md')).toBe(FOLDER_OK);
-  expect((await t.ids('search hojicha')).length).toBeGreaterThan(0);
-  expect(await t.del('tea/hojicha.md')).toBe(FOLDER_OK);
-  expect(await t.ids('search hojicha')).toEqual([]);          // both files are gone now
+  const text = '# Kabuse\nHalf-shaded green tea.';
+  await t.file('tea/kabuse.md', text);
+  const id = (await t.idOf('tea/kabuse.md'))!;
+  await t.cmd(`archive ${id}`);
+  expect(await t.file('tea/kabuse.md', text)).toBe(FOLDER_OK);    // a replay sends every existing file as created
+  expect(await t.ids('search kabuse')).toEqual([]);
+  // removed upstream, edited back, archived by the owner: a later replay must not undo the owner's archive
+  await t.del('tea/kabuse.md');
+  await t.file('tea/kabuse.md', text + ' Edited.', 'changed');
+  expect(await t.ids('search kabuse')).toEqual([id]);
+  await t.cmd(`archive ${id}`);
+  expect(await t.file('tea/kabuse.md', text + ' Edited.')).toBe(FOLDER_OK);
+  expect(await t.ids('search kabuse')).toEqual([]);
   await t.core.close();
 });
 
