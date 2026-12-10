@@ -198,6 +198,8 @@ Plans/MVP
   - **Topic research**: web search through an online model on `#ai` (№H52: bare topics stay in the MVP).
   - **Personal knowledge, in both modes**: the text of the most relevant items the request's owner may see, found by memex search, is given to the model as cited references (`memex:item/N`), not titles only.
   - **What still holds from №H39**: no address carries private text. The searching model gets the request, not private excerpts. Private excerpts join only in the step that writes the report, which cannot fetch.
+- 📌 D52 Groups: admin shares, nothing implied <a id="D52"></a>
+  parf, 2026-12-09, "all as recommended" on the five questions of the №M28 design. Only the admin shares and changes groups; a member cannot re-share. Sharing a research request does not share its runs, report or references: a report is shared on its own, and a run shows only the report and references the caller may see. Sharing a report that cites items the group cannot see shows a warning first. Membership is per principal (an agent or token client can be in a group without seeing private items). A shared source covers its existing and future items, and unsharing it takes them all back.
 
 ## Decided by the Agent Bus team
 

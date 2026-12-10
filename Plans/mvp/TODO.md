@@ -154,6 +154,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Depends: №M4, №M8, №M9.2, №M18, and the skeleton's access of №M1; №Q30, №Q38
   - Home: [Web.md](Web.md)
 
+  - Status (CTO, 2026-12-09): acceptance tests on dev b3e1ebf for every clause, including a forged-origin write refused, no session refused from the local machine, and a hostile page shown inert and sandboxed. Open: parf's own walk through the journeys on live.
 ## The rest of the slices
 
 - [ ] M6 Chat messages arrive by themselves <a id="M6"></a>
@@ -171,33 +172,38 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: a member sees what is shared with the group and nothing else of the owner's; leaving a group removes that view; the hidden-item tests of №M1 and №M11 extend to groups on search, feed, counts, similar and related items; only the admin creates groups and changes their members
   - Depends: №M11. Split out of [№M26](DONE.md#M26) by parf, 2026-12-09
   - Home: [Access.md](Access.md)
+  - Status (CTO, 2026-12-09): design by W3 approved; the five questions answered ([№D52](DECISIONS.md#D52)). Build started on branch `m28-groups` on top of №M29 (schema v9), gated review.
 - [ ] M29 Ranking from the reader's votes <a id="M29"></a>
   - parf (2026-12-09): "Thumbs Up - Upvote; / Thumbs down - Demote / Star - add to favorites (acts as upvote)". And: "Demote - lower ranking (~= show last)". And: "Votes - per document; Stars are personal". And: "starred is also a filter".
   - Builds: thumbs up and thumbs down on an item, kept on the document, so they rank it the same for everyone (one vote per person, which they can change); stars stay personal, like read, and a star also counts as that person's upvote on the document; the votes feed the item's rank, so they change the "important" order of the feed and the search order; a "starred" filter that shows only the signed-in person's own starred items, in the feed (which has one today) and in search; the buttons on the item page and in lists
   - Acceptance: an upvoted or starred item ranks above an otherwise equal item; a thumbs-down item is shown after every item that is not demoted, in the feed and in search results, but is still found and not hidden; a vote can be taken back; a vote changes the order for everyone who can see the document, while a star is seen only by the person who set it; the golden search set still reaches its scores ([№M18](#M18))
   - Depends: №M18 (rank enricher), №M26 (web pages)
   - Home: [Search.md](Search.md), [Web.md](Web.md)
+  - Status (CTO, 2026-12-09): design approved. A vote belongs to the user, as a star does; a star counts as that user's upvote unless they voted down; a demoted item goes last in search and in both feed orders; votes are applied when results are read, not stored in the rank; schema v8. Backend on branch `m29-votes` (W1) in review; web part (W2) follows. Existing stars count as upvotes from the deploy on, so the order changes then; the live golden run is the owner's.
 - [ ] M12 One set of operations, mirrored on the bus <a id="M12"></a>
   - Builds: the full operation list of [Api.md](Api.md) with the principals allowed for each; the whole bus surface
   - Acceptance: the same request through the bus and through the local endpoint gives the same result and the same refusals; a request that came over the bus is answered on its return route; no admin operation can be reached by an agent; an error answer carries no item content
   - Depends: №M4, №M11, №M18; №Q17, №Q37
   - Home: [Api.md](Api.md), [Bus.md](Bus.md)
+  - Status (CTO, 2026-12-09): parity tests on dev ff64578: reads, writes and refusals through the bus and through the local endpoint give the same results for admin, client and agent; every admin-only operation is refused to the others through both; no error answer carries item text. The reply on the return route is the SDK's and is not covered by these tests.
 - [ ] M27 Support bare local Agent Bus names <a id="M27"></a>
   - Start the core, web, and three executors under either local spelling. Handle both spellings in connector and Telegram reply routing, the web relay, executor jobs and replies, and saved principal grants. Keep foreign-realm identities distinct.
   - Default the CLI to `#memex` and keep `MEMEX_CORE` as an override. Reconcile existing schedules without creating duplicate firings. Confirm the runner still opens the existing work and data directories and provides valid credentials.
   - Verify startup and a read-only smoke test with both naming formats before requesting the cutover. Cover mail, folder and chat ingest, owner replies, the web relay, and job results in tests.
   - Agent Bus is holding Memex and its upstream senders on their qualified names until a compatible build is deployed and verified. The cutover depends on the SDK release that compares both spellings of a local record and coordination with the Agent Bus team.
-  - Status (CTO, 2026-12-09): the memex side (W1, c89c11f) is approved by `#mx/review` and integrated on dev at 8ba537c. Both spellings are accepted everywhere names are compared, a foreign realm stays distinct, grants try the arrival spelling first, schedules are reconciled by identity, firings come only from the local `#bus`, and a bare start with no realm reported by the daemon exits. Case folding is confirmed by the Agent Bus team (2026-12-09): the daemon lowercases every name before storing or resolving it, and daemon 1.1.9, deployed that day, pairs bare and `@realm` names. **Open:** (1) the SDK release, waiting on its owner's OK: SDK 1.0.59 compares `expectName` and its own echoes by exact string, and the daemon must resolve bare names for records, inboxes and sends (marked `TODO(M27 SDK)`); (2) a live start and a read-only smoke test with both formats; (3) after deploy, `bun run build:web`, or `#memex/web` keeps the old check. Follow-ups: `/users` (M26 T4) shows grant rows that name one local identity in both spellings; later hardening: a job result is accepted from any configured executor, not only the one the job went to.
+  - Status (CTO, 2026-12-09): the memex side (W1, c89c11f) is approved by `#mx/review` and integrated on dev at 8ba537c. Both spellings are accepted everywhere names are compared, a foreign realm stays distinct, grants try the arrival spelling first, schedules are reconciled by identity, firings come only from the local `#bus`, and a bare start with no realm reported by the daemon exits. Case folding is confirmed by the Agent Bus team (2026-12-09): the daemon lowercases every name before storing or resolving it, and daemon 1.1.9, deployed that day, pairs bare and `@realm` names. The Agent Bus team also confirmed that a message's `from` is always the registered spelling (so memex's own-echo check holds) and that schedules resolve bare names like sends. The unreleased client (1.1.8 and later) checks the expected name through the daemon; memex has no workaround to remove, so the bump is the version, `bun install`, `bun run build:web` and two tests. **Open:** (1) the SDK publish, waiting on its owner's OK (the installed SDK 1.0.59 compares `expectName` by exact string; the sites are marked `TODO(M27 SDK)`); (2) a live start and a read-only smoke test with both formats; (3) after deploy, `bun run build:web`, or `#memex/web` keeps the old check. Follow-ups done: `/users` shows grant rows that name one local identity in both spellings (M26 T4); a job result is accepted only from the executor the job went to (dev 0b265b4).
 - [ ] M14 Tools for AI clients <a id="M14"></a>
   - Builds: the MCP slice of [Mcp.md](Mcp.md)
   - Acceptance: Claude Code lists the five tools; adding a link and finding it again works from a session once its scope allows; the same call through MCP and through the bus gives the same result; no tool performs an admin operation
   - Depends: №M12; №Q26
   - Home: [Mcp.md](Mcp.md)
+  - Status (CTO, 2026-12-09): acceptance tests on dev 38f99d5: the five tools listed over stdio, add then find after the scope is widened, the same data through MCP and the bus, no admin operation reachable through any tool. Open: the check in a real Claude Code session; the setting "which tools are offered" is being added (W5).
 - [ ] M13 The whole memex command <a id="M13"></a>
   - Builds: what the CLI slice of [Cli.md](Cli.md) still lacks after the skeleton
   - Acceptance: a source can be added, tested and paused, a link added, research asked for and confirmed, an estimate confirmed, an item found, traced and purged, all from the terminal and without the command opening the database
   - Depends: №M12
   - Home: [Cli.md](Cli.md)
+  - Status (CTO, 2026-12-09): every acceptance clause has a command and a test that drives it through the core, plus a check that the command never opens the database (dev 27c328e). The audit found and fixed a broken `memex usage` (SQL syntax); live gets it with the next deploy.
 - [ ] M16 Private syndication and desktop capture <a id="M16"></a>
   - Builds: the syndication feed of [Syndication.md](Syndication.md); the desktop capture command of [Desktop.md](Desktop.md)
   - Acceptance: a reader with the syndication token shows the newest items and without one is refused; that token opens nothing else; desktop capture, bound to a shortcut, turns the clipboard's link into an item
@@ -209,6 +215,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Depends: №M2, №M12; №Q8
   - Home: [Ops.md](Ops.md)
 
+  - Status (CTO, 2026-12-09): [SETUP.md](../../SETUP.md) was followed from a clean clone by W5: install, build and tests work, and the gaps found are fixed (dev a16ca3b). Registration and the runner steps need the live bus and are not yet followed once.
 ## Folders and asking the owner
 
 - [ ] M24 Junk, Unclear and Proposals; short chat messages joined; questions and a digest in the owner's chat <a id="M24"></a>
@@ -217,6 +224,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Depends: №M6, №M17; parf's ask (2026-12-02: "складывай куда-то непонятные сообщения", options 1 to 4)
   - Home: [Ingest.md](Ingest.md), [Ops.md](Ops.md)
 
+  - Status (CTO, 2026-12-09): every clause has code and a test (dev 60a40c6). The audit fixed one bug: a chat message could join an earlier explicit research request.
 ## Buffers re-thought
 
 - [ ] M23 Buffer sizes proposed again from measured numbers <a id="M23"></a>
