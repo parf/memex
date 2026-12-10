@@ -61,6 +61,9 @@ export function may(p: Principal, op: string): boolean {
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/** The source settings that name an upstream agent (mail, folder, chat connectors). */
+const UPSTREAM_SETTINGS = ['imap_agent', 'filescan_agent', 'agent'] as const;
+
 export class Access {
   constructor(private store: Store, private owner: string, private names: LocalNames = new LocalNames('')) {}
 
@@ -74,7 +77,20 @@ export class Access {
     let row = null;
     for (const name of this.names.spellings(from)) if ((row = await this.store.access.principal(name))) break;
     if (row) return { name: row.name, user: row.user_name, role: row.role as Role, seesPrivate: row.sees_private, mayResearch: row.may_research };
-    return { name: from, user: this.owner, role: 'agent', seesPrivate: false, mayResearch: false };
+    // an upstream agent delivers to its source's inbox and nothing else (Access.md): a command from it is refused
+    const role: Role = (await this.isUpstream(from)) ? 'upstream' : 'agent';
+    return { name: from, user: this.owner, role, seesPrivate: false, mayResearch: false };
+  }
+
+  /** Whether a bus name is some source's upstream agent (either local spelling; another realm's is not). */
+  private async isUpstream(from: string): Promise<boolean> {
+    for (const src of await this.store.sources.list()) {
+      for (const k of UPSTREAM_SETTINGS) {
+        const v = (src.settings as Record<string, unknown> | undefined)?.[k];
+        if (typeof v === 'string' && this.names.same(v, from)) return true;
+      }
+    }
+    return false;
   }
 
   /** A token presented by a client (MCP, web, syndication, desktop). */
