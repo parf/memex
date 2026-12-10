@@ -524,13 +524,15 @@ export class WebUi {
           .filter((x): x is string => Boolean(x))
           .map(Number)
       )].slice(0, 20);
-      const [rel, runs, dups, parentRuns, citedRes] = await Promise.all([
+      const [rel, runs, dups, parentRuns, parentItemRes, citedRes] = await Promise.all([
         call('related', { id }),
         call('runs', { id }),
         call('duplicates', { id }),
         item.kind === 'report' && item.parent_id ? call('runs', { id: item.parent_id }) : Promise.resolve(null),
+        item.parent_id ? call('get', { id: item.parent_id }) : Promise.resolve(null),
         Promise.all(citeIds.map(async cid => [cid, await call('get', { id: cid })] as const)),
       ]);
+      const parentTitle = parentItemRes?.ok ? displayItemTitle(parentItemRes.data) : null;
       const citedItems = new Map<number, { title: string; excerpt: string } | null>();
       for (const [cid, res] of citedRes) {
         if (!res.ok) { citedItems.set(cid, null); continue; }
@@ -552,7 +554,7 @@ export class WebUi {
       const itemTitle = displayItemTitle(item);
       const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`) ?? this.lastLists.get(noticeKey), '/');
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl), 200, '/', true);
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -1363,6 +1365,7 @@ function itemView(
   perms: { isAdmin: boolean; canVote: boolean } = { isAdmin: true, canVote: true },
   itemGroups: { shared: string[]; all: string[]; warning?: string } | null = null,
   backUrl = '/',
+  parentTitle: string | null = null,
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -1382,7 +1385,8 @@ function itemView(
   const citeTitleByUrl = new Map<string, string>();
   for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
   const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
-  const parent = it.parent_id ? `<div class="alert alert-info mb-3" role="alert"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">#${esc(it.parent_id)}</a>${e.mode ? ` <span class="badge bg-azure-lt ms-1">${esc(e.mode)}</span>` : ''}${runCost ? ` · <span class="text-secondary">cost: ${esc(runCost)}</span>` : ''}</div>` : '';
+  const parentLinkText = parentTitle || `#${it.parent_id}`;
+  const parent = it.parent_id ? `<div class="alert alert-info mb-3" role="alert"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">${esc(parentLinkText)}</a>${e.mode ? ` <span class="badge bg-azure-lt ms-1">${esc(e.mode)}</span>` : ''}${runCost ? ` · <span class="text-secondary">cost: ${esc(runCost)}</span>` : ''}</div>` : '';
   const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map((c, idx) => {
     const cidAttr = `id="cite-${idx + 1}"`;
     const m = /^memex:item\/(\d+)$/.exec(c.url);
@@ -1410,9 +1414,8 @@ function itemView(
     ? `<span class="d-inline-flex align-items-center gap-1">· <a href="${esc(itemSafeUrl)}" target="_blank" rel="noopener noreferrer" class="d-inline-flex align-items-center gap-1 text-break">${esc(itemSafeUrl)}${icon('external-link')}</a><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" data-mx-copy="${esc(itemSafeUrl)}" aria-label="Copy URL" title="Copy URL" data-tip="Copy URL">${icon('copy')}</button></span>`
     : '';
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
-    <span class="badge bg-azure-lt">${esc(it.kind)}</span>
+    <span class="mx-kind-icon mx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
-    ${curRoute ? `<span class="badge bg-purple-lt">${esc(curRoute)}</span>` : ''}
     <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${itemUrlHtml}

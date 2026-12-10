@@ -91,7 +91,7 @@ export function safeHref(raw: string | null | undefined): string | null {
 
 /** Whether an item's body should be rendered as Markdown on /item/N. */
 export function shouldRenderMarkdown(it: { kind?: unknown; source_key?: unknown; title?: unknown }): boolean {
-  if (it.kind === 'report' || it.kind === 'note') return true;
+  if (it.kind === 'report' || it.kind === 'note' || it.kind === 'page' || it.kind === 'link') return true;
   if (it.kind === 'file') {
     const key = typeof it.source_key === 'string' ? it.source_key : '';
     const title = typeof it.title === 'string' ? it.title : '';

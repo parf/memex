@@ -46,12 +46,13 @@ describe('shouldRenderMarkdown', () => {
   test('applies to reports, notes, and .md/.markdown files only', () => {
     expect(shouldRenderMarkdown({ kind: 'report' })).toBe(true);
     expect(shouldRenderMarkdown({ kind: 'note' })).toBe(true);
+    expect(shouldRenderMarkdown({ kind: 'page', source_key: 'https://example.com' })).toBe(true);
+    expect(shouldRenderMarkdown({ kind: 'link', source_key: 'https://example.com/a' })).toBe(true);
     expect(shouldRenderMarkdown({ kind: 'file', source_key: 'wiki/tea.md' })).toBe(true);
     expect(shouldRenderMarkdown({ kind: 'file', source_key: 'wiki/README.MARKDOWN' })).toBe(true);
     expect(shouldRenderMarkdown({ kind: 'file', source_key: 'logs/app.txt', title: 'app.txt' })).toBe(false);
     expect(shouldRenderMarkdown({ kind: 'mail', source_key: 'msg-1' })).toBe(false);
     expect(shouldRenderMarkdown({ kind: 'message', source_key: 'chat-1' })).toBe(false);
-    expect(shouldRenderMarkdown({ kind: 'page', source_key: 'https://example.com' })).toBe(false);
   });
 });
 
