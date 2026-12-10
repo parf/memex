@@ -57,7 +57,9 @@ export function policyOf(src: SourceRow): SourcePolicy {
 
 export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | null; log?: (m: string) => void; io?: ConnectorIO;
   /** chat: messages of one author closer than this many minutes become one item (0 = never) */
-  mergeMinutes?: number }
+  mergeMinutes?: number;
+  /** throw after recording a failure, so a caller that confirms upstream does not confirm it (folder, H29) */
+  strict?: boolean }
 
 export class Connectors {
   private readonly byName = new Map<string, Connector>();
@@ -79,13 +81,17 @@ export class Connectors {
   }
 
   /**
-   * One delivery through its source: parse, ingest every arrival, then confirm upstream. Never throws:
+   * One delivery through its source: parse, ingest every arrival, then confirm upstream. Never throws (unless `strict`):
    * a delivery that cannot be ingested leaves a "could not be ingested" record (H42).
    */
   async deliver(sourceName: string, d: Delivery, o: DeliverOptions): Promise<IngestResult[]> {
     const src = await this.store.sources.get(sourceName);
     if (!src) { await this.store.usage.couldNotIngest(sourceName, null, 'no such source', d.messageId); return []; }
-    if (!src.enabled) { await this.store.usage.couldNotIngest(sourceName, null, 'source is paused', d.messageId); return []; }
+    if (!src.enabled) {
+      await this.store.usage.couldNotIngest(sourceName, null, 'source is paused', d.messageId);
+      if (o.strict) throw new Error('source is paused');   // folder: FileScan keeps it and calls again after the resume
+      return [];
+    }
     const c = this.byName.get(src.connector);
     if (!c) { await this.store.usage.couldNotIngest(sourceName, null, `no connector ${src.connector}`, d.messageId); return []; }
     const results: IngestResult[] = [];
@@ -119,6 +125,7 @@ export class Connectors {
       o.log?.(`source ${src.name}: ${error.slice(0, 200)}`);
     }
     await this.store.sources.ran(src.name, counts, error);
+    if (error !== null && o.strict) throw new Error(error);
     return results;
   }
 
