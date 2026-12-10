@@ -87,6 +87,32 @@ test('newly paused: the owner is asked once, not again while it stays paused, an
   await core.close();
 });
 
+// FileScan's status answer while its guard holds deletes, as recorded from a real run (ai-agent-bus
+// src/agents/filescan/fixtures/filescan-session.jsonl, line 9), memex's subscription added as the third
+const RECORDED_PAUSED = JSON.stringify({ effective_mode: 'poll', fallback: null, last_scan: 1700000500.0, mode: 'both',
+  paused: { at: 1700000500.0, kind: 'deletes', reason: 'one pass would delete 3 of 4 tracked files (limits 60 % and 500); scan confirm:true after checking the folder' },
+  skipped: [], skipped_for_rag: { '000000000002': { 'blob.dat': 'not UTF-8 text, or over the limit; any earlier text of it was deleted from RAG' } },
+  state_bytes: 1964, state_max: 67108864, subscribers: [
+    { confirmed: 7, dropped: 0, id: '000000000001', pending: 0, sent: 7, target: '#queue@t' },
+    { confirmed: 7, dropped: 0, id: '000000000002', pending: 0, sent: 7, target: '#rag@t' },
+    { confirmed: 4, dropped: 0, id: '000000000003', pending: 2, sent: 6, target: '#memex@t' }], tracked: 4, warnings: [] });
+
+test('the recorded real answer is read; a pause released and tripped again between two checks is asked about again', async () => {
+  const { core, sent, answers } = await setup();
+  answers.set('#filescan/wiki@t', RECORDED_PAUSED);
+  await core.watchFolders();
+  expect((await folderStatus(core))[0]).toMatchObject({ error: null, tracked: 4, pending: 2, effective_mode: 'poll', items: 0, drift: 4,
+    paused: { kind: 'deletes', at: 1700000500.0, reason: expect.stringContaining('would delete 3 of 4') } });
+  expect(sent.length).toBe(1);
+  await core.watchFolders();
+  expect(sent.length).toBe(1);
+  const again = JSON.parse(RECORDED_PAUSED); again.paused.at = 1700004100.0;   // released by the owner, tripped again within the hour
+  answers.set('#filescan/wiki@t', JSON.stringify(again));
+  await core.watchFolders();
+  expect(sent.length).toBe(2);
+  await core.close();
+});
+
 test('an unreachable or refusing agent is noted, not fatal; the last answer and the asked mark are kept', async () => {
   const { core, sent, answers, logs, fire } = await setup();
   await core.connectors.ensureSource('notes', 'folder', 'owner', { filescan_agent: '#filescan/notes@t', root: 'notes' });

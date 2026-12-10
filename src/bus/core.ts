@@ -360,7 +360,9 @@ export class Core {
         this.log(`filescan ${src.name}: ${r.error}`);
       } else {
         w = { source: src.name, agent, at, error: null, answered_at: at, paused: r.paused, pending: r.pending, tracked: r.tracked,
-          effective_mode: r.effective_mode, asked: r.paused ? prev?.asked ?? false : false };
+          effective_mode: r.effective_mode,
+          // asked once per pause: a pause released and tripped again between two checks has another `at`
+          asked: Boolean(r.paused && prev?.asked && prev.paused && String(prev.paused.at) === String(r.paused.at) && prev.paused.kind === r.paused.kind) };
         if (r.paused && !w.asked) {
           this.log(`filescan ${src.name}: paused (${r.paused.reason})`);
           if (await this.post(pausedText(src.name, r.paused.reason), `filescan-${src.name}`)) w.asked = true;
