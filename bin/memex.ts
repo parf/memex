@@ -104,6 +104,6 @@ if (s.role === 'core') {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   log(`started as ${s.name}`);
-  await bus.serve(m => handleExecutorMessage(role, s.core, doors, toIn(m), s.embedModel, names), { share: true, workers: role === 'enrich' ? 4 : 2 });
+  await bus.serve(m => handleExecutorMessage(role, s.core, doors, toIn(m), s.embedModel, names), { share: true, workers: role === 'enrich' ? 4 : role === 'triage' ? 2 + s.recategorizeParallel : 2 });
   await bus.close();
 }

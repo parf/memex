@@ -3,17 +3,25 @@
 import type { Store } from '../storage/db.js';
 import type { UsageEntry } from '../storage/usage.js';
 import { ESTIMATE_USD } from './instructions.js';
+import { runCeiling, stopRun } from '../core/recategorize.js';
 
 export class Budget {
   constructor(private store: Store, private limitUsd: () => number, private estimates: Record<string, number> = ESTIMATE_USD) {}
 
   estimate(step: string): number { return this.estimates[step] ?? 0.01; }
 
-  /** Reserve before sending a paid job; false means: wait for the daily limit. Free steps always pass. */
-  async reserve(jobId: number, itemId: number | null, step: string): Promise<boolean> {
-    const amount = this.estimate(step);
+  /**
+   * Reserve before sending a paid job; false means: wait for the daily limit. Free steps always pass.
+   * 'capped': the job's re-categorize run reached its confirmed cost; the run stops (M31).
+   */
+  async reserve(jobId: number, itemId: number | null, step: string): Promise<boolean | 'capped'> {
+    const run = step === 'categorize' ? await runCeiling(this.store, jobId) : null;
+    if (run && run.state !== 'confirmed') return 'capped';          // stopped or capped while this job was leased
+    const amount = run ? run.perItem : this.estimate(step);
     if (amount <= 0) return true;
-    return this.store.usage.reserve(jobId, itemId, step, amount, this.limitUsd());
+    const r = await this.store.usage.reserve(jobId, itemId, step, amount, this.limitUsd(), run ? { usd: run.usd, since: run.since } : undefined);
+    if (r === 'capped' && run) await stopRun(this.store, run.estimateId, 'capped');
+    return r;
   }
 
   /** Record the real cost of every call the job made, then release its reservation. */

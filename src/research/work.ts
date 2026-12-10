@@ -38,6 +38,15 @@ export async function runTriage(d: ResearchDoors, p: { text: string; cut: boolea
   };
 }
 
+/** M31: the category question alone (categorizing again: no route). */
+export async function runCategorize(d: ResearchDoors, p: { text: string; cut: boolean; model: string; instruction: { name: string; version: number; text: string }; labels: { category: Record<string, string> } }) {
+  const r = await d.decide(p.model, p.text, { category: { type: 'choice', instructions: p.instruction.text, criteria: p.labels.category } });
+  return {
+    result: { category: r.answers.category?.choice, scores: r.answers.category?.probabilities ?? null, model: r.model },
+    usage: [{ purpose: 'categorize', model: r.model, cost: r.cost, inputChars: p.text.length, cut: p.cut, messageId: r.messageId, instruction: `${p.instruction.name}@${p.instruction.version}` }] as UsageOut[],
+  };
+}
+
 // ---- one fetch: the link connector's "fetch this address into an item" ----
 
 export async function runFetch(d: ResearchDoors, p: { url: string; etag?: string | null; last_modified?: string | null }) {
