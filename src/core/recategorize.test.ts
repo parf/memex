@@ -12,8 +12,8 @@ import { adminPrincipal, type SourcePolicy } from './model';
 import { Api } from '../api/api';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport, type StepSpec } from '../enrichment/worker';
-import { categorizeStep, scopeIds } from './recategorize';
-import { cliRequest } from '../cli/cli';
+import { categorizeStep, scopeIds, costPerItem } from './recategorize';
+import { cliRequest, format as cliText } from '../cli/cli';
 
 const admin = adminPrincipal('owner');
 const O = { maxOriginalBytes: 1e6 };
@@ -240,5 +240,66 @@ test('a person\'s pick made while the call is out wins over the answer', async (
   await x.store.items.setCategory(a, 'home', {}, 'admin', ['home', 'news']);
   await x.drain({ news: 1 });
   expect(await x.cat(a)).toMatchObject({ category: 'home', by_person: 'admin' });
+  await x.store.close();
+});
+
+test('M31 fixes (a): no triage job, or a triage held or waiting, does not block; only one about to run does; the answer says why the rest is out', async () => {
+  const x = await setup({ confirmAbove: 0 });
+  const noJob = await x.note('no-job'); await x.store.db.query(`delete from jobs where item_id=$1 and step='triage'`, [noJob]);
+  const heldTriage = await x.note('held-triage'); await x.store.db.query(`update jobs set state='held' where item_id=$1 and step='triage'`, [heldTriage]);
+  const waitTriage = await x.note('wait-triage'); await x.store.db.query(`update jobs set state='waiting' where item_id=$1 and step='triage'`, [waitTriage]);
+  const dueTriage = await x.note('due-triage'); await x.store.db.query(`update jobs set state='ready' where item_id=$1 and step='triage'`, [dueTriage]);
+  const off = await x.note('off', 'off');
+  const link = (await ingest(x.store, { kind: 'page', source: 'link', sourceKey: 'https://example.org/a', title: 'a', text: '', url: 'https://example.org/a', original: enc('a'),
+    extra: { link: { state: 'could-not-be-fetched' } } }, pol('link'), O)).id!;
+  await x.store.db.query(`delete from jobs where item_id=$1 and step='triage'`, [link]);
+  // a report whose request has no category yet: it follows its request; one whose request has one takes it now, free
+  const req = await x.note('req'); await x.store.db.query(`update jobs set state='ready' where item_id=$1 and step='triage'`, [req]);
+  const rep = (await ingest(x.store, { kind: 'report', source: 'research', sourceKey: 'run:1:report', title: 'r', text: 'r', original: enc('r'), inheritFrom: req, extra: { request_item: req } },
+    { ...pol('research'), acceptsResearch: false }, O)).id!;
+  const req2 = await x.note('req2');
+  await x.store.db.query(`update items set extra = jsonb_set(extra, '{enrich}', jsonb_build_object('categorize', $2::jsonb)) where id=$1`, [req2, JSON.stringify({ category: 'home', list: [{ category: 'home', weight: 0.8 }] })]);
+  const rep2 = (await ingest(x.store, { kind: 'report', source: 'research', sourceKey: 'run:2:report', title: 'r2', text: 'r2', original: enc('r2'), inheritFrom: req2, extra: { request_item: req2 } },
+    { ...pol('research'), acceptsResearch: false }, O)).id!;
+  await x.store.db.query(`update items set extra = extra #- '{enrich,categorize}' where id=$1`, [rep2]);       // as before the inherit fix
+  const r = await x.call('recategorize', { scope: 'uncategorized' });
+  expect(r.items).toBe(3);
+  expect(await scopeIds(x.store, { kind: 'uncategorized' })).toEqual([noJob, heldTriage, waitTriage]);
+  expect(r.inherited).toBe(1);
+  expect((await x.cat(rep2)).category).toBe('home');
+  expect(r.not_eligible).toEqual({ 'its own triage is about to run': 2, 'external models off': 1, 'link page not fetched': 1, 'research outputs follow their request': 1 });
+  expect((await x.call('recatstatus', { run: r.run })).not_eligible['external models off']).toBe(1);
+  void off; void dueTriage; void rep;
+  await x.store.close();
+});
+
+test('M31 fixes (b): the estimate per item never drops below the flat one; a run\'s ceiling is at least 0.01 USD', async () => {
+  const x = await setup();
+  // cheap triage calls (0.00002 each, as live): the mean +20% is far below a categorize call; the flat 0.002 holds
+  for (let i = 1; i <= 6; i++) await x.store.usage.record({ purpose: 'triage', model: 'jev', cost: 0.00002, itemId: i } as any);
+  expect(await costPerItem(x.store)).toBe(0.002);
+  for (let i = 1; i <= 6; i++) await x.store.usage.record({ purpose: 'categorize', model: 'jev', cost: 0.01, itemId: 100 + i } as any);
+  expect(await costPerItem(x.store)).toBeGreaterThan(0.002);                    // a costlier mean is used, +20%
+  await x.store.close();
+  // 3 items at 0.003 a call: 0.009 in all, over the 0.006 estimate but under the 0.01 floor: the run finishes
+  const y = await setup({ cap: 1 });
+  for (const k of ['a', 'b', 'c']) await y.note(k);
+  const r = await y.call('recategorize', {});
+  expect(r.cost_usd).toBe(0.006);
+  await y.drain({ news: 1 }, 0.003);
+  const st = await y.call('recatstatus', { run: r.run });
+  expect(st).toMatchObject({ state: 'done', jobs: { done: 3 } });
+  expect(st.spent_usd).toBeCloseTo(0.009, 6);
+  await y.store.close();
+});
+
+test('M31 fixes (c): estimates read as ceilings, "up to"', async () => {
+  const x = await setup({ confirmAbove: 0 });
+  await x.note('a');
+  const r = await x.call('recategorize', {});
+  expect(r.cost_label).toBe('up to 0.0020 USD');
+  expect((await x.call('recatstatus', { run: r.run })).cost_label).toBe('up to 0.0020 USD');
+  expect(cliText('recategorize', r)).toContain('up to 0.0020 USD');
+  expect(cliText('resummarize', { estimate: 3, items: 2, cost_usd: 0.006, instruction: 'summarize@2' })).toContain('up to 0.0060 USD');
   await x.store.close();
 });
