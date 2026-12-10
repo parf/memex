@@ -1309,3 +1309,76 @@ test('nav shell: Add button, To confirm admin-only badge, no-JS user chip dropdo
   expect(fFeedHtml).not.toContain('aria-label="To confirm count"');
   await core.close();
 });
+
+test('source titles: /sources add & display, /sources/<name> edit & clear, XSS escaping, and /item/<id> "from <title>"', async () => {
+  const { core, req, admin, client } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Add a source with an HTML-unsafe title via /sources form
+  const srcPage1 = await (await req('/sources', { headers: cookie })).text();
+  const addFormMatch = srcPage1.match(/<form method=post action="\/sources"><input type=hidden name=_f value="([0-9a-f]+)">\s*<div class="row g-3 mb-3">/);
+  expect(addFormMatch).toBeTruthy();
+  const rAdd = await req('/sources', {
+    method: 'POST',
+    headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      _f: addFormMatch![1],
+      action: 'add',
+      name: 'wiki_dir',
+      connector: 'folder',
+      title: 'Parf <script>alert(1)</script> Wiki',
+      external_models: 'no',
+      accepts_research: 'no',
+      settings: '{"filescan_agent":"#filescan/w@t","root":"wiki"}',
+    }),
+  });
+  expect(rAdd.status).toBe(303);
+
+  // /sources shows escaped title as main line and technical name small beneath
+  const srcPage2 = await (await req('/sources', { headers: cookie })).text();
+  expect(srcPage2).toContain('Parf &lt;script&gt;alert(1)&lt;/script&gt; Wiki');
+  expect(srcPage2).not.toContain('<script>alert(1)</script>');
+  expect(srcPage2).toContain('<div class="text-secondary small">wiki_dir</div>');
+
+  // Seed a public item from wiki_dir and verify /item/<id> shows "from <title>" for both admin and client
+  const it = await core.store.items.store({
+    kind: 'note', source: 'wiki_dir', sourceKey: 'k-1', contentHash: 'h-w1', title: 'Tea Notes', body: 'oolong',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong'), truncated: false },
+  });
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+  const itemHtml = await (await req(`/item/${it.id}`, { headers: clientCookie })).text();
+  expect(itemHtml).toContain('from <strong>Parf &lt;script&gt;alert(1)&lt;/script&gt; Wiki</strong>');
+  expect(itemHtml).not.toContain('<script>alert(1)</script>');
+
+  // /sources/wiki_dir edit form shows Title input and does not duplicate title in JSON textarea
+  const editHtml = await (await req('/sources/wiki_dir', { headers: cookie })).text();
+  expect(editHtml).toContain('name="title"');
+  expect(editHtml).toContain('value="Parf &lt;script&gt;alert(1)&lt;/script&gt; Wiki"');
+  const editToken = editHtml.match(/action="\/sources\/wiki_dir"><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+
+  // Clear the title via /sources/wiki_dir
+  const rClear = await req('/sources/wiki_dir', {
+    method: 'POST',
+    headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      _f: editToken,
+      title: '',
+      external_models: 'no',
+      accepts_research: 'no',
+      visibility: 'private',
+      priority: '0',
+      settings: '{"filescan_agent":"#filescan/w@t","root":"wiki"}',
+    }),
+  });
+  expect(rClear.status).toBe(303);
+
+  // After clearing, /sources shows technical name alone and /item/<id> falls back to wiki_dir
+  const srcPage3 = await (await req('/sources', { headers: cookie })).text();
+  expect(srcPage3).not.toContain('<div class="text-secondary small">wiki_dir</div>');
+  expect(srcPage3).toContain('>wiki_dir</a>');
+  const itemHtmlAfter = await (await req(`/item/${it.id}`, { headers: clientCookie })).text();
+  expect(itemHtmlAfter).toContain('from <strong>wiki_dir</strong>');
+  await core.close();
+});

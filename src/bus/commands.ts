@@ -70,7 +70,13 @@ export function parseCommand(body: string): Command {
     case 'folder': need(1, 'folder junk|unclear|proposals'); return { op: 'folder', args: { name: parts[0], ...(parts[1] ? { limit: Number(parts[1]) } : {}) } };
     case 'junk': case 'unclear': case 'proposals': return { op: 'folder', args: { name: cmd, ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'route': need(2, 'route <id> <route>'); return { op: 'route', args: { id: Number(parts[0]), route: parts[1] } };
-    case 'source': need(2, 'source <action> <name> [connector]'); return { op: 'source', args: { action: parts[0], name: parts[1], ...(parts[2] ? { connector: parts[2] } : {}) } };
+    case 'source': {
+      need(2, 'source <action> <name> [connector]');
+      if (parts[0] === 'set' && parts[2] === 'title') {
+        return { op: 'source', args: { action: 'set', name: parts[1], title: parts.slice(3).join(' ') } };
+      }
+      return { op: 'source', args: { action: parts[0], name: parts[1], ...(parts[2] ? { connector: parts[2] } : {}) } };
+    }
     case 'confirm': {
       need(2, 'confirm estimate|job|item|suggestion <id> [answer]');
       const [what, id, answer] = parts;
