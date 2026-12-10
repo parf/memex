@@ -97,10 +97,14 @@ export function parseCommand(body: string): Command {
         if (!['all', 'uncategorized', 'low'].includes(sc)) throw new Error('usage: categories recategorize [all|uncategorized|low]');
         return { op: 'recategorize', args: { scope: sc } };
       }
+      if (sub === 'suggest') return { op: 'categorysuggest', args: parts[1] === 'go' ? { go: true } : {} };
+      if (sub === 'proposals') return { op: 'categoryproposals', args: {} };
+      if (sub === 'accept' || sub === 'reject') { need(2, `categories ${sub} <id> [new-name]`); return { op: 'categoryproposals', args: { action: sub, id: parts[1], ...(sub === 'accept' && parts[2] ? { name: parts[2] } : {}) } }; }
+      if (sub === 'apply') return { op: 'categoryproposals', args: { action: 'apply' } };
       if (sub === 'status') return { op: 'recatstatus', args: parts[1] ? { run: Number(parts[1]) } : {} };
       if (sub === 'stop') { need(2, 'categories stop <run>'); return { op: 'recatstop', args: { run: Number(parts[1]) } }; }
       if (sub === 'rename' || sub === 'merge') { need(3, 'categories rename <from>[,<from>…] <to>'); return { op: 'renamecategory', args: { from: parts[1].split(','), to: parts[2] } }; }
-      throw new Error('usage: categories [recategorize [all|uncategorized|low] | status [run] | stop <run> | rename <from>[,<from>…] <to>]');
+      throw new Error('usage: categories [suggest [go] | proposals | accept <id> [name] | reject <id> | apply | recategorize [all|uncategorized|low] | status [run] | stop <run> | rename <from>[,<from>…] <to>]');
     }
     case 'resummarize': {
       if (parts[0] === 'sample') {

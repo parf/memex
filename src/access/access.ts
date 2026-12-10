@@ -55,10 +55,12 @@ export const OPS: Record<string, Role[]> = {
   recatstatus: ['admin'],
   recatstop: ['admin'],
   renamecategory: ['admin'],
+  categorysuggest: ['admin'],
+  categoryproposals: ['admin'],
 };
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals']);
 
 export function may(p: Principal, op: string): boolean {
   const roles = OPS[op];

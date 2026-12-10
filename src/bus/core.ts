@@ -20,7 +20,7 @@ import { SURFACES, type Surface } from '../core/model.js';
 import { rescan } from '../ingest/ingest.js';
 import { knownCategories } from '../core/categories.js';
 import { PATTERNS_VERSION, scanText } from '../secrets/scan.js';
-import { SUMMARIZE } from '../models/instructions.js';
+import { SUMMARIZE, SUGGEST_CATEGORIES } from '../models/instructions.js';
 import { cut } from '../models/guard.js';
 import { backup, checkBackup, alertText } from '../ops/ops.js';
 import type { EmbedQuery } from '../search/search.js';
@@ -99,7 +99,7 @@ export class Core {
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
-      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
+      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), log,
@@ -157,6 +157,16 @@ export class Core {
     if (!d.ok || !d.summary) throw new Error(String(d.error ?? 'sample summarize failed'));
     for (const u of d.usage ?? []) await this.store.usage.record({ ...u, itemId: item.id, messageId: u.messageId ?? r.messageId });
     return { ...d.summary, model: String(d.model ?? this.s.textModel) };
+  };
+
+  /** M31: one chat call on the enrich executor for category proposals; the cost is recorded as usage. */
+  readonly suggestCategories = async (input: string) => {
+    const r = await this.bus.call(this.s.enrich, JSON.stringify({ suggest_categories: true, text: input, model: this.s.textModel, instruction: SUGGEST_CATEGORIES }), 180000);
+    const d = JSON.parse(r.body);
+    let cost = 0;
+    for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
+    if (!d.ok) throw new Error(String(d.error ?? 'suggest failed'));
+    return { text: String(d.text ?? ''), model: String(d.model ?? this.s.textModel), cost };
   };
 
   /** A message in #memex's inbox: a schedule firing, or a command. The returned text is the answer. */

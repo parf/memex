@@ -17,8 +17,9 @@ import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
-import { SUMMARIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
+import { SUMMARIZE, SUGGEST_CATEGORIES, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
+import { selectForSuggest, suggestInput, checkProposals, storedProposals, saveProposals, checkCategory } from '../core/suggest.js';
 import { RECAT_SOURCE, serially, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
@@ -43,6 +44,8 @@ export interface ApiDeps {
   setDailyLimit?: (usd: number) => void;
   /** M31: a re-categorize costing more than this (or more than today's remaining budget) waits for a confirm. */
   recategorizeConfirmAboveUsd?: number;
+  /** M31: one chat call for category proposals, through the enrich executor; records its usage. */
+  suggestCategories?: (input: string) => Promise<{ text: string; model: string; cost: number }>;
   /** New work was written: the worker should look now. */
   wake?: () => void;
   log?: (m: string) => void;
@@ -495,6 +498,75 @@ export class Api {
         const st = await runStatus(store, id);
         if (!st) throw new Bad('not-found', 'no such run');
         return { ...st, dropped };
+      }
+      case 'categorysuggest': {
+        // counting is free; the call happens only with go (the admin's go), once per set of items and list
+        const sel = await selectForSuggest(store);
+        const stored = await storedProposals(store);
+        const cost = ESTIMATE_USD.suggest ?? 0.02;
+        const base = { uncategorized: sel.uncategorized, low: sel.low, with_summary: sel.with_summary, not_summarized: sel.not_summarized,
+          selected: sel.ids.length, cost_usd: cost, instruction: instrId(SUGGEST_CATEGORIES) };
+        const same = stored?.key === sel.key ? stored : null;
+        if (!bool(a, 'go')) return { ...base, state: same ? 'ready' : sel.ids.length ? 'can-suggest' : 'nothing', ...(same ? { proposals: same } : {}) };
+        if (same) return { ...base, state: 'ready', cached: true, proposals: same };
+        if (!sel.ids.length) throw new Bad('bad-request', 'no uncategorized or weakly categorized item with an AI summary to suggest from');
+        if (!this.d.suggestCategories) throw new Bad('failed', 'suggestions are not available on this surface');
+        if ((await this.d.budget.state()).left_usd < cost) throw new Bad('failed', 'today\'s remaining budget is below the cost of a suggestion');
+        const r = await this.d.suggestCategories(suggestInput(sel));
+        let checked;
+        try { checked = checkProposals(r.text, sel.categories, sel.ids); } catch (e) { throw new Bad('failed', `${(e as Error).message}; nothing stored (spent ${r.cost.toFixed(4)} USD)`); }
+        const pr = { key: sel.key, at: new Date().toISOString(), model: r.model, cost_usd: r.cost, sent: sel.ids, ...checked };
+        await saveProposals(store, pr);
+        return { ...base, state: 'ready', cached: false, proposals: pr };
+      }
+      case 'categoryproposals': {
+        const pr = await storedProposals(store);
+        if (!pr) throw new Bad('not-found', 'no proposals yet: run categorysuggest with go');
+        const action = str(a, 'action', false);
+        if (!action) return pr;
+        if (action === 'accept' || action === 'reject') {
+          const id = str(a, 'id')!;
+          const item = [...pr.proposals, ...pr.renames].find(x => x.id === id);
+          if (!item) throw new Bad('not-found', `no proposal ${id}`);
+          if (item.state === 'applied') throw new Bad('bad-request', `${id} is already applied`);
+          if (action === 'accept' && 'description' in item) {
+            const name = str(a, 'name', false)?.trim(), description = str(a, 'description', false)?.trim();
+            const next = { name: name || item.name, description: description || item.description };
+            const bad = next.name in (await loadCategories(store)) ? 'already a category' : checkCategory(next.name, next.description);
+            if (bad) throw new Bad('bad-request', `${next.name}: ${bad}`);
+            Object.assign(item, next);
+          }
+          item.state = action === 'accept' ? 'accepted' : 'rejected';
+          await saveProposals(store, pr);
+          return pr;
+        }
+        if (action === 'apply') {
+          // the accepted new names join the stored list; accepted renames and merges run; nothing is categorized yet
+          const add = pr.proposals.filter(x => x.state === 'accepted');
+          const moves = pr.renames.filter(x => x.state === 'accepted');
+          if (!add.length && !moves.length) throw new Bad('bad-request', 'nothing accepted');
+          const cats = await loadCategories(store);
+          const clash = add.filter(x => x.name in cats).map(x => x.name);
+          if (clash.length) throw new Bad('bad-request', `already categories: ${clash.join(', ')}`);
+          if (add.length) {
+            const parsed = parseCategoriesYaml(formatCategoriesYaml({ ...cats, ...Object.fromEntries(add.map(x => [x.name, x.description])) }));
+            if (!parsed.ok) throw new Bad('bad-request', parsed.error);
+            await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
+            for (const x of add) x.state = 'applied';
+          }
+          const renamed: string[] = [];
+          for (const m of moves) {
+            try { await renameCategories(store, m.from, m.to); m.state = 'applied'; renamed.push(`${m.from.join('+')} → ${m.to}`); }
+            catch (e) { pr.dropped.push(`${m.id}: ${(e as Error).message}`); m.state = 'rejected'; }
+          }
+          await saveProposals(store, pr);
+          const stopped = await stopActiveRuns(store, p.name);
+          const offer = await scopeIds(store, { kind: 'uncategorized' });
+          const per = await costPerItem(store);
+          return { added: add.map(x => x.name), renamed, ...(stopped ? { stopped_run: stopped } : {}),
+            next: { recategorize: 'uncategorized', items: offer.length, cost_usd: Number((offer.length * per).toFixed(6)) }, proposals: pr };
+        }
+        throw new Bad('bad-request', 'action is accept, reject or apply');
       }
       case 'renamecategory': {
         const raw = a.from;
