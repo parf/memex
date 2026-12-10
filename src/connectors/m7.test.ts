@@ -158,3 +158,25 @@ test('a change is confirmed to FileScan only after its item is stored: a failed 
   expect(await live()).toEqual(['wiki/big.md', 'wiki/people/ann.md']);
   await core.close();
 });
+
+test('the canary check, folder part: a secret inside an allowed wiki page is masked in body and index, the item held, the original kept', async () => {
+  const { core, send, search, q } = await setup();
+  expect(await send(created('topics/keys.md', `# Keys\nThe key is ${CANARY} wordggg`))).toBe(FOLDER_OK);
+  const [it] = await q<{ id: number; body: string; held: boolean }>(`select id, body, held from items where source_key='wiki/topics/keys.md'`);
+  expect(it.held).toBe(true);
+  expect(it.body).toContain('wordggg');
+  expect(it.body).not.toContain('canaryCANARY');
+  expect(await search('canaryCANARY0123456789abcdefXYZ')).toEqual([]);
+  expect(JSON.stringify(await q(`select tsv::text from items`))).not.toContain('canarycanary');
+  const orig = await q<{ b: string }>(`select encode(bytes,'escape') b from originals where item_id=$1`, [it.id]);
+  expect(orig[0].b).toContain(CANARY);                                              // the original is unchanged
+  // an error answer to FileScan never carries a secret either
+  const real = core.store.items.store.bind(core.store.items);
+  core.store.items.store = async () => { throw new Error(`failed near ${CANARY}`); };
+  const a = await send(created('topics/other.md', 'x'));
+  core.store.items.store = real;
+  expect(a).toMatch(/^error: not stored/);
+  expect(a).not.toContain('canaryCANARY');
+  await core.close();
+});
+

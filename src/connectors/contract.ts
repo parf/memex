@@ -81,7 +81,7 @@ export class Connectors {
   }
 
   /**
-   * One delivery through its source: parse, ingest every arrival, then confirm upstream. Never throws:
+   * One delivery through its source: parse, ingest every arrival, then confirm upstream. Never throws (unless `strict`):
    * a delivery that cannot be ingested leaves a "could not be ingested" record (H42).
    */
   async deliver(sourceName: string, d: Delivery, o: DeliverOptions): Promise<IngestResult[]> {

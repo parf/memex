@@ -18,7 +18,7 @@ import { Access } from '../access/access.js';
 import { Api, type ApiResult } from '../api/api.js';
 import { SURFACES, type Surface } from '../core/model.js';
 import { rescan } from '../ingest/ingest.js';
-import { PATTERNS_VERSION } from '../secrets/scan.js';
+import { PATTERNS_VERSION, scanText } from '../secrets/scan.js';
 import { backup, checkBackup, alertText } from '../ops/ops.js';
 import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
@@ -228,7 +228,7 @@ export class Core {
       // FileScan is told ok only once every arrival is stored; a failure is answered as one, and it calls again (H29)
       rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log,
         mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, strict: kind === 'folder' });
-    } catch (e) { return `error: not stored: ${String((e as Error).message).slice(0, 160)}`; }
+    } catch (e) { return `error: not stored: ${scanText(String((e as Error).message).slice(0, 160)).masked}`; }
     if (rs.some(r => r.status === 'stored' || r.status === 'updated')) this.worker.wake();
     return kind === 'folder' ? FOLDER_OK : null;
   }
