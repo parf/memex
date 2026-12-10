@@ -353,6 +353,37 @@ const MEMEX_CSS = `.page-body,
 [data-bs-theme="dark"] {
   --mx-title-read: #9aa7b8;
 }
+.mx-tip {
+  position: relative;
+}
+.mx-tip[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  background: #182433;
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  z-index: 1080;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.mx-tip[data-tip]:hover::after,
+.mx-tip[data-tip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
 .mx-card-head {
   position: relative;
   padding-right: 2.5rem;

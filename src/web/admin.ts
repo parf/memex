@@ -24,10 +24,10 @@ export function userBlock(who: Who | null, form: () => string, active = '', wide
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
   const settingsActive = SETTINGS_NAV.some(n => n.href === active);
-  const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex" data-mx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)">${icon('arrows-horizontal')}</button>`;
+  const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex mx-tip" data-mx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)" data-tip="Full width (w)">${icon('arrows-horizontal')}</button>`;
   const gearMenu = who.role === 'admin'
     ? `<details class="memex-user-menu d-none d-md-block">
-      <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1" aria-label="Settings" title="Settings (g ,)">
+      <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings" title="Settings (g ,)" data-tip="Settings (g ,)">
         ${icon('settings')}
         ${icon('chevron-down')}
       </summary>
