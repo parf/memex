@@ -23,7 +23,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { userBlock, SETTINGS_NAV, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
+import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -38,8 +38,6 @@ const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 's
 
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
-  { href: '/sources', label: 'Sources' },
-  { href: '/status', label: 'Status' },
 ];
 const ADMIN_NAV = [
   { href: '/confirm', label: 'To confirm' },
@@ -468,8 +466,10 @@ export class WebUi {
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
       const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+      const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-expand" data-mx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
       const shell = `<div class="mx-feed-shell${panelCollapsed ? ' mx-panel-collapsed' : ''}">` +
-        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections }) +
+        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed }) +
+        expandBtn +
         `<div class="mx-feed-main">` +
         noticeHtml +
         filterBar(url, '/', q, isAdmin, order, scope) +
@@ -828,7 +828,7 @@ function facetPanel(
   url: URL,
   basePath: string,
   facets: Facets,
-  opts: { isAdmin: boolean; sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>; closedSections: Set<string> },
+  opts: { isAdmin: boolean; sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>; closedSections: Set<string>; panelCollapsed?: boolean },
 ): string {
   const renderSection = (
     secKey: string,
@@ -917,13 +917,14 @@ function facetPanel(
     renderSection('kind', 'Kind', 'kind', kindItems) +
     renderSection('route', 'Route', 'route', routeItems);
 
+  const collapseBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-collapse d-none d-xl-inline-flex" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Hide panel" data-tip="Hide panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-collapse')}</button>`;
   return `<aside id="mx-facets-drawer" class="mx-panel offcanvas-xl offcanvas-start" tabindex="-1" aria-label="Facets">
     <div class="offcanvas-header border-bottom">
       <h2 class="offcanvas-title h4 mb-0">Filters</h2>
       <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#mx-facets-drawer" aria-label="Close"></button>
     </div>
     <div class="offcanvas-body">
-      <div class="card w-100"><div class="card-body p-2">${body}</div></div>
+      <div class="card w-100"><div class="card-body p-2 position-relative">${collapseBtn}${body}</div></div>
     </div>
   </aside>`;
 }
@@ -973,9 +974,9 @@ function filterBar(
     `</div>`;
   const starHref = toggleHref(url, action, 'starred', isStarred ? null : 'true');
   const archHref = toggleHref(url, action, 'archived', isArchived ? null : 'true');
-  const starSwitch = `<a href="${esc(starHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>`;
+  const starSwitch = `<a href="${esc(starHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mx-tip ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}" aria-label="Starred only" data-tip="Starred only">${icon('star', isStarred)}</a>`;
   const archivedSwitch = isAdmin
-    ? `<a href="${esc(archHref)}" class="btn btn-sm d-none d-sm-inline-flex align-items-center gap-1 mx-tip ${isArchived ? 'btn-secondary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}" aria-label="Include archived items" data-tip="Include archived items">${icon('archive')}Archived</a>`
+    ? `<a href="${esc(archHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mx-tip ${isArchived ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}" aria-label="Include archived" data-tip="Include archived">${icon('archive', isArchived)}</a>`
     : '';
   const moreActive = isStarred || isArchived;
   const moreMenu = `<details class="mx-more-menu d-sm-none">` +
@@ -996,12 +997,12 @@ function filterBar(
   ).join('');
   const clearHref = scope !== DEFAULT_WEB_SCOPE ? `${action}?since=${DEFAULT_WEB_SCOPE}` : action;
 
-  return `<div class="card mb-2"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
+  return `<div class="mx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
-  </div></div></div>`;
+  </div></div>`;
 }
 
 export function pageNumbers(current: number, totalPages: number | null): (number | '…')[] {
@@ -1717,32 +1718,32 @@ function page(
   opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; setCookie?: string } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
-  const nav = [...NAV_ITEMS, ...(who?.role === 'admin' ? ADMIN_NAV : [])].map(n => {
+  const showConfirm = who?.role === 'admin' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0;
+  const nav = [...NAV_ITEMS, ...(showConfirm ? ADMIN_NAV : [])].map(n => {
     let badge = '';
-    if (n.href === '/confirm' && typeof opts.confirmCount === 'number') {
-      const cls = opts.confirmCount > 0 ? 'bg-red text-red-fg' : 'bg-secondary-lt';
-      badge = ` <span class="badge ${cls} ms-1" aria-label="To confirm count">${opts.confirmCount}</span>`;
+    if (n.href === '/confirm' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0) {
+      badge = ` <span class="badge bg-red text-red-fg ms-1" aria-label="To confirm count">${opts.confirmCount}</span>`;
     }
     return `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
   }).join('');
-  const mobileSettings = who?.role === 'admin'
+  const mobileSettingsList = settingsNavFor(who);
+  const mobileSettings = mobileSettingsList.length
     ? `<li class="nav-item d-md-none mt-2"><span class="dropdown-header px-0">Settings</span></li>` +
-      SETTINGS_NAV.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
+      mobileSettingsList.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
     : '';
-  const panelToggleBtn = opts.hasPanel
-    ? `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon me-2 mx-tip mx-panel-btn" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Toggle panel" title="Toggle panel (Ctrl+B)" data-tip="Toggle panel (Ctrl+B)"><span class="mx-icon-collapse">${icon('layout-sidebar-left-collapse')}</span><span class="mx-icon-expand">${icon('layout-sidebar-left-expand')}</span></button>`
+  const mobileFilters = opts.hasPanel
+    ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mx-panel-toggle aria-controls="mx-facets-drawer">Filters</button></li>`
     : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const html = `${head(title)}<body${opts.wide ? ' class="mx-wide"' : ''}><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="${ctr}" data-mx-container>
         <div class="d-flex align-items-center">
-          ${panelToggleBtn}
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
           <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         </div>
         ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl()) : ''}
-        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileSettings}</ul></div>
+        <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileFilters}${mobileSettings}</ul></div>
       </div>
     </header>
     <div class="page-wrapper">

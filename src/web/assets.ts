@@ -196,6 +196,28 @@ const MEMEX_CSS = `.page-body,
   .mx-feed-shell.mx-panel-collapsed .mx-panel.offcanvas-xl {
     display: none;
   }
+  .mx-feed-shell.mx-panel-collapsed .mx-panel-expand {
+    display: inline-flex;
+  }
+}
+.mx-panel-expand {
+  display: none;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+.mx-panel-collapse {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  z-index: 2;
+}
+.mx-panel .mx-facet-sec:first-of-type > summary {
+  padding-right: 2rem;
 }
 .mx-panel .card {
   overflow: visible;
@@ -396,6 +418,34 @@ const MEMEX_CSS = `.page-body,
   transform: none;
 }
 .navbar-nav.order-md-last .mx-tip[data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+header.navbar .mx-tip[data-tip]::after,
+.mx-filter-bar .mx-tip[data-tip]::after,
+.mx-tip-below[data-tip]::after,
+.mx-tip[data-tip-pos="bottom"]::after {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.mx-tip[data-tip-pos="top"]::after {
+  bottom: calc(100% + 6px);
+  top: auto;
+}
+.mx-tip[data-tip-pos="right"]::after {
+  left: calc(100% + 6px);
+  right: auto;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+}
+.mx-tip[data-tip-align="left"]::after {
+  left: 0;
+  right: auto;
+  transform: none;
+}
+.mx-tip[data-tip-align="right"]::after {
   left: auto;
   right: 0;
   transform: none;
@@ -895,6 +945,41 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       });
     }
   });
+
+  function positionTip(el) {
+    if (!(el instanceof Element)) return;
+    var tip = el.closest('.mx-tip[data-tip]');
+    if (!(tip instanceof HTMLElement)) return;
+    if (tip.getAttribute('data-tip-pos') === 'right') return;
+    var rect = tip.getBoundingClientRect();
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    var defaultBelow = Boolean(tip.closest('header.navbar, .mx-filter-bar, .mx-tip-below'));
+    var cs = window.getComputedStyle(tip, '::after');
+    var tipW = parseFloat(cs.width);
+    if (!tipW || !isFinite(tipW)) {
+      var txt = tip.getAttribute('data-tip') || '';
+      tipW = Math.min(384, Math.max(48, txt.length * 7.2 + 16));
+    }
+    var tipH = parseFloat(cs.height);
+    if (!tipH || !isFinite(tipH)) tipH = 28;
+    var pad = 8;
+    var needBelow = defaultBelow || rect.top < tipH + pad + 6;
+    if (needBelow && rect.bottom + tipH + pad + 6 > vh && rect.top >= tipH + pad + 6) {
+      needBelow = false;
+    }
+    tip.setAttribute('data-tip-pos', needBelow ? 'bottom' : 'top');
+    var center = rect.left + rect.width / 2;
+    if (center - tipW / 2 < pad) {
+      tip.setAttribute('data-tip-align', 'left');
+    } else if (center + tipW / 2 > vw - pad) {
+      tip.setAttribute('data-tip-align', 'right');
+    } else {
+      tip.removeAttribute('data-tip-align');
+    }
+  }
+  document.addEventListener('mouseenter', function (e) { positionTip(e.target); }, true);
+  document.addEventListener('focusin', function (e) { positionTip(e.target); }, true);
 
   document.addEventListener('toggle', function (e) {
     var t = e.target;

@@ -1326,10 +1326,11 @@ test('nav shell: Add button, To confirm admin-only badge, no-JS user chip dropdo
   const aLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const aCookie = { cookie: aLogin.headers.get('set-cookie')!.split(';')[0] };
 
-  // Admin with 0 items to confirm: Add primary button, muted badge 0, user chip <details>, no repeated page-header
+  // Admin with 0 items to confirm: Add primary button, To confirm hidden at 0, user chip <details>, no repeated page-header
   const feed0 = await (await req('/', { headers: aCookie })).text();
   expect(feed0).toContain('<a href="/add" class="btn btn-primary btn-sm');
-  expect(feed0).toContain('To confirm <span class="badge bg-secondary-lt ms-1" aria-label="To confirm count">0</span>');
+  expect(feed0).not.toContain('href="/confirm"');
+  expect(feed0).not.toContain('aria-label="To confirm count"');
   expect(feed0).toContain('<details class="memex-user-menu">');
   expect(feed0).toContain('>B</span>');
   expect(feed0).toContain('<span>boss</span>');
@@ -1391,7 +1392,7 @@ test('nav shell: Add button, To confirm admin-only badge, no-JS user chip dropdo
   const fFeedRes = await fReq('/', { headers: fCookie });
   expect(fFeedRes.status).toBe(200);
   const fFeedHtml = await fFeedRes.text();
-  expect(fFeedHtml).toContain('To confirm');
+  expect(fFeedHtml).not.toContain('href="/confirm"');
   expect(fFeedHtml).not.toContain('aria-label="To confirm count"');
   await core.close();
 });
@@ -1535,7 +1536,7 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   // 2. Feed has Tabler SVG icons, hover/focus card actions for admin, Show archived switch, NO raw ★/👍/👎
   const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
   expect(feedHtml).toContain('/assets/memex.js');
-  expect(feedHtml).toContain('data-tip="Include archived items"');
+  expect(feedHtml).toContain('data-tip="Include archived"');
   expect(feedHtml).toContain('Archived</a>');
   expect(feedHtml).toContain('memex-card-actions');
   expect(feedHtml).toContain('icon-tabler-plus');
@@ -1577,7 +1578,7 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
 
   // Non-admin client cannot see Show archived switch or archived items even with ?archived=true
   const clientFeed = await (await req('/?archived=true', { headers: clientCookie })).text();
-  expect(clientFeed).not.toContain('data-tip="Include archived items"');
+  expect(clientFeed).not.toContain('data-tip="Include archived"');
   expect(clientFeed).not.toContain(`href="/item/${a.id}"`);
   expect(clientFeed).not.toContain('memex-card-actions');
 
@@ -2086,7 +2087,10 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
   expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings"');
   const clientFeed = await (await req('/', { headers: clientCookie })).text();
-  expect(clientFeed).not.toContain('aria-label="Settings"');
+  expect(clientFeed).toContain('aria-label="Settings"');
+  expect(clientFeed).toContain('href="/status"');
+  expect(clientFeed).not.toContain('href="/config/categories"');
+  expect(clientFeed).not.toContain('href="/users"');
 
   // (E): clickable tag chips on card and item page, preserving other filters, repeatable AND, removable chip in top row
   expect(cardA).toContain('href="/?source=note&amp;tag=machine-learning"');
@@ -2139,10 +2143,10 @@ test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, so
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
 
-  // (F) Single panel toggle in navbar before logo, no search-row menu-2 button
+  // (F) Panel collapse inside panel + expand handle, no search-row menu-2 button
   const feedHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
   expect(feedHtml).toContain('data-mx-panel-toggle');
-  expect(feedHtml).toContain('data-tip="Toggle panel (Ctrl+B)"');
+  expect(feedHtml).toContain('data-tip="Hide panel (Ctrl+B)"');
   expect(feedHtml).not.toContain('aria-label="Open filters"');
 
   // (H) Full width toggle + server-side mx_wide=1
@@ -2267,9 +2271,10 @@ test('panel-toggle-fix: SVGElement click handled via Element, capture-phase wind
   const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
 
   const html = await (await req('/', { headers: { cookie: sidCookie } })).text();
-  expect(html).toContain('mx-panel-btn');
-  expect(html).toContain('mx-icon-collapse');
-  expect(html).toContain('mx-icon-expand');
+  expect(html).toContain('mx-panel-collapse');
+  expect(html).toContain('mx-panel-expand');
+  expect(html).toContain('icon-tabler-layout-sidebar-left-collapse');
+  expect(html).toContain('icon-tabler-layout-sidebar-left-expand');
 
   const mjs = await (await req('/assets/memex.js')).text();
   expect(mjs).toContain('if (!(t instanceof Element)) return;');
@@ -2299,7 +2304,7 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(defHtml).toContain('Fresh Note');
   expect(defHtml).not.toContain('Old Note');
   expect(defHtml.indexOf('data-shortcuts-open')).toBeLessThan(defHtml.indexOf('href="/add"'));
-  expect(defHtml).toContain('data-tip="Include archived items"');
+  expect(defHtml).toContain('data-tip="Include archived"');
   expect(defHtml).toContain('data-mx-scope-switch');
   expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
   expect(defHtml).toContain('data-tip="More periods">…<');
@@ -2506,6 +2511,90 @@ test('item-render: page/link safe Markdown, parent title link (visibility-checke
   expect(clientLinkHtml).toContain('<h3>Notes</h3>');
   expect(clientLinkHtml).toContain(`<strong>Part of:</strong> <a href="/item/${privParent.id}" class="alert-link">#${privParent.id}</a>`);
   expect(clientLinkHtml).not.toContain('Secret Private Parent Title');
+
+  await core.close();
+});
+
+test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear menu with Sources/Status, hidden To confirm at 0, panel collapse/expand', async () => {
+  const { core, req, admin, client } = await setup();
+  const login = async (tok: string) => {
+    const r = await req('/login', { method: 'POST', body: new URLSearchParams({ token: tok }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+    return { cookie: r.headers.get('set-cookie')!.split(';')[0] };
+  };
+  const aCookie = await login(admin);
+  const cCookie = await login(client);
+
+  // 1. Feed HTML: flush .mx-filter-bar (not wrapped in .card), icon-only Starred & Archived toggles, mobile menu keeps text labels
+  const feed = await (await req('/', { headers: aCookie })).text();
+  expect(feed).toContain('<div class="mx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">');
+  expect(feed).toContain('aria-label="Starred only" data-tip="Starred only"');
+  expect(feed).toContain('aria-label="Include archived" data-tip="Include archived"');
+  expect(feed).toContain('Starred</a>');
+  expect(feed).toContain('Archived</a>');
+
+  // Active states use filled icons (star-filled, archive-filled) and btn-warning / btn-primary
+  const activeFeed = await (await req('/?starred=true&archived=true', { headers: aCookie })).text();
+  expect(activeFeed).toContain('btn-warning" aria-pressed="true" aria-label="Starred only"');
+  expect(activeFeed).toContain('btn-primary" aria-pressed="true" aria-label="Include archived"');
+  expect(activeFeed).toContain('icon-tabler-archive');
+
+  // 2. Panel toggle removed from navbar; collapse inside panel + expand handle outside navbar with data-tip-pos="right"
+  const headerPart = feed.slice(feed.indexOf('<header'), feed.indexOf('</header>'));
+  expect(headerPart).not.toContain('mx-panel-btn');
+  expect(feed).toContain('class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-collapse d-none d-xl-inline-flex" data-mx-panel-toggle');
+  expect(feed).toContain('data-tip="Hide panel (Ctrl+B)" data-tip-pos="right"');
+  expect(feed).toContain('class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-expand" data-mx-panel-toggle');
+  expect(feed).toContain('data-tip="Show panel (Ctrl+B)" data-tip-pos="right"');
+
+  // 3. Main nav keeps Feed only when To confirm is 0; Sources & Status live in gear menu in order with divider
+  const navUl = feed.slice(feed.indexOf('<ul class="navbar-nav">'), feed.indexOf('</ul>', feed.indexOf('<ul class="navbar-nav">')));
+  expect(navUl).toContain('href="/"');
+  expect(navUl).not.toContain('href="/confirm"');
+  // /confirm is still reachable directly by URL
+  expect((await req('/confirm', { headers: aCookie })).status).toBe(200);
+
+  const gearStart = feed.indexOf('aria-label="Settings"');
+  const gearSlice = feed.slice(gearStart, feed.indexOf('</details>', gearStart));
+  const posSrc = gearSlice.indexOf('href="/sources"');
+  const posSt = gearSlice.indexOf('href="/status"');
+  const posDiv = gearSlice.indexOf('dropdown-divider');
+  const posCat = gearSlice.indexOf('href="/config/categories"');
+  const posUsr = gearSlice.indexOf('href="/users"');
+  const posGrp = gearSlice.indexOf('href="/groups"');
+  expect(posSrc).toBeGreaterThan(-1);
+  expect(posSt).toBeGreaterThan(posSrc);
+  expect(posDiv).toBeGreaterThan(posSt);
+  expect(posCat).toBeGreaterThan(posDiv);
+  expect(posUsr).toBeGreaterThan(posCat);
+  expect(posGrp).toBeGreaterThan(posUsr);
+
+  // Gear is highlighted on /sources and /status
+  for (const p of ['/sources', '/status', '/config/categories', '/users', '/groups']) {
+    const pHtml = await (await req(p, { headers: aCookie })).text();
+    expect(pHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings"');
+  }
+
+  // Non-admin client gets gear with ONLY Status (no Sources, no divider, no admin entries); reader gets NO gear
+  const cFeed = await (await req('/', { headers: cCookie })).text();
+  const cGearStart = cFeed.indexOf('aria-label="Settings"');
+  expect(cGearStart).toBeGreaterThan(-1);
+  const cGear = cFeed.slice(cGearStart, cFeed.indexOf('</details>', cGearStart));
+  expect(cGear).toContain('href="/status"');
+  expect(cGear).not.toContain('href="/sources"');
+  expect(cGear).not.toContain('dropdown-divider');
+  expect(cGear).not.toContain('href="/users"');
+
+  const { userBlock } = await import('./admin');
+  const rBlock = userBlock({ name: 'feeds', role: 'reader' }, () => 'tok', '/');
+  expect(rBlock).not.toContain('aria-label="Settings"');
+
+  // 4. CSS & JS assets contain downward tip rules, right tip rules, and positionTip clamping
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('header.navbar .mx-tip[data-tip]::after');
+  expect(css).toContain('.mx-filter-bar .mx-tip[data-tip]::after');
+  expect(css).toContain('.mx-tip[data-tip-pos="right"]::after');
+  const js = await (await req('/assets/memex.js')).text();
+  expect(js).toContain('function positionTip');
 
   await core.close();
 });

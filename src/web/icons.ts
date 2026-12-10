@@ -38,7 +38,7 @@ export type IconName =
   | 'check'
   | 'help';
 
-export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down']);
+export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down', 'archive']);
 
 export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'star', filled: false },
@@ -50,6 +50,7 @@ export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'eye', filled: false },
   { name: 'eye-off', filled: false },
   { name: 'archive', filled: false },
+  { name: 'archive', filled: true },
   { name: 'archive-off', filled: false },
   { name: 'trash', filled: false },
   { name: 'plus', filled: false },
