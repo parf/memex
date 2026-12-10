@@ -137,9 +137,12 @@ const MEMEX_CSS = `.memex-body {
   opacity: 1;
 }
 .memex-card-selected {
+  position: relative;
+  z-index: 1;
   outline: 2px solid var(--tblr-primary);
   outline-offset: -2px;
-  background-color: var(--tblr-bg-surface-secondary);
+  box-shadow: inset 4px 0 0 var(--tblr-primary);
+  background-color: var(--tblr-primary-lt);
 }
 .memex-modal-open {
   display: block;
@@ -258,6 +261,14 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     card.classList.add('memex-card-selected');
     if (typeof card.scrollIntoView === 'function') {
       card.scrollIntoView({ block: 'nearest' });
+    }
+    var target = card.querySelector('[data-shortcut-open]');
+    if (!(target instanceof HTMLElement)) {
+      if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+      target = card;
+    }
+    if (typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch (_err) { target.focus(); }
     }
     return card;
   }
