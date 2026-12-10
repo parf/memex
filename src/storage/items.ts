@@ -747,17 +747,28 @@ async function insertOriginal(q: Q, itemId: number, hash: string, o: NewItem['or
     [itemId, o.bytes, o.bytes.length, o.truncated, JSON.stringify(o.meta ?? {}), hash]);
 }
 
-/** A newer version of the item replaces the pending job: one job per item and step (Enrichment.md). */
+/**
+ * A newer version of the item replaces the pending job: one job per item and step (Enrichment.md).
+ * H24: a job held by a still-waiting estimate stays held when requeued without heldBy (an ingest
+ * update or a plain jobs.add must never release paid work); a running job is marked to rerun, and
+ * Jobs.finish sends that rerun back to held while its estimate is waiting.
+ */
 export async function requeue(q: Q, itemId: number, step: string, priority = 0, heldBy: number | null = null): Promise<void> {
   const fresh = heldBy ? 'held' : 'ready';
   await q.query(
     `insert into jobs(item_id,step,priority,state,estimate_id) values($1,$2,$3,$4,$5)
-     on conflict(item_id,step) do update set state = case when jobs.state='running' then jobs.state else $4 end,
+     on conflict(item_id,step) do update set state = case
+         when jobs.state='running' then jobs.state
+         when $5::bigint is null and jobs.state='held' and ${WAITING_ESTIMATE} then 'held'
+         else $4 end,
        estimate_id = coalesce($5, jobs.estimate_id),
        attempts = case when jobs.state='running' then jobs.attempts else 0 end, run_after=now(), error=null, wait_reason=null, updated_at=now(),
        result = case when jobs.state='running' then jsonb_build_object('rerun', true) else jobs.result end`,
     [itemId, step, priority, fresh, heldBy]);
 }
+
+/** SQL: the job row's estimate is still waiting for a confirm (H24). */
+export const WAITING_ESTIMATE = `exists (select 1 from estimates e where e.id = jobs.estimate_id and e.state = 'waiting')`;
 
 /** A job to write with an item: heldBy = the estimate that holds this paid job until confirmed (H24). */
 export interface JobSpec { step: string; priority?: number; heldBy?: number | null }
