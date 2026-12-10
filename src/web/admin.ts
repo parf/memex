@@ -3,6 +3,7 @@
 // token (H33), and every refusal comes from the API's roles, not from what is shown here.
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
+import { displaySourceTitle } from '../core/sources.js';
 import { icon } from './icons.js';
 
 export interface Who { name: string; role: string; sees_private?: boolean; may_research?: boolean }
@@ -165,8 +166,13 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
     <div class="col-auto"><button class="btn btn-primary">Set</button></div></form>
     <div class="form-hint mt-2">Paid model and fetch calls stop for the day at the limit; 0 stops them now.</div></div>`) : '';
   if (!admin) return top + queues;
+  const titleOf = new Map<string, string>();
+  for (const s of st.sources ?? []) {
+    titleOf.set(s.name, displaySourceTitle(s.name, s.settings?.title));
+  }
+  const srcName = (name: string) => titleOf.get(name) ?? displaySourceTitle(name);
   const byDay = new Map<string, { items: number; sources: string[] }>();
-  for (const a of st.arrivals ?? []) { const d = byDay.get(a.day) ?? { items: 0, sources: [] }; d.items += a.items; d.sources.push(`${a.source} ${a.items}`); byDay.set(a.day, d); }
+  for (const a of st.arrivals ?? []) { const d = byDay.get(a.day) ?? { items: 0, sources: [] }; d.items += a.items; d.sources.push(`${srcName(a.source)} ${a.items}`); byDay.set(a.day, d); }
   const cost = new Map<string, number>();
   for (const u of usage?.days ?? []) cost.set(u.day, (cost.get(u.day) ?? 0) + Number(u.cost_usd));
   const days = [...new Set([...byDay.keys(), ...cost.keys()])].sort().reverse();
@@ -175,11 +181,11 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
     <tbody>${days.map(d => { const a = byDay.get(d); const c = cost.get(d) ?? 0; return `<tr><td>${esc(d)}</td><td>${esc(a?.items ?? 0)}</td><td class="text-secondary small">${esc((a?.sources ?? []).join(', '))}</td><td>${esc(usd(c))}</td><td>${a?.items ? esc(usd(c / a.items)) : '—'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="text-secondary">Nothing arrived.</td></tr>'}</tbody></table></div>`);
   const sources = card('Sources', `<div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models allowed</th><th>last run</th><th>last error</th></tr></thead>
-    <tbody>${(st.sources ?? []).map((s: any) => `<tr><td class="fw-medium">${esc(s.name)}</td><td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td>${s.enabled ? 'on' : 'paused'}</td><td>${yesNo(s.external_models)}</td><td class="text-secondary small">${day(s.last_run)}</td><td class="text-danger small">${esc(s.last_error ?? '')}</td></tr>`).join('')}</tbody></table></div>`);
+    <tbody>${(st.sources ?? []).map((s: any) => { const t = srcName(s.name); return `<tr><td class="fw-medium">${esc(t)}${t !== s.name ? `<div class="text-secondary small">${esc(s.name)}</div>` : ''}</td><td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td>${s.enabled ? 'on' : 'paused'}</td><td>${yesNo(s.external_models)}</td><td class="text-secondary small">${day(s.last_run)}</td><td class="text-danger small">${esc(s.last_error ?? '')}</td></tr>`; }).join('')}</tbody></table></div>`);
   const parked = card('Parked jobs', (st.parked ?? []).length ? `<div class="list-group list-group-flush">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div><div class="card-footer"><a href="/confirm">Retry or drop on To confirm</a></div>` : '<div class="card-body text-secondary">None.</div>');
   const folders = (st.folders ?? []).length ? card('Folders (FileScan)', `<div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>source</th><th>FileScan</th><th>mode</th><th>tracked</th><th>items here</th><th>drift</th><th>pending</th><th>checked</th></tr></thead>
-    <tbody>${st.folders.map((f: any) => `<tr><td class="fw-medium">${esc(f.source)}</td>
+    <tbody>${st.folders.map((f: any) => `<tr><td class="fw-medium">${esc(srcName(f.source))}</td>
       <td>${f.paused ? `<span class="badge bg-red-lt">paused</span> <span class="small">${esc(f.paused.reason)}</span><div class="form-hint">Deletes are held: check the folder, then run <code>scan confirm:true</code> on ${esc(f.agent)}.</div>`
         : f.answered_at ? '<span class="badge bg-green-lt">running</span>' : '<span class="text-secondary">not checked yet</span>'}${f.error ? `<div class="text-danger small">${esc(f.error)}</div>` : ''}</td>
       <td class="small">${esc(f.effective_mode ?? '—')}</td><td>${esc(f.tracked ?? '—')}</td><td>${esc(f.items)}</td>

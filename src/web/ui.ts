@@ -11,6 +11,7 @@ import { sha256 } from '../access/access.js';
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import { bodySnippet } from '../models/guard.js';
 import { ITEM_KINDS, ROUTES } from '../core/model.js';
+import { displaySourceTitle } from '../core/sources.js';
 import { normTag, normTags } from '../core/tags.js';
 import { isShortRequest } from '../research/marker.js';
 import { assetUrl, serveAsset } from './assets.js';
@@ -814,7 +815,7 @@ function facetPanel(
         dot = `<span class="mx-src-dot ${cls}" title="Source ${lbl}" aria-label="Source ${lbl}"></span>`;
       }
     }
-    return { value: b.name, label: b.title || b.name, count: b.count, prefixHtml: dot };
+    return { value: b.name, label: displaySourceTitle(b.name, b.title), count: b.count, prefixHtml: dot };
   });
 
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
@@ -1067,7 +1068,7 @@ function hits(
     const shownTags = tags.slice(0, 2).map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('');
     const moreTags = tags.length > 2 ? `<span class="badge bg-secondary-lt">+${tags.length - 2}</span>` : '';
     const catsHtml = catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : []);
-    const sourceLabel = h.source_title || h.source;
+    const sourceLabel = displaySourceTitle(h.source, h.source_title);
     const fullTs = String(h.created_at ?? '');
     const relDate = relativeDate(fullTs);
 
@@ -1169,7 +1170,7 @@ function itemView(
     <span class="badge bg-azure-lt">${esc(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
     ${curRoute ? `<span class="badge bg-purple-lt">${esc(curRoute)}</span>` : ''}
-    <span>from <strong>${esc(it.source_title || it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
+    <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
     ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
@@ -1208,7 +1209,9 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string): stri
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
   const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`);
-  const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(e.source)}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
+  const titleBySource = new Map<string, string>();
+  for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
+  const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
   const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
   const heldRows = held.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${f({ item: x.id, action: 'purge' }, 'Purge', 'btn btn-danger btn-sm')}</div></div>`);
   return card('Research suggestions', s, 'None.') +

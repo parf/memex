@@ -2,6 +2,7 @@
 // It never opens the database. Words become the same commands the bus takes; options that text cannot
 // carry (settings, the external-models answer) are sent as a JSON command.
 import { parseCommand, type Command } from '../bus/commands.js';
+import { displaySourceTitle } from '../core/sources.js';
 
 export const CLI_HELP = `memex <command> [options]
   add <text> [--research]                 keep a note
@@ -226,7 +227,7 @@ export function format(op: string, data: any): string {
     const sum = data.extra?.enrich?.summarize;
     const typed = Boolean(data.extra?.title_by_person || data.extra?.link?.title);
     const title = (typed ? data.title : (sum?.title || data.title)) || '(no title)';
-    return [`#${data.id} ${data.kind} from ${data.source}${data.author ? ` by ${data.author}` : ''} — ${title}`, data.url ?? '',
+    return [`#${data.id} ${data.kind} from ${displaySourceTitle(data.source, data.source_title)}${data.author ? ` by ${data.author}` : ''} — ${title}`, data.url ?? '',
       sum ? `\n${sum.title}\n${sum.summary}` : '', data.extra?.research ? `research: ${data.extra.research.state}` : '', '', data.body].filter(x => x !== '').join('\n');
   }
   if (op === 'original') return data.text ?? `(binary, ${data.size} bytes)`;
