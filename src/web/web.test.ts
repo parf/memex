@@ -2269,3 +2269,65 @@ test('panel-toggle-fix: SVGElement click handled via Element, capture-phase wind
   expect(mjs).toContain("window.matchMedia('(min-width: 1200px)')");
   await core.close();
 });
+
+test('item-render: page/link safe Markdown, parent title link (visibility-checked), and no kind/route badge noise', async () => {
+  const { core, req, admin, client } = await setup();
+  const adminLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const adminCookie = { cookie: adminLogin.headers.get('set-cookie')!.split(';')[0] };
+  const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
+  const raw = new TextEncoder().encode('x');
+
+  // Public parent + public child page with Markdown and raw HTML
+  const pubParent = await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'ir-pub-parent', contentHash: 'h-ir-1',
+    title: 'Research: Oolong Tea', body: '## Summary\nReport body.',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const pubPage = await core.store.items.store({
+    kind: 'page', source: 'research', sourceKey: 'https://tea.example/page', contentHash: 'h-ir-2',
+    title: 'Oolong Guide', body: '## Brewing\n\nSteep **lightly** with [docs](https://tea.example/docs) <script>alert(1)</script>',
+    url: 'https://tea.example/page', parentId: pubParent.id,
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  await core.store.items.setRoute(pubPage.id, 'content', { by: 'test' });
+
+  // Private parent + public child page -> non-private client must see "#id", admin sees title
+  const privParent = await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'ir-priv-parent', contentHash: 'h-ir-3',
+    title: 'Secret Private Parent Title', body: 'Secret body.',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const childOfPriv = await core.store.items.store({
+    kind: 'link', source: 'link', sourceKey: 'https://tea.example/link', contentHash: 'h-ir-4',
+    title: 'Linked Reference', body: '### Notes\n\n- point one\n- [safe](https://tea.example/safe)',
+    url: 'https://tea.example/link', parentId: privParent.id,
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+
+  // 1. Page renders safe Markdown, shows parent title, has kind icon tooltip, no kind/route pill badges
+  const pageHtml = await (await req(`/item/${pubPage.id}`, { headers: adminCookie })).text();
+  expect(pageHtml).toContain('<div class="memex-md">');
+  expect(pageHtml).toContain('<h2>Brewing</h2>');
+  expect(pageHtml).toContain('<strong>lightly</strong>');
+  expect(pageHtml).toContain('<a href="https://tea.example/docs" rel="noopener noreferrer">docs</a>');
+  expect(pageHtml).not.toContain('<script>alert(1)</script>');
+  expect(pageHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(pageHtml).toContain(`<strong>Part of:</strong> <a href="/item/${pubParent.id}" class="alert-link">Research: Oolong Tea</a>`);
+  expect(pageHtml).toContain('class="mx-kind-icon mx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="Web page"');
+  expect(pageHtml).not.toContain('<span class="badge bg-azure-lt">page</span>');
+  expect(pageHtml).not.toContain('<span class="badge bg-purple-lt">content</span>');
+  expect(pageHtml).toContain('<select id="item-route"');
+
+  // 2. Link renders safe Markdown; admin sees private parent title, client falls back to "#id"
+  const adminLinkHtml = await (await req(`/item/${childOfPriv.id}`, { headers: adminCookie })).text();
+  expect(adminLinkHtml).toContain('<h3>Notes</h3>');
+  expect(adminLinkHtml).toContain(`<strong>Part of:</strong> <a href="/item/${privParent.id}" class="alert-link">Secret Private Parent Title</a>`);
+
+  const clientLinkHtml = await (await req(`/item/${childOfPriv.id}`, { headers: clientCookie })).text();
+  expect(clientLinkHtml).toContain('<h3>Notes</h3>');
+  expect(clientLinkHtml).toContain(`<strong>Part of:</strong> <a href="/item/${privParent.id}" class="alert-link">#${privParent.id}</a>`);
+  expect(clientLinkHtml).not.toContain('Secret Private Parent Title');
+
+  await core.close();
+});
