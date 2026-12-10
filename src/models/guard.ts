@@ -42,14 +42,13 @@ function contentWords(s: string): string[] {
   return filtered.length ? filtered : words;
 }
 
-/** Split text into sentences on . ! ? … 。 ！ ？ or newlines. */
-export function splitSentences(text: string): string[] {
-  const t = text.trim();
-  if (!t) return [];
+const ABBREV_END = /(?:^|[\s(\["'])(?:e\.g|i\.e|dr|mr|mrs|ms|prof|sr|jr|st|vs|etc|fig|no|vol|approx|est|inc|ltd|corp|dept|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.$/i;
+
+function splitSentencesFallback(text: string): string[] {
   const out: string[] = [];
   let cur = '';
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (ch === '\n') {
       if (cur.trim()) out.push(cur.trim());
       cur = '';
@@ -57,7 +56,7 @@ export function splitSentences(text: string): string[] {
     }
     cur += ch;
     if (/[.!?…？！。]/.test(ch)) {
-      const next = t[i + 1];
+      const next = text[i + 1];
       if (next === undefined || /\s/.test(next)) {
         if (cur.trim()) out.push(cur.trim());
         cur = '';
@@ -68,9 +67,48 @@ export function splitSentences(text: string): string[] {
   return out;
 }
 
+/**
+ * Split text into sentences using Intl.Segmenter (granularity: 'sentence') with a small
+ * abbreviation-rejoin pass (e.g., Dr., Nov., etc.), falling back to regex when unavailable.
+ */
+export function splitSentences(text: string, locale?: string): string[] {
+  const t = text.trim();
+  if (!t) return [];
+  let raw: string[];
+  const Seg = (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
+  if (typeof Seg === 'function') {
+    const seg = new Seg(locale || 'en', { granularity: 'sentence' });
+    raw = [];
+    for (const line of t.split(/\r?\n+/)) {
+      const trimmedLine = line.trim();
+      if (!trimmedLine) continue;
+      for (const part of seg.segment(trimmedLine)) {
+        const s = part.segment.trim();
+        if (!s) continue;
+        // UAX #29 SB8 does not break when a new sentence starts with currency/number + lowercase (e.g. "invoice. $412 is...")
+        const pieces = s.split(/(?<=\p{L}{3}\.)\s+(?=[$€£¥₹\d])/u);
+        for (const piece of pieces) if (piece.trim()) raw.push(piece.trim());
+      }
+    }
+  } else {
+    raw = splitSentencesFallback(t);
+  }
+  // Rejoin segments cut at common abbreviations (e.g., Dr., Nov., etc.) or unclosed parens
+  const out: string[] = [];
+  for (const s of raw) {
+    const prev = out[out.length - 1];
+    if (prev && (ABBREV_END.test(prev) || (prev.includes('(') && !prev.includes(')') && prev.endsWith('.')))) {
+      out[out.length - 1] = `${prev} ${s}`;
+    } else {
+      out.push(s);
+    }
+  }
+  return out;
+}
+
 /** The first sentence of a summary (used to judge front-loading). */
-export function firstSentence(text: string): string {
-  return splitSentences(text)[0] ?? '';
+export function firstSentence(text: string, locale?: string): string {
+  return splitSentences(text, locale)[0] ?? '';
 }
 
 function isSubstantive(text: string): boolean {
