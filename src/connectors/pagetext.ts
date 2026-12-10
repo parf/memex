@@ -28,7 +28,7 @@ export function tidy(text: string): string {
   const out: string[] = [];
   let fence = false;
   for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (/^\s*```/.test(raw)) { fence = !fence; out.push(raw.trimEnd()); continue; }
+    if (FENCE_RE.test(raw)) { fence = !fence; out.push(raw.trimEnd()); continue; }
     if (fence) { out.push(raw.trimEnd()); continue; }
     // indentation of 2+ is kept (nested lists); inside a line, a run of spaces or tabs is one space
     const lead = /^[ \t\u00a0]*/.exec(raw)![0];
@@ -68,10 +68,25 @@ export function resplit(line: string): string {
  * breaks put back into a line that lost them (resplit); code fences kept as they are.
  */
 export function cleanMarkdown(md: string): string {
-  const parts = md.replace(/\r\n?/g, '\n').split(/(^\s*```[^\n]*\n[\s\S]*?^\s*```[^\n]*$)/m);
-  return tidy(parts.map((p, i) => i % 2 ? p : decodeEntities(p.replace(TAG_RE, ' ').replace(OPEN_FRAGMENT_RE, ' '))
+  // one pass over the lines: a line starting with ``` or ~~~ opens or closes a fence; an unclosed fence
+  // runs to the end (linear, whatever the page holds)
+  const out: string[] = [];
+  let prose: string[] = [], fence = false;
+  const flush = () => { if (prose.length) out.push(cleanProse(prose.join('\n'))); prose = []; };
+  for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
+    if (FENCE_RE.test(line)) { if (!fence) flush(); fence = !fence; out.push(line); continue; }
+    if (fence) out.push(line); else prose.push(line);
+  }
+  flush();
+  return tidy(out.join('\n'));
+}
+
+const FENCE_RE = /^\s*(```|~~~)/;
+
+function cleanProse(p: string): string {
+  return decodeEntities(p.replace(TAG_RE, ' ').replace(OPEN_FRAGMENT_RE, ' '))
     .replace(/\\([*_#[\]()`!>|.+\-~{}])/g, '$1')
-    .split('\n').map(l => resplit(l.replace(/[ \t]+/g, ' ').trim())).join('\n')).join(''));
+    .split('\n').map(l => resplit(l.replace(/[ \t]+/g, ' ').trim())).join('\n');
 }
 
 /** HTML to Markdown text with a real parser. */

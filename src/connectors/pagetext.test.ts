@@ -153,3 +153,17 @@ test('pages repair: counts the broken pages (free), go fetches them again; new t
   expect(cliRequest(['pages', 'repair', 'go']).cmd).toEqual({ op: 'repairpages', args: { go: true } });
   await s.close();
 });
+
+test('cleanMarkdown is linear: 5,000 unclosed fences in 200k characters; an unclosed fence runs to the end; ~~~ fences too', () => {
+  const hostile = ('```\nx \\* y\n').repeat(5000).padEnd(200_000, 'z');
+  const t0 = performance.now();
+  cleanMarkdown(hostile);
+  expect(performance.now() - t0).toBeLessThan(200);
+  // the old split regex was quadratic here: ^\s* runs over every following blank line before an unclosed fence
+  const blanks = '\n'.repeat(60_000) + '```x\n' + 'z'.repeat(1000);
+  const t1 = performance.now();
+  cleanMarkdown(blanks);
+  expect(performance.now() - t1).toBeLessThan(200);
+  expect(cleanMarkdown('a \\*b\\*\n```\n\\*kept\\*')).toBe('a *b*\n```\n\\*kept\\*');
+  expect(cleanMarkdown('~~~\n\\*kept\\*\n~~~\nafter \\*x\\*')).toBe('~~~\n\\*kept\\*\n~~~\nafter *x*');
+});
