@@ -348,6 +348,26 @@ const MEMEX_CSS = `.memex-body {
   min-inline-size: 36px;
   min-block-size: 36px;
 }
+.mx-card-footer {
+  position: relative;
+}
+.mx-card-footer-acts {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  padding-left: 0.75rem;
+  pointer-events: none;
+}
+.mx-card-footer-acts .mx-act-pressed {
+  pointer-events: auto;
+}
+.mx-card:hover .mx-card-footer-acts,
+.mx-card:focus-within .mx-card-footer-acts,
+.mx-card.memex-card-selected .mx-card-footer-acts {
+  pointer-events: auto;
+  background: var(--tblr-card-bg, var(--tblr-bg-surface));
+}
 .mx-card .mx-vote-idle {
   opacity: 0;
   transition: opacity 0.12s ease-in-out;
@@ -357,7 +377,14 @@ const MEMEX_CSS = `.memex-body {
 .mx-card.memex-card-selected .mx-vote-idle {
   opacity: 1;
 }
-@media (hover: none), (any-pointer: coarse) {
+@media (hover: none) and (pointer: coarse) {
+  .mx-card-footer-acts {
+    position: static;
+    transform: none;
+    padding-left: 0;
+    pointer-events: auto;
+    background: transparent;
+  }
   .memex-card-actions,
   .mx-card .mx-vote-idle {
     opacity: 1;
