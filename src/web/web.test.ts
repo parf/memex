@@ -138,7 +138,9 @@ test('runs op and web pages show the sum of a run\'s research and fetch usage en
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
   const reqHtml = await (await req(`/item/${reqId}`, { headers: cookie })).text();
-  expect(reqHtml).toContain(`run ${runId}: done, 0.0011 USD — <a href="/item/${rep.id}">report</a>`);
+  expect(reqHtml).toContain(`Research report: <a href="/item/${rep.id}" class="fw-medium">Research: oolong</a>`);
+  expect(reqHtml).toContain(`(#${rep.id})`);
+  expect(reqHtml).toContain('$0.0011');
   const repHtml = await (await req(`/item/${rep.id}`, { headers: cookie })).text();
   expect(repHtml).toContain('cost: 0.0011 USD');
   await core.close();
@@ -2331,6 +2333,117 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   const css = await (await req('/assets/memex.css')).text();
   expect(css).toContain('--mx-title-unread: #1a56a8');
   expect(css).toContain('--mx-title-unread: #6ea8fe');
+
+  await core.close();
+});
+
+test('research visibility: backfilled legacy report, all pending/failed/not-allowed states, admin Retry, and feed badges', async () => {
+  const { core, req, admin } = await setup();
+  const { ingest } = await import('../ingest/ingest');
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const notePol = { name: 'note', owner: 'owner', visibility: 'private' as const, externalModels: true, acceptsResearch: false };
+  const resPol = { name: 'research', owner: 'owner', visibility: 'private' as const, externalModels: true, acceptsResearch: false };
+  const opts = { maxOriginalBytes: 1e6 };
+
+  // 1. Legacy research job (no research_runs row, no parent_id/url on report) -> backfilled
+  const legacyReq = await ingest(core.store, {
+    kind: 'note', source: 'note', sourceKey: 'rv-legacy-req', title: 'Check https://legacy.example.org/tool',
+    text: 'https://legacy.example.org/tool check this out', original: new TextEncoder().encode('l'),
+  }, notePol, opts);
+  const legacyRep = await ingest(core.store, {
+    kind: 'report', source: 'research', sourceKey: 'rv-legacy-rep', title: 'Research: Legacy Tool',
+    text: '## Summary\nGood tool [1].', original: new TextEncoder().encode('r'),
+  }, resPol, opts);
+  const citedPage = await ingest(core.store, {
+    kind: 'page', source: 'research', sourceKey: 'https://docs.example.org/tool', title: 'Tool Docs',
+    text: 'Docs body', url: 'https://docs.example.org/tool', parentId: legacyRep.id!, original: new TextEncoder().encode('p'),
+  }, resPol, opts);
+  await core.store.db.query(
+    `insert into jobs(item_id, step, state, result) values($1, 'research', 'done', $2::jsonb)`,
+    [legacyReq.id!, JSON.stringify({ report_item: legacyRep.id! })],
+  );
+  await core.store.runs.backfill();
+
+  const legacyHtml = await (await req(`/item/${legacyReq.id}`, { headers: cookie })).text();
+  expect(legacyHtml).toContain('Research report:');
+  expect(legacyHtml).toContain(`href="/item/${legacyRep.id}"`);
+  expect(legacyHtml).toContain(`(#${legacyRep.id})`);
+  expect(legacyHtml).toContain('1 page');
+  expect(legacyHtml).toContain(`href="/item/${citedPage.id}"`);
+  expect(legacyHtml).toContain('Tool Docs');
+
+  const repHtml = await (await req(`/item/${legacyRep.id}`, { headers: cookie })).text();
+  expect(repHtml).toContain('https://legacy.example.org/tool');
+
+  // 2. Pending / terminal states on /item/N
+  const mkItem = async (key: string, title: string, route = 'research') => {
+    const it = await ingest(core.store, {
+      kind: 'note', source: 'note', sourceKey: key, title, text: title, original: new TextEncoder().encode(key),
+    }, notePol, opts);
+    await core.store.items.setRoute(it.id!, route as any, { by: 'test' });
+    return it.id!;
+  };
+
+  // Queued
+  const queuedId = await mkItem('rv-queued', 'Queued research topic');
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'ready')`, [queuedId]);
+  const queuedHtml = await (await req(`/item/${queuedId}`, { headers: cookie })).text();
+  expect(queuedHtml).toContain('Research queued');
+
+  // Running
+  const runningId = await mkItem('rv-running', 'Running research topic');
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'running')`, [runningId]);
+  const runningHtml = await (await req(`/item/${runningId}`, { headers: cookie })).text();
+  expect(runningHtml).toContain('Researching…');
+
+  // Waiting (daily limit)
+  const waitId = await mkItem('rv-wait', 'Waiting research topic');
+  await core.store.db.query(`insert into jobs(item_id, step, state, wait_reason) values($1, 'research', 'waiting', 'daily_limit')`, [waitId]);
+  const waitHtml = await (await req(`/item/${waitId}`, { headers: cookie })).text();
+  expect(waitHtml).toContain('Waiting: daily limit reached (resumes at 00:00)');
+
+  // Waiting for confirm (suggested)
+  const confirmId = await mkItem('rv-confirm', 'Suggested research topic', 'research-suggested');
+  const confirmHtml = await (await req(`/item/${confirmId}`, { headers: cookie })).text();
+  expect(confirmHtml).toContain('Waiting for your confirm');
+  expect(confirmHtml).toContain('href="/confirm"');
+
+  // Not allowed (external models off)
+  const notAllowedId = await mkItem('rv-notallowed', 'Private mail topic');
+  await core.store.items.mergeExtra(notAllowedId, { research: { state: 'not-allowed', reason: 'external models off' } });
+  const notAllowedHtml = await (await req(`/item/${notAllowedId}`, { headers: cookie })).text();
+  expect(notAllowedHtml).toContain('Not researched: external models off for this source');
+
+  // Failed + admin Retry button -> POST /confirm with back=/item/N requeues job
+  const failedId = await mkItem('rv-failed', 'Failed research topic');
+  const failedJob = await core.store.db.query<{ id: number }>(
+    `insert into jobs(item_id, step, state, error) values($1, 'research', 'failed', 'upstream timeout') returning id`,
+    [failedId],
+  );
+  const failedHtml = await (await req(`/item/${failedId}`, { headers: cookie })).text();
+  expect(failedHtml).toContain('Research failed: upstream timeout');
+  expect(failedHtml).toContain(`name=job value="${failedJob.rows[0].id}"`);
+  expect(failedHtml).toContain(`name=back value="/item/${failedId}"`);
+  expect(failedHtml).toContain('>Retry</button>');
+
+  // Feed card badges with instant .mx-tip reason tooltips
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  expect(feedHtml).toContain('class="badge bg-azure-lt mx-tip" tabindex="0" data-tip="Research queued"');
+  expect(feedHtml).toContain('class="badge bg-warning-lt mx-tip" tabindex="0" data-tip="Daily limit reached (resumes at 00:00)"');
+  expect(feedHtml).toContain('class="badge bg-danger-lt mx-tip" tabindex="0" data-tip="Research failed: upstream timeout"');
+
+  // Submit Retry form -> redirects back to /item/failedId and job becomes ready (Research queued)
+  const fTok = /name=_f value="([^"]+)"/.exec(failedHtml)![1];
+  const retryRes = await req('/confirm', {
+    method: 'POST',
+    headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: fTok, job: String(failedJob.rows[0].id), action: 'retry', back: `/item/${failedId}` }),
+  });
+  expect(retryRes.status).toBe(303);
+  expect(retryRes.headers.get('location')).toBe(`/item/${failedId}`);
+  const afterRetryHtml = await (await req(`/item/${failedId}`, { headers: cookie })).text();
+  expect(afterRetryHtml).toContain('Research queued');
 
   await core.close();
 });

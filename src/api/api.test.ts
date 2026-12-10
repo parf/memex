@@ -290,11 +290,13 @@ test('runs op: hides unviewable report_item and refs from callers without privat
   expect(clientRuns.ok).toBe(true);
   expect(clientRuns.data).toHaveLength(1);
   expect(clientRuns.data[0].report_item).toBeNull();
-  expect(clientRuns.data[0].refs).toEqual([{ item_id: pubRef.id, url: 'https://pub.example/b' }]);
+  expect(clientRuns.data[0].report_title).toBeNull();
+  expect(clientRuns.data[0].refs).toEqual([{ item_id: pubRef.id, url: 'https://pub.example/b', title: 'Public ref' }]);
 
   const adminRuns: any = await api.call(admin, 'runs', { id: req.id });
   expect(adminRuns.ok).toBe(true);
   expect(adminRuns.data[0].report_item).toBe(privRep.id);
+  expect(adminRuns.data[0].report_title).toBe('Private report');
   expect(adminRuns.data[0].refs.map((r: any) => r.item_id)).toEqual([privRef.id, pubRef.id]);
   await store.close();
 });

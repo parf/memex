@@ -138,8 +138,10 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const body = `${r.report}\n\n## Sources\n${sources}${failedBlock}${notes}`;
       const instructions = (r.instructions as { search?: string; pick?: string; write: string } | undefined)
         ?? { write: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) };
+      const reqUrl = requestUrl(it);
       const rep = await ingest(ctx.store, {
         kind: 'report', source: 'research', sourceKey: `run:${run.id}:report`, title: `Research: ${run.subject}`.slice(0, 200), text: body,
+        url: reqUrl ?? undefined,
         original: new TextEncoder().encode(body), parentId: it.id, inheritFrom: it.id,
         extra: { research_run: run.id, request_item: it.id, citations: cites, failed, mode: r.mode, instruction: instructions.write, instructions },
       }, policy, opts);
@@ -173,4 +175,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
 export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: number, how: string, by: string): Promise<void> {
   await ctx.store.items.mergeExtra(itemId, { research: { state: 'queued', how, by } });
   await ctx.store.jobs.add(itemId, 'research', 1);
+}
+
+/** URL carried by a research request: its own url, or the first explicit link in its body/title. */
+export function requestUrl(it: { url?: string | null; body?: string | null; title?: string | null }): string | null {
+  if (it.url) return canonicalUrl(it.url) ?? it.url;
+  const fromBody = explicitLinks(it.body ?? '').urls[0];
+  if (fromBody) return canonicalUrl(fromBody) ?? fromBody;
+  const fromTitle = explicitLinks(it.title ?? '').urls[0];
+  if (fromTitle) return canonicalUrl(fromTitle) ?? fromTitle;
+  return null;
 }

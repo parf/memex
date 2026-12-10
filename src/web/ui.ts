@@ -1190,6 +1190,7 @@ function hits(
     const sourceLabel = displaySourceTitle(h.source, h.source_title);
     const fullTs = String(h.created_at ?? '');
     const relDate = relativeDate(fullTs);
+    const researchBadge = researchStatusBadge(h.research_status);
 
     const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', h.source) : `/?source=${encodeURIComponent(h.source)}`;
     const sourcesBadge = isReport && citeCount !== null
@@ -1215,6 +1216,7 @@ function hits(
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
             ${sourcesBadge}
+            ${researchBadge}
             ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
             ${shownTags}${moreTags}
@@ -1240,6 +1242,119 @@ function hits(
 
 const fmtCost = (c: unknown): string | null =>
   typeof c === 'number' && Number.isFinite(c) ? `${(c > 0 && c < 0.0001 ? c.toFixed(6) : c.toFixed(4))} USD` : null;
+
+const fmtUsdShort = (c: unknown): string | null => {
+  if (typeof c !== 'number' || !Number.isFinite(c) || c <= 0) return null;
+  const fixed = c < 0.001 ? c.toFixed(6) : c.toFixed(4);
+  return `$${Number(fixed)}`;
+};
+
+function shortMonthDay(iso: unknown): string | null {
+  if (typeof iso !== 'string' || !iso) return null;
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return null;
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+function researchStatusBadge(st: { state: string; reason?: string | null } | undefined): string {
+  if (!st || !st.state) return '';
+  const mk = (cls: string, tip: string, label: string) =>
+    `<span class="badge ${cls} mx-tip" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${esc(label)}</span>`;
+  switch (st.state) {
+    case 'ready':
+    case 'queued':
+      return mk('bg-azure-lt', 'Research queued', 'Research queued');
+    case 'running':
+      return mk('bg-azure-lt', 'Researching…', 'Researching…');
+    case 'waiting': {
+      const tip = st.reason === 'daily_limit' ? 'Daily limit reached (resumes at 00:00)' : (st.reason || 'Research waiting');
+      return mk('bg-warning-lt', tip, 'Research waiting');
+    }
+    case 'held':
+    case 'suggested': {
+      const tip = st.reason || 'Waiting for your confirm';
+      return mk('bg-warning-lt', tip, 'Confirm research');
+    }
+    case 'failed': {
+      const tip = st.reason ? `Research failed: ${st.reason}` : 'Research failed';
+      return mk('bg-danger-lt', tip, 'Research failed');
+    }
+    case 'not-allowed': {
+      const tip = st.reason || 'External models off for this source';
+      return mk('bg-secondary-lt', tip, 'Not researched');
+    }
+    default:
+      return '';
+  }
+}
+
+function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: boolean): string {
+  const e = it.extra ?? {};
+  const curRoute: string = it.route ?? '';
+  const job = it.research_job as { id?: number; state: string; wait_reason?: string | null; error?: string | null } | undefined;
+  const er = e.research as { state?: string; reason?: string | null } | undefined;
+  const show = curRoute === 'research' || curRoute === 'research-suggested' || runs.length > 0 || Boolean(job) || Boolean(er);
+  if (!show) return '';
+
+  const doneRuns = runs.filter(r => r.report_item !== null);
+  const parts: string[] = [];
+
+  // Pending / terminal status line
+  let statusHtml = '';
+  let statusCls = 'text-secondary';
+  if (job?.state === 'running') {
+    statusHtml = 'Researching…';
+    statusCls = 'text-azure';
+  } else if (job?.state === 'waiting') {
+    statusHtml = job.wait_reason === 'daily_limit'
+      ? 'Waiting: daily limit reached (resumes at 00:00)'
+      : `Waiting: ${esc(job.wait_reason || 'paused')}`;
+    statusCls = 'text-warning';
+  } else if (job?.state === 'held' || (!job && (er?.state === 'suggested' || (curRoute === 'research-suggested' && doneRuns.length === 0)))) {
+    statusHtml = `Waiting for your confirm · <a href="/confirm">Confirm</a>`;
+    statusCls = 'text-warning';
+  } else if (job?.state === 'failed' || (!job && er?.state === 'failed')) {
+    const shortErr = String(job?.error || er?.reason || 'unknown error').slice(0, 140);
+    const retryForm = isAdmin && job?.id
+      ? ` · <form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=job value="${esc(job.id)}"><input type=hidden name=action value="retry"><input type=hidden name=back value="/item/${it.id}"><button class="btn btn-sm btn-outline-danger py-0 px-2">Retry</button></form>`
+      : '';
+    statusHtml = `Research failed: ${esc(shortErr)}${retryForm}`;
+    statusCls = 'text-danger';
+  } else if (er?.state === 'not-allowed') {
+    statusHtml = 'Not researched: external models off for this source';
+    statusCls = 'text-secondary';
+  } else if (job?.state === 'ready' || (!job && (er?.state === 'queued' || (curRoute === 'research' && doneRuns.length === 0)))) {
+    statusHtml = 'Research queued';
+    statusCls = 'text-azure';
+  } else if (doneRuns.length === 0 && runs.length > 0) {
+    const last = runs[runs.length - 1];
+    statusHtml = `Research ${esc(last.state)}${last.note ? `: ${esc(String(last.note).slice(0, 140))}` : ''}`;
+  }
+
+  if (statusHtml) {
+    parts.push(`<div class="${statusCls} fw-medium${doneRuns.length ? ' mb-2' : ''}">${statusHtml}</div>`);
+  }
+
+  for (const r of doneRuns) {
+    const repTitle = String(r.report_title || r.subject || `Report #${r.report_item}`);
+    const refs: { item_id: number; url: string; title?: string }[] = Array.isArray(r.refs) ? r.refs : [];
+    const pageCount = refs.length || (typeof r.report_citations_count === 'number' ? r.report_citations_count : 0);
+    const meta: string[] = [];
+    if (pageCount > 0) meta.push(`${pageCount} page${pageCount === 1 ? '' : 's'}`);
+    const cost = fmtUsdShort(r.cost_usd);
+    if (cost) meta.push(cost);
+    const dt = shortMonthDay(r.finished_at || r.report_created_at || r.created_at);
+    if (dt) meta.push(dt);
+    const metaStr = meta.length ? ` <span class="text-secondary">· ${esc(meta.join(' · '))}</span>` : '';
+    const refList = refs.length
+      ? `<ul class="mb-0 mt-2 small">${refs.map(ref => `<li><a href="/item/${esc(ref.item_id)}">${esc(ref.title || ref.url)}</a>${ref.title && ref.url && !ref.url.startsWith('memex:') ? ` <span class="text-secondary">${esc(ref.url)}</span>` : ''}</li>`).join('')}</ul>`
+      : '';
+    parts.push(`<div class="mx-research-run"><div>Research report: <a href="/item/${esc(r.report_item)}" class="fw-medium">${esc(repTitle)}</a> <span class="text-secondary">(#${esc(r.report_item)})</span>${metaStr}</div>${refList}</div>`);
+  }
+
+  if (!parts.length) return '';
+  return `<div class="card mb-3"><div class="card-header py-2"><h3 class="card-title h5 mb-0 d-inline-flex align-items-center gap-1">${icon('flask')}Research</h3></div><div class="card-body py-2">${parts.join('<hr class="my-2">')}</div></div>`;
+}
 
 function itemView(
   it: any, related: any[], runs: any[], form: () => string, reportRun: any = null,
@@ -1285,7 +1400,7 @@ function itemView(
   }).join('')}</ol></div></div>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
-  const research = e.research ? `<div class="alert alert-secondary mb-3" role="alert"><strong>Research:</strong> ${esc(e.research.state)}${e.research.reason ? ' — ' + esc(e.research.reason) : ''}</div>` : '';
+  const research = renderResearchBlock(it, runs, form, perms.isAdmin);
   const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto" data-autosubmit>${ROUTES.map(r => `<option value="${r}"${curRoute === r ? ' selected' : ''}>${r}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
   const categoryForm = `<form method=post action="/item/${it.id}/category" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-category">Category</label><select id="item-category" name=category class="form-select form-select-sm w-auto" data-autosubmit><option value=""${curCategory ? '' : ' selected'} disabled>choose…</option>${cats.map(c => `<option value="${esc(c)}"${curCategory === c ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
   const backField = `<input type=hidden name=back value="${esc(backUrl)}">`;
@@ -1327,7 +1442,6 @@ function itemView(
   ${sources}
   ${failedList}
   ${itemGroups && (itemGroups.shared.length || itemGroups.all.length) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
-  ${runs.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Research runs</h3></div><div class="list-group list-group-flush">${runs.map(r => { const cost = fmtCost(r.cost_usd); return `<div class="list-group-item">run ${esc(r.id)}: ${esc(r.state)}${cost ? `, ${esc(cost)}` : ''}${r.report_item ? ` — <a href="/item/${esc(r.report_item)}">report</a>` : ''}</div>`; }).join('')}</div></div>` : ''}
   ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }

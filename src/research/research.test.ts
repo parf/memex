@@ -386,3 +386,76 @@ test('M24 triage: confidence below unclear_below routes the item to unclear', as
   expect((it?.extra as any)?.route?.label).toBe('note');
   await s.close();
 });
+
+test('research report carries request URL from item.url and from body text', async () => {
+  const { s, t, w } = await setup();
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  const fromUrl = await ingest(s, {
+    kind: 'page', source: 'note', sourceKey: 'url-req', title: 'Tool doc',
+    text: 'check this tool', url: 'https://tool.example.org/docs?utm_source=x',
+    original: enc('u'), researchMarker: true,
+  }, note, by);
+  const fromBody = await ingest(s, {
+    kind: 'note', source: 'note', sourceKey: 'body-url-req', title: 'research: check this',
+    text: 'research: https://paper.example.org/p1 interesting benchmark',
+    original: enc('b'), researchMarker: true,
+  }, note, by);
+  await s.db.query(`delete from jobs where step='triage'`);
+  await run(s, w, t, makeDoors().doors);
+
+  const runs1 = await s.runs.ofItem(fromUrl.id!);
+  const rep1 = await s.items.get(admin, runs1[0].report_item!);
+  expect(rep1?.url).toBe('https://tool.example.org/docs');
+
+  const runs2 = await s.runs.ofItem(fromBody.id!);
+  const rep2 = await s.items.get(admin, runs2[0].report_item!);
+  expect(rep2?.url).toBe('https://paper.example.org/p1');
+  await s.close();
+});
+
+test('Runs.backfill links old research jobs idempotently and populates report URL', async () => {
+  const { s } = await setup();
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  const req = await ingest(s, {
+    kind: 'note', source: 'note', sourceKey: 'legacy-req', title: 'Check https://legacy.example.org/spec',
+    text: 'https://legacy.example.org/spec?utm_source=old quick check', original: enc('req'),
+  }, note, by);
+  const rep = await ingest(s, {
+    kind: 'report', source: 'research', sourceKey: 'legacy-rep', title: 'Research: Legacy Spec',
+    text: '## Summary\nFindings [1].', original: enc('rep'),
+  }, { ...note, name: 'research', acceptsResearch: false }, by);
+  const page = await ingest(s, {
+    kind: 'page', source: 'research', sourceKey: 'https://ref.example.org/1', title: 'Ref 1',
+    text: 'Ref body', url: 'https://ref.example.org/1', parentId: rep.id!, original: enc('p'),
+  }, { ...note, name: 'research', acceptsResearch: false }, by);
+  await s.db.query(
+    `insert into jobs(item_id, step, state, result) values($1, 'research', 'done', $2::jsonb)`,
+    [req.id!, JSON.stringify({ report_item: rep.id! })],
+  );
+
+  // Before backfill: no research_runs, report has no parent_id or url
+  expect(await s.runs.ofItem(req.id!)).toHaveLength(0);
+  expect((await s.items.get(admin, rep.id!))?.url).toBeNull();
+
+  const first = await s.runs.backfill();
+  expect(first).toEqual({ runs: 1, reports: 1, requests: 1, urls: 1 });
+
+  const runs = await s.runs.ofItem(req.id!);
+  expect(runs).toHaveLength(1);
+  expect(runs[0].report_item).toBe(rep.id!);
+  expect(runs[0].state).toBe('done');
+  expect(runs[0].refs).toEqual([{ item_id: page.id!, url: 'https://ref.example.org/1' }]);
+
+  const repAfter = await s.items.get(admin, rep.id!);
+  expect(repAfter?.parent_id).toBe(req.id!);
+  expect(repAfter?.url).toBe('https://legacy.example.org/spec');
+  expect((repAfter?.extra as any)?.request_item).toBe(req.id!);
+
+  const reqAfter = await s.items.get(admin, req.id!);
+  expect((reqAfter?.extra as any)?.research).toMatchObject({ state: 'done', report: rep.id!, run: runs[0].id });
+
+  // Second run is a strict no-op
+  const second = await s.runs.backfill();
+  expect(second).toEqual({ runs: 0, reports: 0, requests: 0, urls: 0 });
+  await s.close();
+});
