@@ -703,5 +703,9 @@ test('since relative time scope (1w..1y, all): feed, search, facets follow it; t
   const f2m: any = await api.call(admin, 'facets', { since: '2m' });
   expect(f2m.data.total).toBe(2);
 
+  // Invalid since rejected with 400 bad-request
+  expect(await api.call(admin, 'feed', { since: 'bogus-scope' })).toMatchObject({ ok: false, error: 'bad-request' });
+  expect(await api.call(admin, 'feed', { since: '2026-01-01T00:00:00Z' })).toMatchObject({ ok: true });
+
   await store.close();
 });

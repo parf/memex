@@ -192,8 +192,10 @@ test('no web screen references an external host, CSP forbids inline style/script
     expect(html).not.toMatch(/src=["']?(?:https?:)?\/\//i);
     expect(html).not.toMatch(/<link[^>]+href=["']?(?:https?:)?\/\//i);
     expect(html).not.toMatch(/url\(["']?(?:https?:)?\/\//i);
+    const { memexDocsUrl } = await import('./ui');
+    const docsUrl = memexDocsUrl();
     const extHrefs = [...html.matchAll(/href=["']((?:https?:)?\/\/[^"']+)["']/gi)].map(m => m[1]);
-    expect(extHrefs).toEqual(p === '/login' ? ['https://memex.work', 'https://parf.dev'] : []);
+    expect(extHrefs).toEqual(p === '/login' ? ['https://memex.work', 'https://parf.dev'] : (docsUrl ? [docsUrl, docsUrl] : []));
   }
 
   const orig = await req(`/item/${itemId}/original`, { headers: cookie });
@@ -1722,8 +1724,8 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
   expect(feedRes.headers.get('content-security-policy')).toContain("default-src 'none'");
   expect(feedRes.headers.get('content-security-policy')).toContain("script-src 'self'");
   expect(feedHtml).toContain('data-shortcuts-open');
-  expect(feedHtml).toContain('data-tip="Keyboard shortcuts (?)"');
   expect(feedHtml).toContain('icon-tabler-help');
+  expect(feedHtml).toContain('<span>Documentation</span>');
   expect(feedHtml).not.toContain('? shortcuts</button>');
   expect(feedHtml).toContain('id="memex-shortcuts-modal"');
   expect(feedHtml).toContain('Keyboard shortcuts</h3>');
@@ -2224,6 +2226,14 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(emptyHtml).toContain('Nothing in the last 2 weeks');
   expect(emptyHtml).toContain('Show 1 month</a>');
   expect(emptyHtml).toContain('Show all</a>');
+
+  // (Q) Unread blue title CSS + (R) Docs link from package.json in ? dropdown & footer
+  const { memexDocsUrl } = await import('./ui');
+  expect(memexDocsUrl()).toBe('https://github.com/parf/memex#readme');
+  expect(defHtml).toContain(`href="${memexDocsUrl()}" target="_blank" rel="noopener noreferrer"`);
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('--mx-title-unread: #1a56a8');
+  expect(css).toContain('--mx-title-unread: #6ea8fe');
 
   await core.close();
 });

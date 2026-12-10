@@ -72,17 +72,29 @@ export function classifyAddInput(
 
 declare const __MEMEX_VERSION__: string | undefined;
 declare const __MEMEX_GIT_SHA__: string | undefined;
+declare const __MEMEX_DOCS_URL__: string | undefined;
 
-let cachedPkgVersion: string | null = null;
-function fallbackPkgVersion(): string {
-  if (cachedPkgVersion !== null) return cachedPkgVersion;
+let cachedPkg: { version?: string; homepage?: string; repository?: string | { url?: string } } | null | undefined;
+function readPkgMeta() {
+  if (cachedPkg !== undefined) return cachedPkg;
   try {
-    const raw = JSON.parse(readFileSync(resolve(import.meta.dir, '../../package.json'), 'utf8'));
-    cachedPkgVersion = typeof raw?.version === 'string' && raw.version ? raw.version : '0.1.0';
+    cachedPkg = JSON.parse(readFileSync(resolve(import.meta.dir, '../../package.json'), 'utf8'));
   } catch {
-    cachedPkgVersion = '0.1.0';
+    cachedPkg = null;
   }
-  return cachedPkgVersion ?? '0.1.0';
+  return cachedPkg;
+}
+
+function fallbackPkgVersion(): string {
+  const v = readPkgMeta()?.version;
+  return typeof v === 'string' && v ? v : '0.1.0';
+}
+
+export function memexDocsUrl(): string | null {
+  if (typeof __MEMEX_DOCS_URL__ === 'string' && __MEMEX_DOCS_URL__) return safeHttpUrl(__MEMEX_DOCS_URL__);
+  const pkg = readPkgMeta();
+  const raw = pkg?.homepage || (typeof pkg?.repository === 'string' ? pkg.repository : pkg?.repository?.url) || '';
+  return safeHttpUrl(raw.replace(/\.git$/, ''));
 }
 
 export function memexVersion(): string {
@@ -1548,13 +1560,14 @@ function page(
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
           <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         </div>
-        ${form ? userBlock(who, form, active, Boolean(opts.wide)) : ''}
+        ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl()) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileSettings}</ul></div>
       </div>
     </header>
     <div class="page-wrapper">
       ${header}
       <div class="page-body"><div class="${ctr}" data-mx-container>${body}</div></div>
+      ${memexDocsUrl() ? `<footer class="footer footer-transparent d-print-none py-3"><div class="${ctr} text-center text-secondary small" data-mx-container><a href="${esc(memexDocsUrl()!)}" target="_blank" rel="noopener noreferrer" class="text-secondary d-inline-flex align-items-center gap-1"><span>Documentation</span>${icon('external-link')}</a></div></footer>` : ''}
     </div>
   </div>${SHORTCUTS_MODAL}</body></html>`;
   return htmlResponse(html, status, opts.setCookie);

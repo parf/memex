@@ -3,6 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "description": "memex: a knowledge base built on Agent Bus",
+  "homepage": "https://github.com/parf/memex#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/parf/memex.git"
+  },
   "type": "module",
   "license": "SEE LICENSE IN LICENSE.md",
   "bin": {
@@ -11,7 +16,7 @@
   "scripts": {
     "test": "bun test",
     "check": "tsc --noEmit",
-    "build:web": "bun build bin/memex-web.ts --target=bun --outfile=packages/memex-web/dist/web.js --define __MEMEX_VERSION__=\"$(bun -e 'console.log(JSON.stringify(require(\"./package.json\").version))')\" --define __MEMEX_GIT_SHA__=\"$(bun -e 'console.log(JSON.stringify(Bun.spawnSync([\"git\",\"rev-parse\",\"--short\",\"HEAD\"]).stdout.toString().trim()))')\" && mkdir -p packages/memex-web/dist/assets && cp node_modules/@tabler/core/dist/css/tabler.min.css node_modules/@tabler/core/dist/js/tabler.min.js src/web/assets/memex-mark.svg src/web/assets/apple-touch-icon.png packages/memex-web/dist/assets/ && bun -e 'import { writeFileSync } from \"node:fs\"; import { buildIconBundle } from \"./src/web/icons.ts\"; writeFileSync(\"packages/memex-web/dist/assets/icons.json\", JSON.stringify(buildIconBundle()));' && cp LICENSE.md packages/memex-web/LICENSE.md && cp THIRD-PARTY-LICENSES.md packages/memex-web/THIRD-PARTY-LICENSES.md"
+    "build:web": "bun build bin/memex-web.ts --target=bun --outfile=packages/memex-web/dist/web.js --define __MEMEX_VERSION__=\"$(bun -e 'console.log(JSON.stringify(require(\"./package.json\").version))')\" --define __MEMEX_GIT_SHA__=\"$(bun -e 'console.log(JSON.stringify(Bun.spawnSync([\"git\",\"rev-parse\",\"--short\",\"HEAD\"]).stdout.toString().trim()))')\" --define __MEMEX_DOCS_URL__=\"$(bun -e 'const p=require(\"./package.json\"); console.log(JSON.stringify(p.homepage || (typeof p.repository===\"string\"?p.repository:p.repository?.url||\"\").replace(/\\.git$/,\"\")))')\" && mkdir -p packages/memex-web/dist/assets && cp node_modules/@tabler/core/dist/css/tabler.min.css node_modules/@tabler/core/dist/js/tabler.min.js src/web/assets/memex-mark.svg src/web/assets/apple-touch-icon.png packages/memex-web/dist/assets/ && bun -e 'import { writeFileSync } from \"node:fs\"; import { buildIconBundle } from \"./src/web/icons.ts\"; writeFileSync(\"packages/memex-web/dist/assets/icons.json\", JSON.stringify(buildIconBundle()));' && cp LICENSE.md packages/memex-web/LICENSE.md && cp THIRD-PARTY-LICENSES.md packages/memex-web/THIRD-PARTY-LICENSES.md"
   },
   "dependencies": {
     "@electric-sql/pglite": "0.6.1",

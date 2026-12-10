@@ -348,10 +348,10 @@ const MEMEX_CSS = `.page-body,
   border-style: dashed;
 }
 :root {
-  --mx-title-read: #596574;
+  --mx-title-unread: #1a56a8;
 }
 [data-bs-theme="dark"] {
-  --mx-title-read: #9aa7b8;
+  --mx-title-unread: #6ea8fe;
 }
 .mx-tip {
   position: relative;
@@ -395,15 +395,14 @@ const MEMEX_CSS = `.page-body,
 .mx-title {
   font-size: 1.0625rem;
   line-height: 1.35;
-  font-weight: 400;
-  color: var(--mx-title-read, var(--tblr-secondary));
+  font-weight: 500;
+  color: var(--tblr-body-color);
   margin: 0;
   min-width: 0;
   flex: 1 1 0%;
 }
 .mx-card.mx-unread .mx-title {
-  font-weight: 600;
-  color: var(--tblr-body-color);
+  color: var(--mx-title-unread, var(--tblr-primary));
 }
 .mx-summary {
   font-size: 0.9375rem;
