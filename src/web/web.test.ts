@@ -507,3 +507,191 @@ test('research display (M26 T2b): cited memex items show visibility-checked exce
   expect(clientHtml).not.toContain('Confidential secret blend details');
   await core.close();
 });
+
+test('M15: add a source through the form (asks "External models allowed?"), test step included, without editing a file', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const formPage = await (await req('/sources', { headers: cookie })).text();
+  expect(formPage).toContain('External models allowed?');
+  expect(formPage).toContain('name=external_models');
+  expect(formPage).toContain('<option value=no>no</option>');
+  expect(formPage).toContain('Research requests accepted?');
+
+  const formTokens = [...formPage.matchAll(/action="\/sources"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/g)].map(m => m[1]);
+  const addFormToken = formTokens[formTokens.length - 1];
+  expect(addFormToken).toBeTruthy();
+
+  // Test step first
+  const testRes = await req('/sources', {
+    method: 'POST',
+    headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      _f: addFormToken, action: 'test', name: 'wiki-docs', connector: 'folder',
+      external_models: 'no', accepts_research: 'no',
+      settings: JSON.stringify({ filescan_agent: '#filescan/wiki@t', root: 'wiki' }),
+    }),
+  });
+  expect(testRes.status).toBe(200);
+  const testHtml = await testRes.text();
+  expect(testHtml).toContain('Source test');
+  expect(testHtml).toContain('&quot;ok&quot;: true');
+  expect(await core.store.sources.get('wiki-docs')).toBeNull();   // test does not persist
+
+  // Add step with a fresh token
+  const formPage2 = await (await req('/sources', { headers: cookie })).text();
+  const addTokens2 = [...formPage2.matchAll(/action="\/sources"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/g)].map(m => m[1]);
+  const addRes = await req('/sources', {
+    method: 'POST',
+    headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      _f: addTokens2[addTokens2.length - 1], action: 'add', name: 'wiki-docs', connector: 'folder',
+      external_models: 'no', accepts_research: 'yes',
+      settings: JSON.stringify({ filescan_agent: '#filescan/wiki@t', root: 'wiki' }),
+    }),
+  });
+  expect(addRes.status).toBe(303);
+  expect(addRes.headers.get('location')).toBe('/sources');
+  const saved = await core.store.sources.get('wiki-docs');
+  expect(saved).toMatchObject({ name: 'wiki-docs', connector: 'folder', external_models: false, accepts_research: true });
+  const afterHtml = await (await req('/sources', { headers: cookie })).text();
+  expect(afterHtml).toContain('wiki-docs');
+  await core.close();
+});
+
+test('M15: read, unread and starred work through /item/:id/mark and survive reload; enriched item displays summary and tags', async () => {
+  const { core, req, admin } = await setup();
+  const add = await (await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'gyokuro brewing temperature notes' }) })).json();
+  const id = add.data.id as number;
+  await core.store.items.mergeExtra(id, {
+    enrich: {
+      summarize: { title: 'Gyokuro Brewing', summary: 'Brew gyokuro at 50-60C for sweet umami.', tags: ['tea', 'gyokuro'] },
+      categorize: { category: 'home', by_person: 'boss' },
+    },
+  });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const markToken = (html: string, what: string) =>
+    html.match(new RegExp(`action="/item/${id}/mark"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"><input type=hidden name=what value="${what}"`))![1];
+
+  // Initial: unread, unstarred, enriched summary & tags visible
+  const initHtml = await (await req(`/item/${id}`, { headers: cookie })).text();
+  expect(initHtml).toContain('Gyokuro Brewing');
+  expect(initHtml).toContain('Brew gyokuro at 50-60C for sweet umami.');
+  expect(initHtml).toContain('gyokuro');
+
+  // Mark read + reload
+  const rRead = await req(`/item/${id}/mark`, {
+    method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: markToken(initHtml, 'read'), what: 'read' }),
+  });
+  expect(rRead.status).toBe(303);
+  const afterRead = await (await req(`/item/${id}`, { headers: cookie })).text();
+  expect(afterRead).toContain('Mark unread');
+
+  // Star + reload (also reflected on Feed)
+  const rStar = await req(`/item/${id}/mark`, {
+    method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: markToken(afterRead, 'star'), what: 'star' }),
+  });
+  expect(rStar.status).toBe(303);
+  const afterStar = await (await req(`/item/${id}`, { headers: cookie })).text();
+  expect(afterStar).toContain('Unstar');
+  const feedHtml = await (await req('/?starred=true&read=true', { headers: cookie })).text();
+  expect(feedHtml).toContain('gyokuro brewing temperature notes');
+  expect(feedHtml).toContain('aria-label="Starred"');
+
+  // Mark unread + reload
+  const rUnread = await req(`/item/${id}/mark`, {
+    method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: markToken(afterStar, 'unread'), what: 'unread' }),
+  });
+  expect(rUnread.status).toBe(303);
+  const afterUnread = await (await req(`/item/${id}`, { headers: cookie })).text();
+  expect(afterUnread).toContain('Mark read');
+  await core.close();
+});
+
+test('M15: a fetched page cannot load remote content or run script on /item/:id or /item/:id/original', async () => {
+  const { core, req, admin } = await setup();
+  const hostileHtml = '<html><body><script>alert(1)</script><img src="https://evil.example/pixel.png"><iframe src="https://evil.example/frame"></iframe>Safe text</body></html>';
+  const stored = await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.org/hostile', contentHash: 'hostile01',
+    title: 'Fetched <script>bad()</script> Page', body: hostileHtml, url: 'https://example.org/hostile',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode(hostileHtml), truncated: false },
+  });
+
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const itemRes = await req(`/item/${stored.id}`, { headers: cookie });
+  expect(itemRes.status).toBe(200);
+  const csp = itemRes.headers.get('content-security-policy') ?? '';
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).not.toContain('unsafe-inline');
+  const itemHtml = await itemRes.text();
+  expect(itemHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(itemHtml).toContain('&lt;img src=&quot;https://evil.example/pixel.png&quot;&gt;');
+  expect(itemHtml).not.toContain('<script>alert(1)');
+  expect(itemHtml).not.toContain('<img src="https://evil.example');
+  expect(itemHtml).not.toContain('<iframe src="https://evil.example');
+
+  const origRes = await req(`/item/${stored.id}/original`, { headers: cookie });
+  expect(origRes.status).toBe(200);
+  expect(origRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+  expect(origRes.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'");
+  expect(origRes.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(origRes.headers.get('x-frame-options')).toBe('DENY');
+  expect(await origRes.text()).toBe(hostileHtml);
+  await core.close();
+});
+
+test('M15: requests without a session are refused even from 127.0.0.1; cross-site writes with forged Origin or bad CSRF are refused', async () => {
+  const { core, req, admin } = await setup();
+  // Unauthenticated requests from 127.0.0.1 must all be refused (303 to /login for web, 401 for API/RSS)
+  for (const p of ['/', '/feed', '/search?q=tea', '/item/1', '/item/1/original', '/add', '/confirm', '/sources', '/status', '/me', '/users', '/users/audit', '/config/categories']) {
+    const r = await req(p, { host: '127.0.0.1:7377' });
+    expect(r.status).toBe(303);
+    expect(r.headers.get('location')).toBe('/login');
+  }
+  expect((await req('/add', { method: 'POST', host: '127.0.0.1:7377', body: new URLSearchParams({ text: 'unauth' }), headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(303);
+  expect((await req('/api/status', { method: 'POST', host: '127.0.0.1:7377' })).status).toBe(401);
+  expect((await req('/feed.xml', { host: '127.0.0.1:7377' })).status).toBe(401);
+
+  // Authenticated session: cross-site POST with forged Origin or Origin: null + cross-site is refused (421) even with a valid CSRF token
+  const login = await req('/login', { method: 'POST', host: '127.0.0.1:7377', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const addHtml = await (await req('/add', { host: '127.0.0.1:7377', headers: cookie })).text();
+  const validToken = addHtml.match(/name=_f value="([0-9a-f]+)"/)![1];
+
+  const forgedOrigin = await req('/add', {
+    method: 'POST', host: '127.0.0.1:7377',
+    headers: { ...cookie, origin: 'https://evil.example', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: validToken, text: 'csrf forged origin' }),
+  });
+  expect(forgedOrigin.status).toBe(421);
+
+  const nullCrossSite = await req('/add', {
+    method: 'POST', host: '127.0.0.1:7377',
+    headers: { ...cookie, origin: 'null', 'sec-fetch-site': 'cross-site', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: validToken, text: 'csrf null cross-site' }),
+  });
+  expect(nullCrossSite.status).toBe(421);
+
+  // Same-origin POST with missing CSRF token is refused (403)
+  const missingCsrf = await req('/add', {
+    method: 'POST', host: '127.0.0.1:7377',
+    headers: { ...cookie, origin: 'http://127.0.0.1:7377', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ text: 'missing csrf' }),
+  });
+  expect(missingCsrf.status).toBe(403);
+
+  // Confirm none of the refused writes stored an item
+  const count = await core.store.items.count({ name: 'admin', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true });
+  expect(count).toBe(0);
+  await core.close();
+});
