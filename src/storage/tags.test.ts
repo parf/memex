@@ -55,7 +55,7 @@ test('Top and New tags: last 3 months, first seen in 2 weeks and not in the top 
   const rows: Parameters<typeof put>[1] = [];
   for (let k = 0; k < 11; k++) for (let n = 0; n <= 11 - k; n++) rows.push({ tags: [`top-${k}`], daysAgo: 30 });   // top-0 used 12 times … top-10 twice
   rows.push({ tags: ['old'], daysAgo: 120 }, { tags: ['old'], daysAgo: 120 });                // outside the 3 months
-  rows.push({ tags: ['fresh-a'], daysAgo: 3 }, { tags: ['fresh-b'], daysAgo: 1 });           // new
+  rows.push({ tags: ['fresh-a'], daysAgo: 3 }, { tags: ['fresh-a'], daysAgo: 2 }, { tags: ['fresh-b'], daysAgo: 1 }); // new (fresh-a has count 2, fresh-b & mailtag tie at 1)
   rows.push({ tags: ['top-0'], daysAgo: 2 });                                                 // recent, but long known and top: not new
   rows.push({ tags: ['top-10'], daysAgo: 1 });                                                // top-10 is 11th: may be new? first seen 30 days ago: no
   rows.push({ tags: ['secret'], daysAgo: 1, visibility: 'private' });                         // the client may not see it
@@ -67,7 +67,7 @@ test('Top and New tags: last 3 months, first seen in 2 weeks and not in the top 
   expect(f.topTags.map(t => t.name)).not.toContain('old');
   expect(f.topTags.map(t => t.name)).not.toContain('secret');
   expect(f.topTags.map(t => t.name)).not.toContain('gone');
-  expect(f.newTags.map(t => t.name)).toEqual(['fresh-b', 'mailtag', 'fresh-a']);
+  expect(f.newTags.map(t => `${t.name}:${t.count}`)).toEqual(['fresh-a:2', 'fresh-b:1', 'mailtag:1']);
   expect((await s.items.facets(admin, {})).newTags.map(t => t.name)).toContain('secret');
   // another filter narrows the counts
   const m = await s.items.facets(client, { source: 'mail' });
