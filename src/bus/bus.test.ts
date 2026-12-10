@@ -337,6 +337,85 @@ test('job results: accepted only from the dispatched executor (bare or qualified
   await core2.close();
 });
 
+test('job results after a retry: the executor of the latest dispatch is accepted, the earlier one refused, the job finished once', async () => {
+  const sent: { to: string; topic?: string; body: string }[] = [];
+  const bus = {
+    async send(to: string, body: string, opts?: { topic?: string }) { sent.push({ to, topic: opts?.topic, body }); return 'm' + sent.length; },
+    async call() { throw new Error('no call'); },
+    async bigfileGet() { return new Uint8Array(); },
+  };
+  const triageOk = JSON.stringify({ ok: true, result: { route: 'note', category: 'ai', model: 'jev' }, usage: [] });
+  const A = S.triage; const B = '#memex/triage-b@t';
+  const store = await Store.open(':memory:');
+  const state = async (id: number) => (await store.jobs.get(id))?.state;
+  const dones = async (id: number) => (await store.jobs.history((await store.jobs.get(id))!.item_id)).filter(h => h.job_id === id && h.state === 'done').length;
+
+  // dispatched to A; its lease runs out with no answer
+  const logs: string[] = [];
+  const coreA = await Core.open(S, bus, m => logs.push(m), store);
+  await coreA.command(msg('parf', 'add retried tea note'));
+  await coreA.worker.tick(); await Bun.sleep(30);
+  const first = sent.find(x => x.topic?.startsWith('job:'))!;
+  expect(first.to).toBe(A);
+  const id = Number(first.topic!.slice(4));
+  coreA.worker.stop();
+  await store.db.query(`update jobs set lease_until = now() - interval '1 second' where id=$1`, [id]);
+
+  // the retry goes to B (the triage step now runs there)
+  const coreB = await Core.open({ ...S, triage: B }, bus, m => logs.push(m), store);
+  await coreB.worker.tick(); await Bun.sleep(30);
+  const again = sent.filter(x => x.topic === first.topic);
+  expect(again.map(x => x.to)).toEqual([A, B]);
+  expect(JSON.parse(again[1].body).attempt).toBe(JSON.parse(again[0].body).attempt + 1);
+  expect(await state(id)).toBe('running');
+
+  // A's late result is refused while B's is awaited, B's is accepted, and nothing after that finishes the job again
+  expect(await coreB.result(msg(A, triageOk, { topic: first.topic }))).toBe(false);
+  expect(logs.some(l => l.includes(`unexpected sender ${A}`) && l.includes(`expected ${B}`))).toBe(true);
+  expect(await state(id)).toBe('running');
+  expect(await coreB.result(msg(B, triageOk, { topic: first.topic }))).toBe(true);
+  expect(await state(id)).toBe('done');
+  expect(await coreB.result(msg(A, triageOk, { topic: first.topic }))).toBe(false);
+  await coreB.result(msg(B, triageOk, { topic: first.topic }));   // a repeat from B is taken as a late result
+  expect(logs.some(l => l === `job ${id}: late result ignored`)).toBe(true);
+  expect(await state(id)).toBe('done');
+  expect(await dones(id)).toBe(1);
+  coreB.worker.stop();
+  await store.close();
+});
+
+test('job results after a restart: with no memory of the dispatch, the step\'s configured executor is accepted and others refused', async () => {
+  const sent: { to: string; topic?: string }[] = [];
+  const bus = {
+    async send(to: string, _body: string, opts?: { topic?: string }) { sent.push({ to, topic: opts?.topic }); return 'm' + sent.length; },
+    async call() { throw new Error('no call'); },
+    async bigfileGet() { return new Uint8Array(); },
+  };
+  const triageOk = JSON.stringify({ ok: true, result: { route: 'note', category: 'ai', model: 'jev' }, usage: [] });
+  const store = await Store.open(':memory:');
+  const before = await Core.open(S, bus, () => {}, store);
+  await before.command(msg('parf', 'add tea note before the restart'));
+  await before.worker.tick(); await Bun.sleep(30);
+  const job = sent.find(x => x.topic?.startsWith('job:'))!;
+  const id = Number(job.topic!.slice(4));
+  before.worker.stop();
+
+  // a new core on the same database: the job is still running, nothing was dispatched by this core
+  const logs: string[] = [];
+  const after = await Core.open(S, bus, m => logs.push(m), store);
+  expect(after.worker.executorOf('triage')).toBe(S.triage);
+  expect((await store.jobs.get(id))?.state).toBe('running');
+  expect(await after.result(msg(S.enrich, triageOk, { topic: job.topic }))).toBe(false);
+  expect(await after.result(msg('#rogue@t', triageOk, { topic: job.topic }))).toBe(false);
+  expect(logs.some(l => l.includes(`unexpected sender ${S.enrich}`) && l.includes(`expected ${S.triage}`))).toBe(true);
+  expect((await store.jobs.get(id))?.state).toBe('running');
+  expect(await after.result(msg(S.triage, triageOk, { topic: job.topic }))).toBe(true);
+  expect((await store.jobs.get(id))?.state).toBe('done');
+  expect(await after.result(msg(S.triage, triageOk, { topic: 'job:999999' }))).toBe(false);   // no such job: nobody is expected
+  after.worker.stop();
+  await store.close();
+});
+
 test('M24: junk-purge schedule respects junk_days, starred & held; junk is out of feed; ask_per_day cap; task/research/purge replies & digest schedule', async () => {
   const A = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100', ask_per_day: 2, junk_days: 30 }) });
   const f = fakeBus();

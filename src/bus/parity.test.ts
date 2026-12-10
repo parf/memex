@@ -52,6 +52,10 @@ async function world() {
   }, { name: `${key}-src`, owner: 'owner', visibility, externalModels: false, acceptsResearch: false }, { maxOriginalBytes: 1e6 })).id!;
   const pub = await seed('pub', 'public', `${PUBLIC_MARK} tea notes`);
   const priv = await seed('priv', 'private', `${PRIVATE_MARK} tea ledger`);
+  // one finished research run on the public item: a private report, one public and one private reference
+  const ref = await seed('ref', 'public', `${PUBLIC_MARK} reference page`);
+  const run = await core.store.runs.start(pub, 'owner', 'manual', 'tea', 'link');
+  await core.store.runs.finish(run, 'done', priv, [{ item_id: ref, url: 'https://a.example.org/tea' }, { item_id: priv, url: 'https://b.example.org/ledger' }]);
   sent.length = 0;
 
   /** One request through both doors, the surface pinned so nothing differs but the path. */
@@ -73,7 +77,7 @@ async function world() {
     }));
     return { status: res.status, body: await res.json() as any };
   };
-  return { core, sent, pub, priv, ask, viaBus, viaHttp };
+  return { core, sent, pub, priv, ref, run, ask, viaBus, viaHttp };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -158,6 +162,15 @@ test('reads and refusals: the bus and the local endpoint answer alike for admin,
     expect(hits.includes(PUBLIC_MARK), `${who} finds the public item`).toBe(true);
     expect(hits.includes(PRIVATE_MARK), `${who} and the private item`).toBe(who === 'admin');
   }
+  // the runs answers were not empty either: everyone gets the run, a narrower scope gets less of it
+  for (const who of WHO) {
+    const a = await w.ask(who, 'runs', { id: w.pub });
+    expect(JSON.parse(a.bus)).toEqual(a.body.data);
+    const full = who === 'admin';
+    expect(a.body.data).toMatchObject([{ id: w.run, item_id: w.pub, state: 'done', report_item: full ? w.priv : null }]);
+    expect(a.body.data[0].refs.map((r: { item_id: number }) => r.item_id), `${who}'s references`).toEqual(full ? [w.ref, w.priv] : [w.ref]);
+    expect(JSON.stringify(a.body.data).includes('b.example.org'), `${who} and the private reference's address`).toBe(full);
+  }
   // the refused changes changed nothing
   expect(await w.core.store.getMeta('categories')).toBeNull();
   expect(await w.core.store.access.principal('sneak')).toBeNull();
@@ -166,7 +179,7 @@ test('reads and refusals: the bus and the local endpoint answer alike for admin,
 
 test('writes: the same sequence through each door leaves the same answers', async () => {
   const viaBus = await world(); const viaHttp = await world();
-  expect([viaBus.pub, viaBus.priv]).toEqual([viaHttp.pub, viaHttp.priv]);
+  expect([viaBus.pub, viaBus.priv, viaBus.ref, viaBus.run]).toEqual([viaHttp.pub, viaHttp.priv, viaHttp.ref, viaHttp.run]);
   for (const who of WHO) for (const row of WRITES) {
     const bus = await viaBus.viaBus(who, row.op, row.args(viaBus, who));
     const res = await viaHttp.viaHttp(who, row.op, row.args(viaHttp, who));
