@@ -118,7 +118,7 @@ export class Core {
     if (this.s.imapAgent && this.s.mailFolder) await this.connectors.ensureSource('mail', 'mail', this.s.owner, { imap_agent: this.s.imapAgent, folder: this.s.mailFolder }, { external_models: this.s.mailExternalModels });
     // M30: stored categories without a weighted list get one (no model call); a no-op once done
     const lists = await this.store.items.backfillCategoryLists(await knownCategories(this.store));
-    if (lists) this.log(`categories: ${lists} items given a weighted list`);
+    if (lists.done) this.log(`categories: ${lists.done} items given a weighted list, ${lists.empty} of them with none at 30% or more (uncategorized)`);
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
   }

@@ -19,7 +19,9 @@ import { Budget } from '../models/budget';
 import { search, feed } from '../search/search';
 import { loadSettings } from './config';
 import { Core, type CoreBus } from '../bus/core';
-import { catChips } from '../web/ui';
+import { catChips, WebUi } from '../web/ui';
+import { gateway, type Relay } from '../web/gateway';
+import { McpServer } from '../mcp/server';
 import type { NewItem } from '../storage/items';
 
 const admin = adminPrincipal('owner');
@@ -91,8 +93,8 @@ test('3. a person\'s choice: 1.0 and first, the model\'s entries kept behind, su
   await ap.call(admin, 'category', { id: a, category: 'ai' });
   await ap.call(admin, 'category', { id: a, category: 'ai' });
   expect((await cat(s, a)).list).toEqual([{ category: 'ai', weight: 1, by_person: 'admin' }, { category: 'software', weight: 0.65 }]);
-  await ap.call(admin, 'category', { id: a, category: 'news' });                                             // changing one's mind
-  expect((await cat(s, a)).list).toEqual([{ category: 'news', weight: 1, by_person: 'admin' }, { category: 'software', weight: 0.65 }]);
+  await ap.call(admin, 'category', { id: a, category: 'news' });                                             // changing one's mind brings ai back
+  expect((await cat(s, a)).list).toEqual([{ category: 'news', weight: 1, by_person: 'admin' }, { category: 'software', weight: 0.65 }, { category: 'ai', weight: 0.31 }]);
   await triage(s, a, { health: 0.99 });
   expect((await cat(s, a)).list[0]).toEqual({ category: 'news', weight: 1, by_person: 'admin' });
   // a program's write never replaces a person's
@@ -163,7 +165,7 @@ test('6. backfill: scores, a person\'s, no scores, already done, default labels;
     const bus: CoreBus = { send: async to => { calls.push(to); return 'x'; }, call: async to => { calls.push(to); throw new Error('no'); }, bigfileGet: async () => new Uint8Array() };
     const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
     // stopped half-way: one batch of two done, then a start finishes the rest
-    expect(await s.items.backfillCategoryLists(KNOWN, 2).then(() => 0).catch(() => -1)).toBe(0);
+    expect(await s.items.backfillCategoryLists(KNOWN, 2)).toEqual({ done: 4, empty: 1 });   // "done" has its list already; "flat" comes out empty
     await setCat(s, scored, { category: 'software', scores: { software: 0.6, ai: 0.35, mystery: 0.05 }, model: 'jev' });   // as if not reached
     const core = await Core.open(S, bus, () => {}, s);                                              // first start: no stored settings, defaults apply
     expect(await cat(s, scored)).toMatchObject({ category: 'software', list: [{ category: 'software', weight: 0.63 }, { category: 'ai', weight: 0.37 }], model: 'jev' });
@@ -173,7 +175,7 @@ test('6. backfill: scores, a person\'s, no scores, already done, default labels;
     expect(await cat(s, none)).toBeUndefined();
     expect(await cat(s, flat)).toMatchObject({ category: null, list: [] });
     const snap = JSON.stringify((await s.db.query(`select id, extra, updated_at from items order by id`)).rows);
-    expect(await s.items.backfillCategoryLists(KNOWN)).toBe(0);
+    expect(await s.items.backfillCategoryLists(KNOWN)).toEqual({ done: 0, empty: 0 });
     await core.init();                                                                                // a second start
     expect(JSON.stringify((await s.db.query(`select id, extra, updated_at from items order by id`)).rows)).toBe(snap);
     expect(calls).toEqual([]);
@@ -189,19 +191,47 @@ test('7. a settings change that removes a category: the preview counts list entr
   await triage(s, b, { news: 0.9, ai: 0.1 });                  // news first
   await triage(s, c, { ai: 0.9, home: 0.1 });
   await ap.call(admin, 'category', { id: b, category: 'news' });
+  const d = (await s.items.store(item('d'))).id;                // a name left by an earlier settings change: in neither
+  await setCat(s, d, { category: 'tea', by_person: 'owner', list: [{ category: 'tea', weight: 1, by_person: 'owner' }] });
   const yaml = KNOWN.filter(k => k !== 'news').map(k => `${k}: ${k} things`).join('\n');
   const pre: any = await ap.call(admin, 'categories', { preview: yaml });
-  expect(pre.data.preview).toMatchObject({ removed: ['news'], affected_items: 2, by_category: { news: 2 } });
+  expect(pre.data.preview).toMatchObject({ removed: ['news', 'tea'], affected_items: 3, by_category: { news: 2, tea: 1 } });
   expect((await ap.call(admin, 'setcategories', { yaml })).ok).toBe(true);
   // no list names it (the model's raw probabilities are kept as they were given)
   const lists = (await s.db.query<{ e: string }>(`select (extra #> '{enrich,categorize,list}')::text e from items`)).rows.map(r => r.e).join(' ');
   expect(lists).not.toContain('"news"');
+  expect(lists).not.toContain('"tea"');
   expect((await s.db.query(`select 1 from items where extra #>> '{enrich,categorize,category}' = 'news'`)).rows).toEqual([]);
   expect(await cat(s, a)).toMatchObject({ category: 'software', list: [{ category: 'software', weight: 0.6 }] });
   expect(await cat(s, b)).toMatchObject({ category: null, list: [] });
   expect((await cat(s, b)).by_person).toBeUndefined();         // no longer pinned: triage may set one again
   expect((await s.items.list(admin, { category: 'news' })).length).toBe(0);
   await s.close();
+});
+
+test('8b. the pages: chips on the feed and the item page, every ball class in memex.css, no inline style', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const core = await Core.open(S, nobus, () => {}, await Store.open(':memory:'));
+  const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const req = (path: string, init: RequestInit = {}, sid = '') => { const headers = new Headers(init.headers); headers.set('host', 'localhost:7377'); if (sid) headers.set('cookie', `mx_s=${sid}`); return h(new Request(`http://localhost:7377${path}`, { ...init, headers })); };
+  const token = JSON.parse((await core.command({ from: 'parf', body: 'token issue boss admin', message_id: '1' }))!).token;
+  const sid = (await req('/login', { method: 'POST', body: new URLSearchParams({ token }), headers: { 'content-type': 'application/x-www-form-urlencoded' } })).headers.get('set-cookie')!.match(/^mx_s=([^;]+)/)![1];
+  const a = (await core.store.items.store(item('a'))).id;
+  await triage(core.store, a, { software: 0.69, ai: 0.31 });
+  await core.api.call(admin, 'category', { id: a, category: 'home' });
+  for (const page of ['/', `/item/${a}`]) {
+    const html = await (await req(page, {}, sid)).text();
+    expect(html).toContain('<span class="hb p100" aria-hidden="true"></span>home');
+    expect(html).toContain('title="software, 69% confidence"');
+    expect(html).toContain('class="hb p70"');
+    expect(html).toContain('class="hb p30"');
+    expect(html).not.toMatch(/\sstyle=/);
+  }
+  const css = await (await req('/assets/memex.css')).text();
+  for (let p = 30; p <= 100; p += 5) expect(css).toContain(`.hb.p${p} { --p: ${p}%; }`);
+  await core.close();
 });
 
 test('8. web chips: a ball class per weight, labels for screen readers, no inline style; a person\'s choice is full', () => {
@@ -228,5 +258,12 @@ test('9. compatibility: `category` stays on hits and get, `categories` added; MC
   expect(g.data).toMatchObject({ categories: [{ category: 'software', weight: 0.69 }, { category: 'ai', weight: 0.31 }] });
   expect(g.data.extra.enrich.categorize.category).toBe('software');
   expect(listOf({ category: 'x' })).toEqual([{ category: 'x', weight: 0.5 }]);
+  // MCP builds its own views from chosen fields: neither the item nor a hit gains anything
+  const mcp = new McpServer(async (op, args) => ({ status: 200, body: await ap.call(admin, op, args as any) }) as any);
+  const out = async (name: string, args: Record<string, unknown>) => (await mcp.handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) as any).result.content[0].text as string;
+  const got = await out('memex_get', { id: a }); const found = await out('memex_search', { query: 'tea' });
+  expect(got).toContain('"title": "T a"');
+  expect(found).toContain('"title": "T a"');
+  for (const t of [got, found]) { expect(t).not.toContain('categories'); expect(t).not.toContain('weight'); }
   await s.close();
 });

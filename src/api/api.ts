@@ -357,10 +357,9 @@ export class Api {
         const parsed = parseCategoriesYaml(yaml);
         if (!parsed.ok) throw new Bad('bad-request', parsed.error);
         const preview = await previewCategoryImpact(store, p, parsed.categories);
-        const before = Object.keys(await loadCategories(store));
         await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories));
         // M30: no item keeps a category that no longer exists (hidden and archived items too)
-        await store.items.dropCategories(before.filter(k => !(k in parsed.categories)));
+        await store.items.keepOnlyCategories(Object.keys(parsed.categories));
         return { categories: parsed.categories, yaml: formatCategoriesYaml(parsed.categories), preview };
       }
     }
@@ -395,7 +394,7 @@ export class Api {
   }
 
   private async setCategory(itemId: number, category: string, by: string): Promise<void> {
-    await this.d.store.items.setCategory(itemId, category, {}, by);
+    await this.d.store.items.setCategory(itemId, category, {}, by, await knownCategories(this.d.store));
   }
 
   /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */
