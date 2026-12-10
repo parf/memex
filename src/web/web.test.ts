@@ -2363,6 +2363,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   const legacyRep = await ingest(core.store, {
     kind: 'report', source: 'research', sourceKey: 'rv-legacy-rep', title: 'Research: Legacy Tool',
     text: '## Summary\nGood tool [1].', original: new TextEncoder().encode('r'),
+    extra: { citations: [{ url: 'https://docs.example.org/tool', title: 'Tool Docs' }, { url: 'https://ref2.example.org', title: 'Ref 2' }, { url: 'https://ref3.example.org', title: 'Ref 3' }] },
   }, resPol, opts);
   const citedPage = await ingest(core.store, {
     kind: 'page', source: 'research', sourceKey: 'https://docs.example.org/tool', title: 'Tool Docs',
@@ -2378,9 +2379,12 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   expect(legacyHtml).toContain('Research report:');
   expect(legacyHtml).toContain(`href="/item/${legacyRep.id}"`);
   expect(legacyHtml).toContain(`(#${legacyRep.id})`);
-  expect(legacyHtml).toContain('1 page');
+  expect(legacyHtml).toContain('3 sources · 1 page fetched');
   expect(legacyHtml).toContain(`href="/item/${citedPage.id}"`);
   expect(legacyHtml).toContain('Tool Docs');
+  // Already-researched item shows "Research again" with "Last researched <date>" tooltip
+  expect(legacyHtml).toContain('Research again</button>');
+  expect(legacyHtml).toMatch(/data-tip="Last researched [A-Z][a-z]{2} \d+"/);
 
   const repHtml = await (await req(`/item/${legacyRep.id}`, { headers: cookie })).text();
   expect(repHtml).toContain('https://legacy.example.org/tool');
@@ -2399,6 +2403,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'ready')`, [queuedId]);
   const queuedHtml = await (await req(`/item/${queuedId}`, { headers: cookie })).text();
   expect(queuedHtml).toContain('Research queued');
+  expect(queuedHtml).toContain('Research this</button>');
 
   // Running
   const runningId = await mkItem('rv-running', 'Running research topic');
