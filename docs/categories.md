@@ -21,7 +21,7 @@ From **Settings → Categories** (or via the CLI), an admin can re-categorize:
 
 Before spending money, Memex estimates the run's cost from recent actual call costs plus a 20% safety margin and displays it as a ceiling: **`up to $x`** (minimum ceiling **$0.01**).
 
-- Runs estimated at **$1.00 or less** (and within today's remaining daily budget) start immediately.
+- Runs estimated up to the one-click limit (**$1 by default**) and within today's remaining daily budget start immediately.
 - Larger runs — or runs that exceed today's remaining budget — wait in **To confirm** (`/confirm`) until you approve them.
 - Every run enforces its confirmed estimate as a hard spend ceiling; you can also stop an active run at any time from the progress card.
 - Items from sources with external models disabled, items with a person's pick, archived items, held items, and research reports (which inherit from their request) are automatically excluded.

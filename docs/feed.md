@@ -9,7 +9,7 @@ Use the view switch in the top filter bar (or press `v`) to switch between:
 - **Cards** (default) — shows each item's title, kind icon, source link, summary, category chips, tags, and hover/focus action buttons.
 - **List** — a compact, dense list showing rank, upvote button, title, domain, points, source, category, tags, and quick actions without summaries.
 
-Your choice is remembered in the `mx_view` cookie.
+Your choice is remembered in this browser.
 
 ## Order: New, Relevant, Important
 
@@ -24,7 +24,7 @@ In every order, items with more downvotes than upvotes are **demoted** to the bo
 The time switch (`1W`, `2W`, `1M`, and `…` for `2M`, `3M`, `6M`, `9M`, `1Y`, `All`) limits the feed to items from that period.
 
 - Default on the web is **`2W`** (last 2 weeks).
-- Your selection is remembered in the `mx_scope` cookie.
+- Your selection is remembered in this browser.
 - Press `t` to cycle through time scopes.
 - If a period has no items, the empty state offers one-click links to widen the window.
 
@@ -38,7 +38,7 @@ The left panel narrows the feed by:
 - **Kind** (`Note`, `Web page`, `Email`, `Message`, `File`, `Report`)
 - **Route** (`Content`, `Task`, `Unclear`, `Junk`, `Ignore`)
 
-Each section can be collapsed or expanded, and your open/closed sections are saved in a cookie. On wide screens, click the collapse button in the top-right corner of the panel (or press `Ctrl+B` / `Cmd+B` / `\`) to hide the panel and use the slim expand handle on the left edge to bring it back. On smaller screens, open **Filters** from the navigation menu.
+Each section can be collapsed or expanded, and your open/closed sections are remembered in this browser. On wide screens, click the collapse button in the top-right corner of the panel (or press `Ctrl+B` / `Cmd+B` / `\`) to hide the panel and use the slim expand handle on the left edge to bring it back. On smaller screens, open **Filters** from the navigation menu.
 
 ## Starred, Archived, and Clear
 
@@ -48,6 +48,6 @@ Each section can be collapsed or expanded, and your open/closed sections are sav
 
 ## Read and unread items
 
-- **Unread** item titles appear in bold blue (`#1a56a8` in Light mode, `#6ea8fe` in Dark mode).
+- **Unread** item titles appear in bold blue.
 - **Read** item titles appear in the regular muted body colour.
 - Use **All / Unread** in the top bar to focus on unread items, press `r` on a card or item page to toggle read state, or click **Mark page read** to clear the current page.
