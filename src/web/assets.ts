@@ -263,6 +263,7 @@ const MEMEX_CSS = `.memex-body {
 .mx-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 0.875rem;
 }
 @media (min-width: 992px) {
@@ -276,9 +277,29 @@ const MEMEX_CSS = `.memex-body {
   }
 }
 .mx-card {
-  height: 100%;
   scroll-margin-top: 4.5rem;
   overflow-wrap: anywhere;
+}
+.mx-more-menu {
+  position: relative;
+}
+.mx-more-menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.mx-more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.mx-more-menu[open] > .mx-more-dropdown {
+  display: block;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.25rem);
+  min-width: 11rem;
+  z-index: 1050;
+}
+.mx-more-menu:not([open]) > .mx-more-dropdown {
+  display: none;
 }
 .mx-card.mx-unread {
   border-inline-start: 3px solid var(--tblr-primary);
@@ -379,17 +400,17 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     else form.submit();
   });
 
-  // 1b. Close user menu on Escape or outside click
+  // 1b. Close user menu and mobile more-filters menu on Escape or outside click
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
-    document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
-    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu')) {
+    document.querySelectorAll('details.memex-user-menu[open], details.mx-more-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu, .mx-more-menu')) {
       document.activeElement.blur();
     }
   });
   document.addEventListener('click', function (e) {
     var t = e.target;
-    document.querySelectorAll('details.memex-user-menu[open]').forEach(function (d) {
+    document.querySelectorAll('details.memex-user-menu[open], details.mx-more-menu[open]').forEach(function (d) {
       if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
     });
   });
