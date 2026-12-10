@@ -814,6 +814,15 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     });
   }
 
+  function savePanelSecCookie(mutator) {
+    var cur = new Set();
+    var m = document.cookie.match(/(?:^|;\s*)mx_panel_sec=([^;]*)/);
+    if (m) {
+      try { decodeURIComponent(m[1]).split(',').filter(Boolean).forEach(function (t) { cur.add(t); }); } catch (_) {}
+    }
+    mutator(cur);
+    document.cookie = 'mx_panel_sec=' + encodeURIComponent(Array.from(cur).join(',')) + '; Path=/; Max-Age=31536000; SameSite=Lax';
+  }
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (!(t instanceof HTMLElement)) return;
@@ -838,17 +847,33 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
           window.setTimeout(function () { copyBtn.setAttribute('data-tip', prev); }, 1500);
         }).catch(function () {});
       }
+      return;
+    }
+    var moreBtn = t.closest('[data-mx-more]');
+    if (moreBtn instanceof HTMLElement) {
+      e.preventDefault();
+      var sec = moreBtn.getAttribute('data-mx-more') || '';
+      var count = moreBtn.getAttribute('data-mx-more-count') || '';
+      var extras = document.querySelectorAll('[data-mx-more-item="' + sec + '"]');
+      var willExpand = extras.length > 0 && extras[0].classList.contains('d-none');
+      extras.forEach(function (el) { el.classList.toggle('d-none', !willExpand); });
+      moreBtn.textContent = willExpand ? 'Show less' : 'Show more (' + count + ')';
+      savePanelSecCookie(function (set) {
+        if (willExpand) set.add('more:' + sec);
+        else set.delete('more:' + sec);
+      });
     }
   });
 
   document.addEventListener('toggle', function (e) {
     var t = e.target;
     if (!(t instanceof HTMLDetailsElement) || !t.hasAttribute('data-mx-sec')) return;
-    var closed = [];
-    document.querySelectorAll('details[data-mx-sec]').forEach(function (d) {
-      if (!d.open) closed.push(d.getAttribute('data-mx-sec') || '');
+    var sec = t.getAttribute('data-mx-sec') || '';
+    if (!sec) return;
+    savePanelSecCookie(function (set) {
+      if (!t.open) set.add(sec);
+      else set.delete(sec);
     });
-    document.cookie = 'mx_panel_sec=' + encodeURIComponent(closed.filter(Boolean).join(',')) + '; Path=/; Max-Age=31536000; SameSite=Lax';
   }, true);
 })();
 `;
