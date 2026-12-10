@@ -84,3 +84,20 @@ test('a "junk" label on a link does not hide it; a held page or a source with ex
   expect((await b.s.jobs.ofItem(m.id!)).some(j => j.step === 'triage')).toBe(false);
   await b.s.close();
 });
+
+test('H24 on refetch: the same text queues nothing paid; new text re-runs enrich and triage; the research ask runs once', async () => {
+  const { s, cs, run } = await setup();
+  const [l] = await cs.deliver('link', add('https://example.org/a', true), OPTS);
+  const id = l.id!;
+  await run('fetch', page('Oolong is a tea.'));
+  expect(await jobs(s, id)).toEqual(['enrich:ready', 'fetch:done', 'free:ready', 'research:ready', 'triage:ready']);
+  await s.db.query(`update jobs set state='done' where item_id=$1`, [id]);              // all of it ran
+  const done = ['enrich:done', 'fetch:done', 'free:done', 'research:done', 'triage:done'];
+  await s.jobs.add(id, 'fetch');
+  await run('fetch', page('Oolong is a tea.'));
+  expect(await jobs(s, id)).toEqual(done);                                              // same text: nothing paid
+  await s.jobs.add(id, 'fetch');
+  await run('fetch', page('Oolong is a tea, and a long story.'));
+  expect(await jobs(s, id)).toEqual(['enrich:ready', 'fetch:done', 'free:ready', 'research:done', 'triage:ready']);
+  await s.close();
+});

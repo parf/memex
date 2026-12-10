@@ -82,14 +82,17 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       if (fin && fin !== ctx.item.source_key) await ctx.store.items.sighting(ctx.item.id, ctx.item.source, fin);
       await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', fetched_at: p.fetched_at } });
       await ctx.store.items.setRoute(ctx.item.id, 'content', { by: 'link connector' });
-      await ctx.store.jobs.add(ctx.item.id, 'enrich');
-      if (link.research) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
-      // a link skips triage at add (the connector sets its route): its page, once fetched with new text,
-      // is triaged for its category only (H24: the same text again is not triaged again)
+      // H24: only new text re-runs paid work. The update itself queues enrich (ingest); a link skips triage
+      // at add (the connector sets its route), so its page is triaged here, for its category only.
       if (got.status === 'updated') {
         const now = await ctx.store.items.internal(ctx.item.id);
-        if (now && now.trust === 'trusted' && !now.held && (now.extra as any)?.ingest?.external_models === true) await ctx.store.jobs.add(ctx.item.id, 'triage');
+        if (now && now.trust === 'trusted' && !now.held && (now.extra as any)?.ingest?.external_models === true) {
+          await ctx.store.jobs.add(ctx.item.id, 'enrich');
+          await ctx.store.jobs.add(ctx.item.id, 'triage');
+        }
       }
+      // the person's research ask runs once: never again on a refetch, changed text or not
+      if (link.research && !(await ctx.store.jobs.ofItem(ctx.item.id)).some(j => j.step === 'research')) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
     },
   };
 }
