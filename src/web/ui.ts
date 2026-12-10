@@ -891,11 +891,12 @@ function facetPanel(
     const s = q.toString();
     return s ? `${basePath}?${s}` : basePath;
   };
-  const renderTagSection = (secKey: 'topTags' | 'newTags', paramToken: 'top' | 'new', title: string, items: FacetBucket[], footerLink = '') => {
+  const renderTagSection = (secKey: 'topTags' | 'newTags', paramToken: 'top' | 'new', title: string, periodScope: TimeScope, items: FacetBucket[], footerLink = '') => {
     if (!items.length) return '';
     const openAttr = opts.closedSections.has(secKey) ? '' : ' open';
     const expanded = opts.closedSections.has(`more:${secKey}`) || moreParam.has(paramToken);
     const extraCount = Math.max(0, items.length - 10);
+    const pInfo = scopeInfo(periodScope);
     const rows = items.slice(0, 50).map((it, idx) => {
       const active = activeTagSet.has(it.name);
       const hiddenCls = idx >= 10 && !expanded ? ' class="d-none"' : '';
@@ -908,7 +909,7 @@ function facetPanel(
     const moreLink = extraCount > 0
       ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mx-facet-link text-secondary small" data-mx-more="${secKey}" data-mx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
       : '';
-    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
+    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary><span>${esc(title)} · <span class="mx-tip" data-tip="${esc(pInfo.tip)}" aria-label="${esc(pInfo.tip)}">${esc(pInfo.label)}</span></span>${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
   };
 
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
@@ -916,8 +917,8 @@ function facetPanel(
   const allTagsFooter = `<li><a href="/tags" class="mx-facet-link text-secondary small mx-tip" data-tip="Browse all tags">All tags →</a></li>`;
 
   const body = renderSection('category', 'Category', 'category', catItems) +
-    renderTagSection('topTags', 'top', 'Top tags', facets.topTags ?? [], allTagsFooter) +
-    renderTagSection('newTags', 'new', 'New tags', facets.newTags ?? []) +
+    renderTagSection('topTags', 'top', 'Top tags', '3m', facets.topTags ?? [], allTagsFooter) +
+    renderTagSection('newTags', 'new', 'New tags', '2w', facets.newTags ?? []) +
     renderSection('source', 'Source', 'source', srcItems) +
     renderSection('kind', 'Kind', 'kind', kindItems) +
     renderSection('route', 'Route', 'route', routeItems);

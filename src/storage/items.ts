@@ -345,7 +345,7 @@ export class Items {
 
     // M33 tags, under every active filter (a tag filter included: the counts narrow as tags are chosen).
     // Top: the most used among items of the last 3 months. New: first seen in the last 2 weeks (the
-    // earliest visible item carrying it), not among the top 10, newest first.
+    // earliest visible item carrying it), not among the top 10, sorted by count desc then name.
     const gp: unknown[] = [];
     // Top tags (3 months) and New tags (2 weeks) keep their own fixed windows independent of `since`
     const gWhere = buildWhere({ ...o, since: undefined }, gp);
@@ -359,7 +359,7 @@ export class Items {
     const top10 = new Set(top.slice(0, 10).map(t => t.name));
     const topTags = top.slice(0, 50).map(t => ({ name: t.name, count: Number(t.recent) }));
     const newTags = tagRows.filter(t => t.fresh && !top10.has(t.name))
-      .sort((a, b) => String(b.first_seen).localeCompare(String(a.first_seen)) || a.name.localeCompare(b.name))
+      .sort((a, b) => Number(b.count) - Number(a.count) || a.name.localeCompare(b.name))
       .slice(0, 50).map(t => ({ name: t.name, count: Number(t.count), first_seen: new Date(t.first_seen).toISOString() }));
 
     return {

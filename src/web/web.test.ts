@@ -2216,6 +2216,8 @@ test('M33 web: panel Top tags & New tags (10 + Show more via cookie/link fallbac
   expect(posTop).toBeGreaterThan(posCat);
   expect(posNew).toBeGreaterThan(posTop);
   expect(posSrc).toBeGreaterThan(posNew);
+  expect(html).toContain('Top tags · <span class="mx-tip" data-tip="Last 3 months" aria-label="Last 3 months">3M</span>');
+  expect(html).toContain('New tags · <span class="mx-tip" data-tip="Last 2 weeks (default)" aria-label="Last 2 weeks (default)">2W</span>');
 
   // Active tag uses quiet active class + aria-current, link toggles it off while keeping category=science
   expect(html).toContain('href="/?category=science" class="mx-facet-link active" aria-current="true"><span class="mx-facet-label">#common</span>');
