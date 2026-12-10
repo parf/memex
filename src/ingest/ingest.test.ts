@@ -126,3 +126,10 @@ test('removal archives; rescan masks with new patterns at no cost', async () => 
   expect((await s.items.internal(r.id!))?.held).toBe(true);
   await s.close();
 });
+
+test('M4: ingest knows no upstream connector (static boundary)', () => {
+  const { readFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const src = readFileSync(join(import.meta.dir, 'ingest.ts'), 'utf8');
+  expect(src).not.toMatch(/from\s+['"][^'"]*connectors\//);
+});

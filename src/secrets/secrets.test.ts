@@ -55,3 +55,27 @@ test('the redacting logger masks and cuts', () => {
   expect(lines[0].length).toBeLessThan(400);
   expect(redact('ok')).toBe('ok');
 });
+
+test('M1: pre-commit check-private.sh refuses a staged canary and passes clean staged files', () => {
+  const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join, resolve } = require('node:path');
+  const script = resolve(import.meta.dir, '../../scripts/check-private.sh');
+  const dir = mkdtempSync(join(tmpdir(), 'mx-priv-'));
+  try {
+    const run = (cmd: string[], env: Record<string, string> = {}) =>
+      Bun.spawnSync(cmd, { cwd: dir, env: { ...process.env, MEMEX_PRIVATE_PATTERNS: join(dir, 'none'), ...env }, stdout: 'pipe', stderr: 'pipe' });
+    expect(run(['git', 'init', '-q']).exitCode).toBe(0);
+    writeFileSync(join(dir, 'ok.txt'), 'ordinary public note\n');
+    expect(run(['git', 'add', 'ok.txt']).exitCode).toBe(0);
+    expect(run(['bash', script]).exitCode).toBe(0);
+    const canary = 'AKIA' + 'CANARY0123456789';
+    writeFileSync(join(dir, 'leak.txt'), `token=${canary}\n`);
+    expect(run(['git', 'add', 'leak.txt']).exitCode).toBe(0);
+    const blocked = run(['bash', script]);
+    expect(blocked.exitCode).toBe(1);
+    expect(blocked.stdout.toString() + blocked.stderr.toString()).toContain('BLOCK');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

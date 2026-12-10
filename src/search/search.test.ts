@@ -78,3 +78,16 @@ test('golden set: recall@10 and MRR are computed and misses named', async () => 
   expect(g.misses).toEqual(['nothingmatches']);
   await s.close();
 });
+
+test('M10: an untrusted item is still found by keyword search', async () => {
+  const s = await db.open();
+  const r = await s.items.store({
+    kind: 'page', source: 'link', sourceKey: 'untrusted-1', contentHash: 'hu1',
+    title: 'External Page', body: 'quinoa sourdough starter instructions',
+    owner: 'owner', visibility: 'private', trust: 'untrusted',
+    original: { bytes: new TextEncoder().encode('quinoa'), truncated: false },
+  });
+  const hits = await search(s, admin, 'quinoa', {}, null);
+  expect(hits.map(h => h.id)).toContain(r.id);
+  await s.close();
+});

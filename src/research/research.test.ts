@@ -465,3 +465,57 @@ test('Runs.backfill links old research jobs idempotently and populates report UR
   expect(second).toEqual({ runs: 0, reports: 0, requests: 0, urls: 0 });
   await s.close();
 });
+
+test('M9.1: Jev failure retried and parked, and the item is not lost (still readable and searchable)', async () => {
+  const { s, t, w } = await setup();
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'jev-fail', title: 'Kombucha fermentation', text: 'scoby starter notes', original: enc('scoby') }, note, { maxOriginalBytes: 1e6 });
+  for (let i = 0; i < 4; i++) {
+    await w.tick();
+    const m = t.sent.shift();
+    if (m) await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: false, error: 'model unavailable' }));
+  }
+  expect((await s.jobs.ofItem(req.id!)).find(j => j.step === 'triage')?.state).toBe('failed');
+  // Item is still intact, readable, and searchable
+  expect((await s.items.get(admin, req.id!))?.title).toBe('Kombucha fermentation');
+  expect((await s.items.searchText(admin, 'scoby')).map(x => x.id)).toContain(req.id!);
+  await s.close();
+});
+
+test('M9.2 & M17: research reserves before paid call, refs inherit trust & external_models, capped run notes cap in body, fetch usage recorded', async () => {
+  const { s, t, w } = await setup();
+  const { doors } = makeDoors();
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'res-m92', title: 'Research oolong', text: 'Research oolong tea cultivation', original: enc('req') }, note, { maxOriginalBytes: 1e6 });
+  await s.db.query(`delete from jobs where step='triage'`);
+  const { until } = await import('../test/db');
+  await requestResearch({ store: s }, req.id!, 'command', 'owner');
+  await w.tick();
+  await until(() => t.sent.length >= 1, 1000);
+  expect(t.sent.length).toBeGreaterThanOrEqual(1);
+  // While the research job is in flight, a budget reservation is open
+  const openRes = (await s.db.query<{ n: number }>(`select count(*)::int n from reservations where settled_at is null`)).rows[0].n;
+  expect(openRes).toBeGreaterThanOrEqual(1);
+
+  // Run to completion (refsCap = 2 while doors returns 3 citations -> capped!)
+  await run(s, w, t, doors);
+  const openAfter = (await s.db.query<{ n: number }>(`select count(*)::int n from reservations where settled_at is null`)).rows[0].n;
+  expect(openAfter).toBe(0);
+
+  const runs = await s.runs.ofItem(req.id!);
+  expect(runs[0].state).toBe('capped');
+  const rep = await s.items.internal(runs[0].report_item!);
+  expect(rep?.body.toLowerCase()).toMatch(/cap|limit|first 2/);
+
+  // Refs inherit trust & external_models from the request
+  const refIds = (runs[0].refs as any[]).map(r => r.item_id).filter(Boolean);
+  expect(refIds.length).toBeGreaterThan(0);
+  for (const rid of refIds) {
+    const refIt = await s.items.internal(rid);
+    expect(refIt?.trust).toBe('trusted');
+    expect((refIt?.extra as any)?.ingest?.external_models).toBe(true);
+  }
+
+  // Fetch usage row is recorded
+  const usageRows = (await s.db.query<{ purpose: string }>(`select purpose from usage`)).rows;
+  expect(usageRows.some(u => u.purpose === 'fetch')).toBe(true);
+  await s.close();
+});

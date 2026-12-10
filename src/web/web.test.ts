@@ -3085,3 +3085,38 @@ test('M31 feed Review… label uses live server costPerItem (7-day mean) matchin
 
   await core.close();
 });
+
+test('M16 & M8: /feed.xml returns items newest-first; web /add records surface=web', async () => {
+  const { core, req, admin, reader } = await setup();
+  await core.command({ from: 'parf', body: 'scope feeds private', message_id: '10' });
+  const a = JSON.parse((await core.command({ from: 'parf', body: 'add first older rss item', message_id: '11' }))!).id as number;
+  const b = JSON.parse((await core.command({ from: 'parf', body: 'add second newer rss item', message_id: '12' }))!).id as number;
+  await core.store.db.query(`update items set created_at = now() - interval '1 hour' where id = $1`, [a]);
+
+  const xml = await (await req('/feed.xml', { headers: { authorization: `Bearer ${reader}` } })).text();
+  const posB = xml.indexOf('second newer rss item');
+  const posA = xml.indexOf('first older rss item');
+  expect(posB).toBeGreaterThan(-1);
+  expect(posA).toBeGreaterThan(posB);
+
+  // Web POST /add records surface='web' on the stored item
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const sid = login.headers.get('set-cookie')!.split(';')[0];
+  const addPage = await (await req('/add', { headers: { cookie: sid } })).text();
+  const tok = addPage.match(/action="\/add"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/)![1];
+  const added = await req('/add', {
+    method: 'POST',
+    headers: { cookie: sid, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok, text: 'web surface note' }),
+  });
+  expect(added.status).toBe(303);
+  const newId = Number(added.headers.get('location')!.match(/^\/item\/(\d+)$/)![1]);
+  const row = await core.store.db.query<{ surface: string | null }>(`select surface from items where id = $1`, [newId]);
+  expect(row.rows[0]?.surface).toBe('web');
+
+  await core.close();
+});

@@ -211,3 +211,65 @@ test('pages repair --item: the CLI accepts the option its help advertises', () =
   expect(cliRequest(['pages', 'repair', '--item=317']).cmd).toEqual({ op: 'repairpages', args: { item: 317 } });
   expect(() => cliRequest(['pages', 'repair', '--item', 'x'])).toThrow('--item needs an item id');
 });
+
+test('M1: plain CLI add note is found by CLI search', async () => {
+  const core = await Core.open(S, nobus, () => {}, await db.open());
+  const run = async (argv: string[]) => {
+    const { cmd } = cliRequest(argv);
+    const raw = (await core.command({ from: 'parf', body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: 'c' + Math.random() }))!;
+    return JSON.parse(raw);
+  };
+  const added = await run(['add', 'matcha whisking temperature guide']);
+  expect(added.id).toBeGreaterThan(0);
+  const found = await run(['search', 'whisking']);
+  expect(found.map((x: any) => x.id)).toContain(added.id);
+  await core.close();
+});
+
+test('M16: bin/memex-cli.ts capture reads real clipboard via wl-paste on PATH and posts over HTTP', async () => {
+  const { mkdtempSync, rmSync, writeFileSync, chmodSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join, resolve } = require('node:path');
+  const binDir = mkdtempSync(join(tmpdir(), 'mx-clip-'));
+  const received: { url: string; auth: string | null; surface: string | null; body: any }[] = [];
+  const srv = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(req) {
+      received.push({
+        url: new URL(req.url).pathname,
+        auth: req.headers.get('authorization'),
+        surface: req.headers.get('x-memex-surface'),
+        body: await req.json(),
+      });
+      return Response.json({ ok: true, data: { status: 'stored', id: 7 } });
+    },
+  });
+  try {
+    const wl = join(binDir, 'wl-paste');
+    writeFileSync(wl, '#!/bin/sh\nprintf "https://example.org/from-clipboard"\n');
+    chmodSync(wl, 0o755);
+    const cliBin = resolve(import.meta.dir, '../../bin/memex-cli.ts');
+    const proc = Bun.spawn(['bun', cliBin, 'capture'], {
+      env: {
+        ...process.env,
+        PATH: `${binDir}:${process.env.PATH ?? ''}`,
+        MEMEX_TOKEN: 'mx_00000001_fakeCaptureToken1234567890',
+        MEMEX_URL: `http://127.0.0.1:${srv.port}`,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const rc = await proc.exited;
+    expect(rc).toBe(0);
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      url: '/api/link',
+      surface: 'desktop',
+      body: { url: 'https://example.org/from-clipboard', research: false },
+    });
+  } finally {
+    srv.stop(true);
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});

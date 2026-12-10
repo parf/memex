@@ -729,3 +729,43 @@ test('since relative time scope (1w..1y, all): feed, search, facets follow it; t
 
   await store.close();
 });
+
+test('M4 & M12: source reset clears saved state (H58 state_version kept); confirm job retry|drop and not-found', async () => {
+  const { api, admin, store, woke } = await setup();
+  await store.sources.saveState('note', { cursor: 42 }, 2);
+  const before = await store.sources.get('note');
+  expect(before?.state).toEqual({ cursor: 42 });
+  expect(before?.state_version).toBe(2);
+
+  const rst: any = await api.call(admin, 'source', { action: 'reset', name: 'note' });
+  expect(rst).toMatchObject({ ok: true });
+  const after = await store.sources.get('note');
+  expect(after?.state).toEqual({});
+
+  const added: any = await api.call(admin, 'add', { text: 'job confirm test' });
+  const jobs = await store.jobs.ofItem(added.data.id);
+  const jid = jobs[0].id;
+  const leased = await store.jobs.lease(60);
+  expect(leased?.id).toBe(jid);
+  await store.jobs.fail(jid, 'boom', 1, 0);
+  expect((await store.jobs.get(jid))?.state).toBe('failed');
+
+  const wakesBefore = woke();
+  const retried: any = await api.call(admin, 'confirm', { job: jid, action: 'retry' });
+  expect(retried).toMatchObject({ ok: true });
+  expect((await store.jobs.get(jid))?.state).toBe('ready');
+  expect(woke()).toBeGreaterThan(wakesBefore);
+
+  // Park again so drop applies to a parked job
+  const leased2 = await store.jobs.lease(60);
+  expect(leased2?.id).toBe(jid);
+  await store.jobs.fail(jid, 'boom2', 1, 0);
+  const dropped: any = await api.call(admin, 'confirm', { job: jid, action: 'drop' });
+  expect(dropped).toMatchObject({ ok: true });
+  expect((await store.jobs.get(jid))?.state).toBe('dropped');
+
+  const missing: any = await api.call(admin, 'confirm', { job: 999999, action: 'retry' });
+  expect(missing).toMatchObject({ ok: false, error: 'not-found' });
+
+  await store.close();
+});

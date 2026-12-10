@@ -1,7 +1,7 @@
 // Connectors tests: one contract suite every connector passes (M4), then per-connector cases
 // (M5 mail, M7 folder, M8 link, M6 chat) with fake upstreams. Fixtures are synthetic.
 import { test, expect, describe, afterAll } from 'bun:test';
-import { sharedStore } from '../test/db';
+import { sharedStore, until } from '../test/db';
 const db = sharedStore();
 afterAll(() => db.close());
 import { Budget } from '../models/budget';
@@ -266,4 +266,115 @@ test('chat: which messages are short research requests', async () => {
   const { isShortRequest } = await import('../research/marker');
   for (const t of ['Stalwart', 'claude ant', 'https://example.org/x', 'open source mail servers']) expect(isShortRequest(t)).toBe(true);
   for (const t of ['ok', 'Спасибо!', '👍', '42', 'two\nlines', 'one two three four five six seven']) expect(isShortRequest(t)).toBe(false);
+});
+
+test('M5: mail >256 KiB fetched in parts, audience & trust recorded, moved mail deduped, already-read caught up, >20 backlog waits for estimate', async () => {
+  const { s, cs } = await withSources();
+  await s.sources.update('mail', { settings: { imap_agent: '#imap/a@t', folder: 'memex' }, external_models: true });
+  const bigBody = 'Large mail body ' + 'x'.repeat(2000);
+  const movedRaw = RAW('moved-1', 'Moved subject', 'body of moved mail');
+  const bigFiles = new Map<string, Uint8Array>();
+
+  const io: ConnectorIO = {
+    realm: 't',
+    async call(_to, body) {
+      if (body.startsWith('sync ')) return { body: 'ok', messageId: 'm' };
+      if (body.startsWith('search ')) return { body: 'UID 101\nUID 102\nUID 103', messageId: 'm' };
+      if (body.startsWith('read 101 ')) throw new Error('message too big (>256 KiB cap)');
+      if (body.startsWith('headers 101 ')) return { body: 'Message-ID: <big-101@ex.test>\r\nFrom: Alice <a@ex.test>\r\nTo: kb@ex.test\r\nCc: bob@ex.test\r\nSubject: Big Mail', messageId: 'm' };
+      if (body.startsWith('parts 101 ')) return { body: '1 text/plain\n2 application/pdf', messageId: 'm' };
+      if (body.startsWith('part 101 1 --bigfile ')) {
+        const name = body.match(/--bigfile (\S+)/)![1];
+        bigFiles.set(name, new TextEncoder().encode(bigBody));
+        return { body: 'ok', messageId: 'm' };
+      }
+      if (body.startsWith('read 102 ')) return { body: movedRaw, messageId: 'm' };
+      if (body.startsWith('read 103 ')) return { body: RAW('already-read-103', 'Read by another', 'still caught up'), messageId: 'm' };
+      if (body.startsWith('mark ')) return { body: 'ok', messageId: 'm' };
+      throw new Error('unexpected imap call: ' + body);
+    },
+    async bigfileGet(_to, name) {
+      const b = bigFiles.get(name);
+      if (!b) throw new Error('missing bigfile ' + name);
+      return b;
+    },
+  };
+
+  // Deliver movedRaw once first (simulating original folder), then catch-up sees UID 102 (moved copy with same Message-ID)
+  const [firstMoved] = await cs.deliver('mail', { body: FWD(movedRaw), from: '#imap/a@t', topic: 'mail', messageId: 'fwd-1' }, OPTS);
+  expect(firstMoved.status).toBe('stored');
+
+  const res = await cs.catchUp('mail', { ...OPTS, io });
+  expect(res).toBeTruthy();
+
+  const items = (await s.db.query<{ id: number; title: string; trust: string; audience: unknown; body: string }>(`select id, title, trust, audience, body from items where source='mail' order by id`)).rows;
+  expect(items).toHaveLength(3);
+  for (const it of items) expect(it.trust).toBe('trusted');
+  const bigItem = items.find(i => i.title === 'Big Mail')!;
+  expect(bigItem.body).toContain('Large mail body');
+  expect(bigItem.audience).toEqual(expect.arrayContaining(['kb@ex.test', 'bob@ex.test']));
+  expect(items.some(i => i.title === 'Read by another')).toBe(true);
+
+  // >20 backlog trigger at catch-up holds paid jobs behind an estimate
+  const io25: ConnectorIO = {
+    realm: 't',
+    async call(_to, body) {
+      if (body.startsWith('sync ')) return { body: 'ok', messageId: 'm' };
+      if (body.startsWith('search ')) return { body: Array.from({ length: 22 }, (_, i) => `UID ${200 + i}`).join('\n'), messageId: 'm' };
+      const m = body.match(/^read (\d+) /);
+      if (m) return { body: RAW(`bulk-${m[1]}`, `Bulk ${m[1]}`, `bulk body ${m[1]}`), messageId: 'm' };
+      if (body.startsWith('mark ')) return { body: 'ok', messageId: 'm' };
+      throw new Error('unexpected: ' + body);
+    },
+    async bigfileGet() { return new Uint8Array(); },
+  };
+  await cs.catchUp('mail', { ...OPTS, io: io25 });
+  const ests = await s.sources.estimates('waiting');
+  expect(ests.some(e => e.source === 'mail' && e.items >= 22)).toBe(true);
+  await s.close();
+});
+
+test('M6: chat connector declares editsRemovals=false and help says upstream edits/removals change nothing', () => {
+  expect(chatConnector.info.can.editsRemovals).toBe(false);
+  expect(chatConnector.info.help.toLowerCase()).toMatch(/edit|remov/);
+});
+
+test('M8: fetchguard blocks all private/loopback/link-local/tailnet/IPv6 ranges; link variants produce one fetch; #fetch refusal marks link failed', async () => {
+  const { addressAllowed } = await import('./fetchguard');
+  const blocked = [
+    'http://127.0.0.1/a',
+    'http://localhost/a',
+    'http://10.0.0.1/a',
+    'http://172.16.0.1/a',
+    'http://192.168.1.1/a',
+    'http://169.254.169.254/latest/meta-data',
+    'http://100.64.0.1/a',
+    'http://[::1]/a',
+    'http://[fc00::1]/a',
+    'http://[fe80::1]/a',
+    'file:///etc/passwd',
+  ];
+  for (const u of blocked) expect(addressAllowed(u).ok, `${u} must be refused`).toBe(false);
+  expect(addressAllowed('https://example.org/ok').ok).toBe(true);
+
+  const { s, cs } = await withSources();
+  const [a] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://Example.org/post?utm_source=x#top' }), from: 'owner', topic: 'link', messageId: 'l1' }, OPTS);
+  const [b] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://example.org/post' }), from: 'owner', topic: 'link', messageId: 'l2' }, OPTS);
+  expect(a.id).toBe(b.id);
+  const fetchJobs = (await s.jobs.ofItem(a.id!)).filter(j => j.step === 'fetch');
+  expect(fetchJobs).toHaveLength(1);
+
+  // #fetch refusal (e.g. redirect to private address) is recorded as a failed fetch on the item
+  const sent: { id: number; payload: any }[] = [];
+  const t: JobTransport = { async send(_to, topic, body) { sent.push({ id: jobIdOf(topic)!, payload: JSON.parse(body).payload }); return { ok: true }; } };
+  const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 2, maxAttempts: 1, baseDelaySec: 0, log: () => {} },
+    [fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })]);
+  await w.tick();
+  await until(() => sent.length === 1, 1000);
+  expect(sent).toHaveLength(1);
+  await w.onResult(sent[0].id, JSON.stringify({ ok: false, error: 'refused: redirect to private address 127.0.0.1' }));
+  const jobAfter = (await s.db.query<{ state: string; error: string | null }>(`select state, error from jobs where id = $1`, [sent[0].id])).rows[0];
+  expect(jobAfter?.state).toBe('failed');
+  expect(jobAfter?.error).toContain('refused');
+  await s.close();
 });

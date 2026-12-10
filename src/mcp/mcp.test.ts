@@ -64,3 +64,12 @@ test('a tool error is an error result, not a crash; an unknown tool is refused',
   expect((await call('memex_add', {})).isError).toBe(true);
   await core.close();
 });
+
+test('M8: MCP memex_add records surface=mcp on the stored item', async () => {
+  const { core, call } = await setup();
+  const r = await call('memex_add', { text: 'mcp surface note' });
+  expect(r.isError).toBeUndefined();
+  const row = await core.store.db.query<{ surface: string | null }>(`select surface from items order by id desc limit 1`);
+  expect(row.rows[0]?.surface).toBe('mcp');
+  await core.close();
+});
