@@ -30,6 +30,20 @@ const MEMEX_CSS = `.memex-body {
 .memex-inline {
   display: inline;
 }
+.memex-hero-svg {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  display: block;
+}
+.memex-login-cmd {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--tblr-border-radius);
+  background: var(--tblr-bg-surface-secondary);
+  font-size: 0.8125rem;
+  word-break: break-all;
+}
 `;
 
 function loadTablerFile(subdir: 'css' | 'js', filename: string): string {
