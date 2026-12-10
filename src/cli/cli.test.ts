@@ -8,6 +8,7 @@ import { Store } from '../storage/db';
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { cliRequest, captureCommand, captureHttp, coreName, format, splitArgs } from './cli';
+import { parseCommand } from '../bus/commands';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
@@ -22,6 +23,14 @@ test('words and options become one command', () => {
   expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5 } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)
     .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', settings: { root: 'notes' }, external_models: false, accepts_research: true } });
+  expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'no', '--title', "Parf's wiki folder"]).cmd)
+    .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', title: "Parf's wiki folder", external_models: false, accepts_research: false } });
+  expect(cliRequest(['source', 'set', 'notes', '--title', 'Team notes']).cmd)
+    .toEqual({ op: 'source', args: { action: 'set', name: 'notes', title: 'Team notes' } });
+  expect(parseCommand("source set notes title Parf's wiki folder"))
+    .toEqual({ op: 'source', args: { action: 'set', name: 'notes', title: "Parf's wiki folder" } });
+  expect(parseCommand('source set notes title'))
+    .toEqual({ op: 'source', args: { action: 'set', name: 'notes', title: '' } });
   expect(() => cliRequest(['source', 'add', 'notes', 'folder'])).toThrow('--external-models');
   expect(() => splitArgs(['--bogus'])).toThrow('unknown option');
   expect(captureCommand(' https://x.org/p \n', true)).toEqual({ op: 'link', args: { url: 'https://x.org/p', research: true, surface: 'desktop' } });

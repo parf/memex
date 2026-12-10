@@ -298,3 +298,62 @@ test('runs op: hides unviewable report_item and refs from callers without privat
   expect(adminRuns.data[0].refs.map((r: any) => r.item_id)).toEqual([privRef.id, pubRef.id]);
   await store.close();
 });
+
+test('source titles: add, set, clear, length/control validation, admin-only, audited, and get.source_title', async () => {
+  const { api, admin, store } = await setup();
+  const c = client({ seesPrivate: false });
+
+  // Add source with title (trimmed)
+  const added: any = await api.call(admin, 'source', {
+    action: 'add', name: 'wiki', connector: 'note',
+    title: "  Parf's wiki folder  ",
+    external_models: false, accepts_research: false,
+    settings: { root: 'wiki' },
+  });
+  expect(added.ok).toBe(true);
+  expect(added.data.settings.title).toBe("Parf's wiki folder");
+  expect(added.data.settings.root).toBe('wiki');
+
+  // Non-admin cannot set title
+  const denied: any = await api.call(c, 'source', { action: 'set', name: 'wiki', title: 'Hijack' });
+  expect(denied.ok).toBe(false);
+  expect(denied.error).toBe('denied');
+
+  // >80 chars rejected; control chars rejected
+  const tooLong: any = await api.call(admin, 'source', { action: 'set', name: 'wiki', title: 'a'.repeat(81) });
+  expect(tooLong.ok).toBe(false);
+  expect(tooLong.error).toBe('bad-request');
+  const newline: any = await api.call(admin, 'source', { action: 'set', name: 'wiki', title: 'line1\nline2' });
+  expect(newline.ok).toBe(false);
+  expect(newline.error).toBe('bad-request');
+
+  // Update title via source set (preserving other settings)
+  const updated: any = await api.call(admin, 'source', { action: 'set', name: 'wiki', title: 'Team Wiki' });
+  expect(updated.ok).toBe(true);
+  expect(updated.data.settings.title).toBe('Team Wiki');
+  expect(updated.data.settings.root).toBe('wiki');
+
+  // get returns source_title even for non-admin clients
+  const raw = new TextEncoder().encode('hello wiki');
+  const it = await store.items.store({
+    kind: 'note', source: 'wiki', sourceKey: 'w-1', contentHash: 'wh-1', title: 'Wiki page', body: 'hello wiki',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const gotClient: any = await api.call(c, 'get', { id: it.id });
+  expect(gotClient.ok).toBe(true);
+  expect(gotClient.data.source_title).toBe('Team Wiki');
+
+  // Clear title with empty string
+  const cleared: any = await api.call(admin, 'source', { action: 'set', name: 'wiki', title: '   ' });
+  expect(cleared.ok).toBe(true);
+  expect(cleared.data.settings.title).toBeUndefined();
+  expect(cleared.data.settings.root).toBe('wiki');
+  const gotAfterClear: any = await api.call(c, 'get', { id: it.id });
+  expect(gotAfterClear.data.source_title).toBeNull();
+
+  // Audited
+  const audit: any = await api.call(admin, 'audit', { limit: 20 });
+  expect(audit.ok).toBe(true);
+  expect(audit.data.filter((a: any) => a.op === 'source' && a.target === 'name:wiki').length).toBeGreaterThanOrEqual(3);
+  await store.close();
+});

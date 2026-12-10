@@ -13,9 +13,9 @@ export const CLI_HELP = `memex <command> [options]
   mark <id> read|unread|star|unstar       vote <id> up|down|none
   route <id> <route>    archive <id>    purge <id>
   sources
-  source add <name> <connector> --external-models yes|no --accepts-research yes|no [--settings '<json>'] [--visibility private|public]
+  source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
-  source pause|resume|sync|reset <name>   source set <name> [--external-models ..] [--settings ..]
+  source pause|resume|sync|reset <name>   source set <name> [--title <text>] [--external-models ..] [--settings ..]
   suggestions | confirm estimate <id> yes|no | confirm job <id> retry|drop
   junk | unclear | proposals             folders: Junk (purged after 30 days), Unclear (decide), Proposals
   confirm item <id> release|purge | confirm suggestion <id>
@@ -29,7 +29,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how']);
+const VALUE_FLAGS = new Set(['note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title']);
 const BOOL_FLAGS = new Set(['research', 'json']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -74,6 +74,7 @@ export function cliRequest(argv: string[]): CliRequest {
     const ar = yesNo(flags['accepts-research'], 'accepts-research'); if (ar !== undefined) a.accepts_research = ar;
     if (typeof flags.visibility === 'string') a.visibility = flags.visibility;
     if (typeof flags.priority === 'string') a.priority = Number(flags.priority);
+    if (typeof flags.title === 'string') a.title = flags.title;
     // the add-a-source flow asks both questions explicitly (H34)
     if (a.action === 'add' && (em === undefined || ar === undefined)) throw new Error('source add needs --external-models yes|no and --accepts-research yes|no');
   }

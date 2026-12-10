@@ -176,6 +176,7 @@ export class WebUi {
         let name: string;
         try { name = decodeURIComponent(sm[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
         const args: Record<string, unknown> = { action: 'set', name };
+        if (v('title') !== undefined) args.title = v('title');
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
         if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
         if (v('visibility')) args.visibility = v('visibility');
@@ -224,6 +225,7 @@ export class WebUi {
       if (path === '/sources') {
         const args: Record<string, unknown> = { action: v('action'), name: v('name') };
         if (v('connector')) args.connector = v('connector');
+        if (v('title') !== undefined) args.title = v('title');
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
         if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
         if (v('settings')?.trim()) { try { args.settings = JSON.parse(v('settings')!); } catch { return P('Sources', '<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources'); } }
@@ -532,7 +534,7 @@ function itemView(
     <span class="badge bg-azure-lt">${esc(it.kind)}</span>
     ${curCategory ? `<span class="badge bg-secondary-lt">${esc(curCategory)}</span>` : ''}
     ${curRoute ? `<span class="badge bg-purple-lt">${esc(curRoute)}</span>` : ''}
-    <span>from <strong>${esc(it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
+    <span>from <strong>${esc(it.source_title || it.source)}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${it.url ? `<span>· <a href="${esc(it.url)}" rel="noreferrer noopener">${esc(it.url)}</a></span>` : ''}
     ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
@@ -658,19 +660,22 @@ function categoriesView(
 
 function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[]; all: string[] } | null = null): string {
   const action = `/sources/${encodeURIComponent(s.name)}`;
+  const title = typeof s.settings?.title === 'string' ? s.settings.title : '';
+  const { title: _title, ...otherSettings } = (s.settings ?? {}) as Record<string, unknown>;
   const yesNo = (id: string, name: string, label: string, cur: boolean) =>
     `<div class="col-md-6"><label class="form-label" for="${id}">${label}</label><select id="${id}" name="${name}" class="form-select"><option value="no"${!cur ? ' selected' : ''}>no</option><option value="yes"${cur ? ' selected' : ''}>yes</option></select></div>`;
   const main = `<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title mb-0">${esc(s.name)}</h3>
+    <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></div>
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
+    <div class="mb-3"><label class="form-label" for="edit-title">Title</label><input id="edit-title" name="title" class="form-control" maxlength="80" placeholder="Optional human-readable label (e.g. Parf's wiki folder)" value="${esc(title)}"><div class="form-hint">Optional display name (up to 80 characters). Leave empty to use the technical name.</div></div>
     <div class="row g-3 mb-3">
       ${yesNo('edit-ext', 'external_models', 'External models allowed?', Boolean(s.external_models))}
       ${yesNo('edit-res', 'accepts_research', 'Research requests accepted?', Boolean(s.accepts_research))}
       <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${s.visibility !== 'public' ? ' selected' : ''}>private</option><option value="public"${s.visibility === 'public' ? ' selected' : ''}>public</option></select></div>
       <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control" value="${esc(s.priority ?? 0)}"></div>
     </div>
-    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(JSON.stringify(s.settings ?? {}, null, 2))}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
+    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(JSON.stringify(otherSettings, null, 2))}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
     <div class="btn-list"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
   </form></div></div>`;
   const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)
@@ -681,8 +686,13 @@ function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[
 
 function sourcesView(d: any, form: () => string): string {
   const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class="memex-inline">${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button class="btn btn-outline-secondary btn-sm">${label}</button></form>`;
-  const rows = (d.sources ?? []).map((s: any) => `<tr>
-    <td class="fw-medium"><a href="/sources/${encodeURIComponent(s.name)}" class="text-reset">${esc(s.name)}</a></td>
+  const rows = (d.sources ?? []).map((s: any) => {
+    const title = typeof s.settings?.title === 'string' && s.settings.title ? s.settings.title : '';
+    const label = title
+      ? `<div class="fw-medium"><a href="/sources/${encodeURIComponent(s.name)}" class="text-reset">${esc(title)}</a></div><div class="text-secondary small">${esc(s.name)}</div>`
+      : `<a href="/sources/${encodeURIComponent(s.name)}" class="text-reset fw-medium">${esc(s.name)}</a>`;
+    return `<tr>
+    <td>${label}</td>
     <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
     <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></td>
     <td>${s.external_models ? 'yes' : 'no'}</td>
@@ -690,7 +700,8 @@ function sourcesView(d: any, form: () => string): string {
     <td class="text-secondary small">${esc(s.last_run ?? '')}</td>
     <td class="text-danger small">${esc(s.last_error ?? '')}</td>
     <td class="text-end"><div class="btn-list flex-nowrap justify-content-end"><a href="/sources/${encodeURIComponent(s.name)}" class="btn btn-outline-primary btn-sm">Edit</a>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
-  </tr>`).join('');
+  </tr>`;
+  }).join('');
   const conns = (d.connectors ?? []).map((c: any) => `<option>${esc(c.name)}</option>`).join('');
   return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th><th>last run</th><th>last error</th><th class="w-1"></th></tr></thead>
@@ -700,6 +711,7 @@ function sourcesView(d: any, form: () => string): string {
     <div class="row g-3 mb-3">
       <div class="col-md-6"><label class="form-label" for="src-name">Name</label><input id="src-name" name=name class="form-control" placeholder=name required></div>
       <div class="col-md-6"><label class="form-label" for="src-conn">Connector</label><select id="src-conn" name=connector class="form-select">${conns}</select></div>
+      <div class="col-12"><label class="form-label" for="src-title">Title</label><input id="src-title" name=title class="form-control" maxlength="80" placeholder="Optional human-readable label (up to 80 characters)"></div>
       <div class="col-md-6"><label class="form-label" for="src-ext">External models allowed?</label><select id="src-ext" name=external_models class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
       <div class="col-md-6"><label class="form-label" for="src-res">Research requests accepted?</label><select id="src-res" name=accepts_research class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
     </div>

@@ -55,6 +55,17 @@ const num = (a: Record<string, unknown>, k: string, required = true): number | u
   if (!Number.isFinite(n)) throw new Bad('bad-request', `${k} must be a number`);
   return n;
 };
+const MAX_SOURCE_TITLE = 80;
+const sourceTitle = (v: unknown): string | undefined => {
+  if (v === undefined) return undefined;
+  if (v === null) return '';
+  if (typeof v !== 'string') throw new Bad('bad-request', 'title must be text');
+  const t = v.trim();
+  if (/[\x00-\x1f\x7f]/.test(t)) throw new Bad('bad-request', 'title must be a single line of text');
+  if (t.length > MAX_SOURCE_TITLE) throw new Bad('bad-request', `title is at most ${MAX_SOURCE_TITLE} characters`);
+  return t;
+};
+
 const bool = (a: Record<string, unknown>, k: string): boolean | undefined => {
   const v = a[k];
   if (v === undefined || v === null) return undefined;
@@ -157,8 +168,9 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        const votes = await store.votes.tally(p.user, it.id);
-        return { ...it, state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
+        const [votes, src] = await Promise.all([store.votes.tally(p.user, it.id), store.sources.get(it.source)]);
+        const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : null;
+        return { ...it, source_title, state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes), originals: await store.items.originals(p, it.id) };
       }
       case 'original': {
         const it = await this.item(p, a);
@@ -405,10 +417,15 @@ export class Api {
     const { store, connectors } = this.d;
     const action = str(a, 'action')!;
     const name = str(a, 'name')!;
-    const settings = (a.settings ?? {}) as Record<string, unknown>;
-    if (typeof settings !== 'object' || Array.isArray(settings)) throw new Bad('bad-request', 'settings is an object');
+    const settings: Record<string, unknown> = { ...((a.settings ?? {}) as Record<string, unknown>) };
+    if (a.settings !== undefined && (typeof a.settings !== 'object' || a.settings === null || Array.isArray(a.settings))) throw new Bad('bad-request', 'settings is an object');
     const bad = validateSettings(settings);
     if (bad.length) throw new Bad('bad-request', `settings may name a secret, never hold one: ${bad.join(', ')}`);
+    if (settings.title !== undefined) {
+      const st = sourceTitle(settings.title)!;
+      if (st) settings.title = st; else delete settings.title;
+    }
+    const explicitTitle = sourceTitle(a.title);
     const src = await store.sources.get(name);
     if (action === 'add') {
       if (src) throw new Bad('bad-request', `source ${name} exists`);
@@ -416,6 +433,9 @@ export class Api {
       if (!connectors.connector(connector)) throw new Bad('bad-request', `no connector ${connector}`);
       const vis = str(a, 'visibility', false);
       if (vis && vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public');
+      if (explicitTitle !== undefined) {
+        if (explicitTitle) settings.title = explicitTitle; else delete settings.title;
+      }
       await connectors.ensureSource(name, connector, p.user, settings, {
         ...(vis ? { visibility: vis } : {}),
         ...(bool(a, 'external_models') !== undefined ? { external_models: bool(a, 'external_models') } : {}),
@@ -435,7 +455,14 @@ export class Api {
       case 'resume': await store.sources.update(name, { enabled: true }); this.d.wake?.(); return { name, enabled: true };
       case 'set': {
         const patch: Record<string, unknown> = {};
-        if (a.settings !== undefined) patch.settings = { ...src.settings, ...settings };
+        if (a.settings !== undefined || explicitTitle !== undefined) {
+          const merged: Record<string, unknown> = { ...src.settings, ...(a.settings !== undefined ? settings : {}) };
+          if (a.settings !== undefined && (a.settings as Record<string, unknown>).title !== undefined && !settings.title) delete merged.title;
+          if (explicitTitle !== undefined) {
+            if (explicitTitle) merged.title = explicitTitle; else delete merged.title;
+          }
+          patch.settings = merged;
+        }
         for (const k of ['external_models', 'accepts_research'] as const) { const v = bool(a, k); if (v !== undefined) patch[k] = v; }
         const vis = str(a, 'visibility', false);
         if (vis) { if (vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public'); patch.visibility = vis; }
