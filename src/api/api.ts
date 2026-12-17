@@ -10,6 +10,7 @@ import type { Store } from '../storage/db.js';
 import type { ListOptions } from '../storage/items.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
+import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
 import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
@@ -113,7 +114,13 @@ function filters(a: Record<string, unknown>, p: Principal): ListOptions {
   const o: ListOptions = {};
   for (const k of ['kind', 'source', 'route', 'trust', 'since', 'until', 'category'] as const) { const v = str(a, k, false); if (v) o[k] = v; }
   if (o.since && !parseScope(o.since) && !Number.isFinite(Date.parse(o.since))) {
-    throw new Bad('bad-request', 'since must be a scope (1w..1y, all) or ISO date');
+    throw new Bad('bad-request', 'since must be a scope (1w..1y, 2y, 5y, all) or ISO date');
+  }
+  if (a.idea !== undefined && a.idea !== null && a.idea !== '') {
+    if (!isPerson(p)) throw new Bad('denied', 'the idea filter is for a person');
+    const id = Number(a.idea);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Bad('not-found', `no IDEA ${String(a.idea).slice(0, 20)}`);
+    o.idea = id;
   }
   const lim = num(a, 'limit', false); if (lim !== undefined) o.limit = Math.max(1, Math.min(lim, 100));
   const off = num(a, 'offset', false); if (off !== undefined) o.offset = Math.max(0, off);
@@ -133,6 +140,13 @@ function filters(a: Record<string, unknown>, p: Principal): ListOptions {
 
 /** Only names and decisions go into the audit log: never text, notes or tokens. */
 function auditDetail(op: string, a: Record<string, unknown>): Record<string, unknown> {
+  // M36: an IDEA's id and the action, never its name, meaning or quote
+  if (op === 'idea') {
+    const d: Record<string, unknown> = {};
+    for (const k of ['action', 'id', 'item', 'into', 'from', 'parent']) if (typeof a[k] === 'number' || (typeof a[k] === 'string' && /^[\w-]{1,20}$/.test(a[k] as string))) d[k] = a[k];
+    if (Array.isArray(a.pairs)) d.pairs = a.pairs.length;
+    return d;
+  }
   const keep = ['id', 'name', 'action', 'route', 'category', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'group', 'principal', 'source', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
   const d: Record<string, unknown> = {};
   for (const k of keep) if (a[k] !== undefined && (typeof a[k] !== 'string' || (a[k] as string).length <= 80)) d[k] = a[k];
@@ -164,7 +178,8 @@ export class Api {
     }
     try {
       const data = await this.run(p, op, args ?? {}, surface);
-      if (AUDITED.has(op)) await this.d.store.access.audit(p.name, op, target(args), auditDetail(op, args ?? {}));
+      const ideaRead = op === 'idea' && ['get', 'suggestions'].includes(String(args?.action ?? ''));
+      if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
       if (e instanceof Bad) return { ok: false, error: e.code, message: e.message };
@@ -216,6 +231,11 @@ export class Api {
 
   private async run(p: Principal, op: string, a: Record<string, unknown>, surface: Surface): Promise<unknown> {
     const { store } = this.d;
+    // M36: idea=<id> is the caller's own IDEA; another owner's id gets the same answer as a wrong one
+    if (a.idea !== undefined && a.idea !== null && a.idea !== '' && ['feed', 'search', 'facets', 'ideas'].includes(op)) {
+      if (!isPerson(p)) throw new Bad('denied', 'the idea filter is for a person');
+      if (!(await store.ideas.get(p.user, Number(a.idea)))) throw new Bad('not-found', `no IDEA ${String(a.idea).slice(0, 20)}`);
+    }
     switch (op) {
       // who is asking and what they may do (the web shows it as "signed in as"; M26 T4)
       case 'help': return { operations: this.allowed(p), you: { name: p.name, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch } };
@@ -251,13 +271,13 @@ export class Api {
         const order = str(a, 'order', false);
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
         const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' };
-        if (bool(a, 'with_reason')) return searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p));
-        return search(store, p, str(a, 'q')!, opts, this.embedFor(p));
+        if (bool(a, 'with_reason')) { const r = await searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p)); return { ...r, hits: await this.withIdeas(p, r.hits) }; }
+        return this.withIdeas(p, await search(store, p, str(a, 'q')!, opts, this.embedFor(p)));
       }
       case 'feed': {
         const order = str(a, 'order', false);
         if (order && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is newest or important');
-        return feed(store, p, { ...filters(a, p), order: (order as 'newest' | 'important') ?? 'newest' });
+        return this.withIdeas(p, await feed(store, p, { ...filters(a, p), order: (order as 'newest' | 'important') ?? 'newest' }));
       }
       case 'get': {
         const it = await this.item(p, a);
@@ -276,6 +296,7 @@ export class Api {
           state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes),
           originals: await store.items.originals(p, it.id),
           ...(research_job ? { research_job } : {}),
+          ...(await this.itemIdeas(p, it.id)),
         };
       }
       case 'original': {
@@ -328,7 +349,7 @@ export class Api {
         const st = await status(store, this.d.budget, p);
         if (p.role !== 'admin') return st;
         const recat_per_item_usd = await costPerItem(store, this.d.recategorizePack ?? 1);
-        return { ...st, recat_per_item_usd };
+        return { ...st, recat_per_item_usd, ...(isPerson(p) ? { idea_suggestions: await this.ideasSvc.suggestionCount(p) } : {}) };
       }
 
       // ---- votes (M29): one per person on the document; `none` takes it back ----
@@ -471,6 +492,8 @@ export class Api {
       }
       case 'group': return this.groupOp(p, a);
       case 'agent': return this.agentOp(p, a);
+      case 'ideas': return this.ideasOp(p, a);
+      case 'idea': return this.ideaOp(p, a);
       case 'share': return this.shareOp(p, a);
 
       // ---- resummarize (M32, admin only) ----
@@ -1007,6 +1030,86 @@ export class Api {
       }
       return store.golden.get(run);
     } finally { if (!handedOff) this.goldenBusy = false; }
+  }
+
+  // ---- IDEAs (M36): a person only; the contract is core/ideas-api.ts ----
+
+  private get ideasSvc() { return new IdeaService(this.d.store); }
+
+  /** Feed and search hits of a person carry their IDEAs (one query per page); no field when an item has none. */
+  private async withIdeas<T extends { id: number }>(p: Principal, hits: T[]): Promise<(T & { ideas?: { id: number; name: string }[] })[]> {
+    if (!isPerson(p) || !hits.length) return hits;
+    const m = await this.ideasSvc.ofItems(p, hits.map(h => h.id));
+    return hits.map(h => (m.get(h.id) ? { ...h, ideas: m.get(h.id)! } : h));
+  }
+
+  private async itemIdeas(p: Principal, id: number): Promise<{ ideas?: { id: number; name: string }[] }> {
+    if (!isPerson(p)) return {};
+    const l = (await this.ideasSvc.ofItems(p, [id])).get(id);
+    return l ? { ideas: l } : {};
+  }
+
+  private async ideasOp(p: Principal, a: Record<string, unknown>) {
+    if (!isPerson(p)) throw new Bad('denied', 'IDEAs are for a person');
+    const sort = str(a, 'sort', false) ?? 'count';
+    if (!['count', 'name', 'newest'].includes(sort)) throw new Bad('bad-request', 'sort is count, name or newest');
+    const state = str(a, 'state', false) ?? 'final';
+    if (state !== 'final' && state !== 'archived') throw new Bad('bad-request', 'state is final or archived');
+    const limit = num(a, 'limit', false) ?? 100, offset = num(a, 'offset', false) ?? 0;
+    if (limit < 1 || limit > 500 || offset < 0) throw new Bad('bad-request', 'limit is 1 to 500, offset 0 or more');
+    const made = str(a, 'made_since', false);
+    if (made && !parseScope(made)) throw new Bad('bad-request', 'made_since is a period (1w..5y, all)');
+    const f = filters({ ...a, limit: undefined, offset: undefined }, p);
+    delete f.limit; delete f.offset;
+    const q = str(a, 'q', false);
+    return this.ideasSvc.list(p, { ...f, ...(q ? { q } : {}) }, { since: f.since, made_since: made, sort: sort as 'count', state: state as 'final', limit, offset });
+  }
+
+  private async ideaOp(p: Principal, a: Record<string, unknown>) {
+    if (!isPerson(p)) throw new Bad('denied', 'IDEAs are for a person');
+    const s = this.ideasSvc;
+    const action = str(a, 'action')!;
+    try {
+      switch (action) {
+        case 'create': return await s.create(p, { name: a.name, meaning: a.meaning, item: a.item, quote: a.quote, other_names: a.other_names, parent: a.parent });
+        case 'get': {
+          const limit = num(a, 'limit', false) ?? 50, offset = num(a, 'offset', false) ?? 0;
+          if (limit < 1 || limit > 500 || offset < 0) throw new Bad('bad-request', 'limit is 1 to 500, offset 0 or more');
+          const since = str(a, 'since', false);
+          if (since && !parseScope(since)) throw new Bad('bad-request', 'since is a period (1w..5y, all)');
+          return await s.get(p, a.id, since ? { since } : {}, limit, offset);
+        }
+        case 'rename': return await s.rename(p, a.id, a.name, bool(a, 'keep_old') ?? false);
+        case 'add-name': return await s.addName(p, a.id, a.name);
+        case 'remove-name': return await s.removeName(p, a.id, a.name);
+        case 'meaning': return await s.setMeaning(p, a.id, a.meaning);
+        case 'nest': return await s.nest(p, a.id, a.parent);
+        case 'join': return await s.join(p, a.into, a.from);
+        case 'unjoin': return await s.unjoin(p, a.id);
+        case 'add-item': return await s.addItem(p, a.id, a.item, a.quote);
+        case 'remove-item': return await s.removeItem(p, a.id, a.item);
+        case 'archive': return await s.archive(p, a.id, true);
+        case 'unarchive': return await s.archive(p, a.id, false);
+        case 'match': {
+          const row = await s.own(p, a.id);
+          if (row.state !== 'final' || row.merged_into) throw new Bad('bad-request', `IDEA ${row.id} is not a final IDEA of its own`);
+          const limit = num(a, 'limit', false) ?? 50;
+          if (limit < 1 || limit > 200) throw new Bad('bad-request', 'limit is 1 to 200');
+          return { suggested: await s.match(p, row.id, limit) };
+        }
+        case 'suggestions': {
+          const limit = num(a, 'limit', false) ?? 50, offset = num(a, 'offset', false) ?? 0;
+          if (limit < 1 || limit > 500 || offset < 0) throw new Bad('bad-request', 'limit is 1 to 500, offset 0 or more');
+          return await s.suggestions(p, a.id, limit, offset);
+        }
+        case 'accept': return await s.decide(p, a.pairs, 'accepted');
+        case 'reject': return await s.decide(p, a.pairs, 'rejected');
+        default: throw new Bad('bad-request', 'action is create, get, rename, add-name, remove-name, meaning, nest, join, unjoin, add-item, remove-item, archive, unarchive, match, suggestions, accept or reject');
+      }
+    } catch (e) {
+      if (e instanceof IdeaRefused) throw new Bad(e.code, e.message);
+      throw e;
+    }
   }
 
   private async agentOp(p: Principal, a: Record<string, unknown>) {

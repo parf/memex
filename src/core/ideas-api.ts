@@ -102,7 +102,7 @@ export interface IdeaOps {
     /** final at once; `documents_with_name` counts the visible documents that have the name as a whole phrase:
      *  0 is said, not refused. A quote must be in the item's text (whitespace and case aside), or bad-request.
      *  The new IDEA is matched at once (free) and its suggestions stored. Same name as a live IDEA: bad-request
-     *  naming it ("already an IDEA: <id> <name>"). */
+     *  naming it ("the name is already an IDEA: <id>"; errors carry ids only, never names). */
     answer: { idea: IdeaBrief; documents_with_name: number; suggested: number };
   };
   /** idea.count is exactly the number of documents over all pages for the same `since` (held items included

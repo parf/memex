@@ -246,12 +246,37 @@ test('golden migration v13 -> v14 adds golden_runs to a real v13 database and ke
   expect((await old.query(`select to_regclass('golden_runs') r`)).rows).toEqual([{ r: null }]);
   await old.close();
 
-  expect(SCHEMA_VERSION).toBe(14);
+  expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(14);
   expect(MIGRATIONS[13]).toContain('create table if not exists golden_runs');
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(14);
+  expect(await s.schemaVersion()).toBe(SCHEMA_VERSION);
   expect(await s.sources.holdDelivery('team', { from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'm1', body: '{"chat":"-100","message_id":1,"text":"hi"}' })).toBe('held');
   const id = await s.golden.start({ kind: 'items', setName: 's', setHash: 'h', cases: 1, model: 'm', instruction: 'triage@2', weights: null, by: 'owner' });
   expect(await s.golden.running()).toBe(id);
+  await s.close();
+});
+
+test('IDEA migration v14 -> v15 adds the IDEA tables to a real v14 database; golden runs and items still work', async () => {
+  const { vector } = await import('@electric-sql/pglite-pgvector');
+  const d = tmp();
+  const old = await PGlite.create(join(d, 'pg'), { extensions: { vector } });
+  for (let v = 0; v < 14; v++) {
+    await old.exec(MIGRATIONS[v]);
+    await old.query(`insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`, [String(v + 1)]);
+  }
+  await old.query(`insert into items(kind,source,source_key,title,body,owner,visibility,trust,content_hash) values('note','note','k1','t','b','owner','private','trusted','h1')`);
+  expect((await old.query(`select to_regclass('ideas') r`)).rows).toEqual([{ r: null }]);
+  await old.close();
+
+  expect(SCHEMA_VERSION).toBe(15);
+  expect(MIGRATIONS[14]).toContain('create table if not exists ideas');
+  const s = await Store.open(d);
+  expect(await s.schemaVersion()).toBe(15);
+  const run = await s.golden.start({ kind: 'items', setName: 's', setHash: 'h', cases: 1, model: 'm', instruction: 'triage@2', weights: null, by: 'owner' });
+  expect(await s.golden.running()).toBe(run);
+  const item = Number((await s.db.query<{ id: number }>(`select id from items where source_key='k1'`)).rows[0].id);
+  const idea = await s.ideas.create({ owner: 'owner', name: 'kept topic', state: 'final', origin: 'person', by: 'owner' });
+  await s.ideas.setPair({ idea, item, state: 'accepted', how: 'person', origin: 'person', by: 'owner' });
+  expect((await s.ideas.acceptedItems(idea)).map(x => x.item)).toEqual([item]);
   await s.close();
 });
