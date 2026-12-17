@@ -13,7 +13,7 @@ to bare names (`#memex`) only at the cutover coordinated with Agent Bus.
 
 ## 1. The checkout and the agents
 
-You also need Bun 1.4.5 or newer and the `agent-bus` command on the PATH of whoever runs `memex`.
+You also need Bun 1.4.5 or newer and the `agent-bus` command on the PATH of whoever runs `mmx`.
 
 1. Get the code: `git clone https://github.com/parf/memex && cd memex`. The checkout itself is the
    runner package of the core and the three executors (`agent.json`, command `./bin/memex.ts`), so keep
@@ -105,34 +105,36 @@ defaults to **Auto** theme (follows the OS; switchable to Light/Dark/Auto in the
 
 ## 3. First steps
 
-Put the `memex` command on your PATH with a link to `bin/memex-cli.ts`, for example
-`ln -s "$PWD/bin/memex-cli.ts" ~/.local/bin/memex` from the checkout. With more than one checkout, make
-sure `memex` on PATH points at the checkout you mean.
+Put the `mmx` command on your PATH with a link to `bin/memex-cli.ts`, for example
+`ln -s "$PWD/bin/memex-cli.ts" ~/.local/bin/mmx` from the checkout (`memex` stays a working alias if you
+also link `~/.local/bin/memex`). With more than one checkout, make sure `mmx` on PATH points at the
+checkout you mean.
 
-`memex` is a thin client: it runs `agent-bus call` under your own bus identity, so you must be a user on
+`mmx` is a thin client: it runs `agent-bus call` under your own bus identity, so you must be a user on
 the bus (the owner) or an agent that `#memex` allows. It talks to `#memex`; set `MEMEX_CORE` to name
 another core, for example `MEMEX_CORE='#memex@<realm>'`.
 
 ```sh
-memex status                          # the core answers
-memex token issue me admin --label web  # a token for the web screens (shown once)
-memex token issue claude-code client  # a token for an AI client; it sees nothing private until:
-memex scope claude-code private
-memex add "first note"
-memex search note
+mmx status                          # the core answers
+mmx token issue me admin --label web  # a token for the web screens (shown once)
+mmx token issue claude-code client  # a token for an AI client; it sees nothing private until:
+mmx scope claude-code private
+mmx add "first note"
+mmx s note                          # short form for search (mmx search note)
 ```
 
-MCP (e.g. Claude Code): `claude mcp add memex -e MEMEX_TOKEN=<client token> -- bun <checkout>/bin/memex-mcp.ts`.
+MCP (e.g. Claude Code): `claude mcp add mmx -e MEMEX_TOKEN=<client token> -- bun <checkout>/bin/memex-mcp.ts`.
 If you changed `listen`, add `-e MEMEX_URL=http://<listen>` (default `http://127.0.0.1:7377`).
-To offer a client only some of the five tools, add `-e MEMEX_MCP_TOOLS=memex_search,memex_get` (default: all).
+To offer a client only some of the five tools, add `-e MEMEX_MCP_TOOLS=mmx_search,mmx_get` (default: all;
+legacy `memex_*` names are still accepted).
 
-Private feed: `memex token issue feeds reader`, then `memex scope feeds private`; give the token to your
+Private feed: `mmx token issue feeds reader`, then `mmx scope feeds private`; give the token to your
 feed reader as the password of basic authentication for `http://<listen>/feed.xml`.
 
-Desktop capture: bind `memex capture` (or `memex capture --research`) to a keyboard shortcut.
+Desktop capture: bind `mmx capture` (or `mmx capture --research`) to a keyboard shortcut.
 It reads the clipboard with the first of `wl-paste`, `xclip`, `xsel` or `pbpaste` that works, and shows the
 result with `notify-send` when that is installed. With `MEMEX_TOKEN` set to an add-only capture token
-(`memex token issue hotkey capture`), it posts to `MEMEX_URL` (default `http://127.0.0.1:7377`) over HTTP instead of the bus.
+(`mmx token issue hotkey capture`), it posts to `MEMEX_URL` (default `http://127.0.0.1:7377`) over HTTP instead of the bus.
 
 ## 4. Sources
 
@@ -140,7 +142,7 @@ Mail, chat and folder sources start with **external models off**: nothing from t
 you say so. Add a folder source:
 
 ```sh
-memex source add notes folder --external-models no --accepts-research no \
+mmx source add notes folder --external-models no --accepts-research no \
   --settings '{"filescan_agent":"#filescan/notes@<realm>","root":"notes"}'
 ```
 
@@ -155,7 +157,7 @@ so memex can read `status` and notice when FileScan is paused:
 agent-bus manage '#filescan/<name>' --add-to-set-maintainers='#memex'
 ```
 
-A first load of many items waits for your go: `memex confirm estimate <id> yes` (see `memex status`).
+A first load of many items waits for your go: `mmx confirm estimate <id> yes` (see `mmx status`).
 
 ### Automatic IMAP forward subscription (`mail_manage_subscription`)
 
@@ -188,13 +190,13 @@ dedicated to memex alone.
 ## 5. Backups and maintenance
 
 `#memex` makes a daily backup into `backups/` inside its work directory (readable by its user only),
-checks that it restores, and reports the check in `memex status` (you can also run `memex backup` or
-`memex backup check` on demand). Keep backups out of Git and synced folders.
+checks that it restores, and reports the check in `mmx status` (you can also run `mmx backup` or
+`mmx backup check` on demand). Keep backups out of Git and synced folders.
 
 If fetched web pages were stored with broken or empty text, inspect and re-fetch them with:
 
 ```sh
-memex pages repair                 # count affected pages and estimate re-summarize cost
-memex pages repair go              # re-fetch affected pages
-memex pages repair go --item <id>  # re-fetch one page by id
+mmx pages repair                 # count affected pages and estimate re-summarize cost
+mmx pages repair go              # re-fetch affected pages
+mmx pages repair go --item <id>  # re-fetch one page by id
 ```

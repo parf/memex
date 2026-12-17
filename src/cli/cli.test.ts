@@ -34,7 +34,7 @@ test('words and options become one command', () => {
   expect(cliRequest(['source', 'remove', 'wiki', '--confirm']).cmd).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki', confirm: true } });
   expect(parseCommand('source remove wiki confirm')).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki', confirm: true } });
   expect(cliRequest(['proposals']).cmd).toEqual({ op: 'folder', args: { name: 'proposals' } });
-  expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5 } });
+  expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5, with_reason: true } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)
     .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', settings: { root: 'notes' }, external_models: false, accepts_research: true } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'no', '--title', "Parf's wiki folder"]).cmd)
@@ -88,10 +88,10 @@ test('the M13 journey from the terminal, through the bus door only', async () =>
   expect(await run('confirm', 'suggestion', String(n.id))).toMatchObject({ research: 'queued' });
   const est = await core.store.sources.openEstimate('notes', 'backlog');
   expect(await run('confirm', 'estimate', String(est), 'yes')).toMatchObject({ state: 'confirmed' });
-  expect((await run('search', 'sencha')).map((x: any) => x.id)).toContain(link.id);
+  expect((await run('search', 'sencha')).hits.map((x: any) => x.id)).toContain(link.id);
   expect((await run('trace', String(link.id))).item.id).toBe(link.id);
   expect(await run('purge', String(link.id))).toEqual({ id: link.id, purged: true });
-  expect(await run('search', 'sencha')).toEqual([]);
+  expect((await run('search', 'sencha')).hits).toEqual([]);
   expect((await run('audit')).map((x: any) => x.op)).toEqual(expect.arrayContaining(['purge', 'confirm', 'source']));
   await core.close();
 });
@@ -232,7 +232,8 @@ test('M1: plain CLI add note is found by CLI search', async () => {
   const added = await run(['add', 'matcha whisking temperature guide']);
   expect(added.id).toBeGreaterThan(0);
   const found = await run(['search', 'whisking']);
-  expect(found.map((x: any) => x.id)).toContain(added.id);
+  expect(found.hits.map((x: any) => x.id)).toContain(added.id);
+  expect(found.words_only).toBe('the model call failed');
   await core.close();
 });
 
@@ -286,6 +287,89 @@ test('M16: bin/memex-cli.ts capture reads real clipboard via wl-paste on PATH an
     expect(readFileSync(notified, 'utf8')).toBe('memex\nstored item 7\n');
   } finally {
     srv.stop(true);
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+test('mmx CLI short forms, empty/unknown errors, words-only formatting, and unchanged hidden item', () => {
+  // No args -> help
+  expect(cliRequest([]).cmd).toEqual({ op: 'help', args: {} });
+  // Empty or whitespace-only -> error
+  expect(() => cliRequest([''])).toThrow('empty command');
+  expect(() => cliRequest(['   '])).toThrow('empty command');
+
+  // Short forms: r, s, <url>, "<topic>"
+  expect(cliRequest(['r', '42', '--how', 'deep']).cmd).toEqual({ op: 'research', args: { id: 42, how: 'deep', surface: 'cli' } });
+  expect(cliRequest(['r', 'https://example.org/p', '--note', 'read carefully']).cmd)
+    .toEqual({ op: 'research', args: { url: 'https://example.org/p', note: 'read carefully', surface: 'cli' } });
+  expect(cliRequest(['https://example.org/article', '--how', 'quick']).cmd)
+    .toEqual({ op: 'research', args: { url: 'https://example.org/article', how: 'quick', surface: 'cli' } });
+  // link <url> still keeps a page without research
+  expect(cliRequest(['link', 'https://example.org/article']).cmd)
+    .toEqual({ op: 'link', args: { url: 'https://example.org/article', surface: 'cli' } });
+  expect(cliRequest(['s', 'green', 'tea', '--kind', 'note', '--limit', '5']).cmd)
+    .toEqual({ op: 'search', args: { q: 'green tea', kind: 'note', limit: 5, with_reason: true } });
+
+  // First arg with whitespace -> research topic, even if starting with a command word; flags after it work
+  expect(cliRequest(['search best oolong tea', '--json'])).toEqual({
+    cmd: { op: 'add', args: { text: 'search best oolong tea', research: true, surface: 'cli' } },
+    json: true,
+  });
+  expect(cliRequest(['add more detail on pgvector']).cmd)
+    .toEqual({ op: 'add', args: { text: 'add more detail on pgvector', research: true, surface: 'cli' } });
+
+  // Unknown single word -> error with quoted-form hint, never paid research
+  expect(() => cliRequest(['pgvector'])).toThrow(/mmx "pgvector/);
+
+  // Short forms stay CLI-only: bus parseCommand does not treat bare URLs or r/s as short forms
+  expect(() => parseCommand('https://example.org/article')).toThrow('unknown command');
+  expect(() => parseCommand('s green tea')).toThrow('unknown command');
+
+  // Search words-only formatting (human)
+  expect(format('search', { hits: [], words_only: 'daily budget used up' }))
+    .toBe('words only: daily budget used up\n(nothing)');
+  expect(format('search', { hits: [{ id: 5, kind: 'note', title: 'Oolong' }], words_only: 'no embedder' }))
+    .toContain('words only: no embedder\n     5  note    Oolong');
+
+  // add / link with hidden id (null) -> plain words, never "item null"
+  expect(format('add', { status: 'unchanged', id: null })).toBe('already stored (not shown in your scope)');
+  expect(format('link', { status: 'unchanged', id: null })).toBe('already stored (not shown in your scope)');
+  expect(format('add', { status: 'unchanged', id: null })).not.toContain('null');
+});
+
+test('bin/memex-cli.ts: no-args exits 0 with help, empty arg exits 2 with mmx: prefix, search --json keeps array + stderr words only', async () => {
+  const { mkdtempSync, rmSync, writeFileSync, chmodSync } = require('node:fs');
+  const { tmpdir } = require('node:os');
+  const { join, resolve } = require('node:path');
+  const cliBin = resolve(import.meta.dir, '../../bin/memex-cli.ts');
+
+  // 1. No args -> help, exit 0
+  const pHelp = Bun.spawn(['bun', cliBin], { stdout: 'pipe', stderr: 'pipe' });
+  const [helpOut, , helpRc] = await Promise.all([new Response(pHelp.stdout).text(), new Response(pHelp.stderr).text(), pHelp.exited]);
+  expect(helpRc).toBe(0);
+  expect(helpOut).toContain('mmx <command>');
+
+  // 2. Empty arg -> exit 2 with mmx: prefix
+  const pEmpty = Bun.spawn(['bun', cliBin, '   '], { stdout: 'pipe', stderr: 'pipe' });
+  const [, emptyErr, emptyRc] = await Promise.all([new Response(pEmpty.stdout).text(), new Response(pEmpty.stderr).text(), pEmpty.exited]);
+  expect(emptyRc).toBe(2);
+  expect(emptyErr).toContain('mmx: empty command');
+
+  // 3. search --json with fake agent-bus: stdout is JSON array (hits), stderr has words only line
+  const binDir = mkdtempSync(join(tmpdir(), 'mmx-bus-'));
+  try {
+    const ab = join(binDir, 'agent-bus');
+    writeFileSync(ab, `#!/bin/sh\nprintf '{"body":%s}\\n' '"{\\"hits\\":[{\\"id\\":9,\\"kind\\":\\"note\\",\\"title\\":\\"Tea\\"}],\\"words_only\\":\\"daily budget used up\\"}"'\n`);
+    chmodSync(ab, 0o755);
+    const pSearch = Bun.spawn(['bun', cliBin, 's', 'tea', '--json'], {
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ''}` },
+      stdout: 'pipe', stderr: 'pipe',
+    });
+    const [out, err, rc] = await Promise.all([new Response(pSearch.stdout).text(), new Response(pSearch.stderr).text(), pSearch.exited]);
+    expect(rc).toBe(0);
+    expect(JSON.parse(out)).toEqual([{ id: 9, kind: 'note', title: 'Tea' }]);
+    expect(err.trim()).toBe('words only: daily budget used up');
+  } finally {
     rmSync(binDir, { recursive: true, force: true });
   }
 });

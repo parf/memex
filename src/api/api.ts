@@ -151,7 +151,7 @@ export class Api {
     if (p.role === 'none') {
       // D57: an agent with no grant may do nothing; every refusal is audited so the owner sees who asked
       await this.d.store.access.audit(p.name, 'denied', op, { why: 'no grant' }).catch(() => {});
-      return { ok: false, error: 'denied', message: `${op} needs a grant: memex agent grant '${p.name}' [group:<g>] [--add] [--research]` };
+      return { ok: false, error: 'denied', message: `${op} needs a grant: mmx agent grant '${p.name}' [group:<g>] [--add] [--research]` };
     }
     if (!may(p, op)) {
       if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
@@ -960,7 +960,7 @@ export class Api {
       return { runs: await store.golden.history(num(a, 'limit', false) ?? 20, kind as 'items' | 'search' | undefined) };
     }
     if (action !== 'run') throw new Bad('bad-request', 'action is run or history');
-    if (a.set === undefined && a.file !== undefined) throw new Bad('bad-request', 'a golden run takes its set from a file: start it with the memex command (memex golden items|search <file>)');
+    if (a.set === undefined && a.file !== undefined) throw new Bad('bad-request', 'a golden run takes its set from a file: start it with the mmx command (mmx golden items|search <file>)');
     const kind = str(a, 'kind', false) ?? 'search';
     if (kind !== 'items' && kind !== 'search') throw new Bad('bad-request', 'kind is items or search');
     let items, queries;
@@ -1082,7 +1082,7 @@ export class Api {
         if (other) { out.push({ name: other.name, state: `kept (hand-made ${other.role} row, not a grant)`, evidence: evid, ...more }); continue; }
         // two hand-made rows of one agent, neither granted: which groups it keeps is the admin's choice, not migrate's
         if (x.rows.length > 1) {
-          out.push({ name: x.rows[0].name, state: 'two rows, no grant proposed: make it by hand with memex agent grant', evidence: evid, ...more,
+          out.push({ name: x.rows[0].name, state: 'two rows, no grant proposed: make it by hand with mmx agent grant', evidence: evid, ...more,
             rows: x.rows.map(r => ({ name: r.name, groups: r.groups, add: r.may_add, research: r.may_research })) });
           continue;
         }

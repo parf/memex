@@ -872,7 +872,7 @@ test('login page: token instructions, inline SVG + description, external links, 
 
   const html = await res.text();
   // 1) Token instructions matching src/cli/cli.ts
-  expect(html).toContain('memex token issue &lt;name&gt; admin --label web');
+  expect(html).toContain('mmx token issue &lt;name&gt; admin --label web');
   expect(html).toContain('The token is shown once');
   expect(html).toContain('client');
   expect(html).toContain('reader');

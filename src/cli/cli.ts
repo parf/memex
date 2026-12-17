@@ -6,9 +6,12 @@ import { displaySourceTitle } from '../core/sources.js';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-export const CLI_HELP = `memex <command> [options]
+export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
+  mmx "<topic>" | mmx <url>               short form: research a topic or web page
+  r <id|url|topic> [--how <text>]         short form for research
+  s <words> [--kind k] [--source s] [--limit n]  short form for search
   add <text> [--research]                 keep a note
-  link <url> [--note <text>] [--research] keep a web page
+  link <url> [--note <text>] [--research] keep a web page (without research unless --research)
   research <id|url|topic>                 research an item, a page or a topic
   search <words> [--kind k] [--source s] [--limit n]
   recent [n] | important [n]
@@ -80,17 +83,39 @@ const yesNo = (v: string | boolean | undefined, k: string) => {
   throw new Error(`--${k} is yes or no`);
 };
 
-/** argv (without "memex") → one command for the core. */
+/** argv (without "mmx") → one command for the core. */
 export function cliRequest(argv: string[]): CliRequest {
   const { pos, flags } = splitArgs(argv);
   if (!pos.length) return { cmd: { op: 'help', args: {} }, json: Boolean(flags.json) };
-  if (pos[0] === 'show') pos[0] = 'get';
-  const cmd = parseCommand(pos.join(' '));
+  if (pos[0].trim() === '') throw new Error('empty command; run "mmx help"');
+
+  let cmd: Command;
+  if (/\s/.test(pos[0])) {
+    // First positional arg contains whitespace -> research topic, even if it starts with a command word
+    cmd = { op: 'add', args: { text: pos.join(' ').trim(), research: true } };
+  } else if (/^https?:\/\/\S+$/i.test(pos[0])) {
+    // Bare http(s) URL -> research it (mmx link <url> still keeps a page without research)
+    cmd = { op: 'research', args: { url: pos[0], ...(pos.length > 1 ? { note: pos.slice(1).join(' ') } : {}) } };
+  } else {
+    const first = pos[0].toLowerCase();
+    if (first === 'show') pos[0] = 'get';
+    else if (first === 'r') pos[0] = 'research';
+    else if (first === 's') pos[0] = 'search';
+    try {
+      cmd = parseCommand(pos.join(' '));
+    } catch (e) {
+      const msg = (e as Error).message;
+      if (pos.length === 1 && msg.startsWith('unknown command')) {
+        throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${pos[0]} …" (or run "mmx help")`);
+      }
+      throw e;
+    }
+  }
   const a = cmd.args;
   if (flags.research && (cmd.op === 'add' || cmd.op === 'link')) a.research = true;
   if (cmd.op === 'agent' && a.action === 'grant') { if (flags.research) a.research = true; if (flags.add) a.add = true; }
   else if (flags.add) throw new Error('--add is for agent grant');
-  if (typeof flags.note === 'string' && cmd.op === 'link') a.note = flags.note;
+  if (typeof flags.note === 'string' && (cmd.op === 'link' || (cmd.op === 'research' && a.url !== undefined))) a.note = flags.note;
   if (cmd.op === 'source') {
     if (typeof flags.settings === 'string') {
       try { a.settings = JSON.parse(flags.settings); } catch { throw new Error('--settings must be JSON'); }
@@ -106,6 +131,7 @@ export function cliRequest(argv: string[]): CliRequest {
   if (cmd.op === 'search' || cmd.op === 'feed') {
     for (const k of ['kind', 'source', 'category'] as const) if (typeof flags[k] === 'string') a[k] = flags[k];
     if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
+    if (cmd.op === 'search') a.with_reason = true;
   }
   if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
   if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
@@ -226,17 +252,19 @@ function formatGolden(data: any): string {
       + `${r.model ? ` · ${r.model}` : ''}${r.instruction ? ` · ${r.instruction}` : ''} · ${Number(r.cost_usd).toFixed(4)} USD${r.note ? ` · ${r.note}` : ''}\n  ${goldenScores(r).split('\n').join('\n  ')}`).join('\n');
   }
   if (data?.go === false) return `${data.kind} set "${data.set}": ${data.calls} calls, ${data.cost_label} (today left: ${Number(data.left_today_usd).toFixed(4)} USD) — add --go to run`;
-  if (data?.state === 'running') return `golden run #${data.run} started: ${data.calls} calls, ${data.cost_label} — see "memex golden history"`;
+  if (data?.state === 'running') return `golden run #${data.run} started: ${data.calls} calls, ${data.cost_label} — see "mmx golden history"`;
   return `golden run #${data.id} ${data.state}: ${goldenScores(data)}`;
 }
 
 export function format(op: string, data: any): string {
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
-    if (!Array.isArray(data) || !data.length) return '(nothing)';
-    return data.map((r: any) => {
+    const wordsOnly = op === 'search' && data && !Array.isArray(data) && typeof data.words_only === 'string' ? data.words_only : null;
+    const list = op === 'search' && data && !Array.isArray(data) && Array.isArray(data.hits) ? data.hits : data;
+    const body = !Array.isArray(list) || !list.length ? '(nothing)' : list.map((r: any) => {
       const title = (r.title_by_person ? r.title : (r.ai_title || r.title)) || '(no title)';
       return `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`;
     }).join('\n');
+    return wordsOnly ? `words only: ${wordsOnly}\n${body}` : body;
   }
   if (op === 'related') return Array.isArray(data) && data.length ? data.map((r: any) => `${String(r.id).padStart(6)}  ${one(r.title)}  (${r.how})`).join('\n') : '(nothing)';
   if (op === 'runs') {
@@ -257,8 +285,8 @@ export function format(op: string, data: any): string {
       return `run #${data.run} (${data.scope}): ${data.state}; ${data.items} items, up to ${usd(data.cost_usd)}, spent ${usd(data.spent_usd)}; ${j}${data.note ? ` — ${data.note}` : ''}${why}`;
     }
     return data.state === 'confirmed'
-      ? `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}: started — "memex categories status ${data.run}"${why}`
-      : `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}, ${data.reason} — run "memex ${data.confirm}" to start${why}`;
+      ? `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}: started — "mmx categories status ${data.run}"${why}`
+      : `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}, ${data.reason} — run "mmx ${data.confirm}" to start${why}`;
   }
   if (op === 'categorysuggest') {
     const head = `${data.uncategorized} uncategorized, ${data.low} weakly categorized; ${data.with_summary} with an AI summary (${data.not_summarized} not summarized yet)`;
@@ -269,8 +297,8 @@ export function format(op: string, data: any): string {
     return `${head}\n${proposalsText(data.proposals)}`;
   }
   if (op === 'categoryproposals') {
-    if (data?.added || data?.renamed) return `added: ${(data.added ?? []).join(', ') || 'none'}; renamed: ${(data.renamed ?? []).join(', ') || 'none'}\nnext: ${data.next.items} uncategorized items, ~${Number(data.next.cost_usd).toFixed(4)} USD — run "memex categories recategorize uncategorized"`;
-    if (data?.split_offers) return `added: ${(data.added ?? []).join(', ')}` + data.split_offers.map((o: any) => `\nsplit offer: re-categorize ${o.items} items of ${o.recategorize.slice(9)}, ${o.cost_label} — run "memex categories recategorize --category ${o.recategorize.slice(9)}"`).join('');
+    if (data?.added || data?.renamed) return `added: ${(data.added ?? []).join(', ') || 'none'}; renamed: ${(data.renamed ?? []).join(', ') || 'none'}\nnext: ${data.next.items} uncategorized items, ~${Number(data.next.cost_usd).toFixed(4)} USD — run "mmx categories recategorize uncategorized"`;
+    if (data?.split_offers) return `added: ${(data.added ?? []).join(', ')}` + data.split_offers.map((o: any) => `\nsplit offer: re-categorize ${o.items} items of ${o.recategorize.slice(9)}, ${o.cost_label} — run "mmx categories recategorize --category ${o.recategorize.slice(9)}"`).join('');
     return proposalsText(data);
   }
   if (op === 'agent') return formatAgents(data);
@@ -278,7 +306,7 @@ export function format(op: string, data: any): string {
   if (op === 'repairpages') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
-    return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "memex pages repair go"' : ''}`;
+    return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx pages repair go"' : ''}`;
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'resummarize') {
@@ -292,7 +320,7 @@ export function format(op: string, data: any): string {
       ].join('\n')).join('\n\n');
     }
     if (!data?.estimate) return `nothing stale (${data?.instruction ?? ''})`;
-    return `estimate #${data.estimate}: ${data.items} stale items (up to ${Number(data.cost_usd).toFixed(4)} USD, ${data.instruction}) — run "memex confirm estimate ${data.estimate} yes" to start`;
+    return `estimate #${data.estimate}: ${data.items} stale items (up to ${Number(data.cost_usd).toFixed(4)} USD, ${data.instruction}) — run "mmx confirm estimate ${data.estimate} yes" to start`;
   }
   if (op === 'get') {
     const sum = data.extra?.enrich?.summarize;
@@ -302,7 +330,14 @@ export function format(op: string, data: any): string {
       sum ? `\n${sum.title}\n${sum.summary}` : '', data.extra?.research ? `research: ${data.extra.research.state}` : '', '', data.body].filter(x => x !== '').join('\n');
   }
   if (op === 'original') return data.text ?? `(binary, ${data.size} bytes)`;
-  if (op === 'add' || op === 'link') return `${data.status} item ${data.id}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
+  if (op === 'add' || op === 'link') {
+    const head = data.id != null
+      ? `${data.status} item ${data.id}`
+      : data.status === 'unchanged' || data.status === 'duplicate'
+        ? 'already stored (not shown in your scope)'
+        : String(data.status);
+    return `${head}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
+  }
   if (op === 'token' && data.token) return `token for ${data.id}: ${data.token}\n(shown once; memex keeps only its hash)`;
   return JSON.stringify(data, null, 2);
 }
@@ -325,7 +360,7 @@ function formatAgents(data: any): string {
       const what = x.grant ? ` → grant${x.grant.groups?.length ? ` group:${x.grant.groups.join(',')}` : ''}${x.grant.add ? ' --add' : ''}` : '';
       return `${x.name}: ${x.state}${what}  (adds ${ev.adds ?? 0}, research ${ev.research ?? 0}, refused ${ev.refused ?? 0}, last ${ev.last_seen ?? '-'})${x.note ? `  ${x.note}` : ''}`;
     });
-    const tail = data.go ? `\n${data.created} grants made` : (data.agents.some((x: any) => x.state === 'proposed') ? '\nrun "memex agent migrate go" to make the proposed grants' : '');
+    const tail = data.go ? `\n${data.created} grants made` : (data.agents.some((x: any) => x.state === 'proposed') ? '\nrun "mmx agent migrate go" to make the proposed grants' : '');
     return (lines.join('\n') || 'no bus agent used memex') + tail;
   }
   return grantLine(data);

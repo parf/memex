@@ -1888,7 +1888,7 @@ const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 32
 const loginHelp = () => `<hr class="my-4">
   <h3 class="h4 mb-2">How to get a token</h3>
   <p class="text-secondary small mb-2">On the memex host, run:</p>
-  <code class="memex-login-cmd mb-2">memex token issue &lt;name&gt; admin --label web</code>
+  <code class="memex-login-cmd mb-2">mmx token issue &lt;name&gt; admin --label web</code>
   <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
   <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>`;
 

@@ -211,7 +211,7 @@ test('the words: memex golden over the CLI (reads the file) and the bus (history
 
 test('a golden run named over the bus without its set is told to use the memex command', async () => {
   const x = await setup();
-  expect(await x.fail(parseCommand('golden items some.json').args)).toContain('start it with the memex command');
+  expect(await x.fail(parseCommand('golden items some.json').args)).toContain('start it with the mmx command');
 });
 
 test('the triage executor answers golden_triage from the core only, through the triage call, as golden usage', async () => {

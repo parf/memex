@@ -40,7 +40,7 @@ quickly. Memex Knowledge Base applies that idea to a team, with AI doing the lin
 MVP in progress, for one owner on one host. It runs as a set of [Agent Bus](https://parf.dev/agent-bus/)
 agents, written in TypeScript on Bun, with an embedded PostgreSQL (PGlite) database. Built and tested so far (not yet released): notes,
 links, mail, chat and folder sources; summaries, vectors and related items; research with sourced
-reports; search; the `memex` command, MCP tools for AI clients, the web screens and a private feed;
+reports; search; the `mmx` command (`memex` stays an alias), MCP tools (`mmx_*`) for AI clients, the web screens and a private feed;
 backups with a restore check. User guide: [docs/README.md](docs/README.md). Setup: [SETUP.md](SETUP.md).
 
 ## Platforms
