@@ -89,7 +89,7 @@ export class McpServer {
         else throw new Error('give id, url or topic');
         break;
       case 'memex_search':
-        op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), limit: Math.min(Number(a.limit ?? 10), 50) };
+        op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), limit: Math.min(Number(a.limit ?? 10), 50), with_reason: true };
         break;
       case 'memex_get': op = 'get'; args = { id: Number(a.id) }; break;
       case 'memex_status': op = 'status'; args = {}; break;
@@ -109,8 +109,11 @@ export class McpServer {
       return { content: [{ type: 'text', text: `${INERT}\n<memex-item>\n${JSON.stringify(view, null, 1)}\n</memex-item>` }] };
     }
     if (name === 'memex_search') {
-      const list = (data as any[]).map(h => ({ id: h.id, title: h.title, kind: h.kind, source: h.source, url: h.url, created_at: h.created_at, summary: h.summary ?? null, snippet: String(h.snippet ?? '').replace(/<\/?b>/g, '') }));
-      return { content: [{ type: 'text', text: list.length ? `${INERT}\n<memex-results>\n${JSON.stringify(list, null, 1)}\n</memex-results>` : 'No items found.' }] };
+      const rawHits = Array.isArray(data) ? data : Array.isArray(data?.hits) ? data.hits : [];
+      const wordsOnly = !Array.isArray(data) && typeof data?.words_only === 'string' ? data.words_only : null;
+      const note = wordsOnly ? `words only: ${wordsOnly}\n` : '';
+      const list = rawHits.map((h: any) => ({ id: h.id, title: h.title, kind: h.kind, source: h.source, url: h.url, created_at: h.created_at, summary: h.summary ?? null, snippet: String(h.snippet ?? '').replace(/<\/?b>/g, '') }));
+      return { content: [{ type: 'text', text: list.length ? `${note}${INERT}\n<memex-results>\n${JSON.stringify(list, null, 1)}\n</memex-results>` : `${note}No items found.` }] };
     }
     return { content: [{ type: 'text', text: JSON.stringify(data) }] };
   }

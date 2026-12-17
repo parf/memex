@@ -3,8 +3,10 @@ import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 const db = sharedStore();
 afterAll(() => db.close());
-import { search, feed, similar, type EmbedQuery } from './search';
+import { search, searchWithReason, feed, similar, type EmbedQuery } from './search';
 import { runSearch } from '../core/golden';
+import { loadSettings } from '../core/config';
+import { Core, type CoreBus } from '../bus/core';
 import { adminPrincipal, type Principal } from '../core/model';
 import type { NewItem } from '../storage/items';
 
@@ -92,4 +94,53 @@ test('M10: an untrusted item is still found by keyword search', async () => {
   const hits = await search(s, admin, 'quinoa', {}, null);
   expect(hits.map(h => h.id)).toContain(r.id);
   await s.close();
+});
+
+test('searchWithReason reports fixed words_only reasons; daily budget used up and failed call log without query or raw error', async () => {
+  const s = await db.open();
+  await s.items.store({
+    kind: 'note', source: 'note', sourceKey: 'wo-1', contentHash: 'hwo1',
+    title: 'Matcha whisk', body: 'bamboo chasen whisking matcha',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('matcha'), truncated: false },
+  });
+
+  // 1. No embedder -> 'no embedder'
+  const rNoEmb = await searchWithReason(s, admin, 'matcha', {}, null);
+  expect(rNoEmb.hits).toHaveLength(1);
+  expect(rNoEmb.words_only).toBe('no embedder');
+
+  // 2. Through Core: model call failed -> fixed reason + log has NO query and NO raw error text
+  const logs: string[] = [];
+  const busFail: CoreBus = {
+    send: async () => 'm1',
+    call: async () => { throw new Error('secret-upstream-detail: timeout on secret-query'); },
+    bigfileGet: async () => new Uint8Array(),
+  };
+  const cfg = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', daily_cents: 100 }) });
+  const core = await Core.open(cfg, busFail, m => logs.push(m), s);
+  // Default search (no with_reason) stays an array
+  const plain: any = await core.api.call(admin, 'search', { q: 'secret-query matcha' });
+  expect(plain.ok).toBe(true);
+  expect(Array.isArray(plain.data)).toBe(true);
+
+  logs.length = 0;
+  const rFail: any = await core.api.call(admin, 'search', { q: 'matcha', with_reason: true });
+  expect(rFail.ok).toBe(true);
+  expect(rFail.data.hits).toHaveLength(1);
+  expect(rFail.data.words_only).toBe('the model call failed');
+  expect(logs).toContain('query vector: the model call failed');
+  expect(logs.join('\n')).not.toContain('secret-upstream-detail');
+  expect(logs.join('\n')).not.toContain('secret-query');
+
+  // 3. Daily budget used up -> fixed reason + logged
+  logs.length = 0;
+  await core.api.call(admin, 'limit', { usd: 0 });
+  const rBudget: any = await core.api.call(admin, 'search', { q: 'matcha', with_reason: true });
+  expect(rBudget.ok).toBe(true);
+  expect(rBudget.data.hits).toHaveLength(1);
+  expect(rBudget.data.words_only).toBe('daily budget used up');
+  expect(logs).toContain('query vector: daily budget used up');
+  expect(logs.join('\n')).not.toContain('matcha');
+  await core.close();
 });

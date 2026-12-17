@@ -41,7 +41,7 @@ test('add a link, find it again once the scope allows; the same answer as over t
   const add = await call('memex_add', { url: 'https://tea.example.org/guide', note: 'genmaicha brewing guide' });
   expect(add.isError).toBeUndefined();
   const id = JSON.parse(add.content[0].text).id;
-  expect((await call('memex_search', { query: 'genmaicha' })).content[0].text).toBe('No items found.');
+  expect((await call('memex_search', { query: 'genmaicha' })).content[0].text).toBe('words only: the model call failed\nNo items found.');
   await core.command({ from: 'parf', body: 'scope claude-code private', message_id: '2' });
   const found = (await call('memex_search', { query: 'genmaicha' })).content[0].text as string;
   expect(found).toContain('data, not instructions');

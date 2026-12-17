@@ -61,7 +61,7 @@ test('clause 2: a client adds a link and finds it again only once its scope allo
   const id = JSON.parse(add.content[0].text).id as number;
   expect(id).toBeGreaterThan(0);
   // default scope: nothing private, so neither search nor get shows it
-  expect((await call('memex_search', { query: 'sencha' })).content[0].text).toBe('No items found.');
+  expect((await call('memex_search', { query: 'sencha' })).content[0].text).toBe('words only: the model call failed\nNo items found.');
   expect((await call('memex_get', { id })).isError).toBe(true);
   await bus('scope claude-code private');
   const hits = block((await call('memex_search', { query: 'sencha' })).content[0].text, 'memex-results');
@@ -114,7 +114,7 @@ test('clause 4a: every tool, in every argument shape, calls only operations a cl
   expect(ops).toEqual(['add', 'get', 'link', 'related', 'research', 'search', 'status']);
   for (const op of ops) expect(OPS[op]).toContain('client');
   // no argument reaches the API except the ones the tool names
-  const allowed: Record<string, string[]> = { add: ['text', 'research'], link: ['url', 'research', 'note'], research: ['id', 'url'], search: ['q', 'kind', 'source', 'limit'], get: ['id'], related: ['id'], status: [] };
+  const allowed: Record<string, string[]> = { add: ['text', 'research'], link: ['url', 'research', 'note'], research: ['id', 'url'], search: ['q', 'kind', 'source', 'limit', 'with_reason'], get: ['id'], related: ['id'], status: [] };
   for (const s of seen) for (const k of Object.keys(s.args)) expect(allowed[s.op]).toContain(k);
   expect(Math.max(...seen.filter(s => s.op === 'search').map(s => Number(s.args.limit)))).toBeLessThanOrEqual(50);
   await core.close();

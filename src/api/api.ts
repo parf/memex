@@ -11,7 +11,7 @@ import type { ListOptions } from '../storage/items.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, feed, similar, type EmbedQuery } from '../search/search.js';
+import { search, searchWithReason, feed, similar, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
 import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
@@ -250,7 +250,9 @@ export class Api {
       case 'search': {
         const order = str(a, 'order', false);
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
-        return search(store, p, str(a, 'q')!, { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' }, this.embedFor(p));
+        const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' };
+        if (bool(a, 'with_reason')) return searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p));
+        return search(store, p, str(a, 'q')!, opts, this.embedFor(p));
       }
       case 'feed': {
         const order = str(a, 'order', false);
@@ -932,7 +934,7 @@ export class Api {
   /** The query-vector call for this principal: its cost is recorded under its name, inside the daily limit. */
   private embedFor(p: Principal): EmbedQuery | null {
     const e = this.d.embedQuery;
-    return e ? (q: string) => e(q, p.name) : null;
+    return e ? (q: string, _who?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => e(q, p.name, onWordsOnly) : null;
   }
 
   /** The golden items run going in this process, if any (tests wait on it; a restart marks it interrupted). */
