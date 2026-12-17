@@ -75,7 +75,7 @@ test('recategorize --filter: the first N of the feed in its order; then only eli
   expect(b).toBeGreaterThan(0);
 });
 
-test('filter and limit are checked: unknown keys, a bad order, limit 1 to 500, one scope only; the tag filter waits for its build', async () => {
+test('filter and limit are checked: unknown keys, a bad order, limit 1 to 500, one scope only, a tag that is no tag name', async () => {
   const x = await setup();
   await x.note('a');
   expect(await x.fail('recategorize', { filter: 'colour=red' })).toContain('not a feed filter');
@@ -83,7 +83,7 @@ test('filter and limit are checked: unknown keys, a bad order, limit 1 to 500, o
   expect(await x.fail('recategorize', { filter: '', limit: 0 })).toContain('limit is 1 to 500');
   expect(await x.fail('recategorize', { filter: '', limit: 501 })).toContain('limit is 1 to 500');
   expect(await x.fail('recategorize', { filter: '', category: 'news' })).toContain('give one scope');
-  expect(await x.fail('categorysuggest', { filter: 'tag=tea' })).toContain('tag filter is not in this build');
+  expect(await x.fail('categorysuggest', { filter: 'tag=%23%23' })).toContain('tag is not a tag name');
   expect(await x.fail('categorysuggest', { mode: 'wide' })).toContain('mode is new or expand');
   expect((await x.call('recategorize', { filter: '', limit: 1 })).scope).toBe('filter: (none), 1 items');
 });
@@ -153,4 +153,21 @@ test('CLI: --filter and --limit on both; suggest expand go', () => {
   expect(cliRequest(['categories', 'suggest', 'expand', 'go', '--filter', 'q=tea', '--limit', '25']).cmd)
     .toEqual({ op: 'categorysuggest', args: { go: true, mode: 'expand', filter: 'q=tea', limit: 25 } });
   expect(cliRequest(['categories', 'suggest']).cmd).toEqual({ op: 'categorysuggest', args: {} });
+});
+
+test('TRIAGE M1: a tag filter reviews what the feed shows: several tags, each one required', async () => {
+  const x = await setup();
+  const tag = (id: number, tags: string[]) => x.store.db.query(`update items set extra = jsonb_set(extra, '{enrich,summarize,tags}', $2::jsonb) where id=$1`, [id, JSON.stringify(tags)]);
+  const a = await x.note('a'); await tag(a, ['alpha', 'beta']);
+  const b = await x.note('b'); await tag(b, ['alpha']);
+  const c = await x.note('c'); await tag(c, ['beta']);
+  const d = await x.note('d'); await tag(d, ['alpha', 'beta', 'gamma']);
+  const feed = ((await x.call('feed', { tag: ['alpha', 'beta'] })) as any[]).map(i => i.id);
+  expect(feed.sort()).toEqual([a, d].sort());
+  const r = await x.call('recategorize', { filter: 'tag=alpha&tag=beta', limit: 10 });
+  expect(r).toMatchObject({ scope: 'filter: tag=alpha&tag=beta, 10 items', selected: 2, items: 2 });
+  expect(await x.held(r.run)).toEqual([a, d].sort((m, n) => m - n));
+  const one = await x.call('categorysuggest', { filter: 'tag=alpha', limit: 10 });
+  expect(one).toMatchObject({ filtered: 3 });
+  void b; void c;
 });

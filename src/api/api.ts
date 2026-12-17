@@ -175,11 +175,14 @@ export class Api {
     for (const [k, v] of qs) {
       if (k === 'page') continue;
       if (!FILTER_KEYS.includes(k)) throw new Bad('bad-request', `filter: ${k.slice(0, 40)} is not a feed filter (${FILTER_KEYS.join(', ')})`);
-      if (v !== '') a[k] = v;
+      if (v === '') continue;
+      // the feed takes several tags (an item must have all of them): every one is kept, not only the last
+      if (k === 'tag') a.tag = [...((a.tag as string[] | undefined) ?? []), v];
+      else a[k] = v;
     }
     if (a.unread !== undefined) { if (bool(a, 'unread')) a.read = 'false'; delete a.unread; }
     const o = filters(a, p);
-    if (a.tag !== undefined && !('tag' in o)) throw new Bad('bad-request', 'filter: the tag filter is not in this build');
+    if (a.tag !== undefined && !o.tags?.length) throw new Bad('bad-request', 'filter: tag is not a tag name');
     const q = str(a, 'q', false)?.trim();
     const ord = str(a, 'order', false) ?? '';
     if (ord && !(q ? ['relevant', 'newest', 'important'] : ['newest', 'important']).includes(ord)) throw new Bad('bad-request', `filter: order is ${q ? 'relevant, ' : ''}newest or important`);
@@ -192,7 +195,7 @@ export class Api {
       for (const h of hits) if (!ids.includes(h.id)) ids.push(h.id);
       if (hits.length < page) break;
     }
-    const canon = new URLSearchParams(Object.entries(a).map(([k, v]) => [k, String(v)])).toString();
+    const canon = new URLSearchParams(Object.entries(a).flatMap(([k, v]) => Array.isArray(v) ? v.map(x => [k, String(x)]) : [[k, String(v)]])).toString();
     return { filter: canon, limit, ids: ids.slice(0, limit) };
   }
 
