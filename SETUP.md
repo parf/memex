@@ -81,6 +81,7 @@ and every agent as a principal with its own scope.
 | `triage_model`, `research_model`, `text_model`, `embed_model` | model ids as `#ai` knows them | see `agent.json` |
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
+| `mail_manage_subscription` | let memex list/reuse/create its `#imap/*` forward subscription at startup (off by default) | false |
 | `backup_keep` | daily backups kept | 7 |
 | `workers` | concurrent jobs in the core | 4 |
 | `recategorize_confirm_above_usd` | one-click re-categorize limit in USD; larger runs wait in To confirm | 1 |
@@ -153,6 +154,27 @@ agent-bus manage '#filescan/<name>' --add-to-set-maintainers='#memex'
 ```
 
 A first load of many items waits for your go: `memex confirm estimate <id> yes` (see `memex status`).
+
+### Automatic IMAP forward subscription (`mail_manage_subscription`)
+
+By default `mail_manage_subscription` is `false`, so deploying memex does not touch any existing `#imap/*`
+subscription. When enabled, memex runs `sub list` on each enabled mail source at startup, reuses any existing
+subscription matching its `folder` and `#memex/mail.in` (never editing or deleting one it did not create),
+and creates one only when none exists and `from` sender patterns or a `filter` regex are configured.
+
+1. **Before switching on (read-only check):**
+   - Run `agent-bus call '#imap/<account>' 'sub list'` and capture a real `sub list` answer to verify its
+     format matches `parseSubList` in `src/connectors/mail-subscription.ts`.
+   - Confirm the mail source settings hold `imap_agent`, `folder`, and `from` (and/or `filter`).
+2. **Switch on:**
+   - Set `"mail_manage_subscription": true` in `#memex`'s runner config and reload `#memex`.
+   - Check `memex status` and `#memex` logs: verify the mail source shows no `last_error` and its
+     `subscription` setting holds the reused or newly created subscription id.
+3. **How to undo:**
+   - Set `"mail_manage_subscription": false` in `#memex`'s runner config and reload `#memex` (memex stops
+     touching subscriptions; existing subscriptions stay intact).
+   - If memex created a new subscription you want to remove, delete it explicitly:
+     `agent-bus call '#imap/<account>' 'sub delete <id>'`.
 
 ## 5. Backups and maintenance
 

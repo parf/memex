@@ -9,6 +9,7 @@ import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contr
 import { noteConnector } from '../connectors/note.js';
 import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
 import { mailConnector } from '../connectors/mail.js';
+import { ensureMailSubscriptions } from '../connectors/mail-subscription.js';
 import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
 import { chatConnector } from '../connectors/chat.js';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker.js';
@@ -138,6 +139,13 @@ export class Core {
     }
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
+    if (this.s.mailManageSubscription) {
+      try {
+        await ensureMailSubscriptions(this.store, this.s.mailIn, this.io, this.s.localRealm, this.log);
+      } catch (e) {
+        this.log(`mail subscriptions: ${(e as Error).message.slice(0, 160)}`);
+      }
+    }
   }
 
   /** The query vector for search, made by the enrich executor; null means keyword search only. */
