@@ -1,6 +1,6 @@
 # memex FUTURE: the IDEA
 
-🔑 parf's key idea for the future. Scheduled now: the web interface and IDEAs added by hand ([№M36](../TODO.md#M36), [№D58](../DECISIONS.md#D58)). Finding them automatically is not.
+🔑 parf's key idea for the future. Scheduled now: the web interface and IDEAs added by hand ([№M36](../TODO.md#M36), [№D58](../DECISIONS.md#D58)). Finding them automatically comes next ([№M37](../TODO.md#M37)).
 
 ## What parf said (2026-12-16)
 
@@ -120,11 +120,16 @@ Weak points:
 
 **The way to build it** (💡 CEO): as in the fourth trial. A new document is checked against the list; what fits nothing waits as a seed until a second document, or is suggested at once if it is parf's own note. Kinds 2 and 3 come from comparing the document with its neighbours.
 
+**Fifth: join the near copies, add parf's notes.** parf: "Их надо объединять = great idea", and on the list: "i like what i see now". Cost $0.01.
+
+- Of 49 pairs of close topics, the model called none the same and 5 **a part of** the other. So topics are nested, not melted together: "personal knowledge bases" (15) holds "markdown knowledge bases", "knowledge base retrieval" and "knowledge base classification". The list is shorter and nothing is lost.
+- Two topics with nearly the same documents are nested too, because two filters with one result do not help.
+- All 8 of parf's own idea pages now have an IDEA. Three stand alone: in-memory key-value stores, php database layers, adaptive rate monitoring.
+- Result: **46 IDEAs** for 133 pages, 43 of them with two or more documents.
+
 ## Next
 
-1. parf marks the list of the fourth trial.
-2. Join the near copies and add his own notes.
-3. Then decide on building the automatic part.
+The web interface and IDEAs by hand: [№M36](../TODO.md#M36). Then finding them automatically: [№M37](../TODO.md#M37).
 
 ## Later ideas
 

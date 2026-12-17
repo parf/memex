@@ -266,7 +266,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Status (CTO, 2026-12-09): [SETUP.md](../../SETUP.md) was followed from a clean clone by W5: install, build and tests work, and the gaps found are fixed (dev a16ca3b). Registration and the runner steps need the live bus and are not yet followed once.
 - [ ] M36 IDEAs in the web interface, added by hand <a id="M36"></a>
   [№D58](DECISIONS.md#D58), background in [future/Idea.md](future/Idea.md). In the release after the one being prepared on 2026-12-16; not added to that one.
-  - **An IDEA is** a topic narrower than a category and cutting across categories, with a name one can grep (parf, 2026-12-16), not a general sentence. It may have many documents; set no upper limit. Stored: name, other names, one-sentence meaning, documents with quotes. Search and the matching of documents use every name, word for word, before any vector; a hit is only a suggestion, because fewer than half were right in the trial.
+  - **An IDEA is** a topic narrower than a category and cutting across categories, with a name one can grep (parf, 2026-12-16), not a general sentence. It may have many documents; set no upper limit. Stored: name, other names, one-sentence meaning, documents with quotes. An IDEA may lie inside one wider IDEA (one level is enough); the wider one counts and shows the documents of both. Search and the matching of documents use every name, word for word, before any vector; a hit is only a suggestion, because fewer than half were right in the trial.
   - **Panel:** the same two sections as tags, "Top ideas" and "New ideas", next to them. No section while there are no IDEAs.
   - **Period:** parf, 2026-12-16: "Для ideas - те же + more time frames up to unlim". The viewer picks it in the section from the list the feed already has (`src/core/scope.ts`: 1 week to 1 year, all time), with 2 and 5 years added (💡 CEO). A click on an IDEA opens the feed at the same period, not at the feed's usual 2 weeks, so the count and the list agree. Top starts at all time, New at 3 months (💡); the choice is remembered per browser. The `/ideas` page has the same periods. Tags keep their fixed 3 months and 2 weeks.
   - **Filter:** a click filters the feed over all dates. It combines with category, tags and search as tags do. An item shows its IDEAs, visibly different from tags.
@@ -276,6 +276,16 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - **Matching:** existing items are found by the vectors already stored; a paid check follows the estimate rules.
   - **Access:** counts, quotes and dates cover only the items the viewer may see. An IDEA is private to its owner until shared (💡, idea-q6).
   - Done when: an IDEA made from a two-year-old item is in the panel and its click shows that item; a rejected suggestion does not return; a member sees no trace of a private item; smoke passes.
+
+- [ ] M37 memex suggests IDEAs by itself <a id="M37"></a>
+  After №M36. parf, 2026-12-16: IDEAs are "auto created by analyzing docs"; of the list from the last trial: "i like what i see now". Method and trials: [future/Idea.md](future/Idea.md).
+  - **First run** over the existing items, with an estimate before it: 1 to 3 narrow topics for each document, joined into one list, close topics nested, then every document checked against the list. The trial cost about $0.15 for 133 pages.
+  - **New item:** checked against the accepted IDEAs. What fits nothing is kept as a seed, not shown.
+  - **Suggested when:** two independent documents share it, or one of the owner's own notes has it. The owner's notes are known by their place (source or folder, a setting), never by the model's opinion.
+  - **Review:** №M36's checkbox list, narrow topics first; then what sets a document apart and exact terms. Accept, rename, join, nest, reject; a rejection is remembered for other wordings too.
+  - Not suggested: categories under another name, product names, principles and slogans.
+  - Sources with external models off, held and untrusted items take no part, as for every model call.
+  - Done when: on a fresh run parf accepts at least half of the suggestions; no suggestion shows a private item to someone else; a second run brings back nothing he rejected.
 
 ## Folders and asking the owner
 
