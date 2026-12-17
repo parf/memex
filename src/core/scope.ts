@@ -1,6 +1,7 @@
-// Relative time scope tokens for feed/search/facets filtering (web default: 2w; API/CLI/MCP default: all).
+// Relative time scope tokens for feed/search/facets/IDEAs filtering (web default: 2w; API/CLI/MCP default: all).
+// 2y and 5y are marked ideasOnly so the feed's own menu leaves them out, while the feed still accepts them.
 
-export type TimeScope = '1w' | '2w' | '1m' | '2m' | '3m' | '6m' | '9m' | '1y' | 'all';
+export type TimeScope = '1w' | '2w' | '1m' | '2m' | '3m' | '6m' | '9m' | '1y' | '2y' | '5y' | 'all';
 
 export const DEFAULT_WEB_SCOPE: TimeScope = '2w';
 
@@ -11,6 +12,7 @@ export const TIME_SCOPES: readonly {
   phrase: string;
   days: number | null;
   primary?: boolean;
+  ideasOnly?: boolean;
 }[] = [
   { key: '1w', label: '1W', tip: 'Last week', phrase: 'the last week', days: 7, primary: true },
   { key: '2w', label: '2W', tip: 'Last 2 weeks (default)', phrase: 'the last 2 weeks', days: 14, primary: true },
@@ -20,6 +22,8 @@ export const TIME_SCOPES: readonly {
   { key: '6m', label: '6M', tip: 'Last 6 months', phrase: 'the last 6 months', days: 180 },
   { key: '9m', label: '9M', tip: 'Last 9 months', phrase: 'the last 9 months', days: 270 },
   { key: '1y', label: '1Y', tip: 'Last year', phrase: 'the last year', days: 365 },
+  { key: '2y', label: '2Y', tip: 'Last 2 years', phrase: 'the last 2 years', days: 730, ideasOnly: true },
+  { key: '5y', label: '5Y', tip: 'Last 5 years', phrase: 'the last 5 years', days: 1825, ideasOnly: true },
   { key: 'all', label: 'All', tip: 'All time', phrase: 'all time', days: null },
 ];
 

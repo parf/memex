@@ -7,6 +7,7 @@ import type { Principal } from '../core/model.js';
 import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import { scopeDays } from '../core/scope.js';
 import { demotedSql } from './votes.js';
+import { ideaFilterSql } from './ideas.js';
 
 type Q = PGlite | Transaction;
 
@@ -60,6 +61,7 @@ export interface ListOptions {
   parentId?: number; includeArchived?: boolean; limit?: number; offset?: number;
   category?: string; tags?: string[]; minImportance?: number;
   includeJunk?: boolean;   // Junk (route ignore) is left out unless asked for or a route is named
+  idea?: number;           // M36: accepted documents of the caller's own IDEA (its children and joined IDEAs too)
 }
 
 const COLS = `i.id,i.kind,i.source,i.source_key,i.title,i.body,i.url,i.author,i.sent_at,i.parent_id,i.route,i.extra,
@@ -85,6 +87,18 @@ export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string
   if (p.role === 'none') return `(${u}::text is null and ${pn}::text is null)`;
   if (p.grant) return `(${u}::text is not null and (${shared}))${held}`;
   return `((${own}) or ${alias}.visibility = 'public' or (${shared}))${held}`;
+}
+
+/**
+ * The condition the facet counts use: the feed's filters, and under `q` a keyword match (words only, an
+ * approximation of the hybrid search). The IDEA counts (M36) use it too, so they count as the tags do.
+ */
+export function facetWhere(p: Principal, o: ListOptions & { q?: string }, params: unknown[]): string {
+  const base = filterSql(p, o, params);
+  const q = o.q?.trim() || '';
+  if (!q) return base;
+  params.push(q);
+  return `i.tsv @@ websearch_to_tsquery('simple',$${params.length}) and ${base}`;
 }
 
 /** Filters shared by the feed, search and counts. */
@@ -120,6 +134,7 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
       w.push(`((${alias}.extra #> '{enrich,summarize,tags}') @> jsonb_build_array(${idx}::text) or exists (select 1 from jsonb_array_elements_text(coalesce(${alias}.extra->'enrich'->'summarize'->'tags', '[]'::jsonb)) jt where trim(both '-' from regexp_replace(ltrim(lower(btrim(jt)), '#'), '[[:space:]_-]+', '-', 'g')) = ${idx}))`);
     }
   }
+  if (o.idea !== undefined) w.push(ideaFilterSql(p.user, o.idea, params, alias));
   if (o.minImportance !== undefined) add(`coalesce((${alias}.extra->'enrich'->'rank'->>'importance')::int, 0) >= ?`, o.minImportance);
   if (o.read !== undefined || o.starred !== undefined) {
     params.push(p.user);
@@ -317,12 +332,7 @@ export class Items {
     total: number;
   }> {
     const q = o.q?.trim() || '';
-    const buildWhere = (opts: ListOptions, params: unknown[]) => {
-      const base = filterSql(p, opts, params);
-      if (!q) return base;
-      params.push(q);
-      return `i.tsv @@ websearch_to_tsquery('simple',$${params.length}) and ${base}`;
-    };
+    const buildWhere = (opts: ListOptions, params: unknown[]) => facetWhere(p, { ...opts, q }, params);
 
     // Total matching ALL active filters
     const tp: unknown[] = [];

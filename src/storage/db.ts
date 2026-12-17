@@ -16,6 +16,7 @@ import { Votes } from './votes.js';
 import { Groups } from './groups.js';
 import { Categories, setMeta } from './categories.js';
 import { GoldenRuns } from './golden.js';
+import { Ideas } from './ideas.js';
 
 export type Q = PGlite | Transaction;
 
@@ -31,6 +32,7 @@ export class Store {
   readonly groups: Groups;
   readonly categories: Categories;
   readonly golden: GoldenRuns;
+  readonly ideas: Ideas;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
@@ -44,6 +46,7 @@ export class Store {
     this.groups = new Groups(db);
     this.categories = new Categories(db);
     this.golden = new GoldenRuns(db);
+    this.ideas = new Ideas(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */

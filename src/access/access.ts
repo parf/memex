@@ -58,6 +58,8 @@ export const OPS: Record<string, Role[]> = {
   renamecategory: ['admin'],
   repairpages: ['admin'],
   agent: ['admin'],      // D57: grant, revoke, list, migrate bus-agent grants
+  ideas: ['admin'],      // M36: a person only (role admin, a name without '#'), checked in the API
+  idea: ['admin'],
   categorysuggest: ['admin'],
   categoryproposals: ['admin'],
 };
@@ -85,7 +87,7 @@ export function grantRefusal(p: Principal, op: string, args: Record<string, unkn
 }
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals', 'repairpages']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'idea']);
 // 'agent' writes its own lines (grant, revoke, migrate go, with before and after); a listing writes none
 
 export function may(p: Principal, op: string): boolean {
