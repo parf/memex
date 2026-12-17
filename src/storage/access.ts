@@ -20,6 +20,14 @@ export class AccessRepo {
     return r.rows[0] ?? null;
   }
 
+  /** Every principals row whose name is one of `names`, compared without case (a row saved in capitals is found). */
+  async principalsNamed(names: string[]): Promise<PrincipalRow[]> {
+    if (!names.length) return [];
+    const r = await this.db.query<PrincipalRow>(`select name,user_name,role,sees_private,may_research,may_add,granted_at::text granted_at from principals
+      where lower(name) = any($1::text[]) order by name`, [names.map(n => n.toLowerCase())]);
+    return r.rows;
+  }
+
   async upsertPrincipal(p: PrincipalRow): Promise<void> {
     await this.db.query(`insert into principals(name,user_name,role,sees_private,may_research) values($1,$2,$3,$4,$5)
       on conflict(name) do update set user_name=excluded.user_name, role=excluded.role, sees_private=excluded.sees_private, may_research=excluded.may_research, updated_at=now()`,
@@ -61,10 +69,16 @@ export class AccessRepo {
   /**
    * Make or replace a bus agent's grant (D57) in one step: the row (role agent, never private, never admin)
    * and exactly the given group memberships. Returns the grant as it was before, or null.
+   * `drop`: rows of the same agent under its other spelling, removed in the same step (one identity, one row).
    */
-  async setGrant(name: string, user: string, g: { groups: string[]; add: boolean; research: boolean }, by: string): Promise<AgentGrant | null> {
+  async setGrant(name: string, user: string, g: { groups: string[]; add: boolean; research: boolean }, by: string, drop: string[] = [],
+    audit?: (after: AgentGrant) => { principal: string; detail: Record<string, unknown> }): Promise<AgentGrant | null> {
     const before = (await this.agentGrants(name))[0] ?? null;
     await this.db.transaction(async tx => {
+      for (const other of drop.filter(n => n !== name)) {
+        await tx.query(`delete from group_members where principal=$1 and not exists (select 1 from principals where name=$1 and role='admin')`, [other]);
+        await tx.query(`delete from principals where name=$1 and role <> 'admin'`, [other]);
+      }
       await tx.query(`insert into principals(name,user_name,role,sees_private,may_research,may_add,granted_by,granted_at)
         values($1,$2,'agent',false,$3,$4,$5,now())
         on conflict(name) do update set role='agent', sees_private=false, may_research=excluded.may_research, may_add=excluded.may_add,
@@ -72,17 +86,37 @@ export class AccessRepo {
       await tx.query(`delete from group_members where principal=$1 and not (group_name = any($2::text[]))`, [name, g.groups]);
       for (const group of g.groups)
         await tx.query(`insert into group_members(group_name,principal,added_by) values($1,$2,$3) on conflict do nothing`, [group, name, by]);
+      // the audit line in the same step: the last decision is always recorded, or nothing changed (migrate reads it)
+      if (audit) {
+        const a = audit((await this.agentGrants(name, tx))[0]);
+        await tx.query(`insert into audit(principal,op,target,detail) values($1,'agent',$2,$3)`, [a.principal, name, JSON.stringify(a.detail)]);
+      }
     });
     return before;
   }
 
-  /** Remove a principal row and its memberships (a revoked grant). */
-  async dropPrincipal(name: string): Promise<boolean> {
+  /**
+   * Revoke a bus agent's grant (D57) in one step: every given row and its memberships go (an admin row never),
+   * and the revoke audit line is written in the same transaction, so a stop leaves either all of it or none.
+   */
+  async revokeAgent(names: string[], auditBy: string, target: string, detail: Record<string, unknown>): Promise<number> {
     return this.db.transaction(async tx => {
-      await tx.query(`delete from group_members where principal=$1`, [name]);
-      const r = await tx.query(`delete from principals where name=$1`, [name]);
-      return (r.affectedRows ?? 0) > 0;
+      let dropped = 0;
+      for (const n of names) {
+        await tx.query(`delete from group_members where principal=$1 and not exists (select 1 from principals where name=$1 and role='admin')`, [n]);
+        const r = await tx.query(`delete from principals where name=$1 and role <> 'admin'`, [n]);
+        dropped += r.affectedRows ?? 0;
+      }
+      await tx.query(`insert into audit(principal,op,target,detail) values($1,'agent',$2,$3)`, [auditBy, target, JSON.stringify({ action: 'revoke', ...detail })]);
+      return dropped;
     });
+  }
+
+  /** The last grant or revoke the audit holds for each '#' name (D57): migrate does not grant again what was revoked. */
+  async agentDecisions(): Promise<{ id: number; name: string; action: string }[]> {
+    const r = await this.db.query<any>(`select distinct on (target) id, target, detail->>'action' action from audit
+      where op = 'agent' and target like '#%' and detail->>'action' in ('grant','revoke') order by target, id desc`);
+    return r.rows.map((x: any) => ({ id: Number(x.id), name: x.target, action: x.action }));
   }
 
   /** The agent was seen now (at most one write a minute). */
@@ -91,8 +125,8 @@ export class AccessRepo {
   }
 
   /** Bus-agent principals ('#' names), or one by name, with groups and usage: query vectors and the items it added. */
-  async agentGrants(name?: string): Promise<AgentGrant[]> {
-    const r = await this.db.query<any>(`select p.name, p.role, p.may_add, p.may_research, p.sees_private, p.granted_by,
+  async agentGrants(name?: string, q: Pick<PGlite, 'query'> = this.db): Promise<AgentGrant[]> {
+    const r = await q.query<any>(`select p.name, p.role, p.may_add, p.may_research, p.sees_private, p.granted_by,
         p.granted_at::text granted_at, p.last_seen::text last_seen,
         coalesce((select array_agg(gm.group_name order by gm.group_name) from group_members gm where gm.principal = p.name), '{}') groups,
         coalesce((select sum(u.cost_usd) from usage u where u.principal = p.name), 0)::float8 query_usd,
