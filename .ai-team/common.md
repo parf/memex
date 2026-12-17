@@ -71,10 +71,21 @@ Then confirm the role and current assignment to the sender, and wait if no task 
 
 `assigned` → `working` → `ready` → `reviewed` → `integrated` → `done`. A WIP commit is never `ready`.
 
-Before a pause, context reset, restart or usage limit, write your role directory's `HANDOFF.md`:
+**A new, unrelated task starts in a clean context** (owner rule, 2026-12-17). The coordinator asks for
+the reset together with the order. The worker commits its owned work, replies and restarts clean: `/clear`
+in the tab (Codex: `/new`), or the role is stopped and started; its `.ai-team/<role>/` start files load
+again by themselves. When the bus tool `ab_reset` ships (a fresh session under the same name, directory
+and account), use it instead. **No handoff for this reset:** the old context is exactly what is dropped,
+and the new order carries everything needed. A continuation of the current task never resets.
+
+Write your role directory's `HANDOFF.md` only when work stays unfinished and comes back to you: before a
+pause, a restart, an account switch, a usage limit, or a reset that leaves your task open. It holds the
 task/plan, checkout/branch, last commit, owned uncommitted changes, checks, remaining work and next
 step. Role directories are not committed beyond their `AGENTS.md`/`CLAUDE.md`; keep handoffs free of
 secrets. On resume, read it first, verify state, then retire it.
+
+Keep the team setup in git: role files, roster and scripts. Only handoffs, hold state and work dumps stay
+local.
 
 **Account switch.** Each role's account is set in [roster](roster). `start-agents.sh --switch <role> <account>`
 asks the agent on the bus (topic `account-switch-<role>`) to stop at a safe boundary, commit owned work and
