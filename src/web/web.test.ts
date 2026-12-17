@@ -9,7 +9,14 @@ import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
-const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+const nobus: CoreBus = {
+  send: async () => 'x',
+  call: async (to, body) => {
+    if (to.startsWith('#filescan/') && body === 'status') return { body: JSON.stringify({ root: 'wiki', files: 4 }), messageId: 'st1' };
+    throw new Error('no bus');
+  },
+  bigfileGet: async () => new Uint8Array(),
+};
 const db = sharedStore();
 afterAll(() => db.close());
 

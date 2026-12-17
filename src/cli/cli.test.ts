@@ -13,7 +13,14 @@ import { cliRequest, captureCommand, captureHttp, coreName, format, splitArgs } 
 import { parseCommand } from '../bus/commands';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
-const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+const nobus: CoreBus = {
+  send: async () => 'x',
+  call: async (to, body) => {
+    if (to.startsWith('#filescan/') && body === 'status') return { body: JSON.stringify({ root: 'wiki', files: 3 }), messageId: 'st1' };
+    throw new Error('no bus');
+  },
+  bigfileGet: async () => new Uint8Array(),
+};
 
 test('words and options become one command', () => {
   expect(cliRequest(['add', 'green', 'tea', '--research']).cmd).toEqual({ op: 'add', args: { text: 'green tea', research: true, surface: 'cli' } });
@@ -23,6 +30,9 @@ test('words and options become one command', () => {
   expect(cliRequest(['unarchive', '7']).cmd).toEqual({ op: 'unarchive', args: { id: 7 } });
   expect(cliRequest(['junk']).cmd).toEqual({ op: 'folder', args: { name: 'junk' } });
   expect(cliRequest(['unclear']).cmd).toEqual({ op: 'folder', args: { name: 'unclear' } });
+  expect(cliRequest(['source', 'remove', 'wiki']).cmd).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki' } });
+  expect(cliRequest(['source', 'remove', 'wiki', '--confirm']).cmd).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki', confirm: true } });
+  expect(parseCommand('source remove wiki confirm')).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki', confirm: true } });
   expect(cliRequest(['proposals']).cmd).toEqual({ op: 'folder', args: { name: 'proposals' } });
   expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5 } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)

@@ -769,3 +769,147 @@ test('M4 & M12: source reset clears saved state (H58 state_version kept); confir
 
   await store.close();
 });
+
+test('M4 source remove: admin-only, explicit confirm with item count, keeps items/originals/votes, cleans estimates/jobs/shares, tombstones restart, source add clears tombstone, later deliveries fail visibly', async () => {
+  const { api, admin, store } = await setup();
+  const { Core } = await import('../bus/core');
+  const { loadSettings } = await import('../core/config');
+
+  // Add a mail source with 2 items, a vote, a share, an open estimate and a held job
+  const mailCfg = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', imap_agent: '#imap/a@t', mail_folder: 'memex' }) });
+  const nobus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const core1 = await Core.open(mailCfg, nobus, () => {}, store);
+  expect(await store.sources.get('mail')).toBeTruthy();
+
+  const raw = new TextEncoder().encode('original mail text');
+  const estId = await store.sources.openEstimate('mail', 'backlog');
+  const a = await store.items.store({
+    kind: 'mail', source: 'mail', sourceKey: 'm-1', contentHash: 'hm-1', title: 'Kept Mail 1', body: 'mail body one',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  }, [{ step: 'enrich', heldBy: estId }]);
+  const b = await store.items.store({
+    kind: 'mail', source: 'mail', sourceKey: 'm-2', contentHash: 'hm-2', title: 'Kept Mail 2', body: 'mail body two',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  await store.votes.set('owner', a.id, 'up');
+  await store.groups.create('team', 'Team', 'owner');
+  await store.groups.shareSource('mail', 'team', 'owner');
+
+  // 1. Non-admin refused
+  expect(await api.call(client({ seesPrivate: true }), 'source', { action: 'remove', name: 'mail', confirm: true })).toMatchObject({ ok: false, error: 'denied' });
+
+  // 2. Without explicit confirm: tells caller how many items stay and does NOT remove
+  const preview: any = await api.call(admin, 'source', { action: 'remove', name: 'mail' });
+  expect(preview).toMatchObject({ ok: true, data: { name: 'mail', removed: false, confirm_required: true, items: 2 } });
+  expect(preview.data.message).toContain('2 stored items');
+  expect(await store.sources.get('mail')).toBeTruthy();
+
+  // 3. With confirm=true: removes source, cascades shares, declines open estimate, drops held jobs, audits
+  const rm: any = await api.call(admin, 'source', { action: 'remove', name: 'mail', confirm: true });
+  expect(rm).toMatchObject({ ok: true, data: { name: 'mail', removed: true, items: 2, estimates_closed: 1, jobs_dropped: 1 } });
+  expect(await store.sources.get('mail')).toBeNull();
+  expect(await store.groups.groupsOfSource('mail')).toEqual([]);
+  expect(await store.sources.estimates('waiting')).toEqual([]);
+  expect((await store.jobs.ofItem(a.id)).every(j => j.state === 'dropped')).toBe(true);
+  expect((await store.access.auditLog(5)).some(e => e.op === 'source')).toBe(true);
+
+  // 4. Stored items, originals, and votes stay readable under their existing visibility
+  expect((await store.items.get(admin, a.id))?.title).toBe('Kept Mail 1');
+  expect((await store.items.get(client(), a.id))).toBeNull();
+  expect((await store.items.get(client(), b.id))?.title).toBe('Kept Mail 2');
+  expect((await store.items.originals(admin, a.id)).length).toBe(1);
+  expect((await store.votes.tally('owner', a.id)).up).toBe(1);
+
+  // 5. Next start does NOT resurrect the removed mail source (tombstone holds)
+  const core2 = await Core.open(mailCfg, nobus, () => {}, store);
+  expect(await store.sources.get('mail')).toBeNull();
+
+  // 6. Later deliveries to the removed source leave a could-not-ingest record
+  await core2.connectors.deliver('mail', { body: 'hello', from: '#imap/a@t', topic: 'mail', messageId: 'late-1' }, { maxOriginalBytes: 1e6 });
+  const failed = (await store.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where source='mail'`)).rows[0].n;
+  expect(failed).toBeGreaterThanOrEqual(1);
+
+  // 7. Explicit `source add` clears the tombstone and creates the source again
+  const readd: any = await core2.api.call(admin, 'source', {
+    action: 'add', name: 'mail', connector: 'mail',
+    settings: { imap_agent: '#imap/a@t', folder: 'memex' },
+  });
+  expect(readd).toMatchObject({ ok: true, data: { name: 'mail', connector: 'mail' } });
+  expect(await store.sources.isRemoved('mail')).toBe(false);
+
+  void core1;
+  await core2.close();
+});
+
+test('M4 source remove invariants: preserves group visibility via item_shares, preserves external_models=false privacy, refuses built-ins note/link, leaves waiting/running jobs intact', async () => {
+  const { api, admin, store } = await setup();
+  const { scopeIds } = await import('../core/recategorize');
+  const raw = new TextEncoder().encode('body');
+
+  // Built-in sources note and link cannot be removed
+  expect(await api.call(admin, 'source', { action: 'remove', name: 'note', confirm: true })).toMatchObject({ ok: false, error: 'bad-request' });
+  expect(await api.call(admin, 'source', { action: 'remove', name: 'link', confirm: true })).toMatchObject({ ok: false, error: 'bad-request' });
+
+  // Setup source `s1` initially external_models=true, store item1, then flip s1 to external_models=false
+  await store.sources.ensure({ name: 's1', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
+  const item1 = await store.items.store({
+    kind: 'mail', source: 's1', sourceKey: 'k1', contentHash: 'hk1', title: 'Shared Private Mail', body: 'secret team memo',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { ingest: { external_models: true } },
+  });
+  await store.sources.update('s1', { external_models: false });
+
+  // Share source `s1` with group `team` containing `alice` (not `bob`)
+  await store.access.upsertPrincipal({ name: 'alice', user_name: 'alice', role: 'client', sees_private: false, may_research: false });
+  await store.access.upsertPrincipal({ name: 'bob', user_name: 'bob', role: 'client', sees_private: false, may_research: false });
+  await store.groups.create('team', 'Team', 'owner');
+  await store.groups.addMember('team', 'alice', 'owner');
+  await store.groups.shareSource('s1', 'team', 'owner');
+  const alice: Principal = { name: 'alice', user: 'alice', role: 'client', seesPrivate: false, mayResearch: false };
+  const bob: Principal = { name: 'bob', user: 'bob', role: 'client', seesPrivate: false, mayResearch: false };
+  expect((await store.items.get(alice, item1.id))?.id).toBe(item1.id);
+  expect(await store.items.get(bob, item1.id)).toBeNull();
+
+  // Add a waiting job (budget) and a running job on item1 (plus a held job on an estimate)
+  const estId = await store.sources.openEstimate('s1', 'backlog');
+  await store.items.store({
+    kind: 'mail', source: 's1', sourceKey: 'k2', contentHash: 'hk2', title: 'Held Mail', body: 'held body',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  }, [{ step: 'enrich', heldBy: estId }]);
+  await store.jobs.add(item1.id, 'free');
+  const runningJob = (await store.jobs.lease(60, ['free']))!;
+  expect(runningJob.item_id).toBe(item1.id);
+  await store.jobs.add(item1.id, 'triage');
+  const waitJob = (await store.jobs.lease(60, ['triage']))!;
+  await store.jobs.wait(waitJob.id, 'daily limit');
+
+  // Remove s1
+  const rm: any = await api.call(admin, 'source', { action: 'remove', name: 's1', confirm: true });
+  expect(rm).toMatchObject({ ok: true, data: { removed: true, items: 2, estimates_closed: 1, jobs_dropped: 1 } });
+
+  // 1. Visibility preserved: alice STILL sees item1 via materialized item_shares; bob STILL cannot
+  expect((await store.items.get(alice, item1.id))?.id).toBe(item1.id);
+  expect(await store.items.get(bob, item1.id)).toBeNull();
+  expect(await store.groups.groupsOfItem(item1.id)).toContain('team');
+
+  // 2. External models stays OFF: stamped extra.ingest.external_models=false so recategorize/paid work excludes item1
+  expect(((await store.items.internal(item1.id))?.extra as any)?.ingest?.external_models).toBe(false);
+  expect(await scopeIds(store, { kind: 'all' })).not.toContain(item1.id);
+
+  // 3. Waiting job stayed waiting; running job finishes cleanly after source removal
+  expect((await store.jobs.get(waitJob.id))?.state).toBe('waiting');
+  expect(await store.jobs.finish(runningJob.id, { ok: true })).toBe(true);
+  expect((await store.jobs.get(runningJob.id))?.state).toBe('done');
+
+  // 4. Removing a source with external_models=true never flips an item's own false to true
+  await store.sources.ensure({ name: 's2', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
+  const itemOff = await store.items.store({
+    kind: 'mail', source: 's2', sourceKey: 'k3', contentHash: 'hk3', title: 'Own Off', body: 'own off',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { ingest: { external_models: false } },
+  });
+  await api.call(admin, 'source', { action: 'remove', name: 's2', confirm: true });
+  expect(((await store.items.internal(itemOff.id))?.extra as any)?.ingest?.external_models).toBe(false);
+
+  await store.close();
+});

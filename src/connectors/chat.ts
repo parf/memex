@@ -42,4 +42,19 @@ export const chatConnector: Connector = {
       extra: { ...(short ? { short_request: true } : {}), chat: { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread: m.thread_ts ?? m.reply_to ?? null }, bus_message_id: d.messageId },
     } }];
   },
+
+  async test(settings, io) {
+    const agent = typeof settings.agent === 'string' ? settings.agent.trim() : '';
+    const channel = settings.channel !== undefined && settings.channel !== null ? String(settings.channel).trim() : '';
+    if (!agent || !channel) return { ok: false, message: 'chat source needs agent and channel', sample: [] };
+    if (!io) return { ok: false, message: 'cannot check chat source: no bus connection on this surface', sample: [] };
+    try {
+      const r = await io.call(agent, 'status', 15000);
+      const body = r.body.trim();
+      if (!body || /^error:/i.test(body)) return { ok: false, message: `${agent} returned error: ${body.slice(0, 160) || 'empty status'}`, sample: [] };
+      return { ok: true, message: `${agent} answered status for channel ${channel}`, sample: [body.slice(0, 120)] };
+    } catch (e) {
+      return { ok: false, message: `${agent} unreachable: ${(e as Error).message.slice(0, 160)}`, sample: [] };
+    }
+  },
 };

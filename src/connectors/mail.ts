@@ -108,6 +108,22 @@ export const mailConnector: Connector = {
       },
     };
   },
+
+  async test(settings, io) {
+    const imap = typeof settings.imap_agent === 'string' ? settings.imap_agent.trim() : '';
+    const folder = typeof settings.folder === 'string' ? settings.folder.trim() : '';
+    if (!imap || !folder) return { ok: false, message: 'mail source needs imap_agent and folder', sample: [] };
+    if (/[\r\n]/.test(folder) || /(?:^|\s)--/.test(folder)) return { ok: false, message: 'invalid mail folder name', sample: [] };
+    if (!io) return { ok: false, message: 'cannot check mail source: no bus connection on this surface', sample: [] };
+    try {
+      const r = await io.call(imap, `search --limit 5 --folder ${folder}`, 15000);
+      if (/^error:/i.test(r.body.trim())) return { ok: false, message: `${imap} refused folder ${folder}: ${r.body.trim().slice(0, 160)}`, sample: [] };
+      const lines = r.body.split('\n').map(l => l.trim()).filter(l => /^UID \d+/i.test(l)).slice(0, 5);
+      return { ok: true, message: `${imap} folder ${folder} is searchable (${lines.length} sample item${lines.length === 1 ? '' : 's'})`, sample: lines };
+    } catch (e) {
+      return { ok: false, message: `${imap} unreachable: ${(e as Error).message.slice(0, 160)}`, sample: [] };
+    }
+  },
 };
 
 /** One raw mail by UID without marking it; a mail above the answer cap is fetched in parts as a bigfile. */

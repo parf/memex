@@ -43,6 +43,89 @@ export class Sources {
     return (r.affectedRows ?? 0) > 0;
   }
 
+  /** Number of stored items belonging to this source (for removal confirmation). */
+  async itemCount(name: string): Promise<number> {
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from items where source=$1`, [name]);
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  /** Tombstone so config-driven ensureSource() at next start does not resurrect a removed source. */
+  async isRemoved(name: string): Promise<boolean> {
+    const r = await this.db.query(`select 1 from meta where key=$1`, [`source_removed:${name}`]);
+    return r.rows.length > 0;
+  }
+
+  async clearRemoved(name: string): Promise<void> {
+    await this.db.query(`delete from meta where key=$1`, [`source_removed:${name}`]);
+  }
+
+  /**
+   * Remove a source, its settings and state, decline any open estimates and drop ONLY the held jobs
+   * belonging to those declined estimates (leaving ready/waiting/running jobs intact).
+   * Preserves group visibility by materializing source_shares into per-item item_shares,
+   * and preserves external_models=false privacy by stamping extra.ingest.external_models=false
+   * on the source's items when the source had external_models=false (never flipping false to true).
+   * Writes a removal tombstone so config-driven startup does not resurrect the source.
+   */
+  async removeWithCleanup(name: string, by: string): Promise<{ removed: boolean; items: number; estimates: number; jobs: number }> {
+    return this.db.transaction(async tx => {
+      const srcRes = await tx.query<{ external_models: boolean }>(`select external_models from sources where name=$1`, [name]);
+      if (!srcRes.rows.length) return { removed: false, items: 0, estimates: 0, jobs: 0 };
+      const externalModels = Boolean(srcRes.rows[0].external_models);
+      const items = Number((await tx.query<{ n: number }>(`select count(*)::int n from items where source=$1`, [name])).rows[0]?.n ?? 0);
+
+      // 1. Preserve group visibility: turn source_shares into per-item item_shares before cascade
+      await tx.query(
+        `insert into item_shares(item_id, group_name, shared_by, shared_at)
+         select i.id, ss.group_name, ss.shared_by, ss.shared_at
+         from items i
+         join source_shares ss on ss.source_name = i.source
+         where i.source = $1
+         on conflict(item_id, group_name) do nothing`,
+        [name],
+      );
+
+      // 2. Preserve external_models=false privacy: stamp items so coalesce(s.external_models, true) cannot turn them on
+      if (!externalModels) {
+        await tx.query(
+          `update items
+           set extra = jsonb_set(
+             case when jsonb_typeof(extra->'ingest') = 'object' then extra
+                  else jsonb_set(coalesce(extra, '{}'::jsonb), '{ingest}', '{}'::jsonb, true) end,
+             '{ingest,external_models}',
+             'false'::jsonb,
+             true
+           )
+           where source = $1`,
+          [name],
+        );
+      }
+
+      // 3. Decline open estimates and drop ONLY held jobs belonging to those declined estimates
+      const estRes = await tx.query<{ id: number }>(
+        `update estimates set state='declined', decided_at=now(), decided_by=$2 where source=$1 and state='waiting' returning id`,
+        [name, by],
+      );
+      const estIds = estRes.rows.map(r => Number(r.id));
+      let dropped = 0;
+      if (estIds.length) {
+        const ej = await tx.query(
+          `update jobs set state='dropped', updated_at=now() where estimate_id = any($1::bigint[]) and state='held'`,
+          [estIds],
+        );
+        dropped += ej.affectedRows ?? 0;
+      }
+
+      // 4. Delete the source (source_shares cascades) and write removal tombstone
+      await tx.query(`delete from sources where name=$1`, [name]);
+      await tx.query(
+        `insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`,
+        [`source_removed:${name}`, new Date().toISOString()],
+      );
+      return { removed: true, items, estimates: estIds.length, jobs: dropped };
+    });
+  }
+
   async saveState(name: string, state: Record<string, unknown>, version: number): Promise<void> {
     await this.db.query(`update sources set state=$2, state_version=$3, updated_at=now() where name=$1`, [name, JSON.stringify(state), version]);
   }

@@ -30,6 +30,10 @@ export const linkConnector: Connector = {
       extra: { added_by: a.by, ...(customTitle ? { title_by_person: true } : {}), link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null, ...(customTitle ? { title: customTitle } : {}) } },
     } }];
   },
+
+  async test() {
+    return { ok: false, message: 'link has no upstream agent to check; each URL is checked when added', sample: [] };
+  },
 };
 
 /** A page parsed from an HTML answer: title and readable text (no remote content, no script). */
