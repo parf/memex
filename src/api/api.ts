@@ -385,7 +385,12 @@ export class Api {
       // ---- sources ----
       case 'sources': {
         const kinds = this.d.connectors.all();
-        return { sources: await store.sources.list(), connectors: kinds.map(c => ({ name: c.name, help: c.help, settings: c.settings, can: c.can })) };
+        const held = await store.sources.heldCounts();
+        const sources = (await store.sources.list()).map(s => {
+          const n = held.get(s.name) ?? 0;
+          return n > 0 ? { ...s, held_deliveries: n } : s;
+        });
+        return { sources, connectors: kinds.map(c => ({ name: c.name, help: c.help, settings: c.settings, can: c.can })) };
       }
       case 'source': return this.source(p, a);
 
@@ -820,7 +825,12 @@ export class Api {
     if (!src) throw new Bad('not-found', `no source ${name}`);
     switch (action) {
       case 'pause': await store.sources.update(name, { enabled: false }); return { name, enabled: false };
-      case 'resume': await store.sources.update(name, { enabled: true }); this.d.wake?.(); return { name, enabled: true };
+      case 'resume': {
+        await store.sources.update(name, { enabled: true });
+        const drained = await connectors.drainHeld(name, { maxOriginalBytes: this.d.maxOriginalBytes, by: p, log: this.d.log });
+        this.d.wake?.();
+        return { name, enabled: true, ...(drained > 0 ? { drained } : {}) };
+      }
       case 'set': {
         const patch: Record<string, unknown> = {};
         if (a.settings !== undefined || explicitTitle !== undefined) {

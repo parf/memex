@@ -45,10 +45,15 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const admin = p.role === 'admin';
   const base = { items: await store.items.count(p, { includeArchived: false, includeJunk: true }), jobs: await store.jobs.counts(), ...(await budget.state()) };
   if (!admin) return base;
-  const sources = (await store.sources.list()).map(s => ({
-    name: s.name, connector: s.connector, enabled: s.enabled, external_models: s.external_models, accepts_research: s.accepts_research,
-    last_run: s.last_run, last_error: s.last_error, counts: s.counts,
-  }));
+  const heldCounts = await store.sources.heldCounts();
+  const sources = (await store.sources.list()).map(s => {
+    const heldN = heldCounts.get(s.name) ?? 0;
+    return {
+      name: s.name, connector: s.connector, enabled: s.enabled, external_models: s.external_models, accepts_research: s.accepts_research,
+      last_run: s.last_run, last_error: s.last_error, counts: s.counts,
+      ...(heldN > 0 ? { held_deliveries: heldN } : {}),
+    };
+  });
   const [b] = await store.access.backups(1);
   // arrivals over the last week, and what the models cost per item that arrived (Ops.md)
   const arrivals = await store.items.arrivalsLastWeek();

@@ -422,3 +422,50 @@ test('M4 source test: every connector runs a real read-only check (or refuses ok
   expect(await noteConnector.test!({}, io)).toMatchObject({ ok: false });
   expect(await linkConnector.test!({}, io)).toMatchObject({ ok: false });
 });
+
+test('M6 paused chat: holds raw deliveries in arrival order, dedups resends, bounds buffer with visible loss, drains on resume, never logs raw body, cascades on remove', async () => {
+  const { s, cs } = await withSources();
+  await s.sources.update('chat', { settings: { agent: '#telegram/o@t', channel: '-100', short_research: false }, enabled: false });
+  const logs: string[] = [];
+  const rawSecret = 'RAW_PAUSED_CHAT_SECRET_999';
+  const tg = (id: number, text: string, msgId = `bus-${id}`): Delivery => ({
+    body: JSON.stringify({ chat: '-100', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: msgId,
+  });
+  const o = { ...OPTS, heldCap: 3, log: (m: string) => logs.push(m) };
+
+  // 1. Messages while paused are held (not dropped to failed_ingest), duplicate bus messageId ignored
+  await cs.deliver('chat', tg(1, `first ${rawSecret}`), o);
+  await cs.deliver('chat', tg(1, `first ${rawSecret}`), o); // duplicate messageId
+  await cs.deliver('chat', tg(2, 'second message'), o);
+  await cs.deliver('chat', tg(1, `first ${rawSecret}`, 'bus-1-resend'), o); // resend with new bus messageId
+  expect(await s.sources.heldCount('chat')).toBe(3);
+  expect((await s.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where source='chat'`)).rows[0].n).toBe(0);
+
+  // 2. Past the bound (heldCap=3): loss recorded visibly in failed_ingest, raw body never logged
+  await cs.deliver('chat', tg(3, 'overflow message'), o);
+  expect(await s.sources.heldCount('chat')).toBe(3);
+  const overflow = (await s.db.query<{ reason: string }>(`select reason from failed_ingest where source='chat'`)).rows;
+  expect(overflow).toHaveLength(1);
+  expect(overflow[0].reason).toContain('buffer full');
+  expect(logs.join('\n')).not.toContain(rawSecret);
+
+  // 3. Resume drains in arrival order through normal ingest; resend gives ONE item; held rows deleted
+  await s.sources.update('chat', { enabled: true });
+  const drained = await cs.drainHeld('chat', o);
+  expect(drained).toBe(3);
+  expect(await s.sources.heldCount('chat')).toBe(0);
+  const items = (await s.db.query<{ id: number; body: string }>(`select id, body from items where source='chat' order by id asc`)).rows;
+  expect(items).toHaveLength(2); // msg 1 (deduped) + msg 2
+  expect(items[0].body).toContain('first');
+  expect(items[1].body).toContain('second message');
+
+  // 4. Folder (strict) still throws on pause and mail still records 'source is paused'
+  await s.sources.update('folder', { enabled: false });
+  await expect(cs.deliver('folder', { body: '{}', from: '#filescan/f@t', messageId: 'f1' }, { ...OPTS, strict: true })).rejects.toThrow('source is paused');
+  await s.sources.update('mail', { enabled: false });
+  await cs.deliver('mail', { body: 'x', from: '#imap/a@t', messageId: 'm1' }, OPTS);
+  expect((await s.db.query<{ reason: string }>(`select reason from failed_ingest where source='mail'`)).rows[0]?.reason).toBe('source is paused');
+
+  await s.close();
+});

@@ -2,6 +2,19 @@
 // and estimates that hold paid work until the admin confirms (H24).
 import type { PGlite } from '@electric-sql/pglite';
 
+export const HELD_DELIVERY_CAP = 500;
+
+export interface HeldDelivery {
+  id: number;
+  source: string;
+  sender: string;
+  topic: string | null;
+  tag: string | null;
+  message_id: string;
+  body: string;
+  received_at: string;
+}
+
 export interface SourceRow {
   name: string; connector: string; settings: Record<string, unknown>; owner: string; visibility: string;
   external_models: boolean; accepts_research: boolean; enrichers: string[] | null; priority: number; enabled: boolean;
@@ -177,5 +190,48 @@ export class Sources {
       const r = await tx.query(`update jobs set state=$2, run_after=now(), updated_at=now() where estimate_id=$1 and state='held'`, [id, confirm ? 'ready' : 'dropped']);
       return r.affectedRows ?? 0;
     });
+  }
+
+  // ---- held deliveries for paused chat sources (M6) ----
+
+  /** Store a raw delivery while a chat source is paused; bounded per source. Never logs body. */
+  async holdDelivery(
+    source: string,
+    d: { from: string; topic?: string; tag?: string; messageId: string; body: string },
+    cap = HELD_DELIVERY_CAP,
+  ): Promise<'held' | 'duplicate' | 'full'> {
+    return this.db.transaction(async tx => {
+      const dup = await tx.query(`select 1 from held_deliveries where source=$1 and message_id=$2`, [source, d.messageId]);
+      if (dup.rows.length) return 'duplicate';
+      const cnt = Number((await tx.query<{ n: number }>(`select count(*)::int n from held_deliveries where source=$1`, [source])).rows[0]?.n ?? 0);
+      if (cnt >= cap) return 'full';
+      await tx.query(
+        `insert into held_deliveries(source,sender,topic,tag,message_id,body) values($1,$2,$3,$4,$5,$6)`,
+        [source, d.from, d.topic ?? null, d.tag ?? null, d.messageId, d.body],
+      );
+      return 'held';
+    });
+  }
+
+  async listHeld(source: string, limit = 100): Promise<HeldDelivery[]> {
+    const r = await this.db.query<HeldDelivery>(
+      `select id,source,sender,topic,tag,message_id,body,received_at from held_deliveries where source=$1 order by id asc limit $2`,
+      [source, limit],
+    );
+    return r.rows.map(x => ({ ...x, id: Number(x.id) }));
+  }
+
+  async deleteHeld(id: number): Promise<void> {
+    await this.db.query(`delete from held_deliveries where id=$1`, [id]);
+  }
+
+  async heldCount(source: string): Promise<number> {
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from held_deliveries where source=$1`, [source]);
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  async heldCounts(): Promise<Map<string, number>> {
+    const r = await this.db.query<{ source: string; n: number }>(`select source, count(*)::int n from held_deliveries group by source`);
+    return new Map(r.rows.map(x => [x.source, Number(x.n)]));
   }
 }

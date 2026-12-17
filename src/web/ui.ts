@@ -1765,9 +1765,13 @@ function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[
   const { title: _title, ...otherSettings } = (s.settings ?? {}) as Record<string, unknown>;
   const yesNo = (id: string, name: string, label: string, cur: boolean) =>
     `<div class="col-md-6"><label class="form-label" for="${id}">${label}</label><select id="${id}" name="${name}" class="form-select"><option value="no"${!cur ? ' selected' : ''}>no</option><option value="yes"${cur ? ' selected' : ''}>yes</option></select></div>`;
-  const main = `<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  const heldBadge = s.held_deliveries > 0 ? `<span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : '';
+  const chatNote = s.connector === 'chat'
+    ? '<div class="alert alert-info mb-3" role="note">Edits and removals are not forwarded; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.</div>'
+    : '';
+  const main = `${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
-    <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></div>
+    <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
     <div class="mb-3"><label class="form-label" for="edit-title">Title</label><input id="edit-title" name="title" class="form-control" maxlength="80" placeholder="Optional human-readable label (e.g. Parf's wiki folder)" value="${esc(title)}"><div class="form-hint">Optional display name (up to 80 characters). Leave empty to use the technical name.</div></div>
     <div class="row g-3 mb-3">
@@ -1795,7 +1799,7 @@ function sourcesView(d: any, form: () => string): string {
     return `<tr>
     <td>${label}</td>
     <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
-    <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span></td>
+    <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}</td>
     <td>${s.external_models ? 'yes' : 'no'}</td>
     <td>${s.accepts_research ? 'yes' : 'no'}</td>
     <td class="text-secondary small">${esc(s.last_run ?? '')}</td>

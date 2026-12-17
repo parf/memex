@@ -58,6 +58,8 @@ export function policyOf(src: SourceRow): SourcePolicy {
 export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | null; log?: (m: string) => void; io?: ConnectorIO;
   /** chat: messages of one author closer than this many minutes become one item (0 = never) */
   mergeMinutes?: number;
+  /** chat: max raw deliveries held per paused source (defaults to HELD_DELIVERY_CAP) */
+  heldCap?: number;
   /** throw after recording a failure, so a caller that confirms upstream does not confirm it (folder, H29) */
   strict?: boolean }
 
@@ -89,6 +91,11 @@ export class Connectors {
     const src = await this.store.sources.get(sourceName);
     if (!src) { await this.store.usage.couldNotIngest(sourceName, null, 'no such source', d.messageId); return []; }
     if (!src.enabled) {
+      if (src.connector === 'chat') {
+        const res = await this.store.sources.holdDelivery(src.name, d, o.heldCap);
+        if (res === 'full') await this.store.usage.couldNotIngest(src.name, null, 'paused chat buffer full', d.messageId);
+        return [];
+      }
       await this.store.usage.couldNotIngest(sourceName, null, 'source is paused', d.messageId);
       if (o.strict) throw new Error('source is paused');   // folder: FileScan keeps it and calls again after the resume
       return [];
@@ -128,6 +135,31 @@ export class Connectors {
     await this.store.sources.ran(src.name, counts, error);
     if (error !== null && o.strict) throw new Error(error);
     return results;
+  }
+
+  /** Drain deliveries held while a chat source was paused, in arrival order through normal ingest. */
+  async drainHeld(sourceName: string, o: DeliverOptions): Promise<number> {
+    let drained = 0;
+    for (;;) {
+      const src = await this.store.sources.get(sourceName);
+      if (!src || !src.enabled) break;
+      const batch = await this.store.sources.listHeld(sourceName, 100);
+      if (!batch.length) break;
+      for (const row of batch) {
+        const cur = await this.store.sources.get(sourceName);
+        if (!cur || !cur.enabled) return drained;
+        await this.deliver(sourceName, {
+          body: row.body,
+          from: row.sender,
+          topic: row.topic ?? undefined,
+          tag: row.tag ?? undefined,
+          messageId: row.message_id,
+        }, o);
+        await this.store.sources.deleteHeld(row.id);
+        drained++;
+      }
+    }
+    return drained;
   }
 
   /** One catch-up pass of a source: deliver what was missed, then save the position (H58). */

@@ -210,3 +210,25 @@ test('vectors: same-model search inside the filter, similar, related both ways, 
   expect((await s.vectors.related(admin, b.id)).length).toBe(0);
   await s.close();
 });
+
+test('M6 migration v12 -> v13 adds held_deliveries and cascades on source removal', async () => {
+  const { vector } = await import('@electric-sql/pglite-pgvector');
+  const d = tmp();
+  const old = await PGlite.create(join(d, 'pg'), { extensions: { vector } });
+  for (let v = 0; v < 12; v++) {
+    await old.exec(MIGRATIONS[v]);
+    await old.query(`insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`, [String(v + 1)]);
+  }
+  await old.query(
+    `insert into sources(name,connector,settings,owner,visibility,external_models,accepts_research) values('team','chat','{}','owner','private',false,true)`,
+  );
+  await old.close();
+
+  const s = await Store.open(d);
+  expect(await s.schemaVersion()).toBe(13);
+  expect(await s.sources.holdDelivery('team', { from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'm1', body: '{"chat":"-100","message_id":1,"text":"hi"}' })).toBe('held');
+  expect(await s.sources.heldCount('team')).toBe(1);
+  await s.sources.remove('team');
+  expect(await s.sources.heldCount('team')).toBe(0);
+  await s.close();
+});

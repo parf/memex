@@ -308,6 +308,20 @@ alter table principals add column if not exists granted_at timestamptz;
 alter table principals add column if not exists last_seen timestamptz;
 alter table usage add column if not exists principal text;
 create index if not exists usage_principal on usage(principal) where principal is not null;`,
+  // v13: raw deliveries held while a chat source is paused (M6), drained in arrival order on resume.
+  `
+create table if not exists held_deliveries(
+  id bigserial primary key,
+  source text not null references sources(name) on delete cascade,
+  sender text not null,
+  topic text,
+  tag text,
+  message_id text not null,
+  body text not null,
+  received_at timestamptz not null default now(),
+  unique(source, message_id)
+);
+create index if not exists held_deliveries_source on held_deliveries(source, id);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
