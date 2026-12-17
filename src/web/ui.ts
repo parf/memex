@@ -527,6 +527,7 @@ export class WebUi {
       if (path === '/ideas/suggest') {
         const r = await call('idea', { action: 'suggest' });
         if (!r.ok) {
+          if (r.error === 'denied') return err(r);
           this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not start idea suggestion estimate.', call) });
           return redirect('/ideas');
         }
@@ -536,7 +537,7 @@ export class WebUi {
         } else if (d.state === 'nothing') {
           this.notices.set(noticeKey, { kind: 'info', text: 'No eligible documents to suggest ideas from.' });
         } else if (d.state === 'too-many') {
-          this.notices.set(noticeKey, { kind: 'error-html', html: esc(`${d.items} eligible documents exceeds the run limit of ${d.max_items}. Nothing started.`) });
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc(d.reason || `${d.items} eligible documents exceeds the run limit of ${d.max_items}. Nothing started.`) });
         }
         return redirect('/ideas');
       }
@@ -544,6 +545,7 @@ export class WebUi {
         const run = Number(v('run'));
         const r = await call('idea', { action: 'suggest-go', run });
         if (!r.ok) {
+          if (r.error === 'denied') return err(r);
           this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not start idea run.', call) });
         } else {
           this.notices.set(noticeKey, { kind: 'info', text: 'Idea suggestion run started.' });
@@ -554,6 +556,7 @@ export class WebUi {
         const run = Number(v('run'));
         const r = await call('idea', { action: 'suggest-stop', run });
         if (!r.ok) {
+          if (r.error === 'denied') return err(r);
           this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not stop idea run.', call) });
         } else {
           this.notices.set(noticeKey, { kind: 'info', text: 'Idea suggestion run stopped. Paid answers are kept for resume.' });
@@ -643,6 +646,7 @@ export class WebUi {
 
         const r = await call('idea', { action: 'decide', ideas: decisions });
         if (!r.ok) {
+          if (r.error === 'denied') return err(r);
           this.reviewDrafts.set(noticeKey, { rows: draftRows });
           this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not save decisions.', call) });
           return redirect('/ideas/review');
@@ -899,15 +903,23 @@ export class WebUi {
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
       const suggestionsCount = stRes.ok && typeof (stRes.data as any)?.idea_suggestions === 'number' ? (stRes.data as any).idea_suggestions : 0;
       const runStatus = runRes.ok ? (runRes.data as IdeaRunStatus | IdeaRunBusy) : null;
-      let emptyRunNotice = false;
-      if (runStatus && runStatus.state === 'done' && runStatus.run !== null && (runStatus.suggested ?? 0) === 0 && (runStatus.added_to_final ?? 0) === 0) {
-        if (this.seenEmptyRuns.get(noticeKey) !== runStatus.run) {
+      let doneRunNotice: string | null = null;
+      if (runStatus && runStatus.state === 'done' && runStatus.run !== null) {
+        const failedDocs = Number(runStatus.documents?.topics?.failed ?? 0) + Number(runStatus.documents?.checking?.failed ?? 0);
+        const emptyNew = (runStatus.suggested ?? 0) === 0 && (runStatus.added_to_final ?? 0) === 0;
+        if ((emptyNew || failedDocs > 0) && this.seenEmptyRuns.get(noticeKey) !== runStatus.run) {
           this.seenEmptyRuns.set(noticeKey, runStatus.run);
-          emptyRunNotice = true;
+          if (emptyNew && failedDocs > 0) {
+            doneRunNotice = `The last suggestion run found no new ideas (${failedDocs} ${failedDocs === 1 ? 'document' : 'documents'} failed and ${failedDocs === 1 ? 'was' : 'were'} left out).`;
+          } else if (emptyNew) {
+            doneRunNotice = 'The last suggestion run found no new ideas.';
+          } else {
+            doneRunNotice = `The last suggestion run finished with ${failedDocs} failed ${failedDocs === 1 ? 'document' : 'documents'} (left out).`;
+          }
         }
       }
       const noticeHtml = renderNotice(this.notices, noticeKey, form, '/ideas');
-      return P('Ideas', noticeHtml + ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount, proposalsCount, runStatus, emptyRunNotice, form: isAdmin ? form : undefined }), 200, '/ideas', true);
+      return P('Ideas', noticeHtml + ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount, proposalsCount, runStatus, doneRunNotice, form: isAdmin ? form : undefined }), 200, '/ideas', true);
     }
     if (path === '/ideas/review') {
       const [r, allRes] = await Promise.all([

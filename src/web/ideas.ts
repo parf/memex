@@ -97,7 +97,7 @@ export interface IdeasDirectoryOpts {
   suggestionsCount?: number;
   proposalsCount?: number;
   runStatus?: IdeaRunStatus | IdeaRunBusy | null;
-  emptyRunNotice?: boolean;
+  doneRunNotice?: string | null;
   form?: () => string;
 }
 
@@ -125,9 +125,12 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
   const isWaiting = rs?.state === 'waiting';
   const isRunning = rs?.state === 'confirmed';
   const isBusy = rs?.state === 'busy';
-  const isFailed = rs?.state === 'failed';
-  const isCapped = rs?.state === 'capped';
-  const isStopped = rs?.state === 'stopped';
+  const isFailed = rs?.state === 'failed' && !(rs as IdeaRunStatus).finished_at;
+  const isCapped = rs?.state === 'capped' && !(rs as IdeaRunStatus).finished_at;
+  // A cancelled waiting run (stopped with nothing spent or done) or a discarded run (finished_at set) shows only the normal button
+  const hasStoppedWork = (st: IdeaRunStatus) =>
+    Number(st.spent_usd ?? 0) > 0 || (st.documents?.topics?.done ?? 0) > 0 || (st.documents?.checking?.done ?? 0) > 0;
+  const isStopped = rs?.state === 'stopped' && !(rs as IdeaRunStatus).finished_at && hasStoppedWork(rs as IdeaRunStatus);
   const suggestBtn = o.form && !isWaiting && !isRunning && !isBusy && !isFailed && !isCapped && !isStopped
     ? `<form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-secondary btn-sm">Suggest ideas</button></form>`
     : '';
@@ -169,14 +172,20 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     const where = st.phase ? ` at ${esc(st.phase)}` : '';
     runBanner = `<div class="alert alert-danger py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
       <div><strong>Suggest ideas failed${where}</strong>${detail}</div>
-      <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-danger btn-sm">Continue</button></form>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-danger btn-sm">Continue</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Discard</button></form>
+      </div>
     </div>`;
   } else if (o.form && isCapped && rs) {
     const st = rs as IdeaRunStatus;
     const left = docsLeft(st);
     runBanner = `<div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
       <div><strong>Stopped at the limit of ${esc(st.cost_label)}</strong>, ${left} ${left === 1 ? 'document' : 'documents'} left</div>
-      <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Continue</button></form>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Continue</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Discard</button></form>
+      </div>
     </div></div>`;
   } else if (o.form && isStopped && rs) {
     const st = rs as IdeaRunStatus;
@@ -184,12 +193,15 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     const leftTxt = left > 0 ? `, ${left} ${left === 1 ? 'document' : 'documents'} left` : '';
     runBanner = `<div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
       <div><strong>Suggest ideas stopped</strong>${leftTxt}</div>
-      <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Continue</button></form>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Continue</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Discard</button></form>
+      </div>
     </div></div>`;
   } else if (isBusy) {
     runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">Another idea suggestion run is currently in progress.</div>`;
-  } else if (o.emptyRunNotice) {
-    runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">The last suggestion run found no new ideas.</div>`;
+  } else if (o.doneRunNotice) {
+    runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">${esc(o.doneRunNotice)}</div>`;
   }
 
   const topBar = `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -624,7 +636,7 @@ export function ideaReviewView(
     </div>`;
   }).join('');
 
-  return `${nav}<form method=post action="/ideas/review" data-mmx-review-form>
+  return `${nav}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''}>
     ${hidden(form())}
     <div class="card">
       <div class="mmx-review-bar d-flex flex-nowrap align-items-center justify-content-between gap-2">

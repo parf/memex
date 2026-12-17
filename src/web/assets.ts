@@ -969,7 +969,7 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   // 1c. M37 suggested-ideas review form: warn before leaving with unsaved changes + live decided count
   var reviewForm = document.querySelector('form[data-mmx-review-form]');
   if (reviewForm instanceof HTMLFormElement) {
-    var reviewDirty = false;
+    var reviewDirty = reviewForm.hasAttribute('data-mmx-review-dirty');
     var countEl = reviewForm.querySelector('[data-mmx-review-count]');
     var updateReviewCount = function () {
       if (!countEl) return;

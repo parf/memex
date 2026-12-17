@@ -443,7 +443,7 @@ function formatIdeaRun(data: any): string {
     return `0 eligible documents${ne ? ` (left out: ${ne})` : ''}`;
   }
   if (data.state === 'too-many') {
-    return `${data.items} eligible documents exceeds the limit of ${data.max_items} — nothing started`;
+    return String(data.reason || `${data.items} eligible documents exceeds the limit of ${data.max_items} — nothing started`);
   }
   if (data.state === 'waiting') {
     const res = data.resumes ? ' (resumes)' : '';
@@ -462,7 +462,8 @@ function formatIdeaRun(data: any): string {
   if (data.state === 'done') {
     const sug = Number(data.suggested ?? 0);
     const added = Number(data.added_to_final ?? 0);
-    return `run #${data.run}: done · ${sug} suggested ${sug === 1 ? 'idea' : 'ideas'}${added > 0 ? ` · ${added} suggested ${added === 1 ? 'document' : 'documents'} for existing ideas` : ''} · spent ${spent} USD${joinNote}`;
+    const failed = Number(data.documents?.topics?.failed ?? 0) + Number(data.documents?.checking?.failed ?? 0);
+    return `run #${data.run}: done · ${sug} suggested ${sug === 1 ? 'idea' : 'ideas'}${added > 0 ? ` · ${added} suggested ${added === 1 ? 'document' : 'documents'} for existing ideas` : ''}${failed > 0 ? ` · ${failed} failed` : ''} · spent ${spent} USD${joinNote}`;
   }
   if (data.state === 'failed') {
     return `run #${data.run}: failed${data.phase ? ` at ${data.phase}` : ''}${data.error ? ` (${data.error})` : ''} · spent ${spent} USD`;
