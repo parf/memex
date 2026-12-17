@@ -319,6 +319,9 @@ create table if not exists held_deliveries(
   message_id text not null,
   body text not null,
   received_at timestamptz not null default now(),
+  attempts int not null default 0,
+  last_error text,
+  stuck boolean not null default false,
   unique(source, message_id)
 );
 create index if not exists held_deliveries_source on held_deliveries(source, id);`,

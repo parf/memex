@@ -1765,7 +1765,7 @@ function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[
   const { title: _title, ...otherSettings } = (s.settings ?? {}) as Record<string, unknown>;
   const yesNo = (id: string, name: string, label: string, cur: boolean) =>
     `<div class="col-md-6"><label class="form-label" for="${id}">${label}</label><select id="${id}" name="${name}" class="form-select"><option value="no"${!cur ? ' selected' : ''}>no</option><option value="yes"${cur ? ' selected' : ''}>yes</option></select></div>`;
-  const heldBadge = s.held_deliveries > 0 ? `<span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : '';
+  const heldBadge = `${s.held_deliveries > 0 ? `<span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? `<span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}`;
   const chatNote = s.connector === 'chat'
     ? '<div class="alert alert-info mb-3" role="note">Edits and removals are not forwarded; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.</div>'
     : '';
@@ -1799,7 +1799,7 @@ function sourcesView(d: any, form: () => string): string {
     return `<tr>
     <td>${label}</td>
     <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
-    <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}</td>
+    <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? ` <span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}</td>
     <td>${s.external_models ? 'yes' : 'no'}</td>
     <td>${s.accepts_research ? 'yes' : 'no'}</td>
     <td class="text-secondary small">${esc(s.last_run ?? '')}</td>

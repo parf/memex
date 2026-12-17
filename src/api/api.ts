@@ -387,10 +387,11 @@ export class Api {
       // ---- sources ----
       case 'sources': {
         const kinds = this.d.connectors.all();
-        const held = await store.sources.heldCounts();
+        const [held, stuck] = await Promise.all([store.sources.heldCounts(), store.sources.heldStuckCounts()]);
         const sources = (await store.sources.list()).map(s => {
           const n = held.get(s.name) ?? 0;
-          return n > 0 ? { ...s, held_deliveries: n } : s;
+          const st = stuck.get(s.name) ?? 0;
+          return { ...s, ...(n > 0 ? { held_deliveries: n } : {}), ...(st > 0 ? { held_stuck: st } : {}) };
         });
         return { sources, connectors: kinds.map(c => ({ name: c.name, help: c.help, settings: c.settings, can: c.can })) };
       }
@@ -829,13 +830,15 @@ export class Api {
       case 'pause': await store.sources.update(name, { enabled: false }); return { name, enabled: false };
       case 'resume': {
         await store.sources.update(name, { enabled: true });
+        if (src.connector === 'chat') await store.sources.retryStuckHeld(name);
         const held = src.connector === 'chat' ? await store.sources.heldCount(name) : 0;
         if (held > 0) {
           void connectors.startDrain(name, {
             maxOriginalBytes: this.d.maxOriginalBytes,
             mergeMinutes: this.d.mergeMinutes,
+            wake: this.d.wake,
             log: this.d.log,
-          }, () => this.d.wake?.());
+          });
         } else {
           this.d.wake?.();
         }

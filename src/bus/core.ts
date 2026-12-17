@@ -144,7 +144,8 @@ export class Core {
       if (count <= 0) continue;
       const src = await this.store.sources.get(name);
       if (src?.enabled && src.connector === 'chat') {
-        void this.connectors.startDrain(name, { maxOriginalBytes: this.s.maxOriginalBytes, mergeMinutes: this.s.mergeMinutes, log: this.log }, () => this.worker.wake());
+        await this.store.sources.retryStuckHeld(name);
+        void this.connectors.startDrain(name, { maxOriginalBytes: this.s.maxOriginalBytes, mergeMinutes: this.s.mergeMinutes, wake: () => this.worker.wake(), log: this.log });
       }
     }
   }
@@ -285,7 +286,7 @@ export class Core {
     try {
       // FileScan is told ok only once every arrival is stored; a failure is answered as one, and it calls again (H29)
       rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log,
-        mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, strict: kind === 'folder' });
+        mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, wake: () => this.worker.wake(), strict: kind === 'folder' });
     } catch (e) {
       const why = String((e as Error).message);
       return why === 'source is paused' ? 'error: source is paused' : `error: not stored: ${scanText(why.slice(0, 160)).masked}`;
@@ -488,5 +489,5 @@ export class Core {
     catch (e) { this.log(`alert not sent: ${(e as Error).message.slice(0, 120)}`); }
   }
 
-  async close(): Promise<void> { this.worker.stop(); await this.connectors.waitAllDrains(); await this.store.close(); }
+  async close(): Promise<void> { this.worker.stop(); await this.connectors.stopDrains(); await this.store.close(); }
 }

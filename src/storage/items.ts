@@ -278,8 +278,17 @@ export class Items {
   }
 
   /** Record the arrival time of the latest message joined onto a chat item (M6). */
-  async setChatLastAt(id: number, at: string): Promise<void> {
-    await this.db.query(`update items set extra = jsonb_set(extra, '{chat,last_at}', to_jsonb($2::text), true) where id=$1`, [id, at]);
+  async setChatLastAt(id: number, at: string | null): Promise<void> {
+    if (at !== null) {
+      await this.db.query(`update items set extra = jsonb_set(extra, '{chat,last_at}', to_jsonb($2::text), true) where id=$1`, [id, at]);
+    } else {
+      // Live message with no own timestamp joining an item that already carries sent_at/last_at: advance last_at to now()
+      await this.db.query(
+        `update items set extra = jsonb_set(extra, '{chat,last_at}', to_jsonb(to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')), true)
+         where id=$1 and (sent_at is not null or extra->'chat'->>'last_at' is not null)`,
+        [id],
+      );
+    }
   }
 
   async count(p: Principal, o: ListOptions = {}): Promise<number> {

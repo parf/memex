@@ -64,12 +64,16 @@ export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | nul
   mergeMinutes?: number;
   /** chat: max raw deliveries held per paused source (defaults to HELD_DELIVERY_CAP) */
   heldCap?: number;
+  /** called when a background drain stores/updates held items so the worker wakes up (M6) */
+  wake?: () => void;
   /** throw after recording a failure, so a caller that confirms upstream does not confirm it (folder, H29) */
   strict?: boolean }
 
 export class Connectors {
   private readonly byName = new Map<string, Connector>();
   private readonly drains = new Map<string, Promise<DrainResult>>();
+  private readonly drainAgain = new Set<string>();
+  private stopping = false;
   constructor(private store: Store, list: Connector[]) { for (const c of list) this.byName.set(c.info.name, c); }
 
   connector(name: string): Connector | undefined { return this.byName.get(name); }
@@ -101,7 +105,7 @@ export class Connectors {
       if (held.outcome === 'full') { await this.store.usage.couldNotIngest(src.name, null, 'paused chat buffer full', d.messageId); return []; }
       if (held.outcome === 'duplicate') return [];
       if (held.outcome === 'held') {
-        if (held.enabled) void this.startDrain(src.name, { ...o, by: undefined });
+        if (held.enabled) void this.startDrain(src.name, { ...o, by: undefined }, o.wake);
         return [];
       }
     } else if (!src.enabled) {
@@ -134,7 +138,7 @@ export class Connectors {
           : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold });
         if (joined && r.id !== null && r.status === 'updated') {
           await this.store.items.sighting(r.id, src.name, joined.ownKey);   // a resend of this message finds the joined item
-          if (joined.at) await this.store.items.setChatLastAt(r.id, joined.at); // merge window advances to this message's arrival time
+          await this.store.items.setChatLastAt(r.id, joined.at);            // merge window advances to this message's arrival time (or now for live join)
           await this.store.jobs.add(r.id, 'triage');                         // the whole thread is judged again
         }
         results.push(r);
@@ -154,36 +158,41 @@ export class Connectors {
 
   /**
    * Drain deliveries held while a chat source was paused, in arrival order through normal ingest.
-   * Serialized per source so concurrent resumes or live arrivals cannot race. Only deletes a held
-   * row after a clean ingest outcome; a failing row stays for later retry without blocking rows behind it.
+   * Serialized per source so concurrent resumes or live arrivals cannot race; any request arriving
+   * while a drain is finishing forces one more look before exiting so nothing is stranded. Only
+   * deletes a held row after a clean ingest outcome; a failing row is counted and set aside after
+   * HELD_MAX_ATTEMPTS so it stops blocking live messages.
    */
   drainHeld(sourceName: string, o: DeliverOptions): Promise<DrainResult> {
     const existing = this.drains.get(sourceName);
-    if (existing) return existing;
-    const p = this.runDrain(sourceName, o).finally(() => {
-      if (this.drains.get(sourceName) === p) this.drains.delete(sourceName);
-    });
+    if (existing) {
+      this.drainAgain.add(sourceName);
+      return existing;
+    }
+    const p = this.runDrain(sourceName, o);
     this.drains.set(sourceName, p);
     return p;
   }
 
   /** Start a background drain for a chat source; safe to call repeatedly (serialized per source). */
-  startDrain(sourceName: string, o: DeliverOptions, onDone?: (r: DrainResult) => void): Promise<DrainResult> {
-    return this.drainHeld(sourceName, o)
-      .then(r => { if (r.drained > 0) onDone?.(r); return r; })
+  startDrain(sourceName: string, o: DeliverOptions, onDone?: () => void): Promise<DrainResult> {
+    const wake = onDone ?? o.wake;
+    return this.drainHeld(sourceName, { ...o, wake })
       .catch(e => {
         o.log?.(`drain ${sourceName}: ${(e as Error).message.slice(0, 200)}`);
         return { drained: 0, failed: 1, remaining: 0 };
       });
   }
 
-  /** Await any in-flight drain for a source (useful in tests and graceful shutdown). */
+  /** Await any in-flight drain for a source (useful in tests). */
   async whenDrained(sourceName: string): Promise<DrainResult | null> {
     const p = this.drains.get(sourceName);
     return p ? p : null;
   }
 
-  async waitAllDrains(): Promise<void> {
+  /** Signal all active drains to stop after their current row and await them (used on Core.close). */
+  async stopDrains(): Promise<void> {
+    this.stopping = true;
     await Promise.allSettled([...this.drains.values()]);
   }
 
@@ -192,32 +201,52 @@ export class Connectors {
     let drained = 0;
     let failed = 0;
     let afterId = 0;
-    for (;;) {
-      const src = await this.store.sources.get(sourceName);
-      if (!src || !src.enabled) break;
-      const batch = await this.store.sources.listHeld(sourceName, 100, afterId);
-      if (!batch.length) break;
-      for (const row of batch) {
-        const cur = await this.store.sources.get(sourceName);
-        if (!cur || !cur.enabled) return { drained, failed, remaining: await this.store.sources.heldCount(sourceName) };
-        const res = await this.deliverInternal(cur, {
-          body: row.body,
-          from: row.sender,
-          topic: row.topic ?? undefined,
-          tag: row.tag ?? undefined,
-          messageId: row.message_id,
-          receivedAt: row.received_at,
-        }, drainOpts);
-        if (res.ok) {
-          await this.store.sources.deleteHeld(row.id);
-          drained++;
-        } else {
-          failed++;
-          afterId = row.id;
+    try {
+      for (;;) {
+        if (this.stopping) break;
+        const src = await this.store.sources.get(sourceName);
+        if (!src || !src.enabled) break;
+        const batch = await this.store.sources.listHeld(sourceName, 100, afterId);
+        if (!batch.length) {
+          const remaining = await this.store.sources.heldCount(sourceName);
+          // Synchronous check right before removing from `this.drains` so no arrival in the exit window can be stranded.
+          if (!this.stopping && this.drainAgain.delete(sourceName)) continue;
+          this.drains.delete(sourceName);
+          if (drained > 0) o.wake?.();
+          return { drained, failed, remaining };
+        }
+        for (const row of batch) {
+          if (this.stopping) break;
+          const cur = await this.store.sources.get(sourceName);
+          if (!cur || !cur.enabled) break;
+          const res = await this.deliverInternal(cur, {
+            body: row.body,
+            from: row.sender,
+            topic: row.topic ?? undefined,
+            tag: row.tag ?? undefined,
+            messageId: row.message_id,
+            receivedAt: row.received_at,
+          }, drainOpts);
+          if (res.ok) {
+            await this.store.sources.deleteHeld(row.id);
+            drained++;
+          } else {
+            await this.store.sources.markHeldFailed(row.id, res.error ?? 'deliver failed');
+            failed++;
+            afterId = row.id;
+          }
         }
       }
+      const remaining = await this.store.sources.heldCount(sourceName);
+      this.drainAgain.delete(sourceName);
+      this.drains.delete(sourceName);
+      if (drained > 0) o.wake?.();
+      return { drained, failed, remaining };
+    } catch (e) {
+      this.drainAgain.delete(sourceName);
+      this.drains.delete(sourceName);
+      throw e;
     }
-    return { drained, failed, remaining: await this.store.sources.heldCount(sourceName) };
   }
 
   /** One catch-up pass of a source: deliver what was missed, then save the position (H58). */
