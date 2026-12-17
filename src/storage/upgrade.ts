@@ -1,7 +1,7 @@
 // Storage: offline upgrade check against a backup dump, strictly in memory (never opens the live DB).
 // Reports table names and counts only — never row content or raw error details.
 import { statSync, readFileSync } from 'node:fs';
-import { Store, schemaVersion } from './db.js';
+import { Store, migrate, schemaVersion } from './db.js';
 import { MIGRATIONS } from './schema.js';
 import type { PGlite } from '@electric-sql/pglite';
 
@@ -16,7 +16,8 @@ export interface UpgradeCheckResult {
   nothingToUpgrade?: boolean;
   oldVersion: number;
   newVersion: number;
-  elapsedMs: number;
+  openMs: number;
+  upgradeMs: number;
   changedTables: TableChange[];
   newTables: { table: string; count: number }[];
   error?: string;
@@ -50,23 +51,24 @@ export async function checkUpgradeFromDump(
   dump: Blob,
   migrations: readonly string[] = MIGRATIONS,
 ): Promise<UpgradeCheckResult> {
-  const start = Date.now();
+  const openStart = Date.now();
   const target = migrations.length;
   let store: Store | null = null;
   try {
     store = await Store.fromDump(dump);
   } catch {
     return {
-      ok: false, oldVersion: 0, newVersion: 0, elapsedMs: Date.now() - start,
+      ok: false, oldVersion: 0, newVersion: 0, openMs: Date.now() - openStart, upgradeMs: 0,
       changedTables: [], newTables: [], error: 'could not open backup file',
     };
   }
+  const openMs = Date.now() - openStart;
 
   try {
     const oldVersion = await schemaVersion(store.db);
     if (oldVersion > target) {
       return {
-        ok: false, oldVersion, newVersion: oldVersion, elapsedMs: Date.now() - start,
+        ok: false, oldVersion, newVersion: oldVersion, openMs, upgradeMs: 0,
         changedTables: [], newTables: [],
         error: `backup schema v${oldVersion} is newer than checkout v${target}`,
       };
@@ -74,29 +76,25 @@ export async function checkUpgradeFromDump(
     if (oldVersion === target) {
       return {
         ok: true, nothingToUpgrade: true, oldVersion, newVersion: oldVersion,
-        elapsedMs: Date.now() - start, changedTables: [], newTables: [],
+        openMs, upgradeMs: 0, changedTables: [], newTables: [],
       };
     }
 
     const before = await countTables(store.db);
-    for (let v = oldVersion; v < target; v++) {
-      try {
-        await store.db.transaction(async tx => {
-          await tx.exec(migrations[v]);
-          await tx.query(
-            `insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`,
-            [String(v + 1)],
-          );
-        });
-      } catch (e: any) {
-        const code = typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code) ? ` (pg ${e.code})` : '';
-        return {
-          ok: false, oldVersion, newVersion: v, elapsedMs: Date.now() - start,
-          changedTables: [], newTables: [],
-          error: `migration v${v} -> v${v + 1} failed${code}`,
-        };
-      }
+    const upgradeStart = Date.now();
+    try {
+      await migrate(store.db, migrations);
+    } catch (e: any) {
+      const upgradeMs = Date.now() - upgradeStart;
+      const reached = await schemaVersion(store.db).catch(() => oldVersion);
+      const code = typeof e?.code === 'string' && /^[0-9A-Z]{5}$/.test(e.code) ? ` (pg ${e.code})` : '';
+      return {
+        ok: false, oldVersion, newVersion: reached, openMs, upgradeMs,
+        changedTables: [], newTables: [],
+        error: `migration v${reached} -> v${reached + 1} failed${code}`,
+      };
     }
+    const upgradeMs = Date.now() - upgradeStart;
 
     const newVersion = await schemaVersion(store.db);
     const after = await countTables(store.db);
@@ -117,7 +115,7 @@ export async function checkUpgradeFromDump(
 
     return {
       ok: changedTables.length === 0,
-      oldVersion, newVersion, elapsedMs: Date.now() - start,
+      oldVersion, newVersion, openMs, upgradeMs,
       changedTables, newTables,
     };
   } finally {
@@ -136,13 +134,13 @@ export async function checkUpgradeFile(
     st = statSync(filePath);
   } catch {
     return {
-      ok: false, oldVersion: 0, newVersion: 0, elapsedMs: Date.now() - start,
+      ok: false, oldVersion: 0, newVersion: 0, openMs: Date.now() - start, upgradeMs: 0,
       changedTables: [], newTables: [], error: 'backup path does not exist',
     };
   }
   if (!st.isFile()) {
     return {
-      ok: false, oldVersion: 0, newVersion: 0, elapsedMs: Date.now() - start,
+      ok: false, oldVersion: 0, newVersion: 0, openMs: Date.now() - start, upgradeMs: 0,
       changedTables: [], newTables: [], error: 'backup path must be a regular file',
     };
   }
@@ -151,7 +149,7 @@ export async function checkUpgradeFile(
     dump = new Blob([new Uint8Array(readFileSync(filePath))]);
   } catch {
     return {
-      ok: false, oldVersion: 0, newVersion: 0, elapsedMs: Date.now() - start,
+      ok: false, oldVersion: 0, newVersion: 0, openMs: Date.now() - start, upgradeMs: 0,
       changedTables: [], newTables: [], error: 'could not read backup file',
     };
   }
@@ -160,12 +158,13 @@ export async function checkUpgradeFile(
 
 export function formatUpgradeReport(r: UpgradeCheckResult): string {
   if (r.error) {
-    return `upgrade failed (${r.elapsedMs}ms): ${r.error}`;
+    const timing = r.upgradeMs > 0 ? `upgrade ${r.upgradeMs}ms, open ${r.openMs}ms` : `open ${r.openMs}ms`;
+    return `upgrade failed (${timing}): ${r.error}`;
   }
   if (r.nothingToUpgrade) {
-    return `schema v${r.oldVersion} -> v${r.newVersion} (${r.elapsedMs}ms): nothing to upgrade`;
+    return `schema v${r.oldVersion} -> v${r.newVersion} (open ${r.openMs}ms): nothing to upgrade`;
   }
-  const lines = [`schema v${r.oldVersion} -> v${r.newVersion} (${r.elapsedMs}ms)`];
+  const lines = [`schema v${r.oldVersion} -> v${r.newVersion} (upgrade ${r.upgradeMs}ms, open ${r.openMs}ms)`];
   lines.push(
     r.newTables.length
       ? `new tables: ${r.newTables.map(t => `${t.table} (${t.count})`).join(', ')}`

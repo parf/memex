@@ -46,6 +46,7 @@ test('test:upgrade upgrades a v14 backup in memory, reports new tables, leaks no
     const err = proc.stderr.toString('utf8');
     expect(proc.exitCode).toBe(0);
     expect(out).toContain(`schema v14 -> v${SCHEMA_VERSION}`);
+    expect(out).toMatch(/upgrade \d+ms, open \d+ms/);
     expect(out).toContain('new tables:');
     expect(out).toContain('ideas (0)');
     expect(out).toContain('idea_names (0)');
