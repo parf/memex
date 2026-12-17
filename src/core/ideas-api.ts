@@ -84,11 +84,12 @@ export interface IdeaOps {
   ideas: {
     /** since: documents that arrived in the period (Top ideas, /ideas). made_since: IDEAs decided in the period,
      *  counted over all dates (New ideas: sort newest by decided_at); its click opens the feed over all dates.
-     *  Every filter the feed takes (the same parser) narrows every count as it narrows the feed: category, tag,
-     *  source, kind, route, trust, until, read, starred, min_importance, archived (admin), q. Not `idea`. */
+     *  Every filter that `facets` takes, through the same code path, narrows every count as it narrows the feed:
+     *  category, tag, source, kind, route, trust, until, read (unread = read false), starred, min_importance,
+     *  archived (admin), q, and `idea`: with idea= active the other IDEAs count the documents both have, as tags do. */
     args: { since?: IdeaPeriod; made_since?: IdeaPeriod; sort?: 'count' | 'name' | 'newest'; state?: 'final' | 'archived'; limit?: number; offset?: number;
       category?: string; tag?: string | string[]; source?: string; kind?: string; route?: string; trust?: string; until?: string;
-      read?: boolean; starred?: boolean; min_importance?: number; archived?: boolean; q?: string };
+      read?: boolean; starred?: boolean; min_importance?: number; archived?: boolean; q?: string; idea?: number };
     /** any_ideas: the owner has a final IDEA at all, whatever the period and filters (the panel hides its
      *  sections only when false) */
     answer: { period: IdeaPeriod; ideas: IdeaBrief[]; total: number; any_ideas: boolean };
