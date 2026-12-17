@@ -765,9 +765,9 @@ header.navbar .mmx-tip[data-tip]::after,
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-width: 10rem;
+  min-width: 0;
   max-width: 100%;
-  flex: 1 1 14rem;
+  flex: 0 1 auto;
 }
 .mmx-prop-name {
   font-weight: 600;
@@ -775,22 +775,25 @@ header.navbar .mmx-tip[data-tip]::after,
   line-height: 1.3;
   border: 1px solid transparent;
   background: transparent;
-  padding: 0.1rem 1.4rem 0.1rem 0.35rem;
+  padding: 0.1rem 0.35rem;
   margin-left: -0.35rem;
   border-radius: var(--tblr-border-radius-sm);
   color: var(--tblr-body-color);
-  width: 100%;
+  field-sizing: content;
+  width: auto;
+  min-width: 6ch;
+  max-width: 100%;
 }
 .mmx-prop-name:hover { border-color: var(--tblr-border-color); background: var(--tblr-bg-surface); }
 .mmx-prop-name:focus { border-color: var(--tblr-primary); background: var(--tblr-bg-surface); outline: 0; box-shadow: 0 0 0 0.15rem rgba(var(--tblr-primary-rgb), 0.18); }
 .mmx-prop-pencil {
-  position: absolute;
-  right: 0.3rem;
+  margin-left: 0.15rem;
   pointer-events: none;
   color: var(--tblr-secondary);
   opacity: 0;
   transition: opacity 0.12s ease;
   display: inline-flex;
+  flex: none;
 }
 .mmx-prop-pencil svg { width: 0.85rem; height: 0.85rem; }
 .mmx-prop-name-wrap:hover .mmx-prop-pencil,
@@ -802,7 +805,8 @@ header.navbar .mmx-tip[data-tip]::after,
   .mmx-prop-row { padding: 0.5rem 0.7rem; }
   .mmx-prop-child { padding-inline-start: 1.35rem; }
   .mmx-prop-child::before { left: 0.55rem; }
-  .mmx-prop-name-wrap { flex-basis: 100%; }
+  .mmx-prop-name-wrap { flex: 1 1 100%; }
+  .mmx-prop-name { max-width: 100%; }
 }
 .mmx-prop-meaning {
   font-size: 0.82rem;
@@ -976,6 +980,19 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       if (rej) parts.push(rej + ' rejected');
       countEl.textContent = parts.join(' · ');
     };
+    reviewForm.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        reviewDirty = false;
+        if (typeof reviewForm.requestSubmit === 'function') reviewForm.requestSubmit();
+        else reviewForm.submit();
+        return;
+      }
+      if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.classList.contains('mmx-prop-name')) {
+        e.preventDefault();
+        e.target.blur();
+      }
+    });
     reviewForm.addEventListener('input', function () { reviewDirty = true; });
     reviewForm.addEventListener('change', function () { reviewDirty = true; updateReviewCount(); });
     reviewForm.addEventListener('submit', function () { reviewDirty = false; });

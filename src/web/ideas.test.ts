@@ -476,23 +476,51 @@ test('M37 web: /ideas suggest control, /ideas/review (dense, Later default, chil
     return req(path, { method: 'POST', headers: { cookie, ...FORM }, body });
   };
 
-  // 1. /ideas idle: only "Suggest ideas" button + "Suggested ideas (2)" link
+  // 1. /ideas idle: only "Suggest ideas" button + "Suggested ideas (2)" link + Settings menu has "Ideas" with badge 2
   const idle = await get('/ideas');
   expect(idle.html).toContain('Suggest ideas</button>');
   expect(idle.html).toContain('href="/ideas/review"');
   expect(idle.html).toContain('Suggested ideas (2)');
+  expect(idle.html).toContain('href="/ideas"><span>Ideas</span> <span class="badge bg-primary-lt text-primary ms-auto">2</span></a>');
   expect(idle.html).not.toContain('up to 0.12 USD');
 
-  // 2. Suggest -> waiting (shows count + up to $x + Start) -> go -> confirmed (progress + Stop) -> stop
+  // 2. Suggest -> waiting (shows count + up to $x + Start + Cancel) -> go -> confirmed (progress + failed count + Stop) -> failed / capped / stopped / done-empty-once
   expect((await post('/ideas/suggest', [], '/ideas')).status).toBe(303);
   const waiting = await get('/ideas');
   expect(waiting.html).toContain('42 documents · up to 0.12 USD');
   expect(waiting.html).toContain('action="/ideas/suggest/go"');
+  expect(waiting.html).toContain('>Cancel</button>');
+
   expect((await post('/ideas/suggest/go', [['run', '9']], '/ideas')).status).toBe(303);
+  runStatus = { ...runStatus, documents: { topics: { done: 10, open: 32, failed: 2 }, checking: { done: 0, open: 42, failed: 0 } } };
   const running = await get('/ideas');
-  expect(running.html).toContain('topics 10/42');
+  expect(running.html).toContain('topics 10/42 (2 failed)');
   expect(running.html).toContain('action="/ideas/suggest/stop"');
-  expect((await post('/ideas/suggest/stop', [['run', '9']], '/ideas')).status).toBe(303);
+
+  runStatus = { ...runStatus, state: 'failed', phase: 'joining', error: 'timeout' };
+  const failedView = await get('/ideas');
+  expect(failedView.html).toContain('Suggest ideas failed at joining');
+  expect(failedView.html).toContain('timeout');
+  expect(failedView.html).toContain('>Continue</button>');
+
+  runStatus = { ...runStatus, state: 'capped', phase: 'topics', cost_label: 'up to 0.12 USD' };
+  const cappedView = await get('/ideas');
+  expect(cappedView.html).toContain('Stopped at the limit of up to 0.12 USD');
+  expect(cappedView.html).toContain('32 documents left');
+  expect(cappedView.html).toContain('>Continue</button>');
+
+  runStatus = { ...runStatus, state: 'stopped', phase: 'topics' };
+  const stoppedView = await get('/ideas');
+  expect(stoppedView.html).toContain('Suggest ideas stopped');
+  expect(stoppedView.html).toContain('32 documents left');
+  expect(stoppedView.html).toContain('>Continue</button>');
+
+  runStatus = { ...runStatus, state: 'done', run: 9, suggested: 0, added_to_final: 0 };
+  const doneEmpty1 = await get('/ideas');
+  expect(doneEmpty1.html).toContain('The last suggestion run found no new ideas.');
+  const doneEmpty2 = await get('/ideas');
+  expect(doneEmpty2.html).not.toContain('The last suggestion run found no new ideas.');
+  runStatus = null;
 
   // 3. /ideas/suggestions shows "read by the model" for how: 'model' and nothing ticked
   const sug = await get('/ideas/suggestions');
@@ -529,10 +557,11 @@ test('M37 web: /ideas suggest control, /ideas/review (dense, Later default, chil
   expect(afterNoDocs.html).toContain('value="edited parent"');
   expect(afterNoDocs.html).toContain('Edited meaning.');
 
-  // 7. Accepting a child when its proposed parent is NOT accepted sends parent: null and notes it + skipped count
+  // 7. Accepting a child when its proposed parent is NOT accepted sends parent: null and notes it + skipped count,
+  //    AND preserves edits made on rows left at "Later"
   const rChildOnly = await post('/ideas/review', [
     ['proposal_id', '101'], ['orig_docs_101', '10,11'], ['orig_name_101', 'parent topic'], ['orig_meaning_101', 'Broad topic sentence.'], ['orig_parent_101', ''],
-    ['verdict_101', 'later'], ['name_101', 'parent topic'], ['meaning_101', 'Broad topic sentence.'], ['doc_101', '10'], ['doc_101', '11'],
+    ['verdict_101', 'later'], ['name_101', 'later edited name'], ['meaning_101', 'Later edited meaning.'], ['doc_101', '10'],
     ['proposal_id', '102'], ['orig_docs_102', '11'], ['orig_name_102', 'child topic'], ['orig_meaning_102', 'Narrow child topic.'], ['orig_parent_102', 'suggested:101'],
     ['verdict_102', 'accept'], ['name_102', 'child topic'], ['meaning_102', 'Narrow child topic.'], ['parent_102', '101'], ['doc_102', '11'],
   ], '/ideas/review');
@@ -541,6 +570,11 @@ test('M37 web: /ideas suggest control, /ideas/review (dense, Later default, chil
   const afterChild = await get('/ideas/review');
   expect(afterChild.html).toContain('1 child idea saved at top level (proposed parent not accepted)');
   expect(afterChild.html).toContain('2 documents skipped (no longer visible)');
+  // Edits on row 101 (left at Later) survived the successful Save:
+  expect(afterChild.html).toContain('value="later edited name"');
+  expect(afterChild.html).toContain('Later edited meaning.');
+  expect(afterChild.html).toContain('name="doc_101" value="10" checked');
+  expect(afterChild.html).not.toContain('name="doc_101" value="11" checked');
 
   // 8. API refusal from decide shows alert-danger with linked idea name and preserves every edit & tick
   decideResult = { ok: false, error: 'bad-request', message: 'the name is already an IDEA: 1' };
