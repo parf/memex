@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Memex Knowledge Base</title>
-<meta name="description" content="Memex Knowledge Base: a live, semantic, AI-backed knowledge base for teams or localhost, with an AI assistant that researches when needed.">
+<meta name="description" content="Memex Knowledge Base: a live, semantic, AI-backed knowledge base for teams or localhost, with AI research that keeps its sources.">
 <meta property="og:title" content="Memex Knowledge Base">
 <meta property="og:description" content="A live, semantic, AI-backed knowledge base for teams or localhost.">
 <meta property="og:url" content="https://memex.work/">
@@ -117,8 +117,9 @@
     <div class="brand"><img src="favicon.svg" alt=""> Memex</div>
     <nav>
       <a href="#what">What it is</a>
-      <a href="#assistant">AI assistant</a>
+      <a href="#assistant">Research</a>
       <a href="#how">How it works</a>
+      <a href="https://github.com/parf/memex/blob/main/docs/README.md">Guide</a>
       <a href="https://parf.dev/agent-bus/">Agent Bus</a>
       <a href="https://github.com/parf/memex">GitHub</a>
     </nav>
@@ -128,8 +129,8 @@
     <span class="status">Early preview · no release yet</span>
     <h1>Memex Knowledge Base</h1>
     <p class="lede">A live, semantic, AI-backed knowledge base for teams or localhost. It takes in mail,
-      chat, tracker tasks and files, and makes them searchable for people and AI agents. Its AI assistant answers from what is stored
-      and does the research itself when needed.</p>
+      chat, files, links and notes, and makes them searchable for people and AI agents. Ask for research and it
+      reads the web for you, then keeps the report and its sources.</p>
     <div class="actions">
       <a class="btn primary" href="https://github.com/parf/memex">View on GitHub</a>
       <a class="btn ghost" href="#what">What it is</a>
@@ -151,36 +152,36 @@
       </div>
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg></span><h3>AI-backed</h3></div>
-        <p>AI classifies, summarizes, links, merges duplicates and ranks. It answers from the stored
-          knowledge and names its sources. People curate and decide.</p>
+        <p>AI summarizes items, sorts them into weighted categories, tags them and links related
+          ones. People correct it, and their choice is kept.</p>
       </div>
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.6-3 2.8-5 5.5-5s4.9 2 5.5 5"/><circle cx="17" cy="9" r="2.3"/><path d="M15.5 13.6c2.4-.4 4.5 1.2 5 4.4"/></svg></span><h3>Shared</h3></div>
-        <p>Private, group and team-wide knowledge in one place. One person on localhost is the same
-          system with one user.</p>
+        <p>Each item is private, shared with a group, or public. An AI agent sees and does only what it was
+          granted. One person on localhost is the same system with one user.</p>
       </div>
     </div>
   </section>
 
   <section id="assistant">
-    <h2>AI assistant</h2>
-    <p class="note">Memex has an AI assistant. Ask it a question and it answers from what is already stored,
-      naming its sources. When the knowledge base does not have the answer, it does the research itself.</p>
+    <h2>Research assistant</h2>
+    <p class="note">Memex has an AI research assistant. Give it a topic, a link or a stored item. It searches the web,
+      reads the pages, and writes a report that names its sources.</p>
     <div class="grid">
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H9l-5 4z"/><path d="M8 9h8M8 12h5"/></svg></span><h3>Ask</h3></div>
-        <p>Ask from the command line, an agent or a mail: <em>“research: Gemini 4 model lineup”</em>.
+        <p>Ask from the web, the command line, an AI agent, a chat or a mail: <em>“research: Gemini 4 model lineup”</em>.
           A message that asks for research is recognized as such on arrival.</p>
       </div>
       <div class="card">
-        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/><path d="M4.5 10.5h12M10.5 4.5c-1.7 1.7-2.5 3.7-2.5 6s.8 4.3 2.5 6c1.7-1.7 2.5-3.7 2.5-6s-.8-4.3-2.5-6"/></svg></span><h3>Researches when needed</h3></div>
+        <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5"/><path d="M4.5 10.5h12M10.5 4.5c-1.7 1.7-2.5 3.7-2.5 6s.8 4.3 2.5 6c1.7-1.7 2.5-3.7 2.5-6s-.8-4.3-2.5-6"/></svg></span><h3>Reads the web</h3></div>
         <p>A searching model looks the topic up on the web. The assistant reads the pages it cites and
           writes a report with numbered sources.</p>
       </div>
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v4H3z"/><path d="M5 10v9h14v-9"/><path d="M10 14h4"/></svg></span><h3>Keeps the result</h3></div>
-        <p>The report and every cited page are stored with fetch time and link, so the next question
-          is answered from memex, not from the web again.</p>
+        <p>The report and every cited page are stored with fetch time and link, so you find
+          them later by search, next to everything else.</p>
       </div>
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 4.2-2.9 7.4-7 9-4.1-1.6-7-4.8-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span><h3>Under control</h3></div>
@@ -196,33 +197,58 @@
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l2.5-8h11L20 13v6H4z"/><path d="M4 13h5l1 2h4l1-2h5"/><path d="M12 3v7M9.5 7.5L12 10l2.5-2.5"/></svg></span><h3>In</h3></div>
         <ul class="tags">
-          <li>Mail</li><li>Chat</li><li>Task trackers</li><li>Files</li><li>Codebases</li><li>Agents</li>
+          <li>Mail</li><li>Slack</li><li>Telegram</li><li>Files</li><li>Links</li><li>Notes</li><li>AI agents</li>
         </ul>
       </div>
       <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg></div>
       <div class="card core">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z"/><path d="M12 12l8.5-4.7M12 12v9.5M12 12L3.5 7.3"/></svg></span><h3>Memex</h3></div>
         <ul class="tags">
-          <li>Summaries</li><li>Research</li><li>Duplicates</li><li>Related items</li><li>Ranking</li><li>Search</li>
+          <li>Summaries</li><li>Categories</li><li>Tags</li><li>Research</li><li>Related items</li><li>Ranking</li><li>Search</li>
         </ul>
       </div>
       <div class="arrow" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg></div>
       <div class="card">
         <div class="card-head"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5H5V6h5"/></svg></span><h3>Out</h3></div>
         <ul class="tags">
-          <li>Web</li><li>CLI</li><li>MCP</li><li>Browser extension</li><li>Desktop popup</li><li>Feeds</li>
+          <li>Web</li><li>CLI</li><li>MCP</li><li>Private feed</li><li>Chat digest</li>
         </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="screens">
+    <h2>In daily use</h2>
+    <div class="grid">
+      <div class="card">
+        <div class="card-head"><h3>One page for feed and search</h3></div>
+        <p>New, Relevant and Important orders, filters with counts, cards or a dense list. Search works by
+          words and by meaning together.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Ranked by your votes</h3></div>
+        <p>Vote items up or down, star them, archive them with undo. The ranking follows what you find useful.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Keyboard and themes</h3></div>
+        <p>Shortcuts for the web screens, and light, dark or automatic colors.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Costs you can see</h3></div>
+        <p>Large paid jobs show an estimate and wait for your confirmation. A nightly backup is checked by
+          restoring it.</p>
       </div>
     </div>
   </section>
 
   <section id="status">
     <h2>Status</h2>
-    <p class="note">Memex is in an early preview. A first version runs: mail in, research with sources,
-      full-text search. The full first release (sources, summaries and related items, search by meaning,
-      web, CLI, MCP and feeds) is written and tested, and is being rolled out. There is no release to install yet.
-      It is written in TypeScript, runs on Bun as a set of Agent Bus agents, on Linux and macOS.
-      Follow the work in the <a href="https://github.com/parf/memex">repository</a>.</p>
+    <p class="note">Memex is in an early preview. It runs every day for its author, on one Linux host, with mail, Slack,
+      Telegram, a folder of files, links and notes coming in. There is no packaged release yet; you can run it from the
+      <a href="https://github.com/parf/memex/blob/main/SETUP.md">source</a>.
+      Planned: task trackers, codebases, a browser extension and a desktop popup.
+      It is written in TypeScript and runs on Bun as a set of Agent Bus agents.
+      Read the <a href="https://github.com/parf/memex/blob/main/docs/README.md">user guide</a>.</p>
   </section>
 
   <footer>

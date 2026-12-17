@@ -9,11 +9,22 @@ Outcomes of the MVP, not implementation steps. Scope: [README.md](README.md). Wo
 **Deploys on 2026-12-10** (CEO, each after a backup, only on a CTO "READY" commit; smoke tests before each, [№D56](DECISIONS.md#D56)): 7b1360a (research reports show on their request item, with a start backfill that linked 6 runs; page and link bodies as Markdown; the route select; №M34 Important ranked like Hacker News and a List view; tag titles "Top tags · 3M" / "New tags · 2W"; tooltips kept on screen; Sources and Status in the gear; To confirm hidden at 0; the panel toggle inside the panel; the New/Relevant/Important order switch; Clear only for real filters), ca8b18b (test tiers, [№D56](DECISIONS.md#D56): smoke 5 tests in about 1.5 s, the major tier in about 15 s from about 309 s), b3ed305 (pages fetched by #fetch and converted here, #tinyfish only as a fallback with its Markdown cleaned, `memex pages repair`; [№D55](DECISIONS.md#D55) packed re-categorize, 20 items a call; one run cost with the $0.01 floor for the estimate, its label, the one-click check and the ceiling), 1725982 (Light / Dark / Auto theme, default Auto; no "0" counts), aa8fbe5 (items whose source has no row, such as "web" from the add page, are eligible by their own external-models flag; the 14 were then categorized for $0.0009), 654269f and 1356cea (#fetch's answer is its own text under the site's content type, never raw HTML: it is cleaned and re-split; `memex pages repair --item`; item 317 renders its headings and lists after a repair). Exact page bytes would need #fetch `curl`, an access decision kept for parf.
 
 **State at the stop on 2026-12-10** (parf powered the host off after the last deploys): the last commit handed to the CEO for deploy is the one carrying №D57 (schema 12), with summarize@3 and the №M31 web pieces before it. The next steps, in order:
-- №M27 cutover: still waiting on SN1 and the owner's window; the CEO runs the runbook at the next boot and the CTO reviews the results.
-- №D57 bus-agent grants: approved by `#mx/review` and handed over for deploy with its runbook: `memex agent migrate`, compare with the bus access list, `memex agent migrate go`, `memex agents`. Expected grants on this host: `#mx/ceo` may add; `#claude/wiki.3` was only refused and gets none. Known limits: the two spellings of one agent show as two lines in the dry run, and every refusal of an ungranted agent writes an audit line.
-- After that deploy the CEO previews 20 summaries under summarize@3 and re-summarizes the stale ones (№D54 allows it without asking below $5 an hour).
+- №M27 cutover: **done 2026-12-10** (CEO with the Agent Bus team, on parf's Go). The five runner names, the eight memex records and their access entries are bare; smoke 5/5 after the restart. Checked again 2026-12-16: the core answers to both spellings and no memex record is listed with a realm.
+- №D57 bus-agent grants: live, `#mx/ceo` may add, `#claude/wiki.3` has none (checked 2026-12-16 with `memex agents` and the dry run). **Do not run `memex agent migrate go` or a revoke** until the defects W1 found on 2026-12-15 are fixed on the live host: one agent in two spellings gets two grants and a revoke removes one, an admin can be downgraded, a second run grants a revoked agent again, a hand-made row can lose rights. Fixed and reviewed (e93b3f9, in dev 56fd605); both are allowed again once that release is deployed.
+- summarize@3: done; on 2026-12-16 `memex resummarize --stale` found nothing stale on the live host.
+- Short name `mmx` ([№D59](DECISIONS.md#D59)): the command with its short forms, the MCP server and its tools, the web CSS prefix and the new token prefix are in dev 0884a1d; the team names are the CEO's part.
 - Acceptance tests found missing by the 2026-12-10 audit: written by W2 (`accept-core-tests` bbde71a, test-only) for №M1, №M3–№M6, №M8–№M12, №M16–№M19, №M22 and №M24; every clause passed against current code, no product failure. Integrated in dev 094e7e9 (check clean, smoke 5/5).
-- Gaps the audit found in code, not yet scheduled: №M2 nine files outside storage run SQL; №M4 no `source remove`, and `source test` is a stub; №M5 memex does not create the IMAP subscription itself; №M6 a paused chat source drops messages and the chat page has no note about it; №M19 nothing refuses a backup folder inside the checkout or a synced folder; №M9.1, №M10 and №M18 have no recorded test sets or scores; the №M0 report is unfinished; №M23 is not written; №M20 has no end record.
+- Gaps the 2026-12-10 audit found in code, worked on from 2026-12-16 on parf's Go: **closed in dev 0884a1d, each reviewed by someone other than its author**; they count on this host only after the deploy.
+  - №M2: all SQL is in `src/storage`, and a test keeps it there (f9555ff).
+  - №M4: `source remove` asks first and keeps the items with the same readers; `source test` makes a real check (0af9011).
+  - №M5: memex can list, reuse or create its own IMAP subscription, off by default (`mail_manage_subscription`, 80000de). The live switch is a separate step in [SETUP.md](../../SETUP.md), still to do.
+  - №M6: messages of a paused chat are kept and stored on resume, at most 500 per source; the chat page says so (87ef37b, schema 13).
+  - №M19: a backup folder inside a Git checkout or a synced folder is refused (b4f20c3).
+  - №M9.1, №M10, №M18: golden sets are scored through the real calls and each run is recorded (30b4f44, schema 14). Still to do: the first paid run (about $0.10), then thresholds for route and category from parf.
+  - Also fixed: №D57 grants, an add that changed or named an item its caller may not see, "Review…" with tags, an alert when FileScan refuses memex its status.
+- Open from that audit: №M23 waits for a measuring period; the №M0 report is unfinished; №M20 has no end record and needs parf's answer on the soak period.
+- Next release, small items from W1's review of 2026-12-15: model use of enrichment and research is not recorded per principal, as №D57 asks; `token issue` accepts the role `none`; a granted agent sees the global job counts and the budget in status; scope and group changes are not in an agent's audit lines; `docs/cli.md` lacks the agent commands; the `pattern` of three admin forms loses its backslashes; `agent revoke --research` is ignored without a word. To decide first: does "Review…" follow the feed's period, may an agent with only `--research` read its own report, and does №M31 keep "any number".
+- Next release, found on 2026-12-16: the re-scan after a change of the secret patterns sets `updated_at` on every item, also when its text did not change (`Items.setScan`); the next message in an old Telegram chat could then be joined to a very old item.
 - One run of the major test tier failed once after the summarize@3 merge and passed four times after; the failing test was not captured. Watch for it.
 - Later, not scheduled: a live check of packed against single categorizing (about $0.015 for 200 items), and exact page text through #fetch `curl`, which needs an access decision by parf.
 
@@ -176,7 +187,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Acceptance: a message in the agreed chat is stored once with its author and a way back to it; a message elsewhere is not taken; an edit or a removal upstream changes nothing in memex, because the chat agents do not forward them, and the connector's page says so; what cannot be caught up after downtime is written on the connector's page, not hidden
   - Depends: №M0, №M4; №Q12, [№Q92](RESOLVED.md#Q92)
   - Home: [Connectors.md](Connectors.md)
-  - Known gap (CTO, 2026-12-09): a chat message forwarded while its source is paused is dropped; chat agents send once and chat has no catch-up.
+  - Closed in dev (CTO, 2026-12-16): a chat message forwarded while its source is paused is kept and stored on resume; before, it was dropped.
 - [ ] M11 Principals, scopes and tokens <a id="M11"></a>
   - Builds: on top of the skeleton's owner, filter and admin token: a principal with role and scope for every bus agent and token client; one token per client with fixed rights ([№H30](DECISIONS.md#H30), [№H54](DECISIONS.md#H54))
   - Acceptance: a newly made AI-client token sees nothing private until its scope is widened, and is refused every admin operation; a syndication token reads its feed and nothing else; an upstream agent can deliver to its source and nothing else; a "research this" from a client token without the right to start research leaves a suggestion and opens no run; the hidden-item test of №M1 still passes on search, feed, counts, similar and related items
@@ -232,7 +243,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Depends: №M4, №M11, №M18; №Q17, №Q37
   - Home: [Api.md](Api.md), [Bus.md](Bus.md)
   - Status (CTO, 2026-12-09): parity tests on dev ff64578: reads, writes and refusals through the bus and through the local endpoint give the same results for admin, client and agent; every admin-only operation is refused to the others through both; no error answer carries item text. The reply on the return route is the SDK's and is not covered by these tests.
-- [ ] M27 Support bare local Agent Bus names <a id="M27"></a>
+- [x] M27 Support bare local Agent Bus names <a id="M27"></a>
   - Start the core, web, and three executors under either local spelling. Handle both spellings in connector and Telegram reply routing, the web relay, executor jobs and replies, and saved principal grants. Keep foreign-realm identities distinct.
   - Default the CLI to `#memex` and keep `MEMEX_CORE` as an override. Reconcile existing schedules without creating duplicate firings. Confirm the runner still opens the existing work and data directories and provides valid credentials.
   - Verify startup and a read-only smoke test with both naming formats before requesting the cutover. Cover mail, folder and chat ingest, owner replies, the web relay, and job results in tests.
@@ -263,6 +274,34 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Home: [Ops.md](Ops.md)
 
   - Status (CTO, 2026-12-09): [SETUP.md](../../SETUP.md) was followed from a clean clone by W5: install, build and tests work, and the gaps found are fixed (dev a16ca3b). Registration and the runner steps need the live bus and are not yet followed once.
+- [ ] M36 IDEAs in the web interface, added by hand <a id="M36"></a>
+  [№D58](DECISIONS.md#D58), background in [future/Idea.md](future/Idea.md). In the release after the one being prepared on 2026-12-16; not added to that one.
+  - **An IDEA is** a topic narrower than a category and cutting across categories, with a name one can grep (parf, 2026-12-16), not a general sentence. It may have many documents; set no upper limit. Stored: name, other names, one-sentence meaning, documents with quotes. An IDEA may lie inside one wider IDEA (one level is enough); the wider one counts and shows the documents of both. Search and the matching of documents use every name, word for word, before any vector; a hit is only a suggestion, because fewer than half were right in the trial.
+  - **Panel:** the same two sections as tags, "Top ideas" and "New ideas", next to them. No section while there are no IDEAs.
+  - **Period:** parf, 2026-12-16: "Для ideas - те же + more time frames up to unlim". The viewer picks it in the section from the list the feed already has (`src/core/scope.ts`: 1 week to 1 year, all time), with 2 and 5 years added (💡 CEO). A click on an IDEA opens the feed at the same period, not at the feed's usual 2 weeks, so the count and the list agree. Top starts at all time, New at 3 months (💡); the choice is remembered per browser. The `/ideas` page has the same periods. Tags keep their fixed 3 months and 2 weeks.
+  - **Filter:** a click filters the feed over all dates. It combines with category, tags and search as tags do. An item shows its IDEAs, visibly different from tags.
+  - **Page `/ideas`:** every final IDEA with its sentence, number of items, first and last date, sorted by count, name or newest, like `/tags`. One IDEA's page shows its items with their quotes.
+  - **By hand:** "+ IDEA" on an item, with selected text as the quote, and `mmx idea "…"`. Final at once. Rename, join two, remove an item, archive.
+  - **Suggestions:** a review list with checkboxes in Proposals, for matching items of an IDEA now and for automatic IDEAs later. Nothing suggested appears in the feed, the panel or search before it is accepted; a rejection is remembered.
+  - **Matching:** existing items are found by the vectors already stored; a paid check follows the estimate rules.
+  - **Access:** counts, quotes and dates cover only the items the viewer may see. An IDEA is private to its owner until shared (💡, idea-q6).
+  - Done when: an IDEA made from a two-year-old item is in the panel and its click shows that item; a rejected suggestion does not return; a member sees no trace of a private item; smoke passes.
+
+- [ ] M37 memex suggests IDEAs by itself <a id="M37"></a>
+  After №M36. parf, 2026-12-16: IDEAs are "auto created by analyzing docs"; of the list from the last trial: "i like what i see now". Method and trials: [future/Idea.md](future/Idea.md).
+  - **First run** over the existing items, with an estimate before it: 1 to 3 narrow topics for each document, joined into one list, close topics nested, then every document checked against the list. The trial cost about $0.15 for 133 pages.
+  - **Duplicates pass:** parf, 2026-12-16: after the list is made, compare, "identify dups and squash them". It runs after the first run, before each batch of suggestions is shown, and over the whole list from time to time.
+    - Code picks the candidate pairs: alike names (other names included), close vectors, many common documents. The model sees only those pairs and answers: same, part of, different.
+    - **Same:** squashed into one. The better name stays, the others become other names, documents and quotes are joined. **Part of:** nested. **Different:** remembered, so the pair is not asked about again until one of them changes.
+    - Suggestions are squashed without asking. If both are final, or one was made by hand, the owner is asked with a checkbox. A squash can be undone.
+    - A new suggestion that equals a final IDEA adds its documents there, and one that equals a rejected IDEA is dropped.
+  - **New item:** checked against the accepted IDEAs. What fits nothing is kept as a seed, not shown.
+  - **Suggested when:** two independent documents share it, or one of the owner's own notes has it. The owner's notes are known by their place (source or folder, a setting), never by the model's opinion.
+  - **Review:** №M36's checkbox list, narrow topics first; then what sets a document apart and exact terms. Accept, rename, join, nest, reject; a rejection is remembered for other wordings too.
+  - Not suggested: categories under another name, product names, principles and slogans.
+  - Sources with external models off, held and untrusted items take no part, as for every model call.
+  - Done when: on a fresh run parf accepts at least half of the suggestions; no suggestion shows a private item to someone else; a second run brings back nothing he rejected and makes no duplicate of what is there; two IDEAs planted with different names for one topic become one.
+
 ## Folders and asking the owner
 
 - [ ] M24 Junk, Unclear and Proposals; short chat messages joined; questions and a digest in the owner's chat <a id="M24"></a>
