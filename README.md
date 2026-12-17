@@ -2,6 +2,15 @@
 
 A live, semantic, AI-backed knowledge base for teams or localhost.
 
+- **Automatic updates:** Memex collects email, chats, tasks, documents, links, folders and code, and keeps them up to date as sources change.
+- **AI help:** AI summarizes items, identifies topics, links related items and spots duplicates. Answers point to their sources.
+- **Your call:** AI makes suggestions. People decide what to keep and how to organize it.
+- **Privacy:** Keep each item private, share it with a group or open it to the whole team.
+- **Where it runs:** Use Memex on one laptop or a team server, on Linux or macOS.
+- **Ways to use it:** Open the web app, run `mmx` or use the browser extension or desktop popup. AI agents connect through MCP.
+- **Status:** The first version is still in progress and hasn't been released. It uses TypeScript, Bun and a built-in PostgreSQL database.
+- **License:** Free to use, modify and share for non-commercial purposes. Commercial use requires a separate license.
+
 ## What Memex is
 
 Memex Knowledge Base is a shared memory for a team. Everything a team learns passes through mail, chat,
