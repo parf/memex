@@ -1,6 +1,7 @@
 // Search (Search.md): full text always; hybrid when a query vector is available: keyword and vector
 // lists merged by reciprocal rank fusion, then the stored signals applied (H44). The visibility
 // filter is inside both queries. Search returns evidence, not a written answer (H15).
+import { searchRelevance } from '../enrichment/enrichers.js';
 import { listOf, type CatEntry } from '../core/catlist.js';
 import type { Principal } from '../core/model.js';
 import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
@@ -151,7 +152,9 @@ export async function searchWithReason(
   for (const [id, s] of scores) {
     const r = rows.get(id)!;
     const e = ex(r).enrich ?? {};
-    let score = s.score + w.importance * Number(e.rank?.importance ?? 1) + VOTES.searchWeight * voteBonus(tallies.get(id));
+    // relevance from the item as it is now (demotions only), never the stored importance with its bonuses
+    const relevance = searchRelevance({ trusted: r.trust === 'trusted', nearCopy: Boolean(e.dedup?.near_copy_of), ignored: r.route === 'ignore' });
+    let score = s.score + w.importance * relevance + VOTES.searchWeight * voteBonus(tallies.get(id));
     if (e.dedup?.near_copy_of) score -= w.nearCopyPenalty; // a duplicate ranks below its original
     if (r.route === 'ignore') score -= w.nearCopyPenalty;
     hits.push(toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), tallies.get(id), sourceTitles, rJobs.get(id)));

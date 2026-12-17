@@ -443,6 +443,28 @@ export class Items {
     return changed;
   }
 
+  /**
+   * Stored importance written by rank@1 (it gave +1 for "younger than 2 days", which never aged out) is
+   * written again by `score`, marked with `instruction`. Once, at start: the rank@1 mark is the guard.
+   * updated_at is not touched (the item did not change).
+   */
+  async rerankStale(score: (sig: { trusted: boolean; nearCopy: boolean; ignored: boolean; kind: string }) => number, instruction: string, batch = 500): Promise<number> {
+    let n = 0;
+    for (;;) {
+      const rows = (await this.db.query<{ id: number; kind: string; trust: string; route: string | null; near: unknown }>(
+        `select id, kind, trust, route, extra #> '{enrich,dedup,near_copy_of}' near from items
+         where extra #>> '{enrich,rank,instruction}' = 'rank@1' order by id limit $1`, [batch])).rows;
+      if (!rows.length) break;
+      for (const r of rows) {
+        const imp = score({ trusted: r.trust === 'trusted', nearCopy: Boolean(r.near), ignored: r.route === 'ignore', kind: r.kind });
+        await this.db.query(`update items set extra = jsonb_set(extra, '{enrich,rank}', (extra #> '{enrich,rank}') || jsonb_build_object('importance', $2::int, 'instruction', $3::text)) where id=$1`,
+          [r.id, imp, instruction]);
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** Visible non-archived items that share an original content_hash (D40) or near-copy link with id. */
   async duplicates(p: Principal, id: number, limit = 20): Promise<{ id: number; title: string; kind: string; source: string; created_at: string; how: 'exact' | 'near-copy' }[]> {
     const it = await this.get(p, id);
