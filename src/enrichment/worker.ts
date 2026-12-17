@@ -21,8 +21,9 @@ export interface StepSpec {
   build?(ctx: StepContext): Promise<unknown | { skip: string }>;
   /** a local step's work; returns its result */
   run?(ctx: StepContext): Promise<unknown>;
-  /** writes the result; also called with {skipped} when build skipped */
-  apply?(ctx: StepContext, result: any): Promise<void>;
+  /** writes the result; also called with {skipped} when build skipped. What it returns (if not undefined) is
+   *  kept in the job row instead of the executor's answer (M37: the checked answer, never the raw one). */
+  apply?(ctx: StepContext, result: any): Promise<unknown>;
   /** called when the gate refuses a paid step (e.g. route content without a model) */
   refused?(ctx: StepContext, reason: string): Promise<void>;
   /** called when the job is parked after its last attempt */
@@ -266,8 +267,8 @@ export class Worker {
     const ctx: StepContext = { store: this.store, job, item };
     try {
       if (!msg.ok) throw new Error(msg.error ?? 'executor failed');
-      if (spec.apply) await spec.apply(ctx, msg.result);
-      await this.store.jobs.finish(jobId, summarize(msg.result));
+      const kept = spec.apply ? await spec.apply(ctx, msg.result) : undefined;
+      await this.store.jobs.finish(jobId, kept !== undefined ? kept : summarize(msg.result));
     } catch (e) {
       const out = await this.store.jobs.fail(jobId, (e as Error).message, this.o.maxAttempts, this.o.baseDelaySec);
       this.o.log(`job ${jobId} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
