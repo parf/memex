@@ -23,12 +23,12 @@ protected=ceo
 declare -A ACCOUNT=(
     [claude-1]='ab-claude' [claude-2]='ab-claude -2' [claude-3]='ab-claude -3'
     [claude-4]='ab-claude -4' [claude-5]='ab-claude -5'
-    [codex]='ab-codex' [glm]='ab-opencode' [api]='ab-opencode-claude'
+    [codex]='ab-codex' [astra]='ab-codex -m gpt-6.3-astra' [glm]='ab-opencode' [api]='ab-opencode-claude'
     [agy]='ab-agy'
 )
 # Account → its key in `~/bin/ai-usage -c`.
 declare -A USAGE_KEY=([claude-1]=claude [claude-2]=claude-2 [claude-3]=claude-3 [claude-4]=claude-4
-    [claude-5]=claude-5 [codex]=codex [glm]=glm [api]=claude-api [agy]=agy)
+    [claude-5]=claude-5 [codex]=codex [astra]=codex [glm]=glm [api]=claude-api [agy]=agy)
 # Account → the window-name prefix of its pool in that key (agy reports gemini-5h, gemini-weekly, ...).
 declare -A USAGE_POOL=([agy]=gemini)
 # Accounts tied to their role: --switch never moves a role onto or off them.
