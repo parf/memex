@@ -225,8 +225,8 @@ export class Api {
           addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name,
         });
         const r = await this.deliver('note', body, p);
-        if (category && r.id && r.status !== 'refused') await this.setCategory(r.id, category, p.name);
-        return r;
+        if (category && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, category, p.name);   // new, or one the caller sees
+        return this.delivered(r);
       }
       case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false));
       case 'research': {
@@ -767,13 +767,15 @@ export class Api {
     const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
     const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, note, surface, by: p.name }), p);
-    if (cat && r.id && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);
-    if (!research || !r.id || r.status === 'refused') return r;
-    if (r.status === 'stored' && allowed) return { ...r, research: 'after-fetch' };
+    if (cat && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);   // new, or one the caller sees
+    if (!research || !r.id || r.status === 'refused') return this.delivered(r);
+    if (r.status === 'stored' && allowed) return this.delivered({ ...r, research: 'after-fetch' });
+    // research on a link already there: by its visibility (a capture token asks for research on a public link,
+    // as desktop capture --research does), recorded whether or not the caller is told its id
     const it = r.status === 'stored' ? await this.d.store.items.internal(r.id) : await this.d.store.items.get(p, r.id);
-    if (!it) return r;
+    if (!it) return this.delivered(r);
     const out = await this.researchItem(p, it);
-    return { ...r, research: out.research };
+    return this.delivered({ ...r, research: out.research });
   }
 
   private async deliver(source: string, body: string, p: Principal) {
@@ -781,7 +783,17 @@ export class Api {
     if (!rs.length) throw new Bad('bad-request', `${source} was not stored (see status: could not ingest)`);
     if (rs.some(r => r.status !== 'refused')) this.d.wake?.();
     const r = rs[0];
-    return { status: r.status, id: r.id, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}) };
+    // an item that was already there (unchanged, duplicate, updated, refused) counts as seen only by a caller who
+    // may read items (get) and may see this one (TRIAGE M2): only then is it named or its category changed.
+    // A capture token may not get, so it never is. A new item is its own.
+    const seen = r.id !== null && (r.status === 'stored' || (may(p, 'get') && Boolean(await this.d.store.items.get(p, r.id))));
+    return { status: r.status, id: r.id, seen, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}) };
+  }
+
+  /** The answer of an add or link: the item's id only when the caller has seen it (deliver). */
+  private delivered<T extends { id: number | null; seen: boolean }>(r: T) {
+    const { seen, ...rest } = r;
+    return { ...rest, id: seen ? r.id : null };
   }
 
   private async source(p: Principal, a: Record<string, unknown>) {

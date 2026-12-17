@@ -201,7 +201,8 @@ export class WebUi {
         const r = plan.op === 'link'
           ? await call('link', { url: plan.url, research: plan.research, ...common })
           : await call('add', { text: plan.text, research: plan.research, ...common });
-        return r.ok ? redirect(`/item/${(r.data as any).id}`) : err(r);
+        // no id: it was there already and is not the reader's to see; back to the feed
+        return r.ok ? redirect((r.data as any).id ? `/item/${(r.data as any).id}` : '/') : err(r);
       }
       const itemShare = path.match(/^\/item\/(\d+)\/share$/);
       if (itemShare) {
