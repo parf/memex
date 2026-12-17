@@ -868,18 +868,27 @@ export class Api {
     const action = str(a, 'action', false) ?? 'list';
     if (action === 'list') return store.access.agentGrants();
     if (action === 'grant' || action === 'revoke') {
-      const name = str(a, 'name')!.trim();
+      // the bus delivers names lower-cased: a grant typed with capitals is the same name (TRIAGE M5)
+      const name = str(a, 'name')!.trim().toLowerCase();
       if (!AGENT_NAME.test(name)) throw new Bad('bad-request', 'name is a bus agent name: #path or #path@realm');
-      const found = await access.rowOf(name);
-      if (found?.row.role === 'admin') throw new Bad('denied', `${found.name} is an admin principal: it is changed by hand, not by a grant`);
-      const target = found?.name ?? name;
+      // one identity, both local spellings (M27): every row it has is looked at, an admin row under either is never touched
+      const found = await access.rowsOf(name);
+      const adminRow = found.find(f => f.row.role === 'admin');
       if (action === 'revoke') {
-        if (!found) throw new Bad('not-found', `no grant for ${name}`);
+        const drop = found.filter(f => f.row.role !== 'admin');
+        if (!drop.length) {
+          if (adminRow) throw new Bad('denied', `${adminRow.name} is an admin principal: it is changed by hand, not by a grant`);
+          throw new Bad('not-found', `no grant for ${name}`);
+        }
+        const target = drop[0].name;
         const before = (await store.access.agentGrants(target))[0] ?? null;
-        await store.access.dropPrincipal(target);
-        await store.access.audit(p.name, 'agent', target, { action: 'revoke', before });
-        return { revoked: target };
+        for (const f of drop) await store.access.dropPrincipal(f.name);
+        const also = drop.slice(1).map(f => f.name);
+        await store.access.audit(p.name, 'agent', target, { action: 'revoke', before, ...(also.length ? { also } : {}) });
+        return { revoked: target, ...(also.length ? { also } : {}) };
       }
+      if (adminRow) throw new Bad('denied', `${adminRow.name} is an admin principal: it is changed by hand, not by a grant`);
+      const target = found[0]?.name ?? name;
       const raw = a.groups ?? a.group;
       const groups = [...new Set((Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map(x => String(x).trim()).filter(Boolean))];
       const known = new Set((await store.groups.list()).map(g => g.name));
@@ -887,28 +896,54 @@ export class Api {
       if (unknown.length) throw new Bad('not-found', `no group ${unknown.join(', ')} (make it on /groups first)`);
       const g = { groups, add: bool(a, 'add') ?? false, research: bool(a, 'research') ?? false };
       if (!STATUS_ONLY_GRANT && !groups.length && !g.add && !g.research) throw new Bad('bad-request', 'a grant names a group, --add or --research');
-      const before = await store.access.setGrant(target, this.d.owner, g, p.name);
+      const merged = found.slice(1).map(f => f.name);
+      const before = await store.access.setGrant(target, this.d.owner, g, p.name, merged);
       const after = (await store.access.agentGrants(target))[0];
-      await store.access.audit(p.name, 'agent', target, { action: 'grant', before, after: { groups: after.groups, add: after.may_add, research: after.may_research } });
+      await store.access.audit(p.name, 'agent', target, { action: 'grant', before, after: { groups: after.groups, add: after.may_add, research: after.may_research },
+        ...(merged.length ? { merged } : {}) });
       return after;
     }
     if (action === 'migrate') {
+      // one line per agent identity (both local spellings of a name are one agent, M27)
       const evidence = await store.access.agentEvidence();
       const rows = await store.access.agentGrants();
-      const names = [...new Set([...evidence.map(e => e.name), ...rows.map(r => r.name)])].sort();
+      const decisions = await store.access.agentDecisions();
+      type Ev = { adds: number; research: number; refused: number; last: string | null };
+      const ids = new Map<string, { names: Map<string, Ev>; rows: typeof rows; decided: typeof decisions }>();
+      const of = (name: string) => {
+        const k = access.identity(name) || name;
+        let x = ids.get(k);
+        if (!x) ids.set(k, x = { names: new Map(), rows: [], decided: [] });
+        return x;
+      };
+      for (const e of evidence) of(e.name).names.set(e.name, { adds: e.adds, research: e.research, refused: e.refused, last: e.last });
+      for (const r of rows) of(r.name).rows.push(r);
+      for (const d of decisions) if (ids.has(access.identity(d.name) || d.name)) of(d.name).decided.push(d);
       const out: Record<string, unknown>[] = [];
-      for (const name of names) {
-        const ev = evidence.find(e => e.name === name) ?? { name, adds: 0, research: 0, refused: 0, last: null };
-        const row = rows.find(r => r.name === name);
-        const evid = { adds: ev.adds, research: ev.research, refused: ev.refused, last_seen: ev.last };
-        if (row?.role === 'admin') { out.push({ name, state: 'admin row, kept (not a grant)', evidence: evid }); continue; }
-        if (row?.granted_at) { out.push({ name, state: 'granted', evidence: evid }); continue; }
+      for (const x of [...ids.values()].sort((l, r) => [...l.names.keys(), ...l.rows.map(q => q.name)].sort()[0].localeCompare([...r.names.keys(), ...r.rows.map(q => q.name)].sort()[0]))) {
+        const ev = [...x.names.values()];
+        const evid = { adds: ev.reduce((n, e) => n + e.adds, 0), research: ev.reduce((n, e) => n + e.research, 0), refused: ev.reduce((n, e) => n + e.refused, 0),
+          last_seen: ev.map(e => e.last).filter(Boolean).sort().at(-1) ?? null };
+        const spellings = [...new Set([...x.rows.map(r => r.name), ...x.names.keys()])];
+        const more = spellings.length > 1 ? { spellings } : {};
+        const adminRow = x.rows.find(r => r.role === 'admin');
+        if (adminRow) { out.push({ name: adminRow.name, state: 'admin row, kept (not a grant)', evidence: evid, ...more }); continue; }
+        const granted = x.rows.find(r => r.granted_at);
+        if (granted) { out.push({ name: granted.name, state: 'granted', evidence: evid, ...more }); continue; }
+        // a hand-made row of another role (client, reader, capture) stays what it says, as ofBusSender keeps it
+        const other = x.rows.find(r => r.role !== 'agent');
+        if (other) { out.push({ name: other.name, state: `kept (hand-made ${other.role} row, not a grant)`, evidence: evid, ...more }); continue; }
+        // revoked by the admin since: evidence from before does not grant it again
+        const last = x.decided.sort((l, r) => l.at.localeCompare(r.at)).at(-1);
+        const name = x.rows[0]?.name ?? [...x.names.entries()].sort((l, r) => String(r[1].last ?? '').localeCompare(String(l[1].last ?? '')))[0][0];
+        if (last?.action === 'revoke') { out.push({ name, state: 'revoked, no grant proposed', evidence: evid, ...more }); continue; }
         // what it did before D57 is what it keeps: an add or a research request (a suggestion) needs --add;
-        // a hand-made row keeps its groups; never admin, --research or read-all
-        const add = ev.adds > 0 || ev.research > 0;
+        // a hand-made agent row keeps its groups and flags; never admin or read-all
+        const row = x.rows[0];
+        const add = evid.adds > 0 || evid.research > 0 || Boolean(row?.may_add);
         const groups = row?.groups ?? [];
-        if (!add && !row) { out.push({ name, state: 'seen, refused, no grant proposed', evidence: evid }); continue; }
-        out.push({ name, state: 'proposed', grant: { groups, add, research: false }, evidence: evid,
+        if (!add && !row) { out.push({ name, state: 'seen, refused, no grant proposed', evidence: evid, ...more }); continue; }
+        out.push({ name, state: 'proposed', grant: { groups, add, research: Boolean(row?.may_research) }, evidence: evid, ...more,
           ...(row?.sees_private ? { note: 'it read every private item before; D57 has no read-all: pick its groups' } : {}) });
       }
       if (!bool(a, 'go')) return { go: false, agents: out };
@@ -916,8 +951,9 @@ export class Api {
       for (const x of out) {
         if (x.state !== 'proposed') continue;
         const g = x.grant as { groups: string[]; add: boolean; research: boolean };
-        await store.access.setGrant(String(x.name), this.d.owner, g, p.name);
-        await store.access.audit(p.name, 'agent', String(x.name), { action: 'grant', migrated: true, grant: g, evidence: x.evidence });
+        const name = String(x.name);
+        await store.access.setGrant(name, this.d.owner, g, p.name, ((x.spellings as string[] | undefined) ?? []).filter(n => n !== name));
+        await store.access.audit(p.name, 'agent', name, { action: 'grant', migrated: true, grant: g, evidence: x.evidence });
         x.state = 'granted now'; created++;
       }
       return { go: true, created, agents: out };

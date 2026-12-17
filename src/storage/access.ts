@@ -61,10 +61,15 @@ export class AccessRepo {
   /**
    * Make or replace a bus agent's grant (D57) in one step: the row (role agent, never private, never admin)
    * and exactly the given group memberships. Returns the grant as it was before, or null.
+   * `drop`: rows of the same agent under its other spelling, removed in the same step (one identity, one row).
    */
-  async setGrant(name: string, user: string, g: { groups: string[]; add: boolean; research: boolean }, by: string): Promise<AgentGrant | null> {
+  async setGrant(name: string, user: string, g: { groups: string[]; add: boolean; research: boolean }, by: string, drop: string[] = []): Promise<AgentGrant | null> {
     const before = (await this.agentGrants(name))[0] ?? null;
     await this.db.transaction(async tx => {
+      for (const other of drop.filter(n => n !== name)) {
+        await tx.query(`delete from group_members where principal=$1`, [other]);
+        await tx.query(`delete from principals where name=$1 and role <> 'admin'`, [other]);
+      }
       await tx.query(`insert into principals(name,user_name,role,sees_private,may_research,may_add,granted_by,granted_at)
         values($1,$2,'agent',false,$3,$4,$5,now())
         on conflict(name) do update set role='agent', sees_private=false, may_research=excluded.may_research, may_add=excluded.may_add,
@@ -74,6 +79,13 @@ export class AccessRepo {
         await tx.query(`insert into group_members(group_name,principal,added_by) values($1,$2,$3) on conflict do nothing`, [group, name, by]);
     });
     return before;
+  }
+
+  /** The last grant or revoke the audit holds for each '#' name (D57): migrate does not grant again what was revoked. */
+  async agentDecisions(): Promise<{ name: string; action: string; at: string }[]> {
+    const r = await this.db.query<any>(`select distinct on (target) target, detail->>'action' action, at::text at from audit
+      where op = 'agent' and target like '#%' and detail->>'action' in ('grant','revoke') order by target, id desc`);
+    return r.rows.map((x: any) => ({ name: x.target, action: x.action, at: x.at }));
   }
 
   /** Remove a principal row and its memberships (a revoked grant). */

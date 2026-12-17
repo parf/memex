@@ -124,6 +124,16 @@ export class Access {
     return { name: from, user: this.owner, role, seesPrivate: false, mayResearch: false };
   }
 
+  /** A bus name's identity: both local spellings give one key (M27). */
+  identity(name: string): string { return this.names.key(name); }
+
+  /** Every principals row saved under a local spelling of a bus name, the given spelling first. */
+  async rowsOf(name: string): Promise<{ name: string; row: import('../storage/access.js').PrincipalRow }[]> {
+    const out = [];
+    for (const n of this.names.spellings(name)) { const row = await this.store.access.principal(n); if (row) out.push({ name: n, row }); }
+    return out;
+  }
+
   /** The principals row saved under either local spelling of a bus name (M27), with the spelling it has. */
   async rowOf(name: string): Promise<{ name: string; row: import('../storage/access.js').PrincipalRow } | null> {
     for (const n of this.names.spellings(name)) { const row = await this.store.access.principal(n); if (row) return { name: n, row }; }

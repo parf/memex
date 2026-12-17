@@ -8,6 +8,7 @@ import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
 import { linkConnector } from '../connectors/link';
 import { Access, OPS } from './access';
+import { LocalNames } from '../bus/names';
 import { Api } from '../api/api';
 import { adminPrincipal } from '../core/model';
 import { parseCommand } from '../bus/commands';
@@ -23,12 +24,12 @@ const item = (key: string, body: string, over: Partial<NewItem> = {}): NewItem =
   trust: 'trusted', original: { bytes: enc(body), truncated: false }, ...over,
 });
 
-async function setup() {
+async function setup(realm = '') {
   const store = await db.open();
   const connectors = new Connectors(store, [noteConnector, linkConnector]);
   await connectors.ensureSource('note', 'note', 'owner');
   await connectors.ensureSource('link', 'link', 'owner');
-  const access = new Access(store, 'owner');
+  const access = new Access(store, 'owner', new LocalNames(realm));
   const searchedBy: (string | undefined)[] = [];
   const embedQuery = async (_q: string, principal?: string) => { searchedBy.push(principal); return { model: 'toy', vector: [1, 0, 0] }; };
   const api = new Api({ store, owner: 'owner', access, connectors, budget: new Budget(store, () => 1), maxOriginalBytes: 1 << 20, embedQuery });
@@ -162,4 +163,94 @@ test('the words: over the bus and from the terminal', () => {
   expect(cliRequest(['agent', 'grant', '#team/lead', 'group:tea', '--add', '--research']).cmd)
     .toEqual({ op: 'agent', args: { action: 'grant', name: '#team/lead', groups: ['tea'], add: true, research: true } });
   expect(() => cliRequest(['add', 'x', '--add'])).toThrow('--add is for agent grant');
+});
+
+// ---- TRIAGE 2026-12-15: one identity per agent across its two local spellings (M27), and what migrate keeps ----
+
+const added = (store: any, key: string, by: string) => store.items.store(item(key, 'a bus note ' + key, { extra: { ingest: { by } } } as any));
+
+test('H1: migrate makes one grant for an agent seen under both spellings; revoke leaves none under either', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await added(store, 'l1', '#lead@t');
+  await added(store, 'l2', '#lead');
+  const dry = (await call(admin, 'agent', { action: 'migrate' })).data;
+  expect(dry.agents.filter((x: any) => x.state === 'proposed')).toHaveLength(1);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(1);
+  expect((await store.access.agentGrants()).map((g: any) => g.name).filter((n: string) => n.startsWith('#lead'))).toHaveLength(1);
+  expect((await call(admin, 'agent', { action: 'revoke', name: '#lead' })).ok).toBe(true);
+  expect((await access.ofBusSender('#lead')).role).toBe('none');
+  expect((await access.ofBusSender('#lead@t')).role).toBe('none');
+});
+
+test('H1: rows already saved under both spellings: revoke removes both; a grant leaves one row', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await store.access.setGrant('#two', 'owner', { groups: [], add: true, research: false }, 'owner');
+  await store.access.setGrant('#two@t', 'owner', { groups: [], add: true, research: true }, 'owner');
+  await call(admin, 'agent', { action: 'grant', name: '#two@t', add: false });
+  expect((await store.access.agentGrants()).filter((g: any) => g.name.startsWith('#two'))).toHaveLength(1);
+  expect((await access.ofBusSender('#two')).mayAdd).toBe(false);
+  expect((await access.ofBusSender('#two@t')).mayAdd).toBe(false);
+  await store.access.setGrant('#two', 'owner', { groups: [], add: true, research: false }, 'owner');
+  expect((await call(admin, 'agent', { action: 'revoke', name: '#two' })).ok).toBe(true);
+  expect((await access.ofBusSender('#two')).role).toBe('none');
+  expect((await access.ofBusSender('#two@t')).role).toBe('none');
+});
+
+test('B5: an admin row under one spelling is never shadowed by a migrated grant under the other', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await store.access.upsertPrincipal({ name: '#ops', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+  await added(store, 'o1', '#ops@t');
+  const dry = (await call(admin, 'agent', { action: 'migrate' })).data;
+  expect(dry.agents.filter((x: any) => x.name.startsWith('#ops')).map((x: any) => x.state)).toEqual(['admin row, kept (not a grant)']);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(0);
+  expect((await access.ofBusSender('#ops@t')).role).toBe('admin');
+  expect((await access.ofBusSender('#ops')).role).toBe('admin');
+  expect(await call(admin, 'agent', { action: 'grant', name: '#ops@t', add: true })).toMatchObject({ ok: false, error: 'denied' });
+  expect((await access.ofBusSender('#ops@t')).role).toBe('admin');
+});
+
+test('M4: migrate keeps a hand-made row of another role as it is and says so', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await store.access.upsertPrincipal({ name: '#cap@t', user_name: 'owner', role: 'client', sees_private: true, may_research: true });
+  const dry = (await call(admin, 'agent', { action: 'migrate' })).data;
+  const line = dry.agents.find((x: any) => x.name === '#cap@t');
+  expect(line.state).toMatch(/^kept/);
+  expect(line.grant).toBeUndefined();
+  await call(admin, 'agent', { action: 'migrate', go: true });
+  const p = await access.ofBusSender('#cap@t');
+  expect(p).toMatchObject({ role: 'client', seesPrivate: true, mayResearch: true });
+});
+
+test('M3: a second migrate go does not grant again an agent that was revoked', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await added(store, 'r1', '#gone@t');
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(1);
+  await call(admin, 'agent', { action: 'revoke', name: '#gone' });
+  const dry = (await call(admin, 'agent', { action: 'migrate' })).data.agents.find((x: any) => x.name.startsWith('#gone'));
+  expect(dry.state).toMatch(/revoked/);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(0);
+  expect((await access.ofBusSender('#gone@t')).role).toBe('none');
+});
+
+test('M5: a name typed with capitals is the lower-case name the bus delivers', async () => {
+  const { access, call, admin } = await setup('t');
+  const r = await call(admin, 'agent', { action: 'grant', name: '#Team/Helper', add: true });
+  expect(r.data.name).toBe('#team/helper');
+  expect((await access.ofBusSender('#team/helper')).role).toBe('agent');
+  expect((await call(admin, 'agent', { action: 'revoke', name: '#TEAM/helper@T' })).ok).toBe(true);
+  expect((await access.ofBusSender('#team/helper')).role).toBe('none');
+});
+
+test('live shape: a granted agent stays as it is, a refused one gets nothing', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await call(admin, 'agent', { action: 'grant', name: '#mx/ceo', add: true });
+  await added(store, 'c1', '#mx/ceo');
+  await store.access.audit('#claude/wiki.3@t', 'denied', 'search', {});
+  const before = (await store.access.agentGrants('#mx/ceo'))[0];
+  const go = (await call(admin, 'agent', { action: 'migrate', go: true })).data;
+  expect(go.created).toBe(0);
+  expect(go.agents.find((x: any) => x.name === '#mx/ceo').state).toBe('granted');
+  expect(go.agents.find((x: any) => x.name === '#claude/wiki.3@t').state).toBe('seen, refused, no grant proposed');
+  expect((await store.access.agentGrants('#mx/ceo'))[0]).toMatchObject({ may_add: true, may_research: false, groups: [], granted_at: before.granted_at });
+  expect((await access.ofBusSender('#claude/wiki.3@t')).role).toBe('none');
 });
