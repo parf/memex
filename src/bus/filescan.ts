@@ -16,9 +16,14 @@ export interface FolderWatch {
   pending: number | null; tracked: number | null; effective_mode: string | null;
   /** Whether the owner was asked about the current pause; cleared when it un-pauses. */
   asked: boolean;
+  /** Consecutive failed status checks; reset on a good answer. */
+  fail_streak?: number;
+  /** Whether the owner was told about the current outage; persisted across restarts and reset on a good answer. */
+  fail_told?: boolean;
 }
 
 export const WATCH_TIMEOUT_MS = 20000;
+export const WATCH_FAIL_THRESHOLD = 3;
 const key = (source: string) => `filescan_watch:${source}`;
 
 /** FileScan's `status` answer, read as data. A refusal or anything else not a status is an error. */
@@ -55,6 +60,19 @@ export async function saveWatch(store: Store, w: FolderWatch): Promise<void> { a
 /** The owner's question about a newly paused FileScan. */
 export function pausedText(source: string, reason: string): string {
   return `FileScan for ${source} is paused (${reason || 'no reason given'}), holding deletes: check the folder, then run scan confirm:true`;
+}
+
+/** Whether a status failure is a permission refusal from FileScan. */
+export function isRefusalError(error: string): boolean {
+  return /^refused:/i.test(error) || /\bforbidden\b/i.test(error);
+}
+
+/** The owner's notice after consecutive failed FileScan status checks. */
+export function watchFailText(source: string, agent: string, error: string): string {
+  if (isRefusalError(error)) {
+    return `FileScan for ${source} refused status (${error}); memex cannot see if it is paused. Run: agent-bus manage '${agent}' --add-to-set-maintainers='#memex'`;
+  }
+  return `FileScan for ${source} (${agent}) gave no answer to status (${error}); memex cannot see if it is paused.`;
 }
 
 /** The folder sources' last checks for the admin's status, with the drift against memex's items. */
