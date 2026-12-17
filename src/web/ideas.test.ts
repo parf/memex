@@ -398,3 +398,161 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
 
   await core.close();
 });
+
+test('M37 web: /ideas suggest control, /ideas/review (dense, Later default, child parent:null, unticked-all refusal, API refusal draft preservation, skipped count), and model suggestions', async () => {
+  let runStatus: any = null;
+  let lastDecide: any = null;
+  let decideResult: any = { ok: true, data: { accepted: [{ id: 102, name: 'child idea' }], joined: [], rejected: [], skipped: 2 } };
+  const proposals = [
+    {
+      id: 101, name: 'parent topic', other_names: ['alias one'], meaning: 'Broad topic sentence.',
+      parent: null, why: 'sources' as const, run: 5, created_at: '2026-12-16T00:00:00Z',
+      documents: [
+        { item: 10, title: 'Doc A', kind: 'page', created_at: '2026-12-10T00:00:00Z', quote: 'Quote A', own_note: false },
+        { item: 11, title: 'Doc B', kind: 'note', created_at: '2026-12-11T00:00:00Z', quote: null, own_note: true },
+      ],
+    },
+    {
+      id: 102, name: 'child topic', other_names: [], meaning: 'Narrow child topic.',
+      parent: { id: 101, name: 'parent topic', state: 'suggested' as const }, why: 'own-note' as const, run: 5, created_at: '2026-12-16T00:00:00Z',
+      documents: [
+        { item: 11, title: 'Doc B', kind: 'note', created_at: '2026-12-11T00:00:00Z', quote: 'Quote B', own_note: true },
+      ],
+    },
+  ];
+  const relay: Relay = async (_h, _s, op, args) => {
+    if (op === 'help') return { ok: true, data: { operations: ['feed', 'ideas', 'idea', 'status'], you: { name: 'owner', role: 'admin', sees_private: true, may_research: true } } };
+    if (op === 'status') return { ok: true, data: { confirm_count: 0, idea_suggestions: 1 } };
+    if (op === 'ideas') return { ok: true, data: { period: 'all', total: 1, any_ideas: true, ideas: [{ id: 1, name: 'existing idea', other_names: [], meaning: null, state: 'final', parent: null, children: [], joined: [], merged_into: null, count: 2, first_added: '2026-01-01', last_added: '2026-12-01', decided_at: '2026-01-01' }] } };
+    if (op === 'idea') {
+      if (args.action === 'proposals') return { ok: true, data: { proposals, total: proposals.length } };
+      if (args.action === 'suggest-status') return runStatus ? { ok: true, data: runStatus } : { ok: false, error: 'not-found', message: 'no run' };
+      if (args.action === 'suggest') {
+        runStatus = { run: 9, state: 'waiting', phase: null, items: 42, max_items: 500, not_eligible: {}, own_notes: 5, calls: 86, cost_usd: 0.12, cost_label: 'up to 0.12 USD', spent_usd: 0, documents: { topics: { done: 0, open: 42, failed: 0 }, checking: { done: 0, open: 42, failed: 0 } }, created_at: '2026-12-16', decided_at: null, finished_at: null };
+        return { ok: true, data: runStatus };
+      }
+      if (args.action === 'suggest-go') {
+        runStatus = { ...runStatus, state: 'confirmed', phase: 'topics', documents: { topics: { done: 10, open: 32, failed: 0 }, checking: { done: 0, open: 42, failed: 0 } } };
+        return { ok: true, data: runStatus };
+      }
+      if (args.action === 'suggest-stop') {
+        runStatus = { ...runStatus, state: 'stopped' };
+        return { ok: true, data: runStatus };
+      }
+      if (args.action === 'get' && args.id === 1) {
+        return { ok: true, data: { idea: { id: 1, name: 'existing idea' }, documents: [] } };
+      }
+      if (args.action === 'decide') {
+        lastDecide = args.ideas;
+        return decideResult;
+      }
+      if (args.action === 'suggestions') {
+        return {
+          ok: true,
+          data: {
+            total: 1,
+            suggestions: [{ idea: { id: 1, name: 'existing idea' }, item: 10, title: 'Doc A', created_at: '2026-12-10T00:00:00Z', quote: 'Quote A', how: 'model', score: 1 }],
+          },
+        };
+      }
+    }
+    return { ok: false, error: 'not-found', message: `unknown ${op}` };
+  };
+
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const login = await req('/login', { method: 'POST', headers: FORM, body: new URLSearchParams({ token: ADMIN_TOK }) });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const get = async (path: string) => { const x = await req(path, { headers: { cookie } }); return { status: x.status, html: await x.text() }; };
+  const formOf = async (path: string) => (await get(path)).html.match(/name=_f value="([0-9a-f]+)"/)![1];
+  const post = async (path: string, fields: [string, string][], fromPath: string) => {
+    const f = await formOf(fromPath);
+    const body = new URLSearchParams([['_f', f], ...fields]);
+    return req(path, { method: 'POST', headers: { cookie, ...FORM }, body });
+  };
+
+  // 1. /ideas idle: only "Suggest ideas" button + "Suggested ideas (2)" link
+  const idle = await get('/ideas');
+  expect(idle.html).toContain('Suggest ideas</button>');
+  expect(idle.html).toContain('href="/ideas/review"');
+  expect(idle.html).toContain('Suggested ideas (2)');
+  expect(idle.html).not.toContain('up to 0.12 USD');
+
+  // 2. Suggest -> waiting (shows count + up to $x + Start) -> go -> confirmed (progress + Stop) -> stop
+  expect((await post('/ideas/suggest', [], '/ideas')).status).toBe(303);
+  const waiting = await get('/ideas');
+  expect(waiting.html).toContain('42 documents · up to 0.12 USD');
+  expect(waiting.html).toContain('action="/ideas/suggest/go"');
+  expect((await post('/ideas/suggest/go', [['run', '9']], '/ideas')).status).toBe(303);
+  const running = await get('/ideas');
+  expect(running.html).toContain('topics 10/42');
+  expect(running.html).toContain('action="/ideas/suggest/stop"');
+  expect((await post('/ideas/suggest/stop', [['run', '9']], '/ideas')).status).toBe(303);
+
+  // 3. /ideas/suggestions shows "read by the model" for how: 'model' and nothing ticked
+  const sug = await get('/ideas/suggestions');
+  expect(sug.html).toContain('read by the model');
+  expect(sug.html).not.toMatch(/name=pair[^>]*checked/);
+
+  // 4. /ideas/review: Later checked by default, docs pre-ticked & folded, target=_blank on doc link, pencil, no subtitle noise
+  const rev = await get('/ideas/review');
+  expect(rev.status).toBe(200);
+  expect(rev.html).toContain('Suggested ideas (2)');
+  expect(rev.html).not.toContain('Nothing chosen in advance');
+  expect(rev.html).toContain('value="later" checked');
+  expect(rev.html).toContain('name="doc_101" value="10" checked');
+  expect(rev.html).toContain('href="/item/10" class="fw-medium text-reset" target="_blank" rel="noopener"');
+  expect(rev.html).toContain('mmx-prop-pencil');
+  expect(rev.html).toContain('mmx-prop-child');
+  expect(rev.html).not.toContain('style=');
+
+  // 5. CSRF required on /ideas/review POST
+  expect((await req('/ideas/review', { method: 'POST', headers: { cookie, ...FORM }, body: new URLSearchParams() })).status).toBe(403);
+
+  // 6. Unticking every document of an accepted IDEA refuses without calling decide & preserves typed edits
+  lastDecide = null;
+  const rNoDocs = await post('/ideas/review', [
+    ['proposal_id', '101'], ['orig_docs_101', '10,11'], ['orig_name_101', 'parent topic'], ['orig_meaning_101', 'Broad topic sentence.'], ['orig_parent_101', ''],
+    ['verdict_101', 'accept'], ['name_101', 'edited parent'], ['meaning_101', 'Edited meaning.'],
+    ['proposal_id', '102'], ['orig_docs_102', '11'], ['orig_name_102', 'child topic'], ['orig_meaning_102', 'Narrow child topic.'], ['orig_parent_102', 'suggested:101'],
+    ['verdict_102', 'later'], ['name_102', 'child topic'], ['meaning_102', 'Narrow child topic.'], ['doc_102', '11'],
+  ], '/ideas/review');
+  expect(rNoDocs.status).toBe(303);
+  expect(lastDecide).toBeNull();
+  const afterNoDocs = await get('/ideas/review');
+  expect(afterNoDocs.html).toContain('Select at least one document to accept this idea.');
+  expect(afterNoDocs.html).toContain('value="edited parent"');
+  expect(afterNoDocs.html).toContain('Edited meaning.');
+
+  // 7. Accepting a child when its proposed parent is NOT accepted sends parent: null and notes it + skipped count
+  const rChildOnly = await post('/ideas/review', [
+    ['proposal_id', '101'], ['orig_docs_101', '10,11'], ['orig_name_101', 'parent topic'], ['orig_meaning_101', 'Broad topic sentence.'], ['orig_parent_101', ''],
+    ['verdict_101', 'later'], ['name_101', 'parent topic'], ['meaning_101', 'Broad topic sentence.'], ['doc_101', '10'], ['doc_101', '11'],
+    ['proposal_id', '102'], ['orig_docs_102', '11'], ['orig_name_102', 'child topic'], ['orig_meaning_102', 'Narrow child topic.'], ['orig_parent_102', 'suggested:101'],
+    ['verdict_102', 'accept'], ['name_102', 'child topic'], ['meaning_102', 'Narrow child topic.'], ['parent_102', '101'], ['doc_102', '11'],
+  ], '/ideas/review');
+  expect(rChildOnly.status).toBe(303);
+  expect(lastDecide).toEqual([{ id: 102, verdict: 'accept', parent: null, accept_items: [11], reject_items: [] }]);
+  const afterChild = await get('/ideas/review');
+  expect(afterChild.html).toContain('1 child idea saved at top level (proposed parent not accepted)');
+  expect(afterChild.html).toContain('2 documents skipped (no longer visible)');
+
+  // 8. API refusal from decide shows alert-danger with linked idea name and preserves every edit & tick
+  decideResult = { ok: false, error: 'bad-request', message: 'the name is already an IDEA: 1' };
+  const rRefused = await post('/ideas/review', [
+    ['proposal_id', '101'], ['orig_docs_101', '10,11'], ['orig_name_101', 'parent topic'], ['orig_meaning_101', 'Broad topic sentence.'], ['orig_parent_101', ''],
+    ['verdict_101', 'accept'], ['name_101', 'existing idea'], ['meaning_101', 'Kept after refusal.'], ['doc_101', '10'],
+  ], '/ideas/review');
+  expect(rRefused.status).toBe(303);
+  const afterRefused = await get('/ideas/review');
+  expect(afterRefused.html).toContain('alert-danger');
+  expect(afterRefused.html).toContain('href="/ideas/1" class="alert-link">existing idea</a>');
+  expect(afterRefused.html).toContain('Kept after refusal.');
+  expect(afterRefused.html).toContain('name="doc_101" value="10" checked');
+  expect(afterRefused.html).not.toContain('name="doc_101" value="11" checked');
+});

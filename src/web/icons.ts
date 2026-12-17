@@ -39,7 +39,8 @@ export type IconName =
   | 'help'
   | 'layout-grid'
   | 'list'
-  | 'bulb';
+  | 'bulb'
+  | 'pencil';
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down', 'archive']);
 

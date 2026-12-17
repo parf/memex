@@ -423,3 +423,32 @@ test('M36: mmx idea and mmx ideas commands, formatting, and 2y/5y periods', () =
   expect(format('idea', { idea: { id: 8, name: 'hybrid search' }, documents_with_name: 3, suggested: 5 }))
     .toBe('IDEA #8 "hybrid search" · 3 documents contain this name · 5 suggested documents');
 });
+
+test('M37: mmx ideas suggest [go|status|stop] commands and formatting', () => {
+  expect(cliRequest(['ideas', 'suggest']).cmd).toEqual({ op: 'idea', args: { action: 'suggest' } });
+  expect(cliRequest(['ideas', 'suggest', 'go', '7']).cmd).toEqual({ op: 'idea', args: { action: 'suggest-go', run: 7 } });
+  expect(cliRequest(['ideas', 'suggest', 'status']).cmd).toEqual({ op: 'idea', args: { action: 'suggest-status' } });
+  expect(cliRequest(['ideas', 'suggest', 'status', '7']).cmd).toEqual({ op: 'idea', args: { action: 'suggest-status', run: 7 } });
+  expect(cliRequest(['ideas', 'suggest', 'stop', '7']).cmd).toEqual({ op: 'idea', args: { action: 'suggest-stop', run: 7 } });
+
+  expect(() => cliRequest(['ideas', 'suggest', 'go'])).toThrow('usage: ideas suggest go <run>');
+  expect(() => cliRequest(['ideas', 'suggest', 'go', 'abc'])).toThrow('usage: ideas suggest go <run>');
+  expect(() => cliRequest(['ideas', 'suggest', 'stop'])).toThrow('usage: ideas suggest stop <run>');
+  expect(() => cliRequest(['ideas', 'suggest', 'nope'])).toThrow('usage: ideas suggest');
+
+  expect(format('idea', { run: null, state: 'busy', note: 'another run is going' })).toBe('another run is going');
+  expect(format('idea', { run: null, state: 'nothing', not_eligible: { held: 2 } })).toBe('0 eligible documents (left out: 2 held)');
+  expect(format('idea', { run: null, state: 'too-many', items: 900, max_items: 500 })).toBe('900 eligible documents exceeds the limit of 500 — nothing started');
+  expect(format('idea', { run: 7, state: 'waiting', items: 120, calls: 242, cost_label: 'up to 0.25 USD', spent_usd: 0 }))
+    .toBe('run #7: 120 documents (242 calls), up to 0.25 USD — run "mmx ideas suggest go 7"');
+  expect(format('idea', {
+    run: 7, state: 'confirmed', phase: 'checking', spent_usd: 0.0812, cost_label: 'up to 0.25 USD',
+    documents: { topics: { done: 120, open: 0, failed: 0 }, checking: { done: 40, open: 80, failed: 1 } },
+    join_call: { input_chars: 18000, output_chars: 2400, seconds: 3.2 },
+  })).toContain('running (checking) · topics 120/120 · checking 40/120 (1 failed) · spent 0.0812 USD / up to 0.25 USD · join 18000→2400 chars (3.2s)');
+  expect(format('idea', { run: 7, state: 'stopped', phase: 'topics', spent_usd: 0.04 })).toContain('run #7: stopped at topics');
+  expect(format('idea', { run: 7, state: 'done', suggested: 14, added_to_final: 3, spent_usd: 0.19 }))
+    .toBe('run #7: done · 14 suggested ideas · 3 suggested documents for existing ideas · spent 0.1900 USD');
+  expect(format('idea', { run: 7, state: 'failed', phase: 'joining', error: 'timeout', spent_usd: 0.05 }))
+    .toBe('run #7: failed at joining (timeout) · spent 0.0500 USD');
+});

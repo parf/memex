@@ -40,6 +40,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
                                           bus agents act only by a grant: groups to read, --add, --research; none = status only
   idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]  add an IDEA by hand (final at once)
   ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]  list your IDEAs
+  ideas suggest [go <run> | status [<run>] | stop <run>]   count, estimate, run, or stop automatic IDEA suggestions
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
 
@@ -170,7 +171,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  if (cmd.op === 'idea') {
+  if (cmd.op === 'idea' && a.action === 'create') {
     if (typeof flags.item === 'string') {
       const n = Number(flags.item);
       if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
@@ -431,7 +432,46 @@ function formatIdeas(data: any): string {
   return lines.join('\n');
 }
 
+function formatIdeaRun(data: any): string {
+  if (data.state === 'busy') return String(data.note || 'Another idea run is in progress.');
+  const spent = Number(data.spent_usd ?? 0).toFixed(4);
+  const joinNote = data.join_call
+    ? ` · join ${data.join_call.input_chars}→${data.join_call.output_chars} chars (${Number(data.join_call.seconds).toFixed(1)}s)`
+    : '';
+  if (data.state === 'nothing') {
+    const ne = Object.entries(data.not_eligible ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} ${k}`).join(', ');
+    return `0 eligible documents${ne ? ` (left out: ${ne})` : ''}`;
+  }
+  if (data.state === 'too-many') {
+    return `${data.items} eligible documents exceeds the limit of ${data.max_items} — nothing started`;
+  }
+  if (data.state === 'waiting') {
+    const res = data.resumes ? ' (resumes)' : '';
+    const sp = Number(data.spent_usd ?? 0) > 0 ? `, ${spent} USD spent so far` : '';
+    return `run #${data.run}${res}: ${data.items} documents (${data.calls} calls), ${data.cost_label}${sp} — run "mmx ideas suggest go ${data.run}"`;
+  }
+  if (data.state === 'confirmed') {
+    const t = data.documents?.topics ?? { done: 0, open: 0, failed: 0 };
+    const c = data.documents?.checking ?? { done: 0, open: 0, failed: 0 };
+    const phase = data.phase ?? 'starting';
+    return `run #${data.run}: running (${phase}) · topics ${t.done}/${t.done + t.open}${t.failed ? ` (${t.failed} failed)` : ''} · checking ${c.done}/${c.done + c.open}${c.failed ? ` (${c.failed} failed)` : ''} · spent ${spent} USD / ${data.cost_label}${joinNote}`;
+  }
+  if (data.state === 'stopped' || data.state === 'capped') {
+    return `run #${data.run}: ${data.state}${data.phase ? ` at ${data.phase}` : ''} · spent ${spent} USD — run "mmx ideas suggest" to resume`;
+  }
+  if (data.state === 'done') {
+    const sug = Number(data.suggested ?? 0);
+    const added = Number(data.added_to_final ?? 0);
+    return `run #${data.run}: done · ${sug} suggested ${sug === 1 ? 'idea' : 'ideas'}${added > 0 ? ` · ${added} suggested ${added === 1 ? 'document' : 'documents'} for existing ideas` : ''} · spent ${spent} USD${joinNote}`;
+  }
+  if (data.state === 'failed') {
+    return `run #${data.run}: failed${data.phase ? ` at ${data.phase}` : ''}${data.error ? ` (${data.error})` : ''} · spent ${spent} USD`;
+  }
+  return JSON.stringify(data, null, 2);
+}
+
 function formatIdea(data: any): string {
+  if (typeof data?.state === 'string' && ('run' in data)) return formatIdeaRun(data);
   if (data?.idea && data.documents_with_name !== undefined) {
     const dwn = Number(data.documents_with_name);
     const sug = Number(data.suggested ?? 0);

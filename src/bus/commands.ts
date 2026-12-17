@@ -118,7 +118,33 @@ export function parseCommand(body: string): Command {
     }
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
-    case 'ideas': return { op: 'ideas', args: {} };
+    case 'ideas': {
+      if (parts[0] === 'suggest') {
+        const sub = parts[1];
+        if (!sub) return { op: 'idea', args: { action: 'suggest' } };
+        if (sub === 'go') {
+          const run = Number(parts[2]);
+          if (parts.length !== 3 || !Number.isInteger(run) || run <= 0) throw new Error('usage: ideas suggest go <run>');
+          return { op: 'idea', args: { action: 'suggest-go', run } };
+        }
+        if (sub === 'status') {
+          if (parts.length > 3) throw new Error('usage: ideas suggest status [<run>]');
+          if (parts.length === 3) {
+            const run = Number(parts[2]);
+            if (!Number.isInteger(run) || run <= 0) throw new Error('usage: ideas suggest status [<run>]');
+            return { op: 'idea', args: { action: 'suggest-status', run } };
+          }
+          return { op: 'idea', args: { action: 'suggest-status' } };
+        }
+        if (sub === 'stop') {
+          const run = Number(parts[2]);
+          if (parts.length !== 3 || !Number.isInteger(run) || run <= 0) throw new Error('usage: ideas suggest stop <run>');
+          return { op: 'idea', args: { action: 'suggest-stop', run } };
+        }
+        throw new Error('usage: ideas suggest [go <run> | status [<run>] | stop <run>]');
+      }
+      return { op: 'ideas', args: {} };
+    }
     case 'idea': {
       if (!rest) throw new Error('usage: idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]');
       return { op: 'idea', args: { action: 'create', name: rest } };
