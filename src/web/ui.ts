@@ -23,7 +23,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard } from './ideas.js';
+import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, type AddIdeaDraft } from './ideas.js';
 import type { IdeaBrief, IdeaOps, IdeaPeriod } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
@@ -36,7 +36,9 @@ type Notice =
   | { kind: 'archived'; id: number; title: string }
   | { kind: 'unarchived'; id: number; title: string }
   | { kind: 'deleted'; title: string }
-  | { kind: 'info'; text: string };
+  | { kind: 'info'; text: string }
+  | { kind: 'info-html'; html: string }
+  | { kind: 'error-html'; html: string };
 
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -119,6 +121,7 @@ export interface WebUiMeta { version?: string; hostname?: string;
 export class WebUi {
   private readonly sessions: Sessions;
   private readonly notices = new Map<string, Notice>();
+  private readonly ideaDrafts = new Map<string, { itemId: number; draft: AddIdeaDraft }>();
   private readonly lastLists = new Map<string, string>();
   private readonly names: LocalNames;
   private readonly version: string;
@@ -457,24 +460,42 @@ export class WebUi {
         const name = (v('name') ?? '').trim();
         const quote = (v('quote') ?? '').trim() || undefined;
         const meaning = (v('meaning') ?? '').trim() || undefined;
+        const saveDraft = () => this.ideaDrafts.set(noticeKey, {
+          itemId,
+          draft: { name, existing_id: existingRaw, quote: quote ?? '', meaning: meaning ?? '' },
+        });
         let r: ApiResult;
-        if (existingRaw && /^\d+$/.test(existingRaw)) {
+        if (existingRaw && name) {
+          saveDraft();
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('Enter a new idea name or choose an existing idea, not both.') });
+          return redirect(`/item/${itemId}`);
+        } else if (existingRaw && /^\d+$/.test(existingRaw)) {
           r = await call('idea', { action: 'add-item', id: Number(existingRaw), item: itemId, ...(quote ? { quote } : {}) });
         } else if (name) {
           r = await call('idea', { action: 'create', name, item: itemId, ...(quote ? { quote } : {}), ...(meaning ? { meaning } : {}) });
         } else {
-          this.notices.set(noticeKey, { kind: 'info', text: 'Enter an idea name or choose an existing idea.' });
+          saveDraft();
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('Enter an idea name or choose an existing idea.') });
           return redirect(`/item/${itemId}`);
         }
         if (!r.ok) {
-          this.notices.set(noticeKey, { kind: 'info', text: r.message || 'Could not save idea.' });
+          saveDraft();
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not save idea.', call) });
           return redirect(`/item/${itemId}`);
         }
         const d = r.data as any;
         if (d?.documents_with_name !== undefined) {
           const sug = Number(d.suggested ?? 0);
-          const extra = sug > 0 ? ` · ${sug} suggestion${sug === 1 ? '' : 's'} in Proposals` : (d.documents_with_name === 0 ? ' · 0 documents contain this name' : '');
-          this.notices.set(noticeKey, { kind: 'info', text: `Idea saved${extra}.` });
+          if (sug > 0) {
+            const sugHref = d.idea?.id ? `/ideas/suggestions?idea=${d.idea.id}` : '/ideas/suggestions';
+            this.notices.set(noticeKey, {
+              kind: 'info-html',
+              html: `Idea saved · <a href="${sugHref}" class="alert-link">${sug} suggested ${sug === 1 ? 'document' : 'documents'}</a>.`,
+            });
+          } else {
+            const extra = d.documents_with_name === 0 ? ' · 0 documents contain this name' : '';
+            this.notices.set(noticeKey, { kind: 'info', text: `Idea saved${extra}.` });
+          }
         } else {
           this.notices.set(noticeKey, { kind: 'info', text: 'Added to idea.' });
         }
@@ -482,21 +503,21 @@ export class WebUi {
       }
       if (path === '/ideas/suggestions') {
         const action = v('action') === 'reject' ? 'reject' : 'accept';
-        const back = safeLocalBack(v('back'), '/confirm');
+        const back = safeLocalBack(v('back'), '/ideas/suggestions');
         const pairs: { idea: number; item: number }[] = [];
         for (const raw of fd.getAll('pair').map(String)) {
           const m = raw.match(/^(\d+):(\d+)$/);
           if (m) pairs.push({ idea: Number(m[1]), item: Number(m[2]) });
         }
         if (!pairs.length) {
-          this.notices.set(noticeKey, { kind: 'info', text: 'No suggestions selected.' });
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('No suggestions selected.') });
           return redirect(back);
         }
         const r = await call('idea', { action, pairs });
         if (!r.ok) return err(r);
         const d = r.data as any;
         const n = action === 'accept' ? Number(d.accepted ?? 0) : Number(d.rejected ?? 0);
-        this.notices.set(noticeKey, { kind: 'info', text: `${action === 'accept' ? 'Accepted' : 'Rejected'} ${n} suggestion${n === 1 ? '' : 's'}.` });
+        this.notices.set(noticeKey, { kind: 'info', text: `${action === 'accept' ? 'Accepted' : 'Rejected'} ${n} suggested ${n === 1 ? 'document' : 'documents'}.` });
         return redirect(back);
       }
       const ideaPost = path.match(/^\/ideas\/(\d+)\/(rename|add-name|remove-name|meaning|nest|join|unjoin|remove-item|archive|unarchive|match)$/);
@@ -530,14 +551,21 @@ export class WebUi {
           r = await call('idea', { action: 'match', id });
           if (r.ok) {
             const n = Number((r.data as any)?.suggested ?? 0);
-            this.notices.set(noticeKey, { kind: 'info', text: n > 0 ? `Found ${n} new suggestion${n === 1 ? '' : 's'} — review in Proposals.` : 'No new matching documents found.' });
+            if (n > 0) {
+              this.notices.set(noticeKey, {
+                kind: 'info-html',
+                html: `Found ${n} new suggested ${n === 1 ? 'document' : 'documents'} — <a href="/ideas/suggestions?idea=${id}" class="alert-link">review suggested documents</a>.`,
+              });
+            } else {
+              this.notices.set(noticeKey, { kind: 'info', text: 'No new matching documents found.' });
+            }
             return redirect(back);
           }
         } else {
           r = await call('idea', { action: act, id });
         }
         if (!r.ok) {
-          this.notices.set(noticeKey, { kind: 'info', text: r.message || 'Could not update idea.' });
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not update idea.', call) });
           return redirect(back);
         }
         if (act === 'add-name') {
@@ -698,11 +726,18 @@ export class WebUi {
       const suggestionsCount = stRes.ok && typeof (stRes.data as any)?.idea_suggestions === 'number' ? (stRes.data as any).idea_suggestions : 0;
       return P('Ideas', ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount }), 200, '/ideas', true);
     }
-    if (path === '/proposals') {
-      const r = await call('idea', { action: 'suggestions', limit: 100 });
+    if (path === '/ideas/suggestions') {
+      const ideaParam = url.searchParams.get('idea');
+      const filterIdeaId = ideaParam && /^\d+$/.test(ideaParam) ? Number(ideaParam) : undefined;
+      const [r, ideaRes] = await Promise.all([
+        call('idea', { action: 'suggestions', ...(filterIdeaId ? { id: filterIdeaId } : {}), limit: 100 }),
+        filterIdeaId ? call('idea', { action: 'get', id: filterIdeaId, limit: 1 }) : Promise.resolve<ApiResult | null>(null),
+      ]);
       if (!r.ok) return err(r);
-      const noticeHtml = renderNotice(this.notices, noticeKey, form, '/proposals');
-      return P('Proposals', noticeHtml + ideaSuggestionsCard(r.data as IdeaOps['suggestions']['answer'], form, '/proposals', true), 200, '/proposals', true);
+      const filterIdea = ideaRes?.ok ? { id: filterIdeaId!, name: (ideaRes.data as IdeaOps['get']['answer']).idea.name } : null;
+      const backUrl = filterIdea ? `/ideas/suggestions?idea=${filterIdea.id}` : '/ideas/suggestions';
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, backUrl);
+      return P('Suggested documents', noticeHtml + ideaSuggestionsCard(r.data as IdeaOps['suggestions']['answer'], form, backUrl, filterIdea), 200, '/ideas', false);
     }
     const ideaMatch = path.match(/^\/ideas\/(\d+)$/);
     if (ideaMatch) {
@@ -710,18 +745,20 @@ export class WebUi {
       const period: IdeaPeriod = (parseScope(url.searchParams.get('since')) ?? 'all') as IdeaPeriod;
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
-      const [r, allRes] = await Promise.all([
+      const [r, allRes, sugRes] = await Promise.all([
         call('idea', { action: 'get', id, since: period, limit: pageSize, offset: (pageNum - 1) * pageSize }),
-        call('ideas', { state: 'final', limit: 200 }),
+        call('ideas', { state: 'final', limit: 500 }),
+        call('idea', { action: 'suggestions', id, limit: 1 }),
       ]);
       if (!r.ok) return err(r);
       const data = r.data as IdeaOps['get']['answer'];
       const allIdeas: IdeaBrief[] = allRes.ok ? (allRes.data as IdeaOps['ideas']['answer']).ideas : [];
+      const suggestionsCount = sugRes.ok ? Number((sugRes.data as IdeaOps['suggestions']['answer']).total ?? 0) : 0;
       const totalDocs = data.idea.count;
       const hasNext = (pageNum - 1) * pageSize + data.documents.length < totalDocs;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, `/ideas/${id}`, { page: pageNum, pageSize, count: data.documents.length, hasNext, total: totalDocs }, pos);
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/ideas/${id}`);
-      return P(data.idea.name, noticeHtml + ideaDetailView(url, data, { period, pager, pageSize, kindIcon, form, allIdeas }), 200, '/ideas', false);
+      return P(data.idea.name, noticeHtml + ideaDetailView(url, data, { period, pager, pageSize, kindIcon, form, allIdeas, suggestionsCount }), 200, '/ideas', false);
     }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
@@ -772,7 +809,7 @@ export class WebUi {
       const [cr, gr, ideasRes] = await Promise.all([
         call('categories'),
         isAdmin ? call('groups', { item: id }) : Promise.resolve(null),
-        isAdmin ? call('ideas', { state: 'final', limit: 200 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? call('ideas', { state: 'final', limit: 500 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
       const catList = Object.keys(cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category);
       const existingIdeas: IdeaBrief[] = ideasRes.ok ? (ideasRes.data as IdeaOps['ideas']['answer']).ideas : [];
@@ -785,7 +822,9 @@ export class WebUi {
       const itemTitle = displayItemTitle(item);
       const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`) ?? this.lastLists.get(noticeKey), '/');
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle, existingIdeas), 200, '/', true);
+      const pendingDraft = this.ideaDrafts.get(noticeKey);
+      const ideaDraft = pendingDraft?.itemId === id ? (this.ideaDrafts.delete(noticeKey), pendingDraft.draft) : null;
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -793,12 +832,11 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held, catSug, ideaSug] = await Promise.all([
+      const [st, sug, held, catSug] = await Promise.all([
         getStatus(),
         call('suggestions'),
         call('held'),
         isAdmin ? call('categorysuggest') : Promise.resolve(null),
-        isAdmin ? call('idea', { action: 'suggestions', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
       if (!st.ok) return err(st);
       const noticeHtml = renderNotice(this.notices, noticeKey, form, '/confirm');
@@ -808,7 +846,6 @@ export class WebUi {
         held.ok ? held.data as any[] : [],
         form,
         catSug?.ok ? catSug.data as SuggestSummary : null,
-        ideaSug.ok ? ideaSug.data as IdeaOps['suggestions']['answer'] : null,
       ), 200, '/confirm');
     }
     if (path === '/sources') {
@@ -942,6 +979,35 @@ function refererBack(req: Request, currentUrl: URL, excludePath: string): string
   }
 }
 
+/** Turn API IDEA error messages with bare numeric IDs into escaped HTML with linked idea names. */
+async function formatIdeaErrorHtml(
+  message: string,
+  call: (op: string, args?: Record<string, unknown>) => Promise<ApiResult>,
+): Promise<string> {
+  const re = /(already an IDEA:\s*|IDEA\s+|joined into\s+|inside\s+)(\d+)/g;
+  const ids = new Set<number>();
+  for (const m of message.matchAll(re)) ids.add(Number(m[2]));
+  if (!ids.size) return esc(message);
+  const names = new Map<number, string>();
+  await Promise.all([...ids].map(async id => {
+    const r = await call('idea', { action: 'get', id, limit: 1 });
+    if (r.ok && (r.data as any)?.idea?.name) names.set(id, String((r.data as any).idea.name));
+  }));
+  let out = '';
+  let last = 0;
+  for (const m of message.matchAll(re)) {
+    const idx = m.index!;
+    const prefix = m[1];
+    const id = Number(m[2]);
+    out += esc(message.slice(last, idx)) + esc(prefix);
+    const name = names.get(id);
+    out += name ? `<a href="/ideas/${id}" class="alert-link">${esc(name)}</a>` : esc(m[2]);
+    last = idx + m[0].length;
+  }
+  out += esc(message.slice(last));
+  return out;
+}
+
 function renderNotice(notices: Map<string, Notice>, key: string, form: () => string, backUrl: string): string {
   const n = notices.get(key);
   if (!n) return '';
@@ -954,6 +1020,12 @@ function renderNotice(notices: Map<string, Notice>, key: string, form: () => str
   }
   if (n.kind === 'info') {
     return `<div class="alert alert-info mb-3" role="status">${esc(n.text)}</div>`;
+  }
+  if (n.kind === 'info-html') {
+    return `<div class="alert alert-info mb-3" role="status">${n.html}</div>`;
+  }
+  if (n.kind === 'error-html') {
+    return `<div class="alert alert-danger mb-3" role="alert">${n.html}</div>`;
   }
   return `<div class="alert alert-info mb-3" role="status">Deleted: <strong>${esc(n.title)}</strong></div>`;
 }
@@ -1816,6 +1888,7 @@ function itemView(
   backUrl = '/',
   parentTitle: string | null = null,
   existingIdeas: readonly IdeaBrief[] = [],
+  ideaDraft: AddIdeaDraft | null = null,
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -1905,7 +1978,7 @@ function itemView(
         ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn', 'Unarchive (e)', 'archive')
         : iconBtn('archive', icon('archive'), 'Archive', backField, 'btn btn-outline-secondary btn-sm btn-icon', 'e', 'archive')) : ''}
       ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
-      ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas) : ''}
+      ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas, ideaDraft) : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
@@ -1918,7 +1991,7 @@ function itemView(
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }
 
-function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null, ideaSuggestions: IdeaOps['suggestions']['answer'] | null = null): string {
+function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
@@ -1935,8 +2008,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
     const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn"${catSuggest.selected === 0 && catSuggest.state !== 'ready' ? ' disabled' : ''}>${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
     catCard = `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> item${catSuggest.uncategorized === 1 ? '' : 's'} have no category <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span></div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
   }
-  return ideaSuggestionsCard(ideaSuggestions, form, '/confirm') +
-    card('Research suggestions', s, 'None.') +
+  return card('Research suggestions', s, 'None.') +
     catCard +
     card('Estimates', est, 'None.') +
     card('Parked jobs', parked, 'None.') +

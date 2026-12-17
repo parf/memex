@@ -225,6 +225,7 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
   const clientTok = JSON.parse((await core.command({ from: 'owner', body: 'token issue claude client', message_id: 't2' }))!).token as string;
   const it1 = JSON.parse((await core.command({ from: 'owner', body: 'add Persistent agent memory keeps state across sessions.', message_id: 'i1' }))!).id as number;
   const it2 = JSON.parse((await core.command({ from: 'owner', body: 'add Another note mentioning persistent agent memory and durable memory.', message_id: 'i2' }))!).id as number;
+  const it3 = JSON.parse((await core.command({ from: 'owner', body: 'add Read the **bold architecture** in [the design spec](https://example.com/spec) for details.', message_id: 'i3' }))!).id as number;
 
   const req = (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
@@ -256,7 +257,7 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
   const noCsrf = await req(`/item/${it1}/idea`, { method: 'POST', headers: { cookie: admin.cookie, ...FORM }, body: new URLSearchParams({ name: 'bad' }) });
   expect(noCsrf.status).toBe(403);
 
-  // 2. + Idea on /item/:id creates idea with quote & meaning, and matching suggests it2 in Proposals (nothing ticked)
+  // 2. + Idea on /item/:id creates idea with quote & meaning, and matching suggests it2 in /ideas/suggestions (nothing ticked)
   const rCreate = await admin.post(`/item/${it1}/idea`, {
     name: 'persistent agent memory',
     quote: 'keeps state across sessions',
@@ -267,34 +268,79 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
   const itemPage = await admin.get(`/item/${it1}`);
   expect(itemPage.html).toContain('persistent agent memory');
   expect(itemPage.html).toContain('+ Idea');
+  expect(itemPage.html).toContain('maxlength="120"');
+  expect(itemPage.html).toContain('maxlength="400"');
+  expect(itemPage.html).toContain('maxlength="600"');
+  // Save notice has real link to /ideas/suggestions?idea=<id>
+  expect(itemPage.html).toMatch(/href="\/ideas\/suggestions\?idea=\d+" class="alert-link">1 suggested document<\/a>/);
 
   const ideasPage = await admin.get('/ideas');
   expect(ideasPage.status).toBe(200);
   expect(ideasPage.html).toContain('persistent agent memory');
-  expect(ideasPage.html).toContain('Proposals (1)');
+  expect(ideasPage.html).toContain('href="/ideas/suggestions"');
+  expect(ideasPage.html).toContain('Suggested documents (1)');
 
   const ideaId = Number(ideasPage.html.match(/href="\/ideas\/(\d+)"/)![1]);
+
+  // Idea page links to its own suggested documents when > 0
+  const detPre = await admin.get(`/ideas/${ideaId}`);
+  expect(detPre.html).toContain(`href="/ideas/suggestions?idea=${ideaId}"`);
+  expect(detPre.html).toContain('Suggested documents (1)');
 
   // Feed Review… menu carries idea=<id> in its filter query
   const feedWithIdea = await admin.get(`/?idea=${ideaId}&since=all`);
   expect(feedWithIdea.html).toContain(`value="idea=${ideaId}"`);
 
-  // 3. Proposals review list (/confirm and /proposals): shows suggestion for it2, NOTHING ticked
-  const propsPage = await admin.get('/proposals');
-  expect(propsPage.status).toBe(200);
-  expect(propsPage.html).toContain(`value="${ideaId}:${it2}"`);
-  expect(propsPage.html).not.toMatch(/name=pair[^>]*checked/);
+  // 3. /ideas/suggestions ("Suggested documents") is the one place: /proposals is gone, /confirm has no idea suggestions
+  expect((await admin.get('/proposals')).status).toBe(404);
+  const confirmPage = await admin.get('/confirm');
+  expect(confirmPage.html).not.toContain('id="idea-suggestions"');
+
+  const sugPage = await admin.get(`/ideas/suggestions?idea=${ideaId}`);
+  expect(sugPage.status).toBe(200);
+  expect(sugPage.html).toContain('<title>Suggested documents');
+  expect(sugPage.html).toContain(`value="${ideaId}:${it2}"`);
+  expect(sugPage.html).toContain('has the name');
+  expect(sugPage.html).not.toMatch(/name=pair[^>]*checked/);
 
   // Accept suggestion -> it2 is now on /ideas/:id
-  const rAccept = await admin.post('/ideas/suggestions', { action: 'accept', pair: [`${ideaId}:${it2}`], back: '/proposals' }, '/proposals');
+  const rAccept = await admin.post('/ideas/suggestions', { action: 'accept', pair: [`${ideaId}:${it2}`], back: `/ideas/suggestions?idea=${ideaId}` }, `/ideas/suggestions?idea=${ideaId}`);
   expect(rAccept.status).toBe(303);
   const det1 = await admin.get(`/ideas/${ideaId}`);
   expect(det1.html).toContain('2 documents');
   expect(det1.html).toContain('keeps state across sessions');
 
-  // 4. Edits on /ideas/:id: rename (keep_old), add-name, match, remove-name, meaning, remove-item, archive/unarchive
+  // 4. + Idea validation & error handling: both name & existing_id refused as alert-danger preserving draft, duplicate name links idea name
+  const rBoth = await admin.post(`/item/${it1}/idea`, {
+    name: 'conflicting draft',
+    existing_id: String(ideaId),
+    quote: 'keeps state',
+    meaning: 'Draft meaning.',
+  }, `/item/${it1}`);
+  expect(rBoth.status).toBe(303);
+  const afterBoth = await admin.get(`/item/${it1}`);
+  expect(afterBoth.html).toContain('alert-danger');
+  expect(afterBoth.html).toContain('not both');
+  expect(afterBoth.html).toContain('data-mmx-idea-add open');
+  expect(afterBoth.html).toContain('value="conflicting draft"');
+  expect(afterBoth.html).toContain('value="keeps state"');
+  expect(afterBoth.html).toContain('value="Draft meaning."');
+
+  const rDup = await admin.post(`/item/${it2}/idea`, { name: 'persistent agent memory' }, `/item/${it2}`);
+  expect(rDup.status).toBe(303);
+  const afterDup = await admin.get(`/item/${it2}`);
+  expect(afterDup.html).toContain('alert-danger');
+  expect(afterDup.html).toContain(`href="/ideas/${ideaId}" class="alert-link">persistent agent memory</a>`);
+
+  // 5. Edits on /ideas/:id: rename (keep_old), add-name, match, remove-name, meaning, remove-item, archive/unarchive
   expect((await admin.post(`/ideas/${ideaId}/rename`, { name: 'agent memory', keep_old: 'yes' }, `/ideas/${ideaId}`)).status).toBe(303);
-  expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('persistent agent memory'); // kept as other name
+  const detRenamed = await admin.get(`/ideas/${ideaId}`);
+  expect(detRenamed.html).toContain('persistent agent memory'); // kept as other name
+  // × remove button is inside Edit idea…, NOT outside it
+  const [beforeEdit, insideEdit] = detRenamed.html.split('<summary class="btn btn-outline-secondary btn-sm">Edit idea…</summary>');
+  expect(beforeEdit).toContain('persistent agent memory');
+  expect(beforeEdit).not.toContain('/remove-name');
+  expect(insideEdit).toContain('/remove-name');
 
   expect((await admin.post(`/ideas/${ideaId}/add-name`, { name: 'durable memory' }, `/ideas/${ideaId}`)).status).toBe(303);
   expect((await admin.post(`/ideas/${ideaId}/match`, {}, `/ideas/${ideaId}`)).status).toBe(303);
@@ -310,19 +356,45 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
   expect((await admin.post(`/ideas/${id2}/nest`, { parent: '' }, `/ideas/${id2}`)).status).toBe(303);
   expect((await admin.post(`/ideas/${id2}/join`, { into: String(ideaId) }, `/ideas/${id2}`)).status).toBe(303);
   expect((await admin.get(`/ideas/${id2}`)).html).toContain(`Joined into <a href="/ideas/${ideaId}"`);
+  // On head idea page, "undo" for joined idea is inside Edit idea…, not outside
+  const headWithJoined = await admin.get(`/ideas/${ideaId}`);
+  const [headBefore, headInside] = headWithJoined.html.split('<summary class="btn btn-outline-secondary btn-sm">Edit idea…</summary>');
+  expect(headBefore).toContain('short term cache');
+  expect(headBefore).not.toContain('/unjoin');
+  expect(headInside).toContain(`/ideas/${id2}/unjoin`);
   expect((await admin.post(`/ideas/${id2}/unjoin`, {}, `/ideas/${id2}`)).status).toBe(303);
   expect((await admin.get(`/ideas/${id2}`)).html).not.toContain('Joined into');
 
-  // Remove document + archive/unarchive
+  // Remove document + archive/unarchive: archived idea shows ONLY Unarchive (no Edit idea…, no Find documents, no Remove)
   expect((await admin.post(`/ideas/${ideaId}/remove-item`, { item: String(it2), back: `/ideas/${ideaId}` }, `/ideas/${ideaId}`)).status).toBe(303);
   expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('1 document');
   expect((await admin.post(`/ideas/${ideaId}/archive`, {}, `/ideas/${ideaId}`)).status).toBe(303);
-  expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('Archived');
+  const archDet = await admin.get(`/ideas/${ideaId}`);
+  expect(archDet.html).toContain('Archived');
+  expect(archDet.html).toContain('>Unarchive</button>');
+  expect(archDet.html).not.toContain('Edit idea…');
+  expect(archDet.html).not.toContain('Find documents');
+  expect(archDet.html).not.toContain('/remove-item');
   expect((await admin.post(`/ideas/${ideaId}/unarchive`, {}, `/ideas/${ideaId}`)).status).toBe(303);
 
-  // 5. Client session is denied /ideas and /proposals and sees no + Idea
+  // 6. Quote selected across bold text and a link on a formatted item page is accepted
+  const fmtPage = await admin.get(`/item/${it3}`);
+  expect(fmtPage.html).toContain('<strong>bold architecture</strong>');
+  expect(fmtPage.html).toContain('href="https://example.com/spec"');
+  const rFmt = await admin.post(`/item/${it3}/idea`, {
+    name: 'formatted quote idea',
+    quote: 'bold architecture in the design spec',
+  }, `/item/${it3}`);
+  expect(rFmt.status).toBe(303);
+  const fmtAfter = await admin.get(`/item/${it3}`);
+  expect(fmtAfter.html).not.toContain('alert-danger');
+  expect(fmtAfter.html).toContain('formatted quote idea');
+  const fmtId = Number(fmtAfter.html.match(/href="\/ideas\/(\d+)"[^>]*>(?:(?!<\/a>)[\s\S])*?<span>formatted quote idea<\/span>/)![1]);
+  expect((await admin.get(`/ideas/${fmtId}`)).html).toContain('bold architecture in the design spec');
+
+  // 7. Client session is denied /ideas and /ideas/suggestions and sees no + Idea
   expect((await client.get('/ideas')).status).toBe(403);
-  expect((await client.get('/proposals')).status).toBe(403);
+  expect((await client.get('/ideas/suggestions')).status).toBe(403);
 
   await core.close();
 });

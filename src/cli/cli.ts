@@ -436,7 +436,7 @@ function formatIdea(data: any): string {
     const dwn = Number(data.documents_with_name);
     const sug = Number(data.suggested ?? 0);
     const matchNote = dwn === 0 ? '0 documents contain this name' : `${dwn} ${dwn === 1 ? 'document contains' : 'documents contain'} this name`;
-    const sugNote = sug > 0 ? ` · ${sug} ${sug === 1 ? 'suggestion' : 'suggestions'} in Proposals` : '';
+    const sugNote = sug > 0 ? ` · ${sug} suggested ${sug === 1 ? 'document' : 'documents'}` : '';
     return `IDEA #${data.idea.id} "${data.idea.name}" · ${matchNote}${sugNote}`;
   }
   if (data?.idea && Array.isArray(data.documents)) {

@@ -37,7 +37,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx archive <id>` / `mmx unarchive <id>` — archive or restore an item.
 - `mmx purge <id>` — permanently delete an item.
 - `mmx junk` / `mmx unclear` / `mmx proposals` — view the Junk, Unclear, or Proposals folders.
-- `mmx idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]` — add an IDEA by hand (final at once; matches existing documents for review in Proposals).
+- `mmx idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]` — add an IDEA by hand (final at once; matches existing documents for review in Suggested documents).
 - `mmx ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]` — list your IDEAs with item counts and added dates (`--since` accepts `1w`..`5y` and `all`).
 
 ## Categories & maintenance

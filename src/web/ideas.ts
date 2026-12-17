@@ -1,11 +1,13 @@
 // M36 (web): idea chips, + Idea item control, /ideas directory, /ideas/:id detail + edits,
-// and the Proposals review list for idea suggestions. Zero inline styles or scripts (strict CSP).
+// and /ideas/suggestions ("Suggested documents"). Zero inline styles or scripts (strict CSP).
 import { esc } from './rss.js';
 import { icon } from './icons.js';
 import { TIME_SCOPES, scopeInfo, type TimeScope } from '../core/scope.js';
+import { MAX_NAME, MAX_MEANING, MAX_QUOTE } from '../core/ideas.js';
 import type { IdeaBrief, IdeaDocument, IdeaOps, IdeaPeriod, IdeaSuggestion } from '../core/ideas-api.js';
 
 export interface IdeaChipItem { id: number; name: string }
+export interface AddIdeaDraft { name?: string; existing_id?: string; quote?: string; meaning?: string }
 
 const hidden = (tok: string) => `<input type=hidden name=_f value="${esc(tok)}">`;
 
@@ -32,20 +34,26 @@ export function ideaChips(
 }
 
 /** "+ Idea" control on /item/:id: captures browser selection into Quote, creates or attaches an idea. */
-export function addIdeaControl(itemId: number, form: () => string, existingIdeas: readonly IdeaBrief[] = []): string {
-  const opts = existingIdeas.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
+export function addIdeaControl(
+  itemId: number,
+  form: () => string,
+  existingIdeas: readonly IdeaBrief[] = [],
+  draft?: AddIdeaDraft | null,
+): string {
+  const selId = draft?.existing_id ?? '';
+  const opts = existingIdeas.map(i => `<option value="${i.id}"${selId === String(i.id) ? ' selected' : ''}>${esc(i.name)}</option>`).join('');
   const existingField = existingIdeas.length
     ? `<div><label class="form-label small mb-1" for="mmx-idea-existing">Or add to existing idea</label><select id="mmx-idea-existing" name="existing_id" class="form-select form-select-sm"><option value="">(Create new above)</option>${opts}</select></div>`
     : '';
-  return `<details class="mmx-more-menu d-inline-block" data-mmx-idea-add>` +
+  return `<details class="mmx-more-menu d-inline-block" data-mmx-idea-add${draft ? ' open' : ''}>` +
     `<summary class="btn btn-outline-secondary btn-sm memex-icon-btn" data-mmx-idea-open>${icon('bulb')}+ Idea</summary>` +
     `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown mmx-idea-pop p-3">` +
       `<form method=post action="/item/${itemId}/idea" class="d-flex flex-column gap-2">` +
         `${hidden(form())}` +
-        `<div><label class="form-label small mb-1" for="mmx-idea-name">New idea name</label><input id="mmx-idea-name" name="name" class="form-control form-control-sm" maxlength="80" placeholder="e.g. persistent agent memory"></div>` +
+        `<div><label class="form-label small mb-1" for="mmx-idea-name">New idea name</label><input id="mmx-idea-name" name="name" class="form-control form-control-sm" maxlength="${MAX_NAME}" value="${esc(draft?.name ?? '')}" placeholder="e.g. persistent agent memory"></div>` +
         `${existingField}` +
-        `<div><label class="form-label small mb-1" for="mmx-idea-quote">Quote (optional)</label><input id="mmx-idea-quote" name="quote" class="form-control form-control-sm" maxlength="500" placeholder="Selected text fills here" data-mmx-idea-quote></div>` +
-        `<div><label class="form-label small mb-1" for="mmx-idea-meaning">Meaning (optional)</label><input id="mmx-idea-meaning" name="meaning" class="form-control form-control-sm" maxlength="240" placeholder="One-sentence meaning"></div>` +
+        `<div><label class="form-label small mb-1" for="mmx-idea-quote">Quote (optional)</label><input id="mmx-idea-quote" name="quote" class="form-control form-control-sm" maxlength="${MAX_QUOTE}" value="${esc(draft?.quote ?? '')}" placeholder="Selected text fills here" data-mmx-idea-quote></div>` +
+        `<div><label class="form-label small mb-1" for="mmx-idea-meaning">Meaning (optional)</label><input id="mmx-idea-meaning" name="meaning" class="form-control form-control-sm" maxlength="${MAX_MEANING}" value="${esc(draft?.meaning ?? '')}" placeholder="One-sentence meaning"></div>` +
         `<button class="btn btn-primary btn-sm">Save idea</button>` +
       `</form>` +
     `</div></details>`;
@@ -103,7 +111,7 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
   const archBtn = `<a href="${esc(archHref)}" class="btn btn-sm ${o.state === 'archived' ? 'btn-primary' : 'btn-outline-secondary'}"${o.state === 'archived' ? ' aria-current="true"' : ''}>Archived</a>`;
   const hasFilter = o.period !== 'all' || o.sort !== 'count' || o.state === 'archived';
   const sugLink = o.suggestionsCount && o.suggestionsCount > 0
-    ? `<a href="/proposals" class="btn btn-outline-primary btn-sm">Proposals (${o.suggestionsCount})</a>`
+    ? `<a href="/ideas/suggestions" class="btn btn-outline-primary btn-sm">Suggested documents (${o.suggestionsCount})</a>`
     : '';
 
   const topBar = `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -163,6 +171,7 @@ export interface IdeaDetailOpts {
   kindIcon: (kind: string) => string;
   form: () => string;
   allIdeas: readonly IdeaBrief[];
+  suggestionsCount?: number;
 }
 
 /** `/ideas/:id` detail page: documents with quotes + collapsible edit forms; joined idea shows only Joined into + Undo join. */
@@ -183,14 +192,15 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
     </div></div>`;
   }
 
+  const isArchived = idea.state === 'archived';
   const periodCtrl = periodDropdown(url, `/ideas/${idea.id}`, 'since', o.period, 'all', 'Period for documents');
   const feedHref = `/?idea=${idea.id}&since=${encodeURIComponent(o.period)}`;
   const parentLine = idea.parent ? `<span class="text-secondary small">in <a href="/ideas/${idea.parent.id}">${esc(idea.parent.name)}</a></span>` : '';
-  const archBadge = idea.state === 'archived' ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : '';
+  const archBadge = isArchived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : '';
   const meaningHtml = idea.meaning ? `<p class="mb-2">${esc(idea.meaning)}</p>` : '';
   const otherNamesHtml = idea.other_names.length
     ? `<div class="text-secondary small mb-2 d-flex flex-wrap align-items-center gap-1"><span>Also known as:</span>${idea.other_names.map(n =>
-        `<form method=post action="/ideas/${idea.id}/remove-name" class="memex-inline d-inline-flex align-items-center">${hidden(o.form())}<input type=hidden name=name value="${esc(n)}"><span class="badge bg-secondary-lt text-reset">${esc(n)} <button class="btn btn-link btn-sm p-0 ms-1 text-danger" title="Remove other name" aria-label="Remove ${esc(n)}">×</button></span></form>`,
+        `<span class="badge bg-secondary-lt text-reset">${esc(n)}</span>`,
       ).join('')}</div>`
     : '';
   const childrenHtml = idea.children.length
@@ -198,8 +208,8 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
     : '';
   const joinedHtml = idea.joined.length
     ? `<div class="text-secondary small mb-2 d-flex flex-wrap align-items-center gap-1"><span>Joined:</span>${idea.joined.map(j =>
-        `<span class="d-inline-flex align-items-center gap-1"><a href="/ideas/${j.id}" class="badge bg-secondary-lt text-reset text-decoration-none">${esc(j.name)}</a><form method=post action="/ideas/${j.id}/unjoin" class="memex-inline">${hidden(o.form())}<input type=hidden name=back value="/ideas/${idea.id}"><button class="btn btn-link btn-sm p-0 text-secondary">undo</button></form></span>`,
-      ).join(' ')}</div>`
+        `<a href="/ideas/${j.id}" class="badge bg-secondary-lt text-reset text-decoration-none">${esc(j.name)}</a>`,
+      ).join('')}</div>`
     : '';
 
   // Eligible targets for Nest (top-level ideas, not self, only when this idea has no children) and Join (not self/parent/child)
@@ -211,25 +221,39 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
     x.id !== idea.id && x.id !== idea.parent?.id && !childIds.has(x.id) && x.state === 'final' && !(x.parent && idea.children.length > 0),
   );
 
-  const editPanel = `<details class="mt-2"><summary class="btn btn-outline-secondary btn-sm">Edit idea…</summary>
+  const editOtherNamesHtml = idea.other_names.length
+    ? `<div class="d-flex flex-wrap align-items-center gap-2 small"><span class="text-secondary">Remove other name:</span>${idea.other_names.map(n =>
+        `<form method=post action="/ideas/${idea.id}/remove-name" class="memex-inline d-inline-flex align-items-center">${hidden(o.form())}<input type=hidden name=name value="${esc(n)}"><span class="badge bg-secondary-lt text-reset">${esc(n)} <button class="btn btn-link btn-sm p-0 ms-1 text-danger" title="Remove other name" aria-label="Remove ${esc(n)}">×</button></span></form>`,
+      ).join('')}</div>`
+    : '';
+  const editJoinedHtml = idea.joined.length
+    ? `<div class="d-flex flex-wrap align-items-center gap-2 small"><span class="text-secondary">Joined ideas:</span>${idea.joined.map(j =>
+        `<span class="d-inline-flex align-items-center gap-1"><span class="badge bg-secondary-lt text-reset">${esc(j.name)}</span><form method=post action="/ideas/${j.id}/unjoin" class="memex-inline">${hidden(o.form())}<input type=hidden name=back value="/ideas/${idea.id}"><button class="btn btn-link btn-sm p-0 text-secondary">undo</button></form></span>`,
+      ).join(' ')}</div>`
+    : '';
+
+  const editPanel = isArchived
+    ? `<div class="mt-2"><form method=post action="/ideas/${idea.id}/unarchive" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Unarchive</button></form></div>`
+    : `<details class="mt-2"><summary class="btn btn-outline-secondary btn-sm">Edit idea…</summary>
     <div class="border-top mt-3 pt-3 d-flex flex-column gap-3">
       <form method=post action="/ideas/${idea.id}/rename" class="d-flex flex-wrap align-items-center gap-2">
         ${hidden(o.form())}
         <label class="form-label mb-0 small text-secondary" for="idea-rename">Rename</label>
-        <input id="idea-rename" name=name class="form-control form-control-sm w-auto" value="${esc(idea.name)}" required maxlength="80">
+        <input id="idea-rename" name=name class="form-control form-control-sm w-auto" value="${esc(idea.name)}" required maxlength="${MAX_NAME}">
         <label class="form-check form-check-inline mb-0 small"><input class="form-check-input" type=checkbox name=keep_old value=yes checked><span class="form-check-label">Keep old name</span></label>
         <button class="btn btn-outline-primary btn-sm">Rename</button>
       </form>
       <form method=post action="/ideas/${idea.id}/add-name" class="d-flex flex-wrap align-items-center gap-2">
         ${hidden(o.form())}
         <label class="form-label mb-0 small text-secondary" for="idea-other-name">Other name</label>
-        <input id="idea-other-name" name=name class="form-control form-control-sm w-auto" placeholder="Add alias…" required maxlength="80">
+        <input id="idea-other-name" name=name class="form-control form-control-sm w-auto" placeholder="Add alias…" required maxlength="${MAX_NAME}">
         <button class="btn btn-outline-primary btn-sm">Add</button>
       </form>
+      ${editOtherNamesHtml}
       <form method=post action="/ideas/${idea.id}/meaning" class="d-flex flex-wrap align-items-center gap-2">
         ${hidden(o.form())}
         <label class="form-label mb-0 small text-secondary" for="idea-meaning">Meaning</label>
-        <input id="idea-meaning" name=meaning class="form-control form-control-sm flex-grow-1" value="${esc(idea.meaning ?? '')}" placeholder="One-sentence meaning (leave blank to clear)" maxlength="240">
+        <input id="idea-meaning" name=meaning class="form-control form-control-sm flex-grow-1" value="${esc(idea.meaning ?? '')}" placeholder="One-sentence meaning (leave blank to clear)" maxlength="${MAX_MEANING}">
         <button class="btn btn-outline-primary btn-sm">Save</button>
       </form>
       ${idea.children.length === 0 ? `<form method=post action="/ideas/${idea.id}/nest" class="d-flex flex-wrap align-items-center gap-2">
@@ -249,10 +273,11 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
         </select>
         <button class="btn btn-outline-warning btn-sm">Join</button>
       </form>` : ''}
+      ${editJoinedHtml}
       <div>
-        <form method=post action="/ideas/${idea.id}/${idea.state === 'archived' ? 'unarchive' : 'archive'}" class="memex-inline">
+        <form method=post action="/ideas/${idea.id}/archive" class="memex-inline">
           ${hidden(o.form())}
-          <button class="btn btn-outline-${idea.state === 'archived' ? 'primary' : 'danger'} btn-sm">${idea.state === 'archived' ? 'Unarchive idea' : 'Archive idea'}</button>
+          <button class="btn btn-outline-danger btn-sm">Archive idea</button>
         </form>
       </div>
     </div>
@@ -260,6 +285,12 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
 
   const datesLine = (idea.first_added || idea.last_added)
     ? ` · added ${idea.first_added ? esc(String(idea.first_added).slice(0, 10)) : ''}${idea.last_added && String(idea.last_added).slice(0, 10) !== String(idea.first_added ?? '').slice(0, 10) ? `..${esc(String(idea.last_added).slice(0, 10))}` : ''}`
+    : '';
+  const sugBtn = !isArchived && o.suggestionsCount && o.suggestionsCount > 0
+    ? `<a href="/ideas/suggestions?idea=${idea.id}" class="btn btn-outline-primary btn-sm">Suggested documents (${o.suggestionsCount})</a>`
+    : '';
+  const findBtn = !isArchived
+    ? `<form method=post action="/ideas/${idea.id}/match" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-secondary btn-sm">Find documents</button></form>`
     : '';
 
   const header = `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>
@@ -274,7 +305,8 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
       </div>
       <div class="d-flex flex-wrap align-items-center gap-2">
         ${periodCtrl}
-        <form method=post action="/ideas/${idea.id}/match" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-secondary btn-sm">Find documents</button></form>
+        ${sugBtn}
+        ${findBtn}
         <a href="${esc(feedHref)}" class="btn btn-outline-primary btn-sm">View in feed →</a>
       </div>
     </div>
@@ -307,6 +339,9 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
         : '';
     const removeTargetId = d.via?.kind === 'child' ? d.via.id : idea.id;
     const removeLabel = d.via?.kind === 'child' ? `Remove from ${d.via.name}` : 'Remove';
+    const removeBtn = isArchived
+      ? ''
+      : `<form method=post action="/ideas/${removeTargetId}/remove-item" class="memex-inline">${hidden(o.form())}<input type=hidden name=item value="${d.item}"><input type=hidden name=back value="/ideas/${idea.id}"><button class="btn btn-ghost-secondary btn-sm">${esc(removeLabel)}</button></form>`;
     return `<div class="list-group-item">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div class="d-flex flex-wrap align-items-center gap-2">
@@ -315,7 +350,7 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
           <span class="text-secondary small">added <time datetime="${esc(d.created_at)}" title="${esc(d.created_at)}">${esc(String(d.created_at).slice(0, 10))}</time></span>
           ${viaHtml}
         </div>
-        <form method=post action="/ideas/${removeTargetId}/remove-item" class="memex-inline">${hidden(o.form())}<input type=hidden name=item value="${d.item}"><input type=hidden name=back value="/ideas/${idea.id}"><button class="btn btn-ghost-secondary btn-sm">${esc(removeLabel)}</button></form>
+        ${removeBtn}
       </div>
       ${quoteHtml}
     </div>`;
@@ -324,18 +359,21 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
   return `${header}${topPager}<div class="card"><div class="list-group list-group-flush">${docRows}</div></div>${bottomPager}`;
 }
 
-/** Proposals review list for idea suggestions: best first, checkboxes with NOTHING ticked in advance. */
+/** `/ideas/suggestions` ("Suggested documents"): best first, checkboxes with NOTHING ticked in advance. */
 export function ideaSuggestionsCard(
   data: IdeaOps['suggestions']['answer'] | null | undefined,
   form: () => string,
   backUrl: string,
-  showWhenEmpty = false,
+  filterIdea?: { id: number; name: string } | null,
 ): string {
   const list = data?.suggestions ?? [];
   const total = data?.total ?? 0;
-  if (!list.length && !showWhenEmpty) return '';
+  const nav = filterIdea
+    ? `<div class="mb-2 d-flex flex-wrap align-items-center justify-content-between gap-2"><a href="/ideas/${filterIdea.id}" class="text-secondary small text-decoration-none">← ${esc(filterIdea.name)}</a><a href="/ideas/suggestions" class="text-secondary small text-decoration-none">Show all suggested documents</a></div>`
+    : `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>`;
+  const heading = filterIdea ? `Suggested documents for ${esc(filterIdea.name)}` : 'Suggested documents';
   if (!list.length) {
-    return `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Idea suggestions</h3></div><div class="card-body text-secondary">No pending idea suggestions.</div></div>`;
+    return `${nav}<div class="card mb-3"><div class="card-header"><h3 class="card-title mb-0">${heading}</h3></div><div class="card-body text-secondary">No pending suggested documents.</div></div>`;
   }
   const rows = list.map((s: IdeaSuggestion) => {
     const val = `${s.idea.id}:${s.item}`;
@@ -343,13 +381,14 @@ export function ideaSuggestionsCard(
       ? `<a href="/item/${s.item}" class="fw-medium text-reset">${esc(s.title)}</a>`
       : `<span class="text-secondary fst-italic">(held item)</span>`;
     const quoteHtml = s.quote ? `<blockquote class="mmx-idea-quote mb-0 mt-1">${esc(s.quote)}</blockquote>` : '';
+    const howLabel = s.how === 'name' ? 'has the name' : s.how === 'vector' ? 'similar' : s.how;
     return `<label class="list-group-item d-flex align-items-start gap-2 mb-0">
       <input class="form-check-input mt-1 flex-none" type=checkbox name=pair value="${esc(val)}">
       <div class="flex-grow-1 min-w-0">
         <div class="d-flex flex-wrap align-items-center gap-2">
           <a href="/ideas/${s.idea.id}" class="mmx-idea-chip">${icon('bulb')}<span>${esc(s.idea.name)}</span></a>
           ${titleHtml}
-          <span class="badge bg-secondary-lt text-secondary">${esc(s.how)}</span>
+          <span class="badge bg-secondary-lt text-secondary">${esc(howLabel)}</span>
           <span class="text-secondary small">added ${esc(String(s.created_at).slice(0, 10))}</span>
         </div>
         ${quoteHtml}
@@ -357,9 +396,9 @@ export function ideaSuggestionsCard(
     </label>`;
   }).join('');
 
-  return `<div class="card mb-3" id="idea-suggestions">
+  return `${nav}<div class="card mb-3" id="idea-suggestions">
     <div class="card-header d-flex align-items-center justify-content-between">
-      <h3 class="card-title mb-0">Idea suggestions (${total})</h3>
+      <h3 class="card-title mb-0">${heading} (${total})</h3>
     </div>
     <form method=post action="/ideas/suggestions">
       ${hidden(form())}

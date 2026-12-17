@@ -421,5 +421,5 @@ test('M36: mmx idea and mmx ideas commands, formatting, and 2y/5y periods', () =
   expect(format('idea', { idea: { id: 7, name: 'compiled truth' }, documents_with_name: 0, suggested: 0 }))
     .toBe('IDEA #7 "compiled truth" · 0 documents contain this name');
   expect(format('idea', { idea: { id: 8, name: 'hybrid search' }, documents_with_name: 3, suggested: 5 }))
-    .toBe('IDEA #8 "hybrid search" · 3 documents contain this name · 5 suggestions in Proposals');
+    .toBe('IDEA #8 "hybrid search" · 3 documents contain this name · 5 suggested documents');
 });
