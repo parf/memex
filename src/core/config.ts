@@ -43,6 +43,7 @@ export interface Settings {
   imapAgent: string;       // the mail source's IMAP agent; empty = no mail source made at start
   mailFolder: string;
   mailExternalModels: boolean; // the owner's answer for the mail source (H34), asked once at setup
+  mailManageSubscription: boolean; // create/reuse #imap forward subscription at start (off by default)
   unclearBelow: number;    // a triage label less sure than this goes to the Unclear folder
   junkDays: number;        // Junk is purged after this many days
   mergeMinutes: number;    // chat messages of one author closer than this are one item
@@ -126,6 +127,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     imapAgent: str('imap_agent', ''),
     mailFolder: str('mail_folder', ''),
     mailExternalModels: cfg.mail_external_models === true || cfg.mail_external_models === 'yes',
+    mailManageSubscription: cfg.mail_manage_subscription === true || cfg.mail_manage_subscription === 'yes',
     unclearBelow: num('unclear_below', 0.6),
     junkDays: num('junk_days', 30),
     mergeMinutes: num('merge_minutes', 5),

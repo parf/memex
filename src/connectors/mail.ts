@@ -58,7 +58,7 @@ export async function parseMail(raw: string) {
 export const mailConnector: Connector = {
   info: {
     name: 'mail', help: 'Mail forwarded by an #imap/* agent into #memex/mail.in, with catch-up from the saved date.',
-    settings: { imap_agent: 'the #imap/<account> agent', folder: 'the mailbox folder', subscription: 'the forward subscription id (tag)' },
+    settings: { imap_agent: 'the #imap/<account> agent', folder: 'the mailbox folder', from: 'sender patterns (user@domain or *@domain, max 20)', filter: 'optional regex filter (max 200 chars, /imsu)', subscription: 'the forward subscription id (tag)' },
     secrets: [], can: { push: true, catchUp: true, editsRemovals: false },
     defaults: { externalModels: false, acceptsResearch: true, visibility: 'private' }, stateVersion: 1,
   },

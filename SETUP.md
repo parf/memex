@@ -82,6 +82,7 @@ and every agent as a principal with its own scope.
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
 | `backup_dir`, `backup_keep` | backup folder (default `<work>/backups`; empty disables backups) and daily backups kept | `<work>/backups`, 7 |
+| `mail_manage_subscription` | let memex list/reuse/create its `#imap/*` forward subscription at startup (off by default) | false |
 | `workers` | concurrent jobs in the core | 4 |
 | `recategorize_confirm_above_usd` | one-click re-categorize limit in USD; larger runs wait in To confirm | 1 |
 | `recategorize_parallel`, `recategorize_pack` | concurrent bulk categorize calls and items packed per call | 8, 20 |
@@ -155,6 +156,34 @@ agent-bus manage '#filescan/<name>' --add-to-set-maintainers='#memex'
 ```
 
 A first load of many items waits for your go: `memex confirm estimate <id> yes` (see `memex status`).
+
+### Automatic IMAP forward subscription (`mail_manage_subscription`)
+
+By default `mail_manage_subscription` is `false`, so deploying memex does not touch any existing `#imap/*`
+subscription. When enabled, memex runs `sub list` on each enabled mail source in the background after startup,
+reuses any existing subscription matching its `folder` and `#memex/mail.in` (never editing or deleting one it
+did not create), and creates one only when none exists and either `from` sender patterns, a `filter` regex, or
+the explicit wildcard `from: "*"` (all mail in the folder) is configured. Use `from: "*"` **only** for a folder
+dedicated to memex alone.
+
+1. **Before switching on (read-only check, as `#memex` sees it):**
+   - Check `sub list` from the `#memex` identity (not only from the owner's shell, since `#imap` may scope
+     `sub list` by caller) — e.g. inspect the answer `#imap/<account>` gives to `#memex`, or temporarily run a
+     read-only `sub list` check as `#memex` — and verify its format matches `parseSubList` in
+     `src/connectors/mail-subscription.ts`.
+   - **Stop here** if the owner's existing subscription for the folder is NOT visible in `#memex`'s `sub list`
+     answer (otherwise record its id in the source's `subscription` setting first so memex refuses to create a
+     duplicate, and do not switch `mail_manage_subscription` on until visibility is confirmed).
+   - Confirm the mail source settings hold `imap_agent`, `folder`, and `from` (patterns or `"*"`) and/or `filter`.
+2. **Switch on:**
+   - Set `"mail_manage_subscription": true` in `#memex`'s runner config and reload `#memex`.
+   - Check `memex status` and `#memex` logs: verify the mail source shows no `subscription_error` and its
+     `subscription` setting holds the reused or newly created subscription id.
+3. **How to undo:**
+   - Set `"mail_manage_subscription": false` in `#memex`'s runner config and reload `#memex` (memex stops
+     touching subscriptions, clears any stored `subscription_error`, and leaves existing subscriptions intact).
+   - If memex created a new subscription you want to remove, delete it explicitly:
+     `agent-bus call '#imap/<account>' 'sub delete <id>'`.
 
 ## 5. Backups and maintenance
 
