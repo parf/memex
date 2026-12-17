@@ -28,27 +28,33 @@ async function putResult(ctx: StepContext, name: string, value: Record<string, u
   return true;
 }
 
-/** Importance 0..3 from stored signals: recency, trust, duplicates, noise, the reader's star. */
-export function importance(sig: { ageDays: number; trusted: boolean; nearCopy: boolean; ignored: boolean; kind: string; hasSummary: boolean }): number {
-  let s = 1;
-  if (sig.kind === 'report') s += 1;
-  if (sig.ageDays < 2) s += 1;
-  if (!sig.trusted) s -= 1;
-  if (sig.nearCopy) s -= 1;
-  if (sig.ignored) s -= 2;
-  if (sig.hasSummary) s += 0; // reserved: summary-based signals later
-  return Math.max(0, Math.min(3, s));
+/** What an item is now, for its rank: trust, a near copy, routed to ignore. */
+export interface RankSignals { trusted: boolean; nearCopy: boolean; ignored: boolean }
+
+/** The demotions, written once: untrusted -1, near copy -1, routed to ignore -2 (0 or less). */
+function demotions(sig: RankSignals): number {
+  return (sig.trusted ? 0 : -1) + (sig.nearCopy ? -1 : 0) + (sig.ignored ? -2 : 0);
 }
+
+/**
+ * The search relevance of an item (0..1): only the demotions, from the item as it is now, on a base of 1.
+ * No bonus for age or kind: a stored "new" or "report" point would stand above the page that fits the query.
+ */
+export function searchRelevance(sig: RankSignals): number {
+  return Math.max(0, 1 + demotions(sig));
+}
+
+/** Importance 0..3, stored (rank@2): the demotions, and +1 for a report (min_importance, the feed's number). Nothing that ages. */
+export function importance(sig: RankSignals & { kind: string }): number {
+  return Math.max(0, Math.min(3, 1 + (sig.kind === 'report' ? 1 : 0) + demotions(sig)));
+}
+
+export const RANK_INSTRUCTION = 'rank@2';
 
 async function rank(ctx: StepContext): Promise<number> {
   const e = enrichOf(ctx.item.extra);
-  const created = ctx.item.created_at;
-  const imp = importance({
-    ageDays: created ? (Date.now() - Date.parse(created)) / 864e5 : 0,
-    trusted: ctx.item.trust === 'trusted', nearCopy: Boolean(e.dedup?.near_copy_of), ignored: ctx.item.route === 'ignore',
-    kind: ctx.item.kind, hasSummary: Boolean(e.summarize),
-  });
-  await putResult(ctx, 'rank', { importance: imp, model: null, instruction: 'rank@1', input_hash: ctx.item.content_hash });
+  const imp = importance({ trusted: ctx.item.trust === 'trusted', nearCopy: Boolean(e.dedup?.near_copy_of), ignored: ctx.item.route === 'ignore', kind: ctx.item.kind });
+  await putResult(ctx, 'rank', { importance: imp, model: null, instruction: RANK_INSTRUCTION, input_hash: ctx.item.content_hash });
   return imp;
 }
 

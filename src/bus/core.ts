@@ -13,7 +13,7 @@ import { ensureMailSubscriptions, clearAllMailSubErrors } from '../connectors/ma
 import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
 import { chatConnector } from '../connectors/chat.js';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker.js';
-import { enrichSteps } from '../enrichment/enrichers.js';
+import { enrichSteps, importance, RANK_INSTRUCTION } from '../enrichment/enrichers.js';
 import { researchSteps } from '../research/steps.js';
 import { Access } from '../access/access.js';
 import { Api, type ApiResult } from '../api/api.js';
@@ -137,6 +137,9 @@ export class Core {
       await this.store.setMeta('tags_normalized', '1');
       this.log(`tags: ${n} items' tags written in one spelling`);
     }
+    // rank@1 stored an age bonus that never aged out: written again once without it (no model call, updated_at kept)
+    const reranked = await this.store.items.rerankStale(importance, RANK_INSTRUCTION);
+    if (reranked) this.log(`rank: ${reranked} items' importance written again without the age bonus (${RANK_INSTRUCTION})`);
     const lists = await this.store.items.backfillCategoryLists(await knownCategories(this.store));
     if (lists.done) this.log(`categories: ${lists.done} items given a weighted list, ${lists.empty} of them with none at 30% or more (uncategorized)`);
     const inherited = await this.store.items.inheritCategories();
