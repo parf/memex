@@ -96,7 +96,7 @@ and every agent as a principal with its own scope.
 
 Settings may name a secret; they never hold one. memex refuses a setting that looks like a key.
 
-**Backup folder safety:** before creating or writing a backup, memex resolves symlinks on `backup_dir` (or its nearest existing parent) and refuses if the path or any parent is inside a **Git checkout** (`.git` directory or file) or a **synced folder** — markers `.stfolder` (Syncthing), `.dropbox` file / `.dropbox.cache/` dir (Dropbox; a `~/.dropbox/` client config directory in `$HOME` is not refused), `.nextcloudsync.log` / `.owncloudsync.log` / `.csync_journal.db` files (Nextcloud/ownCloud), `.gd` file or dir / `.tmp.drivedownload/` dir (Google Drive), `.icloud` file (iCloud), or known root folder names (`Dropbox`, `Nextcloud`, `ownCloud`, `OneDrive` / `OneDrive - …` — OneDrive is recognised by folder name only, `Google Drive` / `My Drive`, `iCloud Drive`, `Library/Mobile Documents`). A refused backup writes no file, removes no existing backup, raises a `backup-failed` alert, and appears in `memex status` without preventing memex from starting. Symlinked work directories pointing to a safe local folder work normally.
+**Backup folder safety:** before creating or writing a backup, memex resolves symlinks on `backup_dir` (or its nearest existing parent) and refuses if the path or any parent is inside a **Git checkout** (`.git` directory or file) or a **synced folder** — markers `.stfolder` (Syncthing), `.dropbox` file / `.dropbox.cache/` dir (Dropbox; a `~/.dropbox/` client config directory in `$HOME` is not refused), `.nextcloudsync.log` / `.owncloudsync.log` / `.csync_journal.db` files (Nextcloud/ownCloud), `.gd` file or dir / `.tmp.drivedownload/` dir (Google Drive), `.icloud` file (iCloud), or known root folder names (`Dropbox`, `Nextcloud`, `ownCloud`, `OneDrive` / `OneDrive - …` — OneDrive is recognised by folder name only, `Google Drive` / `My Drive`, `iCloud Drive`, `Library/Mobile Documents`). A refused backup writes no file, removes no existing backup, raises a `backup-failed` alert, and appears in `mmx status` without preventing memex from starting. Symlinked work directories pointing to a safe local folder work normally.
 
 The web package takes `listen` (default `127.0.0.1:7377`) and `allowed_hosts` (default
 `localhost,127.0.0.1`). Keep it on localhost or a Tailscale address, never on a public one. The web UI
@@ -179,7 +179,7 @@ dedicated to memex alone.
    - Confirm the mail source settings hold `imap_agent`, `folder`, and `from` (patterns or `"*"`) and/or `filter`.
 2. **Switch on:**
    - Set `"mail_manage_subscription": true` in `#memex`'s runner config and reload `#memex`.
-   - Check `memex status` and `#memex` logs: verify the mail source shows no `subscription_error` and its
+   - Check `mmx status` and `#memex` logs: verify the mail source shows no `subscription_error` and its
      `subscription` setting holds the reused or newly created subscription id.
 3. **How to undo:**
    - Set `"mail_manage_subscription": false` in `#memex`'s runner config and reload `#memex` (memex stops

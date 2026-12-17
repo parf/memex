@@ -143,4 +143,20 @@ test('searchWithReason reports fixed words_only reasons; daily budget used up an
   expect(logs).toContain('query vector: daily budget used up');
   expect(logs.join('\n')).not.toContain('matcha');
   await core.close();
+
+  // 4. Executor answers { ok: false } -> fixed reason + logged (no raw error text)
+  const s2 = await db.open();
+  const logs2: string[] = [];
+  const busNotOk: CoreBus = {
+    send: async () => 'm1',
+    call: async () => ({ body: JSON.stringify({ ok: false, error: 'raw-secret-err' }), messageId: 'm2' }),
+    bigfileGet: async () => new Uint8Array(),
+  };
+  const core2 = await Core.open(cfg, busNotOk, m => logs2.push(m), s2);
+  const rNotOk: any = await core2.api.call(admin, 'search', { q: 'matcha', with_reason: true });
+  expect(rNotOk.ok).toBe(true);
+  expect(rNotOk.data.words_only).toBe('the model call failed');
+  expect(logs2).toContain('query vector: the model call failed');
+  expect(logs2.join('\n')).not.toContain('raw-secret-err');
+  await core2.close();
 });

@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
 export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
-  mmx "<topic>" | mmx <url>               short form: research a topic or web page
+  mmx "<topic>" | mmx <url>               short form: research a topic or web page (quote URLs containing ? or &)
   r <id|url|topic> [--how <text>]         short form for research
   s <words> [--kind k] [--source s] [--limit n]  short form for search
   add <text> [--research]                 keep a note
@@ -105,8 +105,9 @@ export function cliRequest(argv: string[]): CliRequest {
       cmd = parseCommand(pos.join(' '));
     } catch (e) {
       const msg = (e as Error).message;
-      if (pos.length === 1 && msg.startsWith('unknown command')) {
-        throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${pos[0]} …" (or run "mmx help")`);
+      if (msg.startsWith('unknown command')) {
+        const quoted = pos.join(' ');
+        throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${quoted}" (or run "mmx help")`);
       }
       throw e;
     }
@@ -334,7 +335,7 @@ export function format(op: string, data: any): string {
     const head = data.id != null
       ? `${data.status} item ${data.id}`
       : data.status === 'unchanged' || data.status === 'duplicate'
-        ? 'already stored (not shown in your scope)'
+        ? 'already in memex; you may not see that item'
         : String(data.status);
     return `${head}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
   }

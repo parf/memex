@@ -200,6 +200,7 @@ export class Core {
       const r = await this.bus.call(this.s.enrich, JSON.stringify({ embed_query: q, model: this.s.embedModel }), 20000);
       const d = JSON.parse(r.body);
       if (!d.ok || !Array.isArray(d.vector)) {
+        this.log('query vector: the model call failed');
         onWordsOnly?.('the model call failed');
         return null;
       }

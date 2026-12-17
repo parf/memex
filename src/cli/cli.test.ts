@@ -318,8 +318,9 @@ test('mmx CLI short forms, empty/unknown errors, words-only formatting, and unch
   expect(cliRequest(['add more detail on pgvector']).cmd)
     .toEqual({ op: 'add', args: { text: 'add more detail on pgvector', research: true, surface: 'cli' } });
 
-  // Unknown single word -> error with quoted-form hint, never paid research
-  expect(() => cliRequest(['pgvector'])).toThrow(/mmx "pgvector/);
+  // Unknown first word (single or multi-word) -> error with quoted-form hint, never paid research
+  expect(() => cliRequest(['pgvector'])).toThrow(/mmx "pgvector"/);
+  expect(() => cliRequest(['topic', 'without', 'quotes'])).toThrow(/mmx "topic without quotes"/);
 
   // Short forms stay CLI-only: bus parseCommand does not treat bare URLs or r/s as short forms
   expect(() => parseCommand('https://example.org/article')).toThrow('unknown command');
@@ -332,8 +333,8 @@ test('mmx CLI short forms, empty/unknown errors, words-only formatting, and unch
     .toContain('words only: no embedder\n     5  note    Oolong');
 
   // add / link with hidden id (null) -> plain words, never "item null"
-  expect(format('add', { status: 'unchanged', id: null })).toBe('already stored (not shown in your scope)');
-  expect(format('link', { status: 'unchanged', id: null })).toBe('already stored (not shown in your scope)');
+  expect(format('add', { status: 'unchanged', id: null })).toBe('already in memex; you may not see that item');
+  expect(format('link', { status: 'unchanged', id: null })).toBe('already in memex; you may not see that item');
   expect(format('add', { status: 'unchanged', id: null })).not.toContain('null');
 });
 
