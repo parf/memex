@@ -291,7 +291,9 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
       <td>${esc(f.pending ?? '—')}</td><td class="text-secondary small">${day(f.checked_at)}</td></tr>`).join('')}</tbody></table></div>
     <div class="card-footer text-secondary small">Drift is FileScan's tracked files minus memex's items of that source; files FileScan tracks but memex skips (excluded paths) count in it.</div>`) : '';
   const b = st.last_backup;
-  const backup = card('Last backup check', `<div class="card-body">${b ? `backup ${day(b.at)} with ${esc(b.items)} items; ${b.checked_at ? `checked ${day(b.checked_at)}: ${b.check_ok ? '<span class="badge bg-green-lt">restore ok</span>' : '<span class="badge bg-red-lt">restore failed</span>'}` : 'not checked yet'}` : '<span class="text-secondary">No backup yet.</span>'}</div>`);
+  const bkErr = st.backup_error;
+  const bkErrHtml = bkErr ? `<div class="text-danger small mt-1">Backup refused/failed${bkErr.at ? ` (${day(bkErr.at)})` : ''}: ${esc(bkErr.error)}</div>` : '';
+  const backup = card('Last backup check', `<div class="card-body">${b ? `backup ${day(b.at)} with ${esc(b.items)} items; ${b.checked_at ? `checked ${day(b.checked_at)}: ${b.check_ok ? '<span class="badge bg-green-lt">restore ok</span>' : '<span class="badge bg-red-lt">restore failed</span>'}` : 'not checked yet'}` : '<span class="text-secondary">No backup yet.</span>'}${bkErrHtml}</div>`);
   const other = card('Other', `<div class="card-body"><div class="d-flex flex-wrap gap-3 small">
     <span>held by the secret scan: <strong>${esc(st.held_items ?? 0)}</strong></span><span>could not ingest (24 h): <strong>${esc(st.could_not_ingest_24h ?? 0)}</strong></span>
     <span>estimates waiting: <strong>${esc((st.estimates ?? []).length)}</strong></span><span>database schema: <strong>${esc(st.schema ?? '')}</strong></span></div></div>`);

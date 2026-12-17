@@ -42,6 +42,7 @@ export interface ApiDeps {
   sampleSummarize?: (item: { id: number; kind: string; title: string; body: string }) => Promise<{ title: string; summary: string; tags: string[]; model: string }>;
   backupDir?: string;
   backupKeep?: number;
+  alert?: (kind: 'job-parked' | 'limit-reached' | 'connector-error' | 'backup-failed', detail: string) => Promise<void>;
   /** A catch-up pass of a source; the bus runtime gives it (it needs the upstream). */
   sync?: (source: string) => Promise<unknown>;
   /** The daily limit changed: the runtime uses the new value at once. */
@@ -526,7 +527,13 @@ export class Api {
       case 'backup': {
         if (bool(a, 'check')) { const r = await checkBackup(store); if (!r) throw new Bad('not-found', 'no backup yet'); return r; }
         if (!this.d.backupDir) throw new Bad('failed', 'no backup directory set');
-        return backup(store, this.d.backupDir, this.d.backupKeep ?? 7);
+        try {
+          return await backup(store, this.d.backupDir, this.d.backupKeep ?? 7);
+        } catch (e) {
+          const msg = (e as Error).message;
+          await this.d.alert?.('backup-failed', msg);
+          throw new Bad('failed', msg);
+        }
       }
       case 'golden': {
         const set = a.set as GoldenQuery[];

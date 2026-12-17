@@ -22,7 +22,8 @@ import { knownCategories } from '../core/categories.js';
 import { PATTERNS_VERSION, scanText } from '../secrets/scan.js';
 import { SUMMARIZE, SUGGEST_CATEGORIES } from '../models/instructions.js';
 import { cut } from '../models/guard.js';
-import { backup, checkBackup, alertText } from '../ops/ops.js';
+import { backup, checkBackup, alertText, BACKUP_ERROR_META_KEY } from '../ops/ops.js';
+import { checkBackupDir } from '../ops/backup-path.js';
 import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
@@ -100,7 +101,7 @@ export class Core {
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
-      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep,
+      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep, alert: (k, d) => this.alert(k, d),
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), log,
@@ -138,6 +139,15 @@ export class Core {
     }
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
+    if (this.s.backupDir) {
+      const bk = checkBackupDir(this.s.backupDir);
+      if (!bk.ok) {
+        await this.store.setMeta(BACKUP_ERROR_META_KEY, JSON.stringify({ at: new Date().toISOString(), error: bk.reason }));
+        this.log(`backup: ${bk.reason}`);
+      } else if (await this.store.getMeta(BACKUP_ERROR_META_KEY)) {
+        await this.store.setMeta(BACKUP_ERROR_META_KEY, '');
+      }
+    }
   }
 
   /** The query vector for search, made by the enrich executor; null means keyword search only. */
