@@ -20,6 +20,14 @@ export class AccessRepo {
     return r.rows[0] ?? null;
   }
 
+  /** Every principals row whose name is one of `names`, compared without case (a row saved in capitals is found). */
+  async principalsNamed(names: string[]): Promise<PrincipalRow[]> {
+    if (!names.length) return [];
+    const r = await this.db.query<PrincipalRow>(`select name,user_name,role,sees_private,may_research,may_add,granted_at::text granted_at from principals
+      where lower(name) = any($1::text[]) order by name`, [names.map(n => n.toLowerCase())]);
+    return r.rows;
+  }
+
   async upsertPrincipal(p: PrincipalRow): Promise<void> {
     await this.db.query(`insert into principals(name,user_name,role,sees_private,may_research) values($1,$2,$3,$4,$5)
       on conflict(name) do update set user_name=excluded.user_name, role=excluded.role, sees_private=excluded.sees_private, may_research=excluded.may_research, updated_at=now()`,
@@ -67,7 +75,7 @@ export class AccessRepo {
     const before = (await this.agentGrants(name))[0] ?? null;
     await this.db.transaction(async tx => {
       for (const other of drop.filter(n => n !== name)) {
-        await tx.query(`delete from group_members where principal=$1`, [other]);
+        await tx.query(`delete from group_members where principal=$1 and not exists (select 1 from principals where name=$1 and role='admin')`, [other]);
         await tx.query(`delete from principals where name=$1 and role <> 'admin'`, [other]);
       }
       await tx.query(`insert into principals(name,user_name,role,sees_private,may_research,may_add,granted_by,granted_at)
@@ -82,10 +90,10 @@ export class AccessRepo {
   }
 
   /** The last grant or revoke the audit holds for each '#' name (D57): migrate does not grant again what was revoked. */
-  async agentDecisions(): Promise<{ name: string; action: string; at: string }[]> {
-    const r = await this.db.query<any>(`select distinct on (target) target, detail->>'action' action, at::text at from audit
+  async agentDecisions(): Promise<{ id: number; name: string; action: string }[]> {
+    const r = await this.db.query<any>(`select distinct on (target) id, target, detail->>'action' action from audit
       where op = 'agent' and target like '#%' and detail->>'action' in ('grant','revoke') order by target, id desc`);
-    return r.rows.map((x: any) => ({ name: x.target, action: x.action, at: x.at }));
+    return r.rows.map((x: any) => ({ id: Number(x.id), name: x.target, action: x.action }));
   }
 
   /** Remove a principal row and its memberships (a revoked grant). */

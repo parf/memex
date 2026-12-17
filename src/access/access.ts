@@ -108,9 +108,10 @@ export class Access {
    */
   async ofBusSender(from: string): Promise<Principal> {
     if (!from.startsWith('#')) return adminPrincipal(this.owner);
-    // a grant saved under either local spelling of the sender applies; the spelling it came in wins (M27)
-    let row = null;
-    for (const name of this.names.spellings(from)) if ((row = await this.store.access.principal(name))) break;
+    // a grant saved under either local spelling of the sender applies, whatever its case; the spelling it came in
+    // wins, except that an admin row of the same agent is never hidden by an agent row beside it (M27, D57)
+    const rows = (await this.rowsOf(from)).map(f => f.row);
+    const row = (KEEP_AGENT_ADMIN_ROWS ? rows.find(r => r.role === 'admin') : undefined) ?? rows[0] ?? null;
     if (row && row.role === 'admin' && KEEP_AGENT_ADMIN_ROWS)
       return { name: row.name, user: row.user_name, role: 'admin', seesPrivate: true, mayResearch: true };
     if (row && row.role === 'agent') {
@@ -129,15 +130,16 @@ export class Access {
 
   /** Every principals row saved under a local spelling of a bus name, the given spelling first. */
   async rowsOf(name: string): Promise<{ name: string; row: import('../storage/access.js').PrincipalRow }[]> {
-    const out = [];
-    for (const n of this.names.spellings(name)) { const row = await this.store.access.principal(n); if (row) out.push({ name: n, row }); }
-    return out;
+    // compared without case (a row saved in capitals is found); the given spelling first, an exact match before others
+    const spellings = this.names.spellings(name).map(s => s.toLowerCase()).filter((s, i, a) => a.indexOf(s) === i);
+    const rows = await this.store.access.principalsNamed(spellings);
+    const rank = (n: string) => spellings.indexOf(n.toLowerCase()) * 2 + (n === name ? 0 : 1);
+    return rows.sort((a, b) => rank(a.name) - rank(b.name)).map(row => ({ name: row.name, row }));
   }
 
   /** The principals row saved under either local spelling of a bus name (M27), with the spelling it has. */
   async rowOf(name: string): Promise<{ name: string; row: import('../storage/access.js').PrincipalRow } | null> {
-    for (const n of this.names.spellings(name)) { const row = await this.store.access.principal(n); if (row) return { name: n, row }; }
-    return null;
+    return (await this.rowsOf(name))[0] ?? null;
   }
 
   /** Whether a bus name is some source's upstream agent (either local spelling; another realm's is not). */

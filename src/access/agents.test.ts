@@ -254,3 +254,78 @@ test('live shape: a granted agent stays as it is, a refused one gets nothing', a
   expect((await store.access.agentGrants('#mx/ceo'))[0]).toMatchObject({ may_add: true, may_research: false, groups: [], granted_at: before.granted_at });
   expect((await access.ofBusSender('#claude/wiki.3@t')).role).toBe('none');
 });
+
+// ---- review of 4afe478 (CTO, W2): capitals, same-time decisions, an admin beside an agent row, two hand-made rows ----
+
+test('capitals: migrate go writes lower case; revoke finds rows that already hold capitals; an admin row in capitals is never granted over', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await added(store, 'g1', '#Gone@t');
+  await call(admin, 'agent', { action: 'migrate', go: true });
+  expect((await store.access.agentGrants()).map((g: any) => g.name).filter((n: string) => n.toLowerCase().startsWith('#gone'))).toEqual(['#gone@t']);
+  await store.access.setGrant('#Old@t', 'owner', { groups: [], add: true, research: false }, 'owner');   // a row saved in capitals before
+  expect((await access.ofBusSender('#old@t')).role).toBe('agent');
+  expect((await call(admin, 'agent', { action: 'revoke', name: '#old' })).ok).toBe(true);
+  expect((await access.ofBusSender('#Old@t')).role).toBe('none');
+  expect((await access.ofBusSender('#old@t')).role).toBe('none');
+  await store.access.upsertPrincipal({ name: '#Ops', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+  expect(await call(admin, 'agent', { action: 'grant', name: '#Ops', add: true })).toMatchObject({ ok: false, error: 'denied' });
+  expect((await access.ofBusSender('#ops')).role).toBe('admin');
+  expect((await store.access.agentGrants()).some((g: any) => g.name === '#ops')).toBe(false);
+});
+
+test('capitals: a sender whose name has capitals is the agent granted in lower case', async () => {
+  const { access, call, admin } = await setup('t');
+  expect(new LocalNames('t').spellings('#Team/Helper')).toContain('#team/helper');
+  await call(admin, 'agent', { action: 'grant', name: '#team/helper', add: true });
+  expect((await access.ofBusSender('#Team/Helper')).role).toBe('agent');
+  expect((await access.ofBusSender('#team/helper@t')).role).toBe('agent');
+  expect((await access.ofBusSender('#team/helper@other')).role).toBe('none');   // another realm is another agent
+});
+
+test('a revoke and a grant written at the same moment: the later audit line wins, so go does not grant again', async () => {
+  const { store, call, admin } = await setup('t');
+  await added(store, 's1', '#same@t');
+  // the grant first (lower id) under '#same@t', the revoke after it under '#same': same time, the names sort the other way
+  await store.db.query(`insert into audit(principal,op,target,detail,at) values('owner','agent','#same@t','{"action":"grant"}', '2026-12-01T10:00:00Z')`);
+  await store.db.query(`insert into audit(principal,op,target,detail,at) values('owner','agent','#same','{"action":"revoke"}', '2026-12-01T10:00:00Z')`);
+  const line = (await call(admin, 'agent', { action: 'migrate' })).data.agents.find((x: any) => x.name.startsWith('#same'));
+  expect(line.state).toMatch(/revoked/);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(0);
+});
+
+test('an admin row beside an agent row of the same agent: the admin row wins under either spelling', async () => {
+  const { store, access } = await setup('t');
+  await store.access.upsertPrincipal({ name: '#both', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+  await store.access.setGrant('#both@t', 'owner', { groups: [], add: true, research: false }, 'owner');
+  expect((await access.ofBusSender('#both@t')).role).toBe('admin');
+  expect((await access.ofBusSender('#both')).role).toBe('admin');
+});
+
+test('two hand-made, not yet granted rows of one agent: migrate proposes nothing, shows both rows, and go leaves them as they are', async () => {
+  const { store, call, admin } = await setup('t');
+  await call(admin, 'group', { action: 'create', name: 'g1' });
+  await call(admin, 'group', { action: 'create', name: 'g2' });
+  for (const [n, g] of [['#hm', 'g1'], ['#hm@t', 'g2']]) {
+    await store.access.upsertPrincipal({ name: n, user_name: 'owner', role: 'agent', sees_private: false, may_research: false });
+    await store.groups.addMember(g, n, 'owner');
+  }
+  await added(store, 'h1', '#hm@t');
+  const line = (await call(admin, 'agent', { action: 'migrate' })).data.agents.find((x: any) => x.name.startsWith('#hm'));
+  expect(line.state).toMatch(/^two rows/);
+  expect(line.grant).toBeUndefined();
+  expect(line.rows).toEqual([{ name: '#hm', groups: ['g1'], add: false, research: false }, { name: '#hm@t', groups: ['g2'], add: false, research: false }]);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(0);
+  expect((await store.access.agentGrants()).filter((g: any) => g.name.startsWith('#hm')).map((g: any) => g.groups)).toEqual([['g1'], ['g2']]);
+});
+
+test('capitals: migrate go turns a hand-made agent row saved in capitals into one lower-case grant, keeping its groups', async () => {
+  const { store, access, call, admin } = await setup('t');
+  await call(admin, 'group', { action: 'create', name: 'g1' });
+  await store.access.upsertPrincipal({ name: '#Caps@t', user_name: 'owner', role: 'agent', sees_private: false, may_research: false });
+  await store.groups.addMember('g1', '#Caps@t', 'owner');
+  await added(store, 'c9', '#Caps@t');
+  const go = (await call(admin, 'agent', { action: 'migrate', go: true })).data;
+  expect(go.agents.find((x: any) => x.name === '#caps@t')).toMatchObject({ state: 'granted now', replaces: ['#Caps@t'], grant: { groups: ['g1'], add: true } });
+  expect((await store.access.agentGrants()).filter((g: any) => g.name.toLowerCase() === '#caps@t').map((g: any) => [g.name, g.groups])).toEqual([['#caps@t', ['g1']]]);
+  expect((await access.ofBusSender('#caps')).role).toBe('agent');
+});

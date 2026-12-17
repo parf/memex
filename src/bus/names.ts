@@ -54,7 +54,8 @@ export class LocalNames {
     const { base, realm } = parseName(raw);
     if (!base) return [];
     const out = [raw];
-    const add = (s: string) => { if (!out.some(x => x.toLowerCase() === s)) out.push(s); };
+    // the lower-case forms are added even when the given name differs only in case: the bus delivers lower case
+    const add = (s: string) => { if (!out.includes(s)) out.push(s); };
     if (this.isLocal(raw)) {
       add(base);
       if (this.realm) add(`${base}@${this.realm}`);
