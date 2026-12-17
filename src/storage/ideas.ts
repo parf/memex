@@ -226,13 +226,17 @@ export class Ideas {
     return (await this.db.query<any>(`select state, quote, how from idea_items where idea_id=$1 and item_id=$2`, [idea, item])).rows[0] ?? null;
   }
 
-  /** Write a pair; a person's decision (accepted/rejected) sets decided_at. The quote is kept unless a new one is given. */
+  /**
+   * Write a pair; a person's decision (accepted/rejected) sets decided_at. The quote is kept unless a new one is
+   * given. A suggestion never replaces an existing row: a decision made while matching ran is not lost, and a
+   * rejected document does not return.
+   */
   async setPair(o: { idea: number; item: number; state: PairState; how: FoundBy; origin: 'person' | 'model'; quote?: string | null; score?: number | null; by?: string | null }): Promise<void> {
     const decided = o.state !== 'suggested';
     await this.db.query(`insert into idea_items(idea_id,item_id,quote,state,origin,how,score,decided_at,decided_by)
       values($1,$2,$3,$4,$5,$6,$7, case when $8 then now() end, $9)
-      on conflict (idea_id, item_id) do update set state=excluded.state, quote=coalesce(excluded.quote, idea_items.quote),
-        decided_at=coalesce(excluded.decided_at, idea_items.decided_at), decided_by=coalesce(excluded.decided_by, idea_items.decided_by)`,
+      on conflict (idea_id, item_id) do ${decided ? `update set state=excluded.state, quote=coalesce(excluded.quote, idea_items.quote),
+        decided_at=coalesce(excluded.decided_at, idea_items.decided_at), decided_by=coalesce(excluded.decided_by, idea_items.decided_by)` : 'nothing'}`,
       [o.idea, o.item, o.quote ?? null, o.state, o.origin, o.how, o.score ?? null, decided, o.by ?? null]);
   }
 

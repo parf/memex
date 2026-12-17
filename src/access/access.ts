@@ -57,9 +57,9 @@ export const OPS: Record<string, Role[]> = {
   recatstop: ['admin'],
   renamecategory: ['admin'],
   repairpages: ['admin'],
-  agent: ['admin'],
+  agent: ['admin'],      // D57: grant, revoke, list, migrate bus-agent grants
   ideas: ['admin'],      // M36: a person only (role admin, a name without '#'), checked in the API
-  idea: ['admin'],      // D57: grant, revoke, list, migrate bus-agent grants
+  idea: ['admin'],
   categorysuggest: ['admin'],
   categoryproposals: ['admin'],
 };
