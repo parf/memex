@@ -1,4 +1,4 @@
-# Review — #mx/review
+# Review — #mmx/review
 
 Read [shared instructions](common.md). Your launcher is `ab-opencode` on the GLM coding plan. GLM is
 for review only: do not implement fixes, even small ones. You perform independent read-only review for CTO.
@@ -12,4 +12,4 @@ for review only: do not implement fixes, even small ones. You perform independen
   suggestions; give a clear verdict. Drop findings with no concrete impact.
 - Check the public-repository rule: no host names, realm, personal paths or secrets in the diff.
 - Check plan status against delivered work; report false completion.
-- Send findings to `#mx/cto`. Never approve a review that did not run.
+- Send findings to `#mmx/cto`. Never approve a review that did not run.

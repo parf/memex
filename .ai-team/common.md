@@ -19,7 +19,7 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
   [`QUESTIONS.md`](../Plans/mvp/QUESTIONS.md). Read the owning plan and exact task before work.
 - Work only within an owner-approved task. A role title or peer request does not authorize new
   scope, writes outside the repository, external sends, push, merge to `main` or deployment.
-- Agent Bus contacts: the `#mx/` team roles. The CEO handles owner-approved live operations through
+- Agent Bus contacts: the `#mmx/` team roles. The CEO handles owner-approved live operations through
   memex's admin interfaces. Other team roles use only read-only `help`/`status` probes on the live
   memex agents (`#memex…`). Do not contact other teams' sessions without owner instruction.
 - Track memex tasks, scope and status in the repository plans only. Linear is for the owner's work
@@ -39,7 +39,7 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
 - Verification: focused tests (`bun test <path>`), `bun run test:smoke` (~2 s; in-process PGlite, no bus)
   and `bun run check` for type changes. Workers and reviewers do not run the full suite unless assigned;
   `bun run test:major` (~15 s, parallel across 4 workers with a shared in-memory PGlite snapshot) is run
-  only before NPM publish or when CTO chooses, always serialized under `flock /var/tmp/mx-ceo/fulltest.lock`.
+  only before NPM publish or when CTO chooses, always serialized under `flock /var/tmp/mmx-ceo/fulltest.lock`.
   Scale to risk. Never silently rerun a flaky failure into a pass; keep the first failure output.
 - Live checks or model calls that spend money need an owner-approved task.
 - CEO and CTO follow [usage and workload control](cto.md#usage-and-workload-control). Workers report
@@ -49,7 +49,7 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
 ## Report every operational refusal
 
 Workers and reviewers report every actual refusal (tool or permission denial, safety rejection,
-access block) at once to `#mx/cto` and `#mx/ceo`: task, attempted action and target, stated reason,
+access block) at once to `#mmx/cto` and `#mmx/ceo`: task, attempted action and target, stated reason,
 side effects, remaining work and the permission still needed. No secrets in the report. CEO handles
 permission discussions with the owner. Continue independent authorized work.
 
@@ -64,7 +64,7 @@ permission discussions with the owner. Continue independent authorized work.
 5. Do not implement behavior that depends on an unanswered question.
 
 On receiving role instructions, set your Kitty tab label with `ab_tab_title` to your role (`cto`,
-`w1`, `w2`, `w3`, `w-api`, `review`; CEO keeps `mx/ceo`); the label resets when the launcher restarts.
+`w1`, `w2`, `w3`, `w-api`, `review`; CEO keeps `mmx/ceo`); the label resets when the launcher restarts.
 Then confirm the role and current assignment to the sender, and wait if no task was assigned. Do not start work merely because the team launched.
 
 ## Task lifecycle and handoff
@@ -92,7 +92,7 @@ held, never switched to a subscription account.
 ## Agent availability and recovery
 
 When a peer is silent, inspect its Kitty screen first: `kitty @ --to "$KITTY_LISTEN_ON" ls` to find
-the exact `#mx/` window, `get-text --match 'id:<window-id>'` to read it. Only CEO/CTO may press Escape
+the exact `#mmx/` window, `get-text --match 'id:<window-id>'` to read it. Only CEO/CTO may press Escape
 in a verified team session stuck on a prompt (`send-key --match 'id:<window-id>' escape`), then ask
 the agent to route its question. Never answer or approve another session's prompt. Never control
 another team's session. At a usage limit, stop sending work until reset. Session restarts stay with
