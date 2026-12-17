@@ -404,6 +404,30 @@ create table if not exists idea_pairs(
   primary key (a, b),
   check (a < b)
 );`,
+  // v16: M37, memex suggests IDEAs. One row per run (the run is its estimate): what belongs to no item waits here,
+  // the answers per document wait in jobs (steps idea-topics, idea-check). Suggested IDEAs keep their run.
+  `
+create table if not exists idea_runs(
+  run bigint primary key references estimates(id) on delete cascade,
+  owner text not null,
+  started_by text not null,
+  principal jsonb not null,
+  phase text not null default 'topics' check (phase in ('topics','joining','checking','pairs','storing','done')),
+  items bigint[] not null default '{}',
+  own bigint[] not null default '{}',
+  list jsonb,
+  pairs jsonb,
+  join_call jsonb,
+  result jsonb,
+  spent_usd double precision,
+  error text,
+  finished_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+alter table ideas add column if not exists run bigint references estimates(id) on delete set null;
+alter table ideas add column if not exists why text check (why in ('sources','own-note'));
+alter table reservations alter column job_id drop not null;
+alter table reservations add column if not exists run bigint;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

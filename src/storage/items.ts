@@ -8,6 +8,7 @@ import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import { scopeDays } from '../core/scope.js';
 import { demotedSql } from './votes.js';
 import { ideaFilterSql } from './ideas.js';
+import { purgeFromRuns } from './idea-runs.js';
 
 type Q = PGlite | Transaction;
 
@@ -840,6 +841,7 @@ export class Items {
       const exists = await tx.query(`select 1 from items where id=$1`, [id]);
       if (!exists.rows.length) return false;
       await tx.query(`delete from related where other_id=$1`, [id]);
+      await purgeFromRuns(tx, id);                                   // M37: before its jobs go
       for (const t of await purgeTables(tx)) await tx.query(`delete from ${t} where item_id=$1`, [id]);
       await tx.query(`update usage set item_id=null where item_id=$1`, [id]);
       await tx.query(`update items set parent_id=null where parent_id=$1`, [id]);

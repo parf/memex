@@ -17,6 +17,7 @@ import { Groups } from './groups.js';
 import { Categories, setMeta } from './categories.js';
 import { GoldenRuns } from './golden.js';
 import { Ideas } from './ideas.js';
+import { IdeaRuns, IdeaRunsReview } from './idea-runs.js';
 
 export type Q = PGlite | Transaction;
 
@@ -33,6 +34,8 @@ export class Store {
   readonly categories: Categories;
   readonly golden: GoldenRuns;
   readonly ideas: Ideas;
+  readonly ideaRuns: IdeaRuns;
+  readonly ideaReview: IdeaRunsReview;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
@@ -47,6 +50,8 @@ export class Store {
     this.categories = new Categories(db);
     this.golden = new GoldenRuns(db);
     this.ideas = new Ideas(db);
+    this.ideaRuns = new IdeaRuns(db);
+    this.ideaReview = new IdeaRunsReview(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */
@@ -72,6 +77,14 @@ export class Store {
   /** Open a database restored from a dump, in memory, for the backup check (H56). */
   static async fromDump(dump: Blob): Promise<Store> {
     const db = await PGlite.create({ loadDataDir: dump, extensions: { vector } });
+    return new Store(db, null);
+  }
+
+  /** M37: a backup opened in memory and brought to this schema, for a trial that never touches the live database. */
+  static async trialFromDump(dump: Blob): Promise<Store> {
+    const db = await PGlite.create({ loadDataDir: dump, extensions: { vector } });
+    await migrate(db);
+    await db.query(`update jobs set state='ready', lease_until=null where state='running'`);
     return new Store(db, null);
   }
 

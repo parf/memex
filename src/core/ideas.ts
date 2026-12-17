@@ -39,14 +39,14 @@ export function around(text: string, name: string, width = 90): string | null {
   return `${from > 0 ? '…' : ''}${text.slice(from, to).replace(/\s+/g, ' ').trim()}${to < text.length ? '…' : ''}`;
 }
 
-const cleanName = (raw: unknown, what = 'name'): string => {
+export const cleanName = (raw: unknown, what = 'name'): string => {
   if (typeof raw !== 'string') throw new IdeaRefused('bad-request', `${what} is text`);
   const s = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (!s) throw new IdeaRefused('bad-request', `${what} is empty`);
   if (s.length > MAX_NAME) throw new IdeaRefused('bad-request', `${what} is at most ${MAX_NAME} characters`);
   return s;
 };
-const cleanMeaning = (raw: unknown): string | null => {
+export const cleanMeaning = (raw: unknown): string | null => {
   if (raw === undefined || raw === null || raw === '') return null;
   if (typeof raw !== 'string') throw new IdeaRefused('bad-request', 'meaning is text');
   const s = raw.replace(/\s+/g, ' ').trim();
