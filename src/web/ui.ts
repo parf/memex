@@ -23,8 +23,8 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, type AddIdeaDraft } from './ideas.js';
-import type { IdeaBrief, IdeaOps, IdeaPeriod } from '../core/ideas-api.js';
+import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
+import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
@@ -122,6 +122,8 @@ export class WebUi {
   private readonly sessions: Sessions;
   private readonly notices = new Map<string, Notice>();
   private readonly ideaDrafts = new Map<string, { itemId: number; draft: AddIdeaDraft }>();
+  private readonly reviewDrafts = new Map<string, IdeaReviewDraft>();
+  private readonly seenEmptyRuns = new Map<string, number>();
   private readonly lastLists = new Map<string, string>();
   private readonly names: LocalNames;
   private readonly version: string;
@@ -161,6 +163,19 @@ export class WebUi {
     const form = () => { const f = randomBytes(12).toString('hex'); s.forms.add(f); if (s.forms.size > 1000) s.forms.delete(s.forms.values().next().value!); return f; };
     let statusCache: Promise<ApiResult> | null = null;
     const getStatus = () => (statusCache ??= call('status'));
+    const isPerson = s.who?.role === 'admin' && !String(s.who.name ?? '').includes('#');
+    let proposalsCountCache: Promise<number> | null = null;
+    const getProposalsCount = () => (proposalsCountCache ??= (async () => {
+      if (!isPerson) return 0;
+      try {
+        const r = await call('idea', { action: 'proposals', limit: 1 });
+        if (!r.ok) return 0;
+        const n = Number((r.data as any)?.total ?? 0);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      } catch {
+        return 0;
+      }
+    })());
     const confirmCount = async (): Promise<number | null> => {
       if (s.who?.role !== 'admin') return null;
       try {
@@ -175,7 +190,15 @@ export class WebUi {
     const wide = cookie(req, 'mx_wide') === '1';
     const currentBack = `${url.pathname}${url.search}`;
     const P = async (title: string, body: string, status = 200, active = '', showHeader = false, extraOpts: { hasPanel?: boolean; panelCollapsed?: boolean; setCookie?: string | string[] } = {}) =>
-      page(title, body, status, active, s.who, form, { showHeader, confirmCount: await confirmCount(), wide, theme, back: currentBack, ...extraOpts });
+      page(title, body, status, active, s.who, form, {
+        showHeader,
+        confirmCount: await confirmCount(),
+        ideaProposalsCount: await getProposalsCount(),
+        wide,
+        theme,
+        back: currentBack,
+        ...extraOpts,
+      });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
     if (req.method === 'POST') {
@@ -501,6 +524,184 @@ export class WebUi {
         }
         return redirect(`/item/${itemId}`);
       }
+      if (path === '/ideas/suggest') {
+        const r = await call('idea', { action: 'suggest' });
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not start idea suggestion estimate.', call) });
+          return redirect('/ideas');
+        }
+        const d = r.data as IdeaRunStatus | IdeaRunBusy;
+        if (d.state === 'busy') {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Another idea suggestion run is currently in progress.' });
+        } else if (d.state === 'nothing') {
+          this.notices.set(noticeKey, { kind: 'info', text: 'No eligible documents to suggest ideas from.' });
+        } else if (d.state === 'too-many') {
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc(d.reason || `${d.items} eligible documents exceeds the run limit of ${d.max_items}. Nothing started.`) });
+        }
+        return redirect('/ideas');
+      }
+      if (path === '/ideas/suggest/go') {
+        const run = Number(v('run'));
+        const r = await call('idea', { action: 'suggest-go', run });
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not start idea run.', call) });
+        } else {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Idea suggestion run started.' });
+        }
+        return redirect('/ideas');
+      }
+      if (path === '/ideas/suggest/stop') {
+        const run = Number(v('run'));
+        const r = await call('idea', { action: 'suggest-stop', run });
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not stop idea run.', call) });
+        } else {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Idea suggestion run stopped. Paid answers are kept for resume.' });
+        }
+        return redirect('/ideas');
+      }
+      if (path === '/ideas/review') {
+        if (!isPerson) return P('Not possible', '<div class="alert alert-danger" role="alert">idea is not allowed for your role</div>', 403, '/', true);
+        const back = safeLocalBack(v('back'), '/ideas/review');
+        const proposalIds = fd.getAll('proposal_id').map(Number).filter(n => Number.isInteger(n) && n > 0);
+        const draftRows: Record<number, IdeaReviewRowDraft> = {};
+        const meta = new Map<number, { origDocs: number[]; origName: string; origMeaning: string; origParent: string }>();
+        let hasDocError = false;
+
+        for (const id of proposalIds) {
+          const rawV = v(`verdict_${id}`);
+          const verdict: 'accept' | 'reject' | 'later' = rawV === 'accept' || rawV === 'reject' ? rawV : 'later';
+          const name = (v(`name_${id}`) ?? '').trim();
+          const meaning = (v(`meaning_${id}`) ?? '').trim();
+          const origDocs = (v(`orig_docs_${id}`) ?? '').split(',').filter(Boolean).map(Number).filter(n => Number.isInteger(n) && n > 0);
+          const origName = (v(`orig_name_${id}`) ?? '').trim();
+          const origMeaning = (v(`orig_meaning_${id}`) ?? '').trim();
+          const origParent = (v(`orig_parent_${id}`) ?? '').trim();
+          const checkedDocs = new Set(fd.getAll(`doc_${id}`).map(Number).filter(n => Number.isInteger(n) && n > 0));
+          const into = (v(`into_${id}`) ?? '').trim();
+          const parent = (v(`parent_${id}`) ?? '').trim();
+          const row: IdeaReviewRowDraft = { verdict, name, meaning, checkedDocs, into, parent };
+          if (verdict === 'accept' && origDocs.length > 0 && origDocs.filter(x => checkedDocs.has(x)).length === 0) {
+            row.error = 'Select at least one document to accept this idea.';
+            hasDocError = true;
+          }
+          draftRows[id] = row;
+          meta.set(id, { origDocs, origName, origMeaning, origParent });
+        }
+
+        if (hasDocError) {
+          this.reviewDrafts.set(noticeKey, { rows: draftRows });
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('Some accepted ideas have no documents selected. Tick at least one document or choose Later/Reject.') });
+          return redirect(back);
+        }
+
+        const collectLaterEdits = () => {
+          const laterRows: Record<number, IdeaReviewRowDraft> = {};
+          let hasLaterEdits = false;
+          for (const id of proposalIds) {
+            const row = draftRows[id];
+            if (row.verdict !== 'later') continue;
+            const m = meta.get(id)!;
+            const origPId = m.origParent.includes(':') ? m.origParent.split(':')[1] : '';
+            const docsChanged = row.checkedDocs.size !== m.origDocs.length || m.origDocs.some(x => !row.checkedDocs.has(x));
+            if (row.name !== m.origName || row.meaning !== m.origMeaning || row.into !== '' || row.parent !== origPId || docsChanged) {
+              laterRows[id] = row;
+              hasLaterEdits = true;
+            }
+          }
+          return { laterRows, hasLaterEdits };
+        };
+
+        const acceptedSuggestedIds = new Set<number>();
+        for (const id of proposalIds) {
+          const row = draftRows[id];
+          if (row.verdict === 'accept' && !row.into) acceptedSuggestedIds.add(id);
+        }
+
+        const parentIsFinalCache = new Map<number, boolean>();
+        const isParentFinalNow = async (pid: number): Promise<boolean> => {
+          const cached = parentIsFinalCache.get(pid);
+          if (cached !== undefined) return cached;
+          const gr = await call('idea', { action: 'get', id: pid, limit: 1 });
+          const isFinal = Boolean(gr.ok && (gr.data as any)?.idea?.state === 'final');
+          parentIsFinalCache.set(pid, isFinal);
+          return isFinal;
+        };
+
+        const decisions: IdeaDecision[] = [];
+        let topLevelChildren = 0;
+        for (const id of proposalIds) {
+          const row = draftRows[id];
+          if (row.verdict === 'later') continue;
+          if (row.verdict === 'reject') {
+            decisions.push({ id, verdict: 'reject' });
+            continue;
+          }
+          const m = meta.get(id)!;
+          const accept_items = m.origDocs.filter(x => row.checkedDocs.has(x));
+          const reject_items = m.origDocs.filter(x => !row.checkedDocs.has(x));
+          const nameOpt = row.name && row.name !== m.origName ? { name: row.name } : {};
+          const meaningOpt = row.meaning !== m.origMeaning ? { meaning: row.meaning } : {};
+
+          if (row.into && /^\d+$/.test(row.into)) {
+            decisions.push({ id, verdict: 'join', into: Number(row.into), ...nameOpt, ...meaningOpt, accept_items, reject_items });
+            continue;
+          }
+
+          let parentOpt: { parent?: number | null } = {};
+          const origPId = m.origParent.includes(':') ? m.origParent.split(':')[1] : '';
+          if (row.parent === '') {
+            if (m.origParent) parentOpt = { parent: null };
+          } else if (/^\d+$/.test(row.parent)) {
+            const pid = Number(row.parent);
+            const isSuggestedParent = pid in draftRows || m.origParent === `suggested:${pid}`;
+            if (isSuggestedParent && !acceptedSuggestedIds.has(pid)) {
+              if (await isParentFinalNow(pid)) {
+                parentOpt = { parent: pid };
+              } else {
+                parentOpt = { parent: null };
+                topLevelChildren++;
+              }
+            } else if (row.parent !== origPId) {
+              parentOpt = { parent: pid };
+            }
+          }
+          decisions.push({ id, verdict: 'accept', ...nameOpt, ...meaningOpt, ...parentOpt, accept_items, reject_items });
+        }
+
+        if (!decisions.length) {
+          const { laterRows, hasLaterEdits } = collectLaterEdits();
+          if (hasLaterEdits) {
+            this.reviewDrafts.set(noticeKey, { rows: laterRows });
+            this.notices.set(noticeKey, { kind: 'info', text: 'Nothing decided yet; your edits are kept.' });
+          } else {
+            this.notices.set(noticeKey, { kind: 'info', text: 'No decisions selected (all left for later).' });
+          }
+          return redirect(back);
+        }
+
+        const r = await call('idea', { action: 'decide', ideas: decisions });
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          this.reviewDrafts.set(noticeKey, { rows: draftRows });
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not save decisions.', call) });
+          return redirect(back);
+        }
+        const ans = r.data as IdeaOps['decide']['answer'];
+        const { laterRows, hasLaterEdits } = collectLaterEdits();
+        if (hasLaterEdits) this.reviewDrafts.set(noticeKey, { rows: laterRows });
+        const parts: string[] = [];
+        if (ans.accepted?.length) parts.push(`${ans.accepted.length} accepted`);
+        if (ans.joined?.length) parts.push(`${ans.joined.length} joined`);
+        if (ans.rejected?.length) parts.push(`${ans.rejected.length} rejected`);
+        if (topLevelChildren > 0) parts.push(`${topLevelChildren} child ${topLevelChildren === 1 ? 'idea' : 'ideas'} saved at top level (proposed parent not accepted)`);
+        if (ans.skipped > 0) parts.push(`${ans.skipped} ${ans.skipped === 1 ? 'document' : 'documents'} skipped (no longer visible)`);
+        this.notices.set(noticeKey, { kind: 'info', text: `Saved: ${parts.join(' · ') || 'done'}.` });
+        return redirect(back);
+      }
       if (path === '/ideas/suggestions') {
         const action = v('action') === 'reject' ? 'reject' : 'accept';
         const back = safeLocalBack(v('back'), '/ideas/suggestions');
@@ -679,8 +880,9 @@ export class WebUi {
       };
       const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || activeIdeaId !== null || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
       const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-expand" data-mmx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
+      const ideasProposalsCount = await getProposalsCount();
       const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
-        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId }) +
+        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId, ideasProposalsCount }) +
         expandBtn +
         `<div class="mmx-feed-main">` +
         noticeHtml +
@@ -715,16 +917,53 @@ export class WebUi {
       const state: 'final' | 'archived' = url.searchParams.get('state') === 'archived' ? 'archived' : 'final';
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
-      const [r, stRes] = await Promise.all([
+      const [r, stRes, proposalsCount, runRes] = await Promise.all([
         call('ideas', { since: period, sort, state, limit: pageSize, offset: (pageNum - 1) * pageSize }),
         isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        getProposalsCount(),
+        isAdmin ? call('idea', { action: 'suggest-status' }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
       if (!r.ok) return err(r);
       const data = r.data as IdeaOps['ideas']['answer'];
       const hasNext = (pageNum - 1) * pageSize + data.ideas.length < data.total;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
       const suggestionsCount = stRes.ok && typeof (stRes.data as any)?.idea_suggestions === 'number' ? (stRes.data as any).idea_suggestions : 0;
-      return P('Ideas', ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount }), 200, '/ideas', true);
+      const runStatus = runRes.ok ? (runRes.data as IdeaRunStatus | IdeaRunBusy) : null;
+      let doneRunNotice: string | null = null;
+      if (runStatus && runStatus.state === 'done' && runStatus.run !== null) {
+        const failedDocs = Number(runStatus.documents?.topics?.failed ?? 0) + Number(runStatus.documents?.checking?.failed ?? 0);
+        const emptyNew = (runStatus.suggested ?? 0) === 0 && (runStatus.added_to_final ?? 0) === 0;
+        if ((emptyNew || failedDocs > 0) && this.seenEmptyRuns.get(noticeKey) !== runStatus.run) {
+          this.seenEmptyRuns.set(noticeKey, runStatus.run);
+          if (emptyNew && failedDocs > 0) {
+            doneRunNotice = `The last suggestion run found no new ideas (${failedDocs} ${failedDocs === 1 ? 'document' : 'documents'} failed and ${failedDocs === 1 ? 'was' : 'were'} left out).`;
+          } else if (emptyNew) {
+            doneRunNotice = 'The last suggestion run found no new ideas.';
+          } else {
+            doneRunNotice = `The last suggestion run finished with ${failedDocs} failed ${failedDocs === 1 ? 'document' : 'documents'} (left out).`;
+          }
+        }
+      }
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, '/ideas');
+      return P('Ideas', noticeHtml + ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount, proposalsCount, runStatus, doneRunNotice, form: isAdmin ? form : undefined }), 200, '/ideas', true);
+    }
+    if (path === '/ideas/review') {
+      const pageSize = 200;
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const [r, allRes] = await Promise.all([
+        call('idea', { action: 'proposals', limit: pageSize, offset: (pageNum - 1) * pageSize }),
+        call('ideas', { state: 'final', limit: 500 }),
+      ]);
+      if (!r.ok) return err(r);
+      const data = r.data as IdeaOps['proposals']['answer'];
+      const existingIdeas: IdeaBrief[] = allRes.ok ? (allRes.data as IdeaOps['ideas']['answer']).ideas : [];
+      const draft = this.reviewDrafts.get(noticeKey) ?? null;
+      if (draft) this.reviewDrafts.delete(noticeKey);
+      const backUrl = pageNum > 1 ? `/ideas/review?page=${pageNum}` : '/ideas/review';
+      const hasNext = (pageNum - 1) * pageSize + data.proposals.length < data.total;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas/review', { page: pageNum, pageSize, count: data.proposals.length, hasNext, total: data.total }, pos);
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, backUrl);
+      return P('Suggested ideas', noticeHtml + ideaReviewView(data, existingIdeas, form, draft, { backUrl, pager, pageSize }), 200, '/ideas', false);
     }
     if (path === '/ideas/suggestions') {
       const ideaParam = url.searchParams.get('idea');
@@ -1164,6 +1403,7 @@ function facetPanel(
     ideasTopPeriod?: IdeaPeriod;
     ideasNewPeriod?: IdeaPeriod;
     activeIdeaId?: number | null;
+    ideasProposalsCount?: number;
   },
 ): string {
   const renderSection = (
@@ -1289,9 +1529,16 @@ function facetPanel(
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
   const routeItems = facets.routes.map(b => ({ value: b.name, label: routeLabel(b.name), count: b.count }));
   const allTagsFooter = `<li><a href="/tags" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all tags">All tags →</a></li>`;
-  const allIdeasFooter = `<li><a href="/ideas" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all ideas">All ideas →</a></li>`;
+  const pendingIdeasLine = opts.ideasProposalsCount && opts.ideasProposalsCount > 0
+    ? `<li><a href="/ideas/review" class="mmx-facet-link text-primary small"><span class="mmx-facet-label d-inline-flex align-items-center gap-1">${icon('bulb')}<span>Suggested ideas</span></span><span class="mmx-facet-count">${opts.ideasProposalsCount}</span></a></li>`
+    : '';
+  const allIdeasFooter = `${pendingIdeasLine}<li><a href="/ideas" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all ideas">All ideas →</a></li>`;
+  const pendingOnlyIdeasSec = !opts.ideasTop?.any_ideas && pendingIdeasLine
+    ? `<details class="mmx-facet-sec" data-mmx-sec="topIdeas" open><summary><span>Ideas</span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${pendingIdeasLine}</ul></details>`
+    : '';
 
   const body = renderSection('category', 'Category', 'category', catItems) +
+    pendingOnlyIdeasSec +
     renderIdeaSection('topIdeas', 'itop', 'Top ideas', 'ideas_top', opts.ideasTopPeriod ?? 'all', opts.ideasTopPeriod ?? 'all', opts.ideasTop, allIdeasFooter) +
     renderIdeaSection('newIdeas', 'inew', 'New ideas', 'ideas_new', opts.ideasNewPeriod ?? '3m', 'all', opts.ideasNew) +
     renderTagSection('topTags', 'top', 'Top tags', '3m', facets.topTags ?? [], allTagsFooter) +
@@ -2301,7 +2548,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; theme?: ResolvedTheme; back?: string; setCookie?: string | string[] } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; ideaProposalsCount?: number; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; theme?: ResolvedTheme; back?: string; setCookie?: string | string[] } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
   const showConfirm = who?.role === 'admin' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0;
@@ -2315,7 +2562,12 @@ function page(
   const mobileSettingsList = settingsNavFor(who);
   const mobileSettings = mobileSettingsList.length
     ? `<li class="nav-item d-md-none mt-2"><span class="dropdown-header px-0">Settings</span></li>` +
-      mobileSettingsList.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
+      mobileSettingsList.map(n => {
+        const badge = n.href === '/ideas' && opts.ideaProposalsCount && opts.ideaProposalsCount > 0
+          ? ` <span class="badge bg-primary-lt text-primary ms-1">${opts.ideaProposalsCount}</span>`
+          : '';
+        return `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
+      }).join('')
     : '';
   const mobileFilters = opts.hasPanel
     ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mmx-panel-toggle aria-controls="mmx-facets-drawer">Filters</button></li>`
@@ -2329,7 +2581,7 @@ function page(
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
           <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
         </div>
-        ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl(), theme.pref, opts.back ?? '/') : ''}
+        ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl(), theme.pref, opts.back ?? '/', opts.ideaProposalsCount ?? 0) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileFilters}${mobileSettings}</ul></div>
       </div>
     </header>

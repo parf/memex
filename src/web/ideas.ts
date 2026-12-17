@@ -4,7 +4,7 @@ import { esc } from './rss.js';
 import { icon } from './icons.js';
 import { TIME_SCOPES, scopeInfo, type TimeScope } from '../core/scope.js';
 import { MAX_NAME, MAX_MEANING, MAX_QUOTE } from '../core/ideas.js';
-import type { IdeaBrief, IdeaDocument, IdeaOps, IdeaPeriod, IdeaSuggestion } from '../core/ideas-api.js';
+import type { IdeaBrief, IdeaDocument, IdeaOps, IdeaPeriod, IdeaProposal, IdeaRunBusy, IdeaRunStatus, IdeaSuggestion } from '../core/ideas-api.js';
 
 export interface IdeaChipItem { id: number; name: string }
 export interface AddIdeaDraft { name?: string; existing_id?: string; quote?: string; meaning?: string }
@@ -95,6 +95,10 @@ export interface IdeasDirectoryOpts {
   pager: (pos: 'top' | 'bottom') => string;
   pageSize: number;
   suggestionsCount?: number;
+  proposalsCount?: number;
+  runStatus?: IdeaRunStatus | IdeaRunBusy | null;
+  doneRunNotice?: string | null;
+  form?: () => string;
 }
 
 /** `/ideas` directory page: every final (or archived) idea with sentence, count, first & last added dates. */
@@ -110,20 +114,108 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
   const archHref = withParams(url, '/ideas', { state: o.state === 'archived' ? null : 'archived' });
   const archBtn = `<a href="${esc(archHref)}" class="btn btn-sm ${o.state === 'archived' ? 'btn-primary' : 'btn-outline-secondary'}"${o.state === 'archived' ? ' aria-current="true"' : ''}>Archived</a>`;
   const hasFilter = o.period !== 'all' || o.sort !== 'count' || o.state === 'archived';
+  const propLink = o.proposalsCount && o.proposalsCount > 0
+    ? `<a href="/ideas/review" class="btn btn-primary btn-sm">Suggested ideas (${o.proposalsCount})</a>`
+    : '';
   const sugLink = o.suggestionsCount && o.suggestionsCount > 0
     ? `<a href="/ideas/suggestions" class="btn btn-outline-primary btn-sm">Suggested documents (${o.suggestionsCount})</a>`
     : '';
+
+  const rs = o.runStatus ?? null;
+  const isWaiting = rs?.state === 'waiting';
+  const isRunning = rs?.state === 'confirmed';
+  const isBusy = rs?.state === 'busy';
+  const isFailed = rs?.state === 'failed' && !(rs as IdeaRunStatus).finished_at;
+  const isCapped = rs?.state === 'capped' && !(rs as IdeaRunStatus).finished_at;
+  // A cancelled waiting run (stopped with nothing spent or done) or a discarded run (finished_at set) shows only the normal button
+  const hasStoppedWork = (st: IdeaRunStatus) =>
+    Number(st.spent_usd ?? 0) > 0 || (st.documents?.topics?.done ?? 0) > 0 || (st.documents?.checking?.done ?? 0) > 0;
+  const isStopped = rs?.state === 'stopped' && !(rs as IdeaRunStatus).finished_at && hasStoppedWork(rs as IdeaRunStatus);
+  const suggestBtn = o.form && !isWaiting && !isRunning && !isBusy && !isFailed && !isCapped && !isStopped
+    ? `<form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-secondary btn-sm">Suggest ideas</button></form>`
+    : '';
+
+  const docsLeft = (st: IdeaRunStatus) => {
+    const t = st.documents?.topics?.open ?? 0;
+    const c = st.documents?.checking?.open ?? 0;
+    return st.phase === 'topics' ? t : st.phase === 'checking' ? c : Math.max(t, c);
+  };
+
+  let runBanner = '';
+  if (o.form && isWaiting && rs) {
+    const st = rs as IdeaRunStatus;
+    const res = st.resumes ? ' (resumes)' : '';
+    runBanner = `<div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+      <div><strong>Suggest ideas${res}:</strong> ${st.items} ${st.items === 1 ? 'document' : 'documents'} · ${esc(st.cost_label)}</div>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest/go" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-primary btn-sm">Start</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Cancel</button></form>
+      </div>
+    </div></div>`;
+  } else if (o.form && isRunning && rs) {
+    const st = rs as IdeaRunStatus;
+    const t = st.documents.topics;
+    const c = st.documents.checking;
+    const tFail = t.failed > 0 ? ` (${t.failed} failed)` : '';
+    const cFail = c.failed > 0 ? ` (${c.failed} failed)` : '';
+    const spent = Number(st.spent_usd ?? 0).toFixed(4);
+    runBanner = `<div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+      <div><strong>Suggesting ideas</strong> (${esc(st.phase ?? 'starting')}) · topics ${t.done}/${t.done + t.open}${tFail} · checking ${c.done}/${c.done + c.open}${cFail} · ${spent} USD</div>
+      <div class="d-flex align-items-center gap-2">
+        <a href="/ideas" class="btn btn-outline-secondary btn-sm">Refresh</a>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-danger btn-sm">Stop</button></form>
+      </div>
+    </div></div>`;
+  } else if (o.form && isFailed && rs) {
+    const st = rs as IdeaRunStatus;
+    const detail = st.error ? `: ${esc(st.error)}` : '';
+    const where = st.phase ? ` at ${esc(st.phase)}` : '';
+    runBanner = `<div class="alert alert-danger py-2 mb-3 small d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+      <div><strong>Suggest ideas failed${where}</strong>${detail}</div>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-danger btn-sm">Continue</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Discard</button></form>
+      </div>
+    </div>`;
+  } else if (o.form && isCapped && rs) {
+    const st = rs as IdeaRunStatus;
+    const left = docsLeft(st);
+    runBanner = `<div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+      <div><strong>Stopped at the limit of ${esc(st.cost_label)}</strong>, ${left} ${left === 1 ? 'document' : 'documents'} left</div>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Continue</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Discard</button></form>
+      </div>
+    </div></div>`;
+  } else if (o.form && isStopped && rs) {
+    const st = rs as IdeaRunStatus;
+    const left = docsLeft(st);
+    const leftTxt = left > 0 ? `, ${left} ${left === 1 ? 'document' : 'documents'} left` : '';
+    runBanner = `<div class="card mb-3"><div class="card-body py-2 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+      <div><strong>Suggest ideas stopped</strong>${leftTxt}</div>
+      <div class="d-flex align-items-center gap-2">
+        <form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-primary btn-sm">Continue</button></form>
+        <form method=post action="/ideas/suggest/stop" class="memex-inline">${hidden(o.form())}<input type=hidden name=run value="${st.run}"><button class="btn btn-outline-secondary btn-sm">Discard</button></form>
+      </div>
+    </div></div>`;
+  } else if (isBusy) {
+    runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">Another idea suggestion run is currently in progress.</div>`;
+  } else if (o.doneRunNotice) {
+    runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">${esc(o.doneRunNotice)}</div>`;
+  }
 
   const topBar = `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div class="d-flex flex-wrap align-items-center gap-2">
       <div class="btn-group btn-group-sm" role="group" aria-label="Sort ideas">${sortBtns}</div>
       ${periodCtrl}
       ${archBtn}
+      ${propLink}
       ${sugLink}
+      ${suggestBtn}
       ${hasFilter ? `<a href="/ideas" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Reset</a>` : ''}
     </div>
     <span class="text-secondary small">${data.total} ${data.total === 1 ? 'idea' : 'ideas'}</span>
-  </div></div></div>`;
+  </div></div></div>${runBanner}`;
 
   const multiPage = data.total > o.pageSize;
   const topPager = multiPage ? o.pager('top') : '';
@@ -381,7 +473,13 @@ export function ideaSuggestionsCard(
       ? `<a href="/item/${s.item}" class="fw-medium text-reset">${esc(s.title)}</a>`
       : `<span class="text-secondary fst-italic">(held item)</span>`;
     const quoteHtml = s.quote ? `<blockquote class="mmx-idea-quote mb-0 mt-1">${esc(s.quote)}</blockquote>` : '';
-    const howLabel = s.how === 'name' ? 'has the name' : s.how === 'vector' ? 'similar' : s.how;
+    const howLabel = s.how === 'name'
+      ? 'has the name'
+      : s.how === 'vector'
+        ? 'similar'
+        : s.how === 'model'
+          ? 'read by the model'
+          : s.how;
     return `<label class="list-group-item d-flex align-items-start gap-2 mb-0">
       <input class="form-check-input mt-1 flex-none" type=checkbox name=pair value="${esc(val)}">
       <div class="flex-grow-1 min-w-0">
@@ -410,4 +508,156 @@ export function ideaSuggestionsCard(
       </div>
     </form>
   </div>`;
+}
+
+export interface IdeaReviewRowDraft {
+  verdict: 'accept' | 'reject' | 'later';
+  name: string;
+  meaning: string;
+  checkedDocs: Set<number>;
+  into: string;
+  parent: string;
+  error?: string;
+}
+
+export interface IdeaReviewDraft {
+  rows: Record<number, IdeaReviewRowDraft>;
+}
+
+/** `/ideas/review` ("Suggested ideas"): dense single-form review list for M37 proposals. */
+export function ideaReviewView(
+  data: IdeaOps['proposals']['answer'] | null | undefined,
+  existingIdeas: readonly IdeaBrief[],
+  form: () => string,
+  draft?: IdeaReviewDraft | null,
+  opts?: { backUrl?: string; pager?: (pos: 'top' | 'bottom') => string; pageSize?: number },
+): string {
+  const list = data?.proposals ?? [];
+  const total = data?.total ?? list.length;
+  const nav = `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>`;
+  if (!list.length) {
+    return `${nav}<div class="card"><div class="card-header"><h3 class="card-title mb-0">Suggested ideas</h3></div><div class="card-body text-secondary">No suggested ideas waiting for review.</div></div>`;
+  }
+
+  const finalJoinTargets = existingIdeas.filter(x => x.state === 'final');
+  const finalTopTargets = existingIdeas.filter(x => x.state === 'final' && !x.parent);
+  const suggestedTopTargets = list.filter(x => !x.parent);
+
+  const rowsHtml = list.map((p: IdeaProposal) => {
+    const d = draft?.rows[p.id];
+    const verdict = d?.verdict ?? 'later';
+    const nameVal = d ? d.name : p.name;
+    const meaningVal = d ? d.meaning : p.meaning;
+    const checkedDocs = d ? d.checkedDocs : new Set(p.documents.map(doc => doc.item));
+    const intoVal = d ? d.into : '';
+    const parentVal = d ? d.parent : (p.parent ? String(p.parent.id) : '');
+    const rowErr = d?.error;
+
+    const isChild = p.parent?.state === 'suggested';
+    const finalParentBadge = p.parent?.state === 'final'
+      ? `<span class="badge bg-secondary-lt text-secondary">in ${esc(p.parent.name)}</span>`
+      : '';
+    const whyBadge = p.why === 'own-note'
+      ? `<span class="badge bg-azure-lt text-azure">own note</span>`
+      : '';
+    const aliasSpan = p.other_names.length
+      ? `<span class="text-secondary small">also: ${esc(p.other_names.join(', '))}</span>`
+      : '';
+
+    const docRows = p.documents.map(doc => {
+      const checked = checkedDocs.has(doc.item);
+      const titleHtml = doc.title !== null
+        ? `<a href="/item/${doc.item}" class="fw-medium text-reset" target="_blank" rel="noopener">${esc(doc.title)}</a>`
+        : `<span class="text-secondary fst-italic">(held item)</span>`;
+      const ownTag = doc.own_note ? `<span class="badge bg-azure-lt text-azure">own note</span>` : '';
+      const quoteHtml = doc.quote ? `<blockquote class="mmx-idea-quote mb-0 mt-1">${esc(doc.quote)}</blockquote>` : '';
+      return `<label class="mmx-prop-doc">
+        <input class="form-check-input mt-1 flex-none" type=checkbox name="doc_${p.id}" value="${doc.item}"${checked ? ' checked' : ''}>
+        <div class="flex-grow-1 min-w-0">
+          <div class="d-flex flex-wrap align-items-center gap-2 small">
+            ${titleHtml}
+            <span class="text-secondary">${esc(String(doc.created_at).slice(0, 10))}</span>
+            ${ownTag}
+          </div>
+          ${quoteHtml}
+        </div>
+      </label>`;
+    }).join('');
+
+    const joinOpts = finalJoinTargets
+      .map(t => `<option value="${t.id}"${intoVal === String(t.id) ? ' selected' : ''}>${esc(t.name)}</option>`)
+      .join('');
+    const parentOpts = [
+      `<option value=""${parentVal === '' ? ' selected' : ''}>(Top level)</option>`,
+      ...suggestedTopTargets
+        .filter(t => t.id !== p.id)
+        .map(t => `<option value="${t.id}"${parentVal === String(t.id) ? ' selected' : ''}>${esc(t.name)} (suggested)</option>`),
+      ...finalTopTargets
+        .map(t => `<option value="${t.id}"${parentVal === String(t.id) ? ' selected' : ''}>${esc(t.name)}</option>`),
+    ].join('');
+
+    const openDocs = Boolean(rowErr);
+    const openMore = Boolean(intoVal) || (d !== undefined && parentVal !== (p.parent ? String(p.parent.id) : ''));
+
+    return `<div class="mmx-prop-row${isChild ? ' mmx-prop-child' : ''}" data-proposal-id="${p.id}">
+      <input type=hidden name="proposal_id" value="${p.id}">
+      <input type=hidden name="orig_docs_${p.id}" value="${p.documents.map(doc => doc.item).join(',')}">
+      <input type=hidden name="orig_name_${p.id}" value="${esc(p.name)}">
+      <input type=hidden name="orig_meaning_${p.id}" value="${esc(p.meaning)}">
+      <input type=hidden name="orig_parent_${p.id}" value="${p.parent ? `${p.parent.state}:${p.parent.id}` : ''}">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="flex-grow-1 min-w-0 d-flex flex-wrap align-items-center gap-2">
+          <span class="mmx-prop-name-wrap">
+            <input type=text name="name_${p.id}" class="mmx-prop-name" value="${esc(nameVal)}" maxlength="${MAX_NAME}" aria-label="Idea name">
+            <span class="mmx-prop-pencil" aria-hidden="true">${icon('pencil')}</span>
+          </span>
+          ${finalParentBadge}${whyBadge}${aliasSpan}
+        </div>
+        <div class="mmx-verdict" role="radiogroup" aria-label="Decision for ${esc(p.name)}">
+          <input type=radio id="v-${p.id}-a" name="verdict_${p.id}" value="accept"${verdict === 'accept' ? ' checked' : ''}><label for="v-${p.id}-a">Accept</label>
+          <input type=radio id="v-${p.id}-r" name="verdict_${p.id}" value="reject"${verdict === 'reject' ? ' checked' : ''}><label for="v-${p.id}-r">Reject</label>
+          <input type=radio id="v-${p.id}-l" name="verdict_${p.id}" value="later"${verdict === 'later' ? ' checked' : ''}><label for="v-${p.id}-l">Later</label>
+        </div>
+      </div>
+      ${rowErr ? `<div class="text-danger small mt-1" role="alert">${esc(rowErr)}</div>` : ''}
+      <div class="d-flex flex-wrap align-items-baseline gap-2 mt-1">
+        <textarea name="meaning_${p.id}" class="mmx-prop-meaning" rows="1" maxlength="${MAX_MEANING}" aria-label="Idea meaning">${esc(meaningVal)}</textarea>
+        <details class="mmx-prop-toggle"${openDocs ? ' open' : ''}>
+          <summary>${p.documents.length} ${p.documents.length === 1 ? 'document' : 'documents'} ▾</summary>
+          <div class="mmx-prop-docs-list">${docRows}</div>
+        </details>
+        <details class="mmx-prop-toggle"${openMore ? ' open' : ''}>
+          <summary>More…</summary>
+          <div class="mmx-prop-more-box d-flex flex-wrap align-items-center gap-3 small">
+            ${finalJoinTargets.length ? `<label class="d-inline-flex align-items-center gap-2 mb-0"><span class="text-secondary">Join into</span><select name="into_${p.id}" class="form-select form-select-sm w-auto"><option value="">(Keep as new idea)</option>${joinOpts}</select></label>` : ''}
+            <label class="d-inline-flex align-items-center gap-2 mb-0"><span class="text-secondary">Parent</span><select name="parent_${p.id}" class="form-select form-select-sm w-auto">${parentOpts}</select></label>
+          </div>
+        </details>
+      </div>
+    </div>`;
+  }).join('');
+
+  const backUrl = opts?.backUrl ?? '/ideas/review';
+  const multiPage = Boolean(opts?.pager && opts.pageSize && total > opts.pageSize);
+  const topPager = multiPage ? opts!.pager!('top') : '';
+  const bottomPager = multiPage ? opts!.pager!('bottom') : '';
+
+  return `${nav}${topPager}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''}>
+    ${hidden(form())}
+    <input type=hidden name=back value="${esc(backUrl)}">
+    <div class="card">
+      <div class="mmx-review-bar d-flex flex-nowrap align-items-center justify-content-between gap-2">
+        <h2 class="h4 mb-0 text-truncate">Suggested ideas (${total})</h2>
+        <div class="d-flex align-items-center gap-2 flex-none">
+          <span class="text-secondary small d-none d-sm-inline" data-mmx-review-count></span>
+          <button class="btn btn-primary btn-sm">Save</button>
+        </div>
+      </div>
+      <div>${rowsHtml}</div>
+      <div class="card-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <span class="text-secondary small">${list.length < total ? `Showing ${list.length} of ${total} suggested ideas` : `${total} suggested ${total === 1 ? 'idea' : 'ideas'}`}</span>
+        <button class="btn btn-primary btn-sm">Save</button>
+      </div>
+    </div>
+  </form>${bottomPager}`;
 }

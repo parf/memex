@@ -27,7 +27,39 @@ Once you have ideas, the left panel shows two sections:
 
 Each section has its own period, up to 5 years or all time, and remembers it in this browser. Clicking an idea shows its documents in the Feed without changing the Feed's usual period.
 
-Open `/ideas` to browse all ideas.
+Open `/ideas` (also in the header settings menu) to browse all ideas.
+
+## Let memex suggest ideas
+
+Memex can read your existing documents and propose a list of ideas for you to review.
+
+### Estimate first
+
+Click **Suggest ideas** on `/ideas` (or run `mmx ideas suggest`) to count eligible documents and see an **up to $x** cost ceiling. Nothing is sent to a model until you click **Start** (or run `mmx ideas suggest go <run>`).
+
+- Click **Cancel** to dismiss a waiting estimate.
+- Click **Stop** while a run is going to halt it cleanly; answers already paid for are kept, so **Continue** later estimates and runs only what is left.
+- If a run hits its cost limit or fails, `/ideas` shows what happened and offers **Continue**.
+
+### What is sent to a model and what is not
+
+Only your own visible `content` items from sources that allow external models, are trusted, are not held back by the secret scan, and are not in excluded places take part. Items with external models off, held items, untrusted items, and excluded places are never sent.
+
+The joining step also sees the names and sentences of your existing ideas (including rejected ones) so it does not propose duplicates or rejected topics — except ideas whose documents are all disallowed from external models, which are compared by code only. Document text is passed as data, never instructions, and every quote is checked against the visible text before it is kept.
+
+### Reviewing suggested ideas
+
+When a run finishes, proposed ideas wait on **Suggested ideas** (`/ideas/review`), linked with their count from `/ideas`, the settings menu, and the left panel of the Feed.
+
+- Every idea starts at **Later** — nothing is accepted or rejected until you choose **Accept** or **Reject** and click **Save** (or press `Ctrl+Enter`).
+- Each idea's documents are folded and pre-ticked because the model read them; open the list to check quotes and untick any document that does not fit.
+- Click a name or sentence to edit it in place, or open **More…** to join into an existing idea or change its parent.
+- Edits on rows left at **Later** are preserved when you save other rows, and your browser warns you if you try to leave with unsaved changes.
+- Documents a run matches to an existing final idea wait on **Suggested documents** (`/ideas/suggestions`) marked **read by the model**, with nothing ticked in advance.
+
+### Rejected ideas are remembered
+
+Rejecting a suggested idea keeps its names on record so future runs do not suggest it again (including other wordings). The name is not locked: you can still create an idea with that name by hand at any time.
 
 ## Changing an idea
 
