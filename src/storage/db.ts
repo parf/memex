@@ -14,6 +14,7 @@ import { Sources } from './sources.js';
 import { AccessRepo } from './access.js';
 import { Votes } from './votes.js';
 import { Groups } from './groups.js';
+import { Categories, setMeta } from './categories.js';
 
 export type Q = PGlite | Transaction;
 
@@ -27,6 +28,7 @@ export class Store {
   readonly access: AccessRepo;
   readonly votes: Votes;
   readonly groups: Groups;
+  readonly categories: Categories;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
@@ -38,6 +40,7 @@ export class Store {
     this.access = new AccessRepo(db);
     this.votes = new Votes(db);
     this.groups = new Groups(db);
+    this.categories = new Categories(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */
@@ -74,8 +77,9 @@ export class Store {
     return r.rows[0]?.value ?? null;
   }
 
-  async setMeta(key: string, value: string): Promise<void> {
-    await this.db.query(`insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`, [key, value]);
+  /** q: a transaction from tx(), to write the setting together with other writes. */
+  async setMeta(key: string, value: string, q: Q = this.db): Promise<void> {
+    await setMeta(q, key, value);
   }
 
   /** A dump made by the database itself (H56), never a copy of files under a running database. */

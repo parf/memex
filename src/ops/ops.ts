@@ -18,7 +18,7 @@ export async function backup(store: Store, dir: string, keep = 7): Promise<Backu
   const name = `memex-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')}.tar.gz`;
   const path = join(dir, name);
   writeFileSync(path, new Uint8Array(await dump.arrayBuffer()), { mode: 0o600 });
-  const items = (await store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n;
+  const items = await store.items.total();
   const size = statSync(path).size;
   const id = await store.access.addBackup(path, size, items);
   const old = readdirSync(dir).filter(f => /^memex-.*\.tar\.gz$/.test(f)).sort().reverse().slice(keep);
@@ -33,7 +33,7 @@ export async function checkBackup(store: Store): Promise<{ ok: boolean; items: n
   let items = -1;
   try {
     const r = await Store.fromDump(new Blob([new Uint8Array(readFileSync(b.path))]));
-    items = (await r.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n;
+    items = await r.items.total();
     await r.close();
   } catch { items = -1; }
   const ok = items === b.items;
@@ -51,15 +51,14 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   }));
   const [b] = await store.access.backups(1);
   // arrivals over the last week, and what the models cost per item that arrived (Ops.md)
-  const arrivals = (await store.db.query<{ day: string; source: string; items: number }>(`select created_at::date::text as day, source, count(*)::int as items
-    from items where created_at > now() - interval '7 days' group by 1,2 order by 1 desc, 2`)).rows;
-  const spent7 = (await store.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where at > now() - interval '7 days'`)).rows[0].s;
+  const arrivals = await store.items.arrivalsLastWeek();
+  const spent7 = await store.usage.spentLastWeek();
   const arrived7 = arrivals.reduce((n, a) => n + a.items, 0);
-  const failedIngest = (await store.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where at > now() - interval '1 day'`)).rows[0].n;
+  const failedIngest = await store.usage.failedIngestLastDay();
   const parked = await store.jobs.parked(10);
   const estimates = await store.sources.estimates();
-  const held_items = (await store.db.query<{ n: number }>(`select count(*)::int n from items where held and archived_at is null`)).rows[0].n;
-  const suggestions = (await store.db.query<{ n: number }>(`select count(*)::int n from items where extra->'research'->>'state' = 'suggested' and archived_at is null`)).rows[0].n;
+  const held_items = await store.items.heldCount();
+  const suggestions = await store.items.suggestedResearchCount();
   const parked_count = Number((base.jobs as any)?.failed ?? parked.length);
   return {
     ...base, sources, parked, estimates, held_items,

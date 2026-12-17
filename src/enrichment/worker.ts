@@ -104,8 +104,8 @@ export class Worker {
     const caps = this.o.stepCaps ?? {};
     const capped = Object.keys(caps).filter(k => this.steps.has(k));
     if (!capped.length) return all;
-    const r = await this.store.db.query<{ step: string; n: number }>(`select step, count(*)::int n from jobs where state='running' and step = any($1) group by step`, [capped]);
-    const full = new Set(r.rows.filter(x => Number(x.n) >= caps[x.step]).map(x => x.step));
+    const rows = await this.store.jobs.runningByStep(capped);
+    const full = new Set(rows.filter(x => Number(x.n) >= caps[x.step]).map(x => x.step));
     return all.filter(k => !full.has(k));
   }
 
@@ -168,7 +168,7 @@ export class Worker {
       }
       const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step) : true;
       if (ok === 'capped') {
-        await this.store.db.query(`update jobs set state='dropped', error='the run reached its estimate', updated_at=now() where id=$1`, [job.id]);
+        await this.store.jobs.dropCapped(job.id);
         this.o.log(`job ${job.id} ${job.step} dropped: the run reached its estimate`);
         return null;
       }

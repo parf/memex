@@ -98,6 +98,16 @@ export class Jobs {
     return (r.affectedRows ?? 0) > 0;
   }
 
+  /** Running jobs of the given steps, counted by step. */
+  async runningByStep(steps: string[]): Promise<{ step: string; n: number }[]> {
+    return (await this.db.query<{ step: string; n: number }>(`select step, count(*)::int n from jobs where state='running' and step = any($1) group by step`, [steps])).rows;
+  }
+
+  /** Drop a job whose run reached its estimate (any state). */
+  async dropCapped(id: number): Promise<void> {
+    await this.db.query(`update jobs set state='dropped', error='the run reached its estimate', updated_at=now() where id=$1`, [id]);
+  }
+
   async counts(): Promise<Record<string, number>> {
     const r = await this.db.query<{ state: string; n: number }>(`select state, count(*)::int n from jobs group by state`);
     const out: Record<string, number> = { ready: 0, running: 0, waiting: 0, failed: 0, done: 0 };

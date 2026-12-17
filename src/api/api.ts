@@ -2,7 +2,7 @@
 // `call(principal, op, args, surface)`; the API checks the principal's role and scope, runs the
 // operation through the subsystems, and writes an audit line for admin and research operations.
 // Error answers are short and never carry item content.
-import { BROKEN_PAGE_SQL, REPAIR_MARK } from '../connectors/pagetext.js';
+import { REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
 import { ROUTES, ROLES, type Role } from '../core/model.js';
@@ -24,7 +24,7 @@ import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, SUGGEST_CATEGORIES, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
 import { selectForSuggest, suggestInput, checkProposals, storedProposals, saveProposals, checkCategory, type SuggestMode } from '../core/suggest.js';
-import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
+import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, latestRunId, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
@@ -550,7 +550,7 @@ export class Api {
         // M30: the settings and the lists change together: no item keeps a category that no longer exists
         // (hidden and archived items too), and a failure leaves both as they were
         await store.tx(async tx => {
-          await tx.query(`insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`, [CATEGORIES_META_KEY, JSON.stringify(parsed.categories)]);
+          await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories), tx);
           await store.items.keepOnlyCategories(Object.keys(parsed.categories), tx);
         });
         const stopped = await stopActiveRuns(store, p.name);     // M31: a run made for the old list stops
@@ -591,7 +591,7 @@ export class Api {
       }
       case 'recatstatus': {
         const id = num(a, 'run', false) ?? (await activeRun(store))?.id
-          ?? Number((await store.db.query<{ id: number }>(`select id from estimates where source=$1 order by id desc limit 1`, [RECAT_SOURCE])).rows[0]?.id ?? 0);
+          ?? await latestRunId(store);
         const st = id ? await runStatus(store, id) : null;
         if (!st) throw new Bad('not-found', 'no re-categorize run');
         return st;
@@ -693,12 +693,7 @@ export class Api {
         // fetch-text: pages stored with the old fetch damage (escaped Markdown, tag fragments, one long line)
         // item: one page by id, whatever its text or mark (admin's explicit pick); still one refetch at a time
         const one = num(a, 'item', false);
-        const rows = (await store.db.query<{ id: number; source: string; queued: boolean }>(
-          `select i.id, i.source, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'refetch' and j.state in ('ready','running')) queued
-           from items i where i.archived_at is null and coalesce(i.url, '') ~ '^https?://' and ${one === undefined ? `${BROKEN_PAGE_SQL}
-             -- fetched again once already by this converter: a page may hold a literal \\* of its own; no second round
-             and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = '${REPAIR_MARK}')` : `i.kind = 'page' and i.id = $1`}
-           order by i.id`, one === undefined ? [] : [one])).rows;
+        const rows = await store.items.pagesToRepair(REPAIR_MARK, one);
         if (one !== undefined && !rows.length) throw new Bad('not-found', `no page ${one} to fetch again (a page with an http(s) address, not archived)`);
         const by: Record<string, number> = {};
         for (const r of rows) by[r.source] = (by[r.source] ?? 0) + 1;

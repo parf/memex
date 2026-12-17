@@ -215,9 +215,5 @@ export async function pageText(body: string, contentType: string | null): Promis
   return { title: '', text: tidy(body), content_type: contentType ?? 'text/plain' };
 }
 
-/** SQL (alias i): a page item whose text shows the old fetch damage: escaped Markdown, tag fragments, or one long line. */
-export const BROKEN_PAGE_SQL = `(i.kind = 'page' and (i.body ~ '\\\\[*_#]' or i.body ~* '</(a|p|div|span|li|ul|h[1-6])[[:space:]<]'
-  or (length(i.body) > 1500 and strpos(i.body, E'\\n') = 0) or i.body ~ '[^#\\n] #{2,6} [[:alnum:]*]'))`;
-
 /** The repair's marker on an original it fetched: a newer converter counts pages an older one repaired once more. */
 export const REPAIR_MARK = 'fetch-text@2';

@@ -80,6 +80,16 @@ export class Usage {
     return r.rows;
   }
 
+  /** What every model call of the last 7 days cost. */
+  async spentLastWeek(): Promise<number> {
+    return (await this.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where at > now() - interval '7 days'`)).rows[0].s;
+  }
+
+  /** Candidates that could not be ingested in the last day. */
+  async failedIngestLastDay(): Promise<number> {
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where at > now() - interval '1 day'`)).rows[0].n;
+  }
+
   /** A candidate that could not be ingested leaves a record, so the upstream can still be told "received" (H42). */
   async couldNotIngest(source: string, key: string | null, reason: string, messageId?: string | null): Promise<void> {
     await this.db.query(`insert into failed_ingest(source,source_key,reason,bus_message_id) values($1,$2,$3,$4)`, [source, key, reason.slice(0, 300), messageId ?? null]);

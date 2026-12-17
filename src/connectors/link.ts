@@ -39,8 +39,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
     async build(ctx) {
       const url = ctx.item.url ?? canonicalUrl(ctx.item.source_key);
       if (!url) return { skip: 'no address' };
-      const last = await ctx.store.db.query<{ meta: any }>(`select meta from originals where item_id=$1 order by id desc limit 1`, [ctx.item.id]);
-      const m = last.rows[0]?.meta ?? {};
+      const m = await ctx.store.items.latestOriginalMeta(ctx.item.id);
       return { url, etag: m.etag ?? null, last_modified: m.last_modified ?? null };
     },
     async refused(ctx, reason) {
@@ -114,8 +113,7 @@ export function refetchStep(o: { researchExecutor: string; maxOriginalBytes: num
       // the same text again: nothing to store, but this converter has seen the page; mark its newest original
       // so the repair does not count it again (meta only, no paid work)
       if (res.status === 'unchanged' && res.id === ctx.item.id)
-        await ctx.store.db.query(`update originals set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('repaired', $2::text)
-          where id = (select id from originals where item_id = $1 order by id desc limit 1)`, [ctx.item.id, REPAIR_MARK]);
+        await ctx.store.items.markLatestOriginalRepaired(ctx.item.id, REPAIR_MARK);
     },
   };
 }
