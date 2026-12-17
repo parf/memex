@@ -9,6 +9,8 @@
 - "Ideas should be presented as suggestions; checkboxes; once finalized they became (topic/category alike)"
 - "allow to add idea manually"
 - "add ideas to our web interface - same idea as with tags = BUT allow unlimited timeframe"
+- "identify unique(somewhat) concepts so i can grep it; for sure i do not need general concepts - we have categories for this. idea - is much more precise"
+- "более узкая тема(category) которую мы уловили" (a narrower topic, or category, that memex caught)
 - Non-obvious is measured against the world first, not against what parf knows.
 - One document is enough for an IDEA only if it is parf's own note ("only self"). Otherwise a second source is needed.
 
@@ -18,18 +20,28 @@ Everything below is 💬👾 the CEO agent's design from that discussion. parf h
 
 ## What it is
 
-| | Says | Example |
-| --- | --- | --- |
-| Category, tag | what field it is in | "databases" |
-| Subject ([gb-1](ideas-gbrain.md#gb-1)) | who or what it is about | GBrain, a product |
-| **IDEA** | **a claim or a technique one could disagree with** | "rewrite the summary, only append to the evidence" |
+**A narrow topic that memex caught in the documents, with a precise name one can grep.**
 
-Three tests: an expert could disagree with it; a model does not give it when asked the question without the document; it makes sense outside its document.
+| | Category | Tag | IDEA |
+| --- | --- | --- | --- |
+| Example | `ai` | `markdown` | `compiled truth`, `permission intersection` |
+| Width | very wide | wide | one particular mechanism, method or principle |
+| Comes from | a list made in advance | the summary | the text itself |
+| Documents | a large share of all | many | a few |
+
+It holds:
+
+- **a name**, copied exactly from a document;
+- **other names** for the same thing, also from the documents;
+- **a meaning**, one sentence;
+- **its documents**, each with the quote.
+
+Not an IDEA: a general term ("caching"), the name of a product, company or person ([core-4](Core.md#core-4)), and ordinary words that match unrelated texts.
 
 ## Life of an IDEA
 
-1. **Seed.** Analysis of a document writes down 0 to 3 thoughts, each with an exact quote. Zero is normal. Seeds are not shown.
-2. **Suggestion.** A seed from parf's own note, or the same thought in two independent sources. Copies and retellings of one source count once.
+1. **Seed.** Analysis of a document writes down 0 to 4 concepts, named exactly as in the text. Code checks that the name is there, and counts by plain search how many documents have it. Too many means it is general. Zero is normal. Seeds are not shown.
+2. **Suggestion.** A seed from parf's own note, or the same concept in two independent sources, under any of its names. Copies and retellings of one source count once.
 3. **Review.** A list with checkboxes: name, one sentence, documents with quotes. The name can be edited. It can use the Proposals folder that new categories already use.
 4. **Final.** Works like a category: filter, search, and new documents are matched to it. Before this it appears nowhere else.
 5. **Rejected.** Remembered, and not suggested again in other words.
@@ -38,31 +50,35 @@ Three tests: an expert could disagree with it; a model does not give it when ask
 
 **Private items:** an IDEA, its counts and its quotes must not reveal an item to someone who may not see it.
 
-## First trial, 2026-12-16
+## Trials, 2026-12-16
 
-50 documents (wiki pages and saved pages; no mail or chat), no code changed, about $0.12.
+**First: general thoughts. Wrong target.** 50 documents, $0.12. The model was asked to write each thought as a general sentence. Of 83 thoughts, 7 were shared by two sources and only 1 was not common. Generalizing removed what was precise.
+
+**Second: exact names. Works.** 136 wiki and saved pages, $0.11, no code changed.
 
 | Step | Left |
 | --- | --- |
-| Thoughts found | 83, from 44 of the 50 documents |
-| With an exact quote | 82 |
-| Groups of the same thought | 15 |
-| Groups with two independent sources after a strict check of quotes | 7 |
-| Of these, not fully covered by common answers | **1** |
-| From parf's notes, not fully covered | 6 of 12 |
+| Different terms found (36 pages had none) | 209 |
+| Present word for word in the document | all but 1 of 213 |
+| Precise, by a stronger model | 47 |
+| Removed as general / a product or option name / ordinary words | 79 / 47 / 36 |
+| Precise and in at most 6 documents | **46** |
+| Of these, in two or more documents | 7 |
+
+Examples: compiled truth, commit-boundary context compaction, gap-aware synthesis, two-axis memory, Efraimidis–Spirakis key, deny > ask > allow, TTL'd event keys + last-ID per client.
 
 What it taught:
 
-- **The filter is needed.** Without it there would be 80 suggestions, most of them ordinary.
-- **Grouping makes thoughts bland.** One sentence that is true of two documents loses what was sharp in each. Keep the sharpest original wording as the IDEA and match others to it.
-- **The blind test is not settled.** It rejected "knowledge must outlive any AI model", which may be right. It also kept plain engineering choices. "Not in the common answers" is not the same as "interesting". parf's marks must decide how strict it is.
-- **The documents matter.** Most were descriptions of tools, written by an agent. Essays, talks and parf's own notes should hold more.
+- **Other names are necessary.** "RRF" was found in 4 documents and "Reciprocal Rank Fusion" in 3 others. It is one concept in 7 documents, and neither search finds them all.
+- **Two sources is a strict rule.** 39 of 46 are in one document only. Such concepts could be kept as seeds and found by search, without being suggested.
+- **The model cannot tell whose idea it is.** It marked two concepts of another project as parf's own. Use the place of the document (his notes) and not the model's opinion.
+- **Some are known terms of a field** (BM25F, Elm Architecture). They are precise and can be grepped, but not new. Whether they count is idea-q7.
 
 ## Next
 
-1. parf marks the list from the trial: strong or banal.
-2. Second trial with his marks as examples, the sharpest wording kept, and more of his own notes.
-3. Build only if he finds most of the second list worth a checkbox.
+1. parf marks the 46.
+2. Join the different names of one concept, and look for each name in all documents.
+3. Then decide on building the automatic part.
 
 ## Later ideas
 
@@ -75,5 +91,6 @@ What it taught:
 
 ## Open
 
-- ❓ **idea-q5** Claims only, or techniques too? The trial took both.
+- ✅ **idea-q5** Claims or techniques? Neither as such: a precise named concept (parf, 2026-12-16).
+- ❓ **idea-q7** Does a precise but well-known term (BM25F) count, or only what is new? Suggestion: it counts, ranked below the rare ones.
 - ❓ **idea-q6** Is a final IDEA private to its owner or visible to the team? Suggestion: private until shared.
