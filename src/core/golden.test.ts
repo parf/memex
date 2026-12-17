@@ -367,3 +367,30 @@ test('two golden starts at the same moment: exactly one starts, and the refused 
     expect(runs.map((r: any) => [r.id, r.state])).toEqual([[run, 'complete']]);
   }
 });
+
+test('a search query that expects nothing is not scored, makes no call and costs nothing; its position is named', async () => {
+  const x = await setup({ embed: true });
+  const enc = (s: string) => new TextEncoder().encode(s);
+  await ingest(x.store, { kind: 'note', source: 'note', sourceKey: 'k1', title: 'oolong brewing', text: 'oolong brewing', original: enc('o') }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: true }, { maxOriginalBytes: 1e6 });
+  const set = { name: 'mixed', queries: [{ q: 'free one', expect: [] }, { q: 'oolong brewing', expect: ['k1'] }, { q: 'zebra words', expect: ['k2'] }, { q: 'free two', expect: [] }] };
+  const dry = await x.call({ action: 'run', kind: 'search', set });
+  expect(dry).toMatchObject({ go: false, calls: 2 });
+  expect(dry.estimate_usd).toBeCloseTo(0.0002, 6);
+  const run = await x.call({ action: 'run', kind: 'search', set, go: true });
+  expect(run.scores).toMatchObject({ queries: 2, recallAt10: 0.5, mrr: 0.5, unscored: [1, 4], pass: false });
+  expect(run.scores.note).toContain('2 queries expect nothing and are not scored (positions 1, 4)');
+  expect(run.misses).toEqual([{ position: 3, found: 0, of: 1 }]);
+  expect(run.cost_usd).toBeCloseTo(0.0002, 6);
+  expect((await x.call({ action: 'history' })).runs[0].scores.unscored).toEqual([1, 4]);
+  expect(format('golden', { runs: [run] })).toContain('positions 1, 4');
+});
+
+test('a search set where no query expects anything: no call, no score, no pass or fail', async () => {
+  const x = await setup({ embed: true });
+  const set = { name: 'empty', queries: [{ q: 'a', expect: [] }, { q: 'b', expect: [] }] };
+  expect(await x.call({ action: 'run', kind: 'search', set })).toMatchObject({ calls: 0, estimate_usd: 0 });
+  const run = await x.call({ action: 'run', kind: 'search', set, go: true });
+  expect(run).toMatchObject({ state: 'complete', scores: { queries: 0, recallAt10: null, mrr: null, unscored: [1, 2], pass: null } });
+  expect(Number(run.cost_usd)).toBe(0);
+  expect(format('golden', { runs: [run] })).toContain('no verdict');
+});
