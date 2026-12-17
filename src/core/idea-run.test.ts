@@ -5,7 +5,7 @@ import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
 import { ingest } from '../ingest/ingest';
 import type { Principal } from './model';
-import { nameProblem, checkTopics, checkList, checkFit, pickPairs, assemble, type Node, type Fit, type DocInfo } from './idea-rules';
+import { nameProblem, checkTopics, checkList, checkFit, pickPairs, singular, assemble, type Node, type Fit, type DocInfo } from './idea-rules';
 import { suggest, advance, runInline, statusOf, type ModelCall, type IdeaRunSettings, type RunDeps } from './idea-run';
 
 const R = { categories: new Set(['ai', 'software', 'business']) };
@@ -488,7 +488,7 @@ test('a purge or an end during the joining call: its answer is thrown away (the 
 test('a purge or a stop during the pairs call: nothing is stored, the run is not done', async () => {
   const x = await setup();
   const a = await x.doc('A', 'hybrid search one');
-  await x.doc('B', 'hybrid search two and hybrid search systems');
+  await x.doc('B', 'hybrid search two and durable job queues');
   const run = await start(x);
   const base = x.deps({ 'idea-join': () => JSON.stringify({ topics: [{ name: 'hybrid search', meaning: 'm', aka: [] }, { name: 'hybrid search systems', meaning: 'n', aka: [] }] }) });
   const call = base.call;
@@ -644,4 +644,39 @@ test('Discard (end): finished_at set, list and pairs emptied, step-3 answers red
   await x.drive(x.deps());
   expect(x.log.filter(l => l.purpose === 'idea-topics').length).toBe(0);
   expect((await x.store.ideaRuns.get(next.run))!.phase).toBe('done');
+});
+
+test('pairs: a plain plural is the same word ("terminal widgets" and "widget harnesses"); class, redis, analysis stay', () => {
+  expect(['agents', 'libraries', 'queues', 'class', 'redis', 'analysis', 'bus', 'keys'].map(singular)).toEqual(['agent', 'library', 'queue', 'class', 'redis', 'analysis', 'bus', 'key']);
+  const nodes = [node(['terminal widget tools'], [1, 2, 3]), node(['widgets tool harnesses'], [4, 5, 6])];
+  expect(pickPairs(nodes)).toEqual([{ a: 0, b: 1, common: 0 }]);
+  expect(pickPairs([node(['terminal widget'], [1]), node(['widget harness'], [2])])).toEqual([]);
+});
+
+test('an own note alone carrying three or more suggestions carries none; with a second document a topic stays', () => {
+  const nodes = [node(['alpha topic'], []), node(['beta topic'], []), node(['gamma topic'], []), node(['delta topic'], [])];
+  const d: Record<string, number> = {};
+  const a = assemble(nodes, fitsOf({ 9: [0, 1, 2, 3], 5: [3], 6: [3] }), info([[9, 9, true], [5, 5, false], [6, 6, false]]), [], new Map(), new Set(), d);
+  expect(a.proposals.map(p => p.name)).toEqual(['delta topic']);
+  expect(d['note lists many things']).toBe(3);
+  const two = assemble(nodes.slice(0, 2), fitsOf({ 9: [0, 1] }), info([[9, 9, true]]), [], new Map(), new Set(), {});
+  expect(two.proposals.map(p => p.why)).toEqual(['own-note', 'own-note']);
+});
+
+test('the result keeps what the duplicates step answered, counts only', async () => {
+  const x = await setup();
+  await x.doc('A', 'hybrid search one and durable job queues');
+  await x.doc('B', 'hybrid search two and durable job queues');
+  const run = await start(x);
+  const d = x.deps({ 'idea-pairs': () => JSON.stringify({ pairs: [] }) });
+  await x.drive(d);
+  const st: any = await statusOf(x.store, S, (await x.store.ideaRuns.get(run))!);
+  expect(st.pairs).toEqual({ asked: 1, same: 0, part: 0, different: 0, not_answered: 1 });
+  const y = await setup();
+  await y.doc('A', 'hybrid search one and durable job queues');
+  await y.doc('B', 'hybrid search two and durable job queues');
+  const run2 = await start(y);
+  await y.drive(y.deps({ 'idea-pairs': () => JSON.stringify({ pairs: [{ n: 0, verdict: 'different' }] }) }));
+  expect(((await statusOf(y.store, S, (await y.store.ideaRuns.get(run2))!)) as any).pairs).toEqual({ asked: 1, same: 0, part: 0, different: 1, not_answered: 0 });
+  expect(JSON.stringify((await y.store.ideaRuns.get(run2))!.result.pairs)).not.toContain('hybrid');
 });

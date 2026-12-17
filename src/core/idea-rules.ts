@@ -125,9 +125,16 @@ export interface Node { key: string; names: string[]; meaning: string; docs: Set
 export interface Pair { a: number; b: number; common: number }
 
 /** Code picks the candidates (as in the trial): many common documents, or two words of a name in common. */
+/** A plain English plural folded to its singular (agents → agent, libraries → library); "class", "redis", "analysis" stay. */
+export function singular(w: string): string {
+  if (w.length > 4 && w.endsWith('ies')) return w.slice(0, -3) + 'y';
+  if (w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w)) return w.slice(0, -1);
+  return w;
+}
+
 export function pickPairs(nodes: Node[]): Pair[] {
   const out: Pair[] = [];
-  const words = (x: Node) => new Set(x.names.flatMap(n => n.split(' ').filter(w => w.length > 2)));
+  const words = (x: Node) => new Set(x.names.flatMap(n => n.split(' ').filter(w => w.length > 2).map(singular)));
   for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
     const A = nodes[i], B = nodes[j];
     if (A.idea && B.idea) continue;                                   // two known IDEAs: later (final against final)
@@ -217,6 +224,18 @@ export function assemble(nodes: Node[], fits: Map<number, Fit[]>, docs: Map<numb
   }
   const out: Assembled = { proposals: [], add: [], dropped: d };
   const indexOf = new Map<number, number>();
+  // an own note that alone would carry three or more suggestions lists many things (an archive page): it carries none
+  const alone = new Map<number, number>();
+  const noteOf = (i: number): number | null => {
+    const m = per.get(i) ?? new Map();
+    const groups = new Set([...m.keys()].map(x => docs.get(x)?.group ?? x));
+    if (nodes[i].idea || groups.size !== 1) return null;
+    return [...groups][0] as number;
+  };
+  for (let i = 0; i < N; i++) if (root(i) === i) {
+    const g = noteOf(i);
+    if (g !== null && [...(per.get(i) ?? new Map()).keys()].some(x => docs.get(x)?.own)) alone.set(g, (alone.get(g) ?? 0) + 1);
+  }
   for (let i = 0; i < N; i++) {
     if (root(i) !== i) continue;
     const m = per.get(i) ?? new Map();
@@ -228,6 +247,7 @@ export function assemble(nodes: Node[], fits: Map<number, Fit[]>, docs: Map<numb
     const groups = new Set([...m.keys()].map(x => docs.get(x)?.group ?? x));
     const own = [...m.keys()].some(x => docs.get(x)?.own);
     if (groups.size < 2 && !own) { drop(d, m.size ? 'one source only (seed)' : 'no document'); continue; }
+    if (groups.size < 2 && (alone.get(noteOf(i)!) ?? 0) >= 3) { drop(d, 'note lists many things'); continue; }
     const names = [...new Set(nodes.filter((_, k) => root(k) === i).flatMap(x => x.names))];
     indexOf.set(i, out.proposals.length);
     out.proposals.push({ name: node.names[0], other_names: names.filter(n => n !== node.names[0]).slice(0, OTHER_NAMES_MAX), meaning: node.meaning,

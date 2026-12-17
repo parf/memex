@@ -217,7 +217,11 @@ async function finish(d: RunDeps, run: RunRow): Promise<Outcome> {
   for (const x of extra) if (!decided.has(`${x.idea}:${x.item}`)) a.add.push(x);
   const fresh = await store.ideaRuns.get(run.run);
   const spent = await store.ideaRuns.spent(fresh!);
-  if (!(await store.ideaRuns.storeSuggestions(run, a, { dropped: a.dropped }, spent))) return 'stopped';
+  // what the duplicates step answered: counts only
+  const vs = (verdicts ?? []) as [number, { verdict: string }][];
+  const count = (v: string) => vs.filter(([, x]) => x.verdict === v).length;
+  const pairCounts = { asked: pairs?.length ?? 0, same: count('same'), part: count('part'), different: count('different'), not_answered: (pairs?.length ?? 0) - vs.length };
+  if (!(await store.ideaRuns.storeSuggestions(run, a, { dropped: a.dropped, pairs: pairCounts }, spent))) return 'stopped';
   return 'done';
 }
 
@@ -329,6 +333,7 @@ export async function statusOf(store: Store, s: IdeaRunSettings, run: RunRow, ex
     ...(extra.resumes ? { resumes: true as const } : {}),
     documents: { topics: of('idea-topics'), checking: of('idea-check') },
     ...(done ? { suggested: Number(res.suggested ?? 0), added_to_final: Number(res.added_to_final ?? 0), dropped: res.dropped ?? {} } : {}),
+    ...(done && res.pairs ? { pairs: res.pairs } : {}),
     ...(run.error ? { error: run.error } : {}),
     ...(run.join_call ? { join_call: run.join_call } : {}),
     ...(run.state === 'waiting' ? { confirm: `idea suggest-go run=${run.run}` } : {}),

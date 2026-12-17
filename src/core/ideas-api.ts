@@ -233,7 +233,8 @@ export interface IdeaRunStatus {
   documents: { topics: { done: number; open: number; failed: number }; checking: { done: number; open: number; failed: number } };
   suggested?: number;                     // done: IDEAs stored as suggestions
   added_to_final?: number;                // done: documents suggested under final IDEAs (M36 suggestions, how 'model', unticked)
-  dropped?: Record<string, number>;       // done: what code removed, by reason (category, product tag, too long, rejected name, unknown number, …)
+  dropped?: Record<string, number>;       // done: what code removed, by reason (category, too long, rejected name, unknown number, note lists many things, …)
+  pairs?: { asked: number; same: number; part: number; different: number; not_answered: number };   // done: the duplicates step, counts only
   error?: string;                         // failed: which step and why, ids only
   join_call?: { input_chars: number; output_chars: number; seconds: number };   // measured, after the joining call
   reason?: string; confirm?: string;      // waiting: the command for the go; too-many: why (reason) nothing was opened
