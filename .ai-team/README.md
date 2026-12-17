@@ -7,7 +7,7 @@ sessions; each agent also needs these role instructions in its working context.
 ## Roles
 
 Role instructions: [CEO](ceo.md), [CTO](cto.md), [W1](w1.md), [W2](w2.md), [W3](w3.md),
-[W-API](w-api.md), [Review](review.md). Every role follows [shared instructions](common.md).
+[W-API](w-api.md), [Review](review.md), [Astra](astra.md). Every role follows [shared instructions](common.md).
 
 Each role's account is set in [roster](roster); `start-agents.sh -r` shows it with usage and holds.
 
@@ -22,6 +22,7 @@ Each role's account is set in [roster](roster); `start-agents.sh -r` shows it wi
 | `#mx/w5` | Implementation worker. |
 | `#mx/w-api` | Implementation worker on OpenCode with the Claude Platform API: paid credit, for well-scoped tasks. |
 | `#mx/review` | Independent read-only review of a specified revision, on OpenCode with the GLM coding plan. |
+| `#mx/astra` | Makes text easy to read; text only, no files. Codex on `gpt-6.3-astra`. |
 
 Accounts follow the shared usage policy in [cto.md](cto.md#usage-and-workload-control). GLM is used for review only, never for implementation. `claude-api` is paid per token from a shared monthly credit,
 outside the subscription weights: CTO gives it bounded, well-specified tasks, mainly when subscription
@@ -44,7 +45,7 @@ account capacity.
 
 Each agent starts in its own directory: [ceo/](ceo/AGENTS.md), [cto/](cto/AGENTS.md),
 [w1/](w1/AGENTS.md), [w2/](w2/AGENTS.md), [w3/](w3/AGENTS.md), [w-api/](w-api/AGENTS.md),
-[review/](review/AGENTS.md).
+[review/](review/AGENTS.md), [astra/](astra/AGENTS.md).
 These are persistent context/memory homes, not implementation worktrees. Claude roles also have a
 `CLAUDE.md` entry point.
 
