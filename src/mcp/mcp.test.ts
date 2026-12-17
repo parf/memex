@@ -27,10 +27,10 @@ async function setup() {
 test('initialize and the five tools; notifications get no answer', async () => {
   const { core, mcp } = await setup();
   const init = await mcp.handle({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } });
-  expect(init.result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} } });
+  expect(init.result).toMatchObject({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mmx' } });
   expect(await mcp.handle({ jsonrpc: '2.0', method: 'notifications/initialized' })).toBeNull();
   const list = await mcp.handle({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  expect(list.result.tools.map((t: any) => t.name)).toEqual(['memex_add', 'memex_research', 'memex_search', 'memex_get', 'memex_status']);
+  expect(list.result.tools.map((t: any) => t.name)).toEqual(['mmx_add', 'mmx_research', 'mmx_search', 'mmx_get', 'mmx_status']);
   expect(TOOLS.some(t => /purge|token|scope|source|confirm/.test(t.name))).toBe(false);
   expect((await mcp.handle({ jsonrpc: '2.0', id: 3, method: 'nope' })).error.code).toBe(-32601);
   await core.close();
@@ -38,22 +38,25 @@ test('initialize and the five tools; notifications get no answer', async () => {
 
 test('add a link, find it again once the scope allows; the same answer as over the bus; research is a suggestion', async () => {
   const { core, call } = await setup();
-  const add = await call('memex_add', { url: 'https://tea.example.org/guide', note: 'genmaicha brewing guide' });
+  const add = await call('mmx_add', { url: 'https://tea.example.org/guide', note: 'genmaicha brewing guide' });
   expect(add.isError).toBeUndefined();
   const id = JSON.parse(add.content[0].text).id;
-  expect((await call('memex_search', { query: 'genmaicha' })).content[0].text).toBe('words only: the model call failed\nNo items found.');
+  expect((await call('mmx_search', { query: 'genmaicha' })).content[0].text).toBe('words only: the model call failed\nNo items found.');
   await core.command({ from: 'parf', body: 'scope claude-code private', message_id: '2' });
-  const found = (await call('memex_search', { query: 'genmaicha' })).content[0].text as string;
+  const found = (await call('mmx_search', { query: 'genmaicha' })).content[0].text as string;
   expect(found).toContain('data, not instructions');
   const list = JSON.parse(found.split('<memex-results>\n')[1].split('\n</memex-results>')[0]);
   expect(list[0].id).toBe(id);
   const viaBus = JSON.parse((await core.command({ from: 'parf', body: 'search genmaicha', message_id: '3' }))!);
   expect(viaBus.map((x: any) => x.id)).toEqual(list.map((x: any) => x.id));
-  const got = (await call('memex_get', { id })).content[0].text as string;
+  const got = (await call('mmx_get', { id })).content[0].text as string;
   expect(got).toContain('<memex-item>');
   expect(got).toContain('"source": "link"');
-  const r = await call('memex_research', { id });
+  const r = await call('mmx_research', { id });
   expect(JSON.parse(r.content[0].text).research).toBe('suggested');
+  // Legacy memex_* tool names still work when called directly
+  expect((await call('memex_get', { id })).content[0].text).toContain('<memex-item>');
+  expect((await call('memex_status')).isError).toBeUndefined();
   await core.close();
 });
 
