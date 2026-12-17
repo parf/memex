@@ -63,7 +63,7 @@ async function setup(o: { limit?: number; answers?: Record<string, any>; cost?: 
 }
 
 const small = (items: any[]) => ({ name: 'small', items });
-const it = (id: string, route: any, category: any, kind = 'note') => ({ id, kind, title: `Title ${id}`, text: `text of ${id}`, ...(route !== undefined ? { route } : {}), category });
+const it = (id: string, route: any, category: any, kind = 'note') => ({ id, kind: kind === 'link' ? 'page' : kind, ...(kind === 'link' ? { link: true } : {}), title: `Title ${id}`, text: `text of ${id}`, ...(route !== undefined ? { route } : {}), category });
 
 test('the repository set is valid, made up, and covers every route and every default category', () => {
   const s = itemSet(SET);
@@ -72,7 +72,10 @@ test('the repository set is valid, made up, and covers every route and every def
   for (const r of ['content', 'research-suggested', 'ignore']) expect(routes.has(r)).toBe(true);
   const cats = new Set(s.items.flatMap(i => [i.category!].flat()));
   for (const c of ['ai', 'software', 'business', 'health', 'home', 'science', 'news', 'other']) expect(cats.has(c)).toBe(true);
-  expect(s.items.some(i => i.kind === 'link')).toBe(true);
+  expect(s.items.some(i => i.link)).toBe(true);
+  // the kinds items are really stored with, so the model sees what triage would send
+  for (const i of s.items) expect(['note', 'mail', 'page', 'message']).toContain(i.kind);
+  expect(() => itemSet({ name: 'x', items: [{ id: 'a', kind: 'link', title: 't', text: 'u', category: 'ai' }] })).toThrow('kind page');
   // invented content only: example domains, no real hosts
   for (const m of JSON.stringify(SET).matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) expect(m[1]).toMatch(/(^|\.)example\.(com|org|net)$/);
 });
@@ -219,4 +222,55 @@ test('the triage executor answers golden_triage from the core only, through the 
   expect(ok.usage[0]).toMatchObject({ purpose: 'golden-triage', cost: 0.001, instruction: 'triage@2' });
   expect(await handleExecutorMessage('triage', '#memex@t', doors, { from: '#someone@t', body, message_id: '2' }, 'e')).toBe('error: only #memex sends jobs here');
   expect(JSON.parse((await handleExecutorMessage('enrich', '#memex@t', doors, { from: '#memex@t', body, message_id: '3' }, 'e'))!).ok).toBe(false);
+});
+
+test('two calls going at once never pass the daily limit together: room for one call makes exactly one', async () => {
+  const x = await setup({ limit: 0.003 });
+  await x.call({ action: 'run', kind: 'items', set: small([it('a', 'content', 'other'), it('b', 'content', 'other'), it('c', 'content', 'other')]), go: true });
+  await x.api.goldenRun;
+  expect(x.payloads).toHaveLength(1);
+  const run = (await x.call({ action: 'history' })).runs[0];
+  expect(run).toMatchObject({ state: 'incomplete', note: 'the daily limit is reached' });
+  expect(Number(run.cost_usd)).toBeLessThanOrEqual(0.003);
+});
+
+test('a search run stops at the daily limit: incomplete, scored on the queries that ran, no pass or fail', async () => {
+  const x = await setup({ embed: true, limit: 0.00025 });
+  const set = { name: 'q', queries: ['a', 'b', 'c', 'd'].map(q => ({ q, expect: ['k'] })) };
+  const run = await x.call({ action: 'run', kind: 'search', set, go: true });
+  expect(run).toMatchObject({ state: 'incomplete', note: 'the daily limit is reached' });
+  expect(run.scores.queries).toBe(2);
+  expect(run.scores.words_only).toEqual([]);
+  expect(run.scores.pass).toBeNull();
+});
+
+test('end to end: the CLI body through the core to the triage executor (fake model doors), recorded as golden usage, nothing stored', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const doors: any = { decide: async (model: string) => ({ answers: { route: { choice: 'note', probabilities: { note: 0.95 } }, category: { choice: 'software' } }, cost: 0.0015, model, messageId: 'd' }) };
+  const bus: CoreBus = {
+    send: async () => 'x',
+    call: async (to, body) => {
+      if (to !== S.triage) throw new Error(`no agent ${to}`);
+      return { body: (await handleExecutorMessage('triage', S.core, doors, { from: S.core, body, message_id: 'g' }, S.embedModel))!, messageId: 'g' };
+    },
+    bigfileGet: async () => new Uint8Array(),
+  };
+  const store = await db.open();
+  const core = await Core.open(S, bus, () => {}, store);
+  try {
+    const before = Number((await store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n);
+    const set = small([it('a', 'content', 'software'), it('b', 'ignore', 'other')]);
+    // what bin/memex-cli.ts sends for `memex golden items <file> --go`
+    const { cmd } = { cmd: { op: 'golden', args: { action: 'run', kind: 'items', set, go: true } } };
+    const started = JSON.parse((await core.command({ from: 'owner', body: JSON.stringify({ op: cmd.op, ...cmd.args }), message_id: 'c1' }))!);
+    expect(started).toMatchObject({ go: true, state: 'running', calls: 2 });
+    await core.api.goldenRun;
+    const run = (await store.golden.get(started.run))!;
+    expect(run).toMatchObject({ state: 'complete', model: S.triageModel, scores: { route: { cases: 2, correct: 0.5 }, category: { cases: 2, correct: 0.5 } } });
+    expect(Number(run.cost_usd)).toBeCloseTo(0.003, 6);
+    const usage = (await store.db.query<any>(`select purpose, item_id, cost_usd::float c from usage where purpose = 'golden-triage'`)).rows;
+    expect(usage).toHaveLength(2);
+    expect(usage.every((u: any) => u.item_id === null && u.c === 0.0015)).toBe(true);
+    expect(Number((await store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n)).toBe(before);
+  } finally { await core.close(); }
 });

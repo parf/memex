@@ -18,7 +18,8 @@ export const NO_THRESHOLD = 'no threshold agreed';
 export const GOLDEN_PARALLEL = 2;
 export const MAX_CASES = 500;
 
-export interface GoldenItem { id: string; kind: string; title: string; text: string; author?: string; route?: string | string[]; category?: string | string[] }
+/** kind is the kind an item is stored with (note, mail, page, message); a link is a page with link: true, scored for category only, as triage treats it. */
+export interface GoldenItem { id: string; kind: string; link?: boolean; title: string; text: string; author?: string; route?: string | string[]; category?: string | string[] }
 export interface GoldenItemSet { name: string; items: GoldenItem[] }
 export interface GoldenQuery { q: string; expect: string[] }
 export interface GoldenQuerySet { name: string; queries: GoldenQuery[] }
@@ -38,9 +39,10 @@ export function itemSet(v: unknown): GoldenItemSet {
     const at = `item ${i + 1}`;
     if (!x || !text(x.id, 80) || !text(x.kind, 20) || typeof x.title !== 'string' || !text(x.text, 20000)) throw new Error(`${at}: id, kind, title and text are required`);
     if (ids.has(x.id)) throw new Error(`${at}: id ${x.id} is used twice`);
+    if (x.kind === 'link') throw new Error(`${at}: a link is stored as kind page: give "kind": "page", "link": true`);
     ids.add(x.id);
     const routes = Array.isArray(x.route) ? x.route : [x.route];
-    if (x.kind !== 'link' && (!routes.length || !routes.every((r: unknown) => ROUTES.includes(r as string)))) throw new Error(`${at}: route is ${ROUTES.join(', ')} or a list of them`);
+    if (!x.link && (!routes.length || !routes.every((r: unknown) => ROUTES.includes(r as string)))) throw new Error(`${at}: route is ${ROUTES.join(', ')} or a list of them`);
     const cats = Array.isArray(x.category) ? x.category : [x.category];
     if (!cats.length || !cats.every((c: unknown) => text(c, 40))) throw new Error(`${at}: category is a name or a list of accepted names`);
   }
@@ -74,7 +76,7 @@ export function scoreItems(set: GoldenItemSet, outcomes: ItemOutcome[], missingC
   const routeMisses = routed.filter(o => !o.route!.expected.includes(o.route!.actual));
   const catd = outcomes.filter(o => o.category);
   const catMisses = catd.filter(o => !o.category!.actual || !o.category!.expected.includes(o.category!.actual));
-  const links = set.items.filter(i => i.kind === 'link').length;
+  const links = set.items.filter(i => i.link).length;
   const scores = {
     route: { correct: ratio(routed.length - routeMisses.length, routed.length), cases: routed.length, unclear: routeMisses.filter(o => o.route!.actual === 'unclear').length,
       threshold: NO_THRESHOLD, note: links ? `${links} link items are scored for category only (triage sets no route on a link)` : undefined },
@@ -104,22 +106,27 @@ export async function runItems(store: Store, run: number, set: GoldenItemSet, do
   const missing = [...new Set(set.items.flatMap(i => [i.category!].flat()).filter(c => !known.has(c)))].sort();
   const perCall = ESTIMATE_USD.triage ?? 0.002;
   const outcomes: ItemOutcome[] = [];
-  let cost = 0, stop: string | null = null, next = 0;
+  let cost = 0, stop: string | null = null, next = 0, inFlight = 0;
   const save = async () => { const { scores, misses } = scoreItems(set, outcomes, missing); await store.golden.progress(run, scores, misses, Number(cost.toFixed(6))); };
   const worker = async () => {
     while (!stop && next < set.items.length) {
       const it = set.items[next++];
-      if ((await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
+      // the calls still going are not in the record yet: count them against what is left, so two never pass the limit together
+      const others = inFlight++;     // counted before the await, so the other worker sees this call too
+      const left = await leftUsd();
+      if (stop) { inFlight--; break; }
+      if (left - others * perCall < perCall) { inFlight--; stop = 'the daily limit is reached'; break; }
       let r;
       try { r = await door.call(triagePayload({ kind: it.kind, author: it.author ?? '', title: it.title, body: it.text }, { maxModelChars: door.maxModelChars, triageModel: door.triageModel }, installed)); }
       catch (e) { stop = `a triage call failed (item ${it.id}): ${String((e as Error).message).slice(0, 160)}`; break; }
+      finally { inFlight--; }
       cost += Number(r.cost ?? 0);
       let d;
       try { d = triageDecision(r.result, DEFAULT_LABELS.route, installed, door.unclearBelow); }
       catch (e) { stop = `a triage answer was refused (item ${it.id}): ${String((e as Error).message).slice(0, 160)}`; break; }
       const accepted = [it.category!].flat().filter(c => known.has(c));
       outcomes.push({ id: it.id,
-        ...(it.kind !== 'link' ? { route: { expected: [it.route!].flat(), actual: d.route, label: d.label } } : {}),
+        ...(!it.link ? { route: { expected: [it.route!].flat(), actual: d.route, label: d.label } } : {}),
         ...(accepted.length ? { category: { expected: accepted, actual: d.category } } : {}) });
       await save();
     }
@@ -141,12 +148,16 @@ export function searchEstimate(set: GoldenQuerySet) {
  * Score a search set as the asking principal. A query whose vector could not be made (no embedder, the daily
  * limit, a failed call) ran on words only: its position is listed, as such a score is not comparable.
  */
-export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined) {
-  let recall = 0, mrr = 0;
+export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined, leftUsd?: () => Promise<number>) {
+  let recall = 0, mrr = 0, stop: string | null = null, ran = 0;
+  const perCall = ESTIMATE_USD.embed_query ?? 0.0001;
   const misses: { position: number; found: number; of: number }[] = [];
   const wordsOnly: number[] = [];
   let model: string | null = null;
   for (const [i, g] of set.queries.entries()) {
+    // the daily limit is checked before each query: past it a query would run on words only, so the run stops
+    if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
+    ran++;
     let vector = false;
     const wrapped: EmbedQuery | null = embed ? async (q, who) => { const v = await embed(q, who); if (v) { vector = true; model = v.model; } return v; } : null;
     const hits = await search(store, p, g.q, { limit: 10 }, wrapped);
@@ -159,15 +170,15 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     mrr += first >= 0 ? 1 / (first + 1) : 0;
     if (found < g.expect.length) misses.push({ position: i + 1, found, of: g.expect.length });
   }
-  const n = set.queries.length;
+  const n = Math.max(ran, 1);
   const recallAt10 = Math.round((recall / n) * 1000) / 1000, mrrV = Math.round((mrr / n) * 1000) / 1000;
   const scores = {
-    queries: n, recallAt10, mrr: mrrV, words_only: wordsOnly,
+    queries: ran, recallAt10, mrr: mrrV, words_only: wordsOnly,
     ...(wordsOnly.length ? { note: `${wordsOnly.length} of ${n} queries ran on words only (no query vector): this score is not comparable with a full one` } : {}),
     threshold: SEARCH_THRESHOLDS,
-    pass: !wordsOnly.length ? recallAt10 >= SEARCH_THRESHOLDS.recallAt10 && mrrV >= SEARCH_THRESHOLDS.mrr : null,
+    pass: !stop && !wordsOnly.length ? recallAt10 >= SEARCH_THRESHOLDS.recallAt10 && mrrV >= SEARCH_THRESHOLDS.mrr : null,
   };
-  return { scores, misses, model };
+  return { scores, misses, model, stop };
 }
 
 export const searchWeights = (w: SearchWeights = DEFAULT_WEIGHTS) => ({ ...w });

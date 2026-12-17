@@ -40,7 +40,7 @@ The `memex` command talks to your core (`MEMEX_CORE`, default `#memex`). Run `me
 - `memex categories proposals` / `accept <id> [name]` / `reject <id>` / `apply` — inspect and apply category proposals.
 - `memex resummarize --stale [--source s] [--limit n]` / `resummarize --sample <n> [--source s]` — re-summarize stale items or preview a sample.
 - `memex pages repair [go] [--item <id>]` — count or re-fetch pages stored with broken text.
-- `memex golden items <file> [--go]` — score a set of made-up items: the route and category the model gives each, against the expected ones. Without `--go` it shows the number of model calls and the cost ceiling; with `--go` it runs in the background within the daily limit and records the result.
+- `memex golden items <file> [--go]` — score a set of made-up items: the route and category the model gives each, against the expected ones. Without `--go` it shows the number of model calls and the cost ceiling; with `--go` it runs in the background within the daily limit and records the result. The set is `{"name", "items": [{id, kind, title, text, route, category}]}`; kind is the stored kind (note, mail, page, message), a link is a page with `"link": true` scored for category only, and a route or category may be a list of accepted answers. The repository's set is `golden/items.json`.
 - `memex golden search <file> [--go]` — score a set of search queries (`[{"q": …, "expect": [source keys]}]`): recall@10 and MRR, pass or fail against the agreed thresholds. Only the set's name and a hash are kept; a miss is shown by its position in the file.
 - `memex golden history [items|search]` — the recorded golden runs with their scores, model, instruction version and cost.
 

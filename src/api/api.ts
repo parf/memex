@@ -983,10 +983,10 @@ export class Api {
       const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null, weights: searchWeights(), by: p.name });
       const started = (await store.golden.get(run))!.started_at;
       try {
-        const r = await runSearch(store, p, queries!, this.embedFor(p));
+        const r = await runSearch(store, p, queries!, this.embedFor(p), async () => (await budget.state()).left_usd);
         await store.golden.progress(run, r.scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
         await store.golden.setModel(run, r.model);
-        await store.golden.finish(run, 'complete');
+        await store.golden.finish(run, r.stop ? 'incomplete' : 'complete', r.stop);
       } catch (e) {
         await store.golden.finish(run, 'incomplete', 'the run failed');
         throw e;
