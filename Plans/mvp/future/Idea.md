@@ -1,6 +1,6 @@
 # memex FUTURE: the IDEA
 
-🔑 parf's key idea for the future. Nothing is scheduled.
+🔑 parf's key idea for the future. Scheduled now: the web interface and IDEAs added by hand ([№M36](../TODO.md#M36), [№D58](../DECISIONS.md#D58)). Finding them automatically is not.
 
 ## What parf said (2026-12-16)
 
@@ -8,6 +8,7 @@
 - "idea (auto created by analyzing docs). self appearing non obvious (non common knowledge) concept that works as a tag with special meaning"
 - "Ideas should be presented as suggestions; checkboxes; once finalized they became (topic/category alike)"
 - "allow to add idea manually"
+- "add ideas to our web interface - same idea as with tags = BUT allow unlimited timeframe"
 - Non-obvious is measured against the world first, not against what parf knows.
 - One document is enough for an IDEA only if it is parf's own note ("only self"). Otherwise a second source is needed.
 
@@ -48,7 +49,7 @@ Three tests: an expert could disagree with it; a model does not give it when ask
 | Groups of the same thought | 15 |
 | Groups with two independent sources after a strict check of quotes | 7 |
 | Of these, not fully covered by common answers | **1** |
-| From parf's notes, not fully covered | 6 of 10 |
+| From parf's notes, not fully covered | 6 of 12 |
 
 What it taught:
 

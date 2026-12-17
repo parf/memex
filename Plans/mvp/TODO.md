@@ -264,6 +264,17 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Home: [Ops.md](Ops.md)
 
   - Status (CTO, 2026-12-09): [SETUP.md](../../SETUP.md) was followed from a clean clone by W5: install, build and tests work, and the gaps found are fixed (dev a16ca3b). Registration and the runner steps need the live bus and are not yet followed once.
+- [ ] M36 IDEAs in the web interface, added by hand <a id="M36"></a>
+  [№D58](DECISIONS.md#D58), background in [future/Idea.md](future/Idea.md). In the release after the one being prepared on 2026-12-16; not added to that one.
+  - **Panel:** a section "Ideas · all time" next to the tags, all time by default. Tags keep their 3 months and 2 weeks. The period can be narrowed on the ideas page. No section while there are no IDEAs.
+  - **Filter:** a click filters the feed over all dates. It combines with category, tags and search as tags do. An item shows its IDEAs, visibly different from tags.
+  - **Page `/ideas`:** every final IDEA with its sentence, number of items, first and last date, sorted by count, name or newest, like `/tags`. One IDEA's page shows its items with their quotes.
+  - **By hand:** "+ IDEA" on an item, with selected text as the quote, and `mmx idea "…"`. Final at once. Rename, join two, remove an item, archive.
+  - **Suggestions:** a review list with checkboxes in Proposals, for matching items of an IDEA now and for automatic IDEAs later. Nothing suggested appears in the feed, the panel or search before it is accepted; a rejection is remembered.
+  - **Matching:** existing items are found by the vectors already stored; a paid check follows the estimate rules.
+  - **Access:** counts, quotes and dates cover only the items the viewer may see. An IDEA is private to its owner until shared (💡, idea-q6).
+  - Done when: an IDEA made from a two-year-old item is in the panel and its click shows that item; a rejected suggestion does not return; a member sees no trace of a private item; smoke passes.
+
 ## Folders and asking the owner
 
 - [ ] M24 Junk, Unclear and Proposals; short chat messages joined; questions and a digest in the owner's chat <a id="M24"></a>
