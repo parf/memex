@@ -8,6 +8,7 @@ import type { Principal } from './model.js';
 import type { UsageEntry } from '../storage/usage.js';
 import { IDEA_PURPOSES, parsePlaces, type RunRow, type IdeaJobStep } from '../storage/idea-runs.js';
 import { normIdeaName } from '../storage/ideas.js';
+import { shows } from './shown.js';
 import { IDEA_TOPICS, IDEA_JOIN, IDEA_CHECK, IDEA_PAIRS, ESTIMATE_USD, id as instrId, type Instruction } from '../models/instructions.js';
 import { cut, InvalidModelOutput, mayCallModel } from '../models/guard.js';
 import { loadCategories } from './categories.js';
@@ -121,7 +122,7 @@ async function ownCall(d: RunDeps, run: RunRow, purpose: 'idea-join' | 'idea-pai
 /** Step 2: one call joins every document's topics into the list. */
 async function join(d: RunDeps, run: RunRow): Promise<Outcome> {
   const { store, settings: s } = d;
-  const answers = await store.ideaRuns.answers(run.run, 'idea-topics');
+  const answers = await store.ideaRuns.answers(run.run, 'idea-topics', topicsKey(s), false);
   // only documents still visible and allowed: one held or switched off since step 1 sends neither topics nor title
   const docs = (await store.ideaRuns.docs(run.principal, run.items)).filter(x => x.allowed);
   const own = new Set(run.own);
@@ -164,9 +165,13 @@ async function finish(d: RunDeps, run: RunRow): Promise<Outcome> {
   const list = run.list as StoredList;
   const docs = await store.ideaRuns.docs(run.principal, run.items);     // visibility again, as of now
   const allowed = new Map(docs.filter(x => x.allowed).map(x => [x.id, x]));
-  const fitsAll = await store.ideaRuns.answers(run.run, 'idea-check');
+  const fitsAll = await store.ideaRuns.answers(run.run, 'idea-check', checkKey(d.settings, list.hash), false);
   const fits = new Map<number, Fit[]>();
-  for (const [item, r] of fitsAll) if (allowed.has(item)) fits.set(item, r.topics ?? []);
+  // a quote is stored only if the document, as it is now, still shows it
+  for (const [item, r] of fitsAll) {
+    const doc = allowed.get(item);
+    if (doc) fits.set(item, ((r.topics ?? []) as Fit[]).map(f => ({ n: f.n, quote: f.quote && shows(doc, f.quote) ? f.quote : null })));
+  }
   const known = await store.ideaRuns.known(run.owner);
   const nodes: Node[] = list.nodes.map((n, i) => ({
     key: String(i), names: n.names, meaning: n.meaning, idea: n.idea,
@@ -177,7 +182,7 @@ async function finish(d: RunDeps, run: RunRow): Promise<Outcome> {
   for (const k of known) if (!k.out) for (const n of [k.name, ...k.others]) quiet.set(normIdeaName(n), { id: k.id, state: k.state });
   const dropped: Dropped = add({}, list.dropped ?? {});
   for (const r of fitsAll.values()) add(dropped, r.dropped ?? {});
-  for (const r of (await store.ideaRuns.answers(run.run, 'idea-topics')).values()) add(dropped, r.dropped ?? {});
+  for (const r of (await store.ideaRuns.answers(run.run, 'idea-topics', topicsKey(d.settings), false)).values()) add(dropped, r.dropped ?? {});
   const extra: { idea: number; item: number; quote: string | null }[] = [];
   for (const [i, n] of nodes.entries()) {
     if (n.idea) continue;
@@ -350,8 +355,9 @@ export async function suggest(store: Store, s: IdeaRunSettings, p: Principal, o:
   const open = await store.ideaRuns.unfinished(p.user);
   if (open) {
     // stopped, capped or failed: what is left, the ceiling = spent + the rest
-    const answered = open.phase === 'topics' ? await store.ideaRuns.answers(open.run, 'idea-topics')
-      : open.phase === 'checking' ? await store.ideaRuns.answers(open.run, 'idea-check') : new Map();
+    // what is answered validly now (same instruction, model, list and text): the rest is asked again
+    const answered = open.phase === 'topics' ? await store.ideaRuns.answers(open.run, 'idea-topics', topicsKey(s))
+      : open.phase === 'checking' ? await store.ideaRuns.answers(open.run, 'idea-check', checkKey(s, (open.list as StoredList).hash)) : new Map();
     const left = open.items.filter(x => !answered.has(x));
     const n = open.items.length;
     const known = (await store.ideaRuns.known(p.user)).length;
