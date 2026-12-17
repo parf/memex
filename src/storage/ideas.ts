@@ -32,7 +32,8 @@ const COLS = `id::int id, owner, name, meaning, state, origin, parent::int paren
 /**
  * Which items an IDEA has, per head: the IDEA itself, the IDEAs joined into it (recursively), and its final
  * children (including children of IDEAs joined into it), each with their own joined IDEAs. For one item the row
- * nearest the group wins (depth): a row written on the IDEA one looks at wins over a joined IDEA's row.
+ * nearest the group wins (depth): a row written on the IDEA one looks at wins over a joined IDEA's row. Only
+ * decided rows (accepted, rejected) take part: a suggestion never hides or adds a document.
  * Returns a CTE body ending in `mem(h, item_id, via, via_kind)`: accepted documents only, one row per head and item.
  */
 function membershipCte(headsSql: string): string {
@@ -43,7 +44,7 @@ function membershipCte(headsSql: string): string {
     union select mx.h, c.id from mx join ideas c on c.parent = mx.id and c.merged_into is null and c.state = 'final' and c.id <> mx.h),
   fam(h, g, id, depth) as (select h, g, g, 0 from grp union all select fam.h, fam.g, i.id, fam.depth + 1 from ideas i join fam on i.merged_into = fam.id),
   eff as (select distinct on (f.h, f.g, ii.item_id) f.h, f.g, ii.item_id, ii.state, f.id src
-    from fam f join idea_items ii on ii.idea_id = f.id order by f.h, f.g, ii.item_id, f.depth),
+    from fam f join idea_items ii on ii.idea_id = f.id and ii.state <> 'suggested' order by f.h, f.g, ii.item_id, f.depth),
   acc as (select h, g, item_id, src from eff where state = 'accepted'),
   mem(h, item_id, via, via_kind) as (select distinct on (h, item_id) h, item_id,
       case when g = h and src = h then null when g = h then src else g end,
@@ -65,7 +66,9 @@ export class Ideas {
 
   /** Make an IDEA with its main name and other names, in one transaction. Throws IdeaNameTaken. */
   async create(o: { owner: string; name: string; others?: string[]; meaning?: string | null; state: IdeaState; origin: 'person' | 'model'; by: string; parent?: number | null }): Promise<number> {
-    return this.tx(async tx => {
+    const names = [o.name, ...(o.others ?? [])];
+    return this.tx(o.owner, names, null, async tx => {
+      if (LIVE(o.state)) await this.mustBeFree(tx, o.owner, names, null);
       const r = await tx.query<{ id: number }>(`insert into ideas(owner,name,meaning,state,origin,parent,made_by,decided_at,decided_by)
         values($1,$2,$3,$4,$5,$6,$7, case when $4 in ('final','rejected') then now() end, case when $4 in ('final','rejected') then $7 end) returning id::int id`,
         [o.owner, o.name, o.meaning ?? null, o.state, o.origin, o.parent ?? null, o.by]);
@@ -103,8 +106,9 @@ export class Ideas {
   }
 
   async rename(owner: string, id: number, name: string, keepOld: boolean): Promise<void> {
-    await this.tx(async tx => {
+    await this.tx(owner, [name], id, async tx => {
       const live = await this.liveOf(tx, id);
+      if (live) await this.mustBeFree(tx, owner, [name], id);
       const old = (await tx.query<{ norm: string }>(`select norm from idea_names where idea_id=$1 and main`, [id])).rows[0]?.norm;
       if (keepOld) await tx.query(`update idea_names set main=false where idea_id=$1 and main`, [id]);
       else await tx.query(`delete from idea_names where idea_id=$1 and main`, [id]);
@@ -115,8 +119,9 @@ export class Ideas {
   }
 
   async addName(owner: string, id: number, name: string): Promise<void> {
-    await this.tx(async tx => {
+    await this.tx(owner, [name], id, async tx => {
       const live = await this.liveOf(tx, id);
+      if (live) await this.mustBeFree(tx, owner, [name], id);
       const had = await tx.query(`select 1 from idea_names where idea_id=$1 and norm=$2`, [id, normIdeaName(name)]);
       if (!had.rows.length) await this.putName(tx, id, owner, name, false, live);
     });
@@ -155,7 +160,7 @@ export class Ideas {
 
   /** Undo a join; the names of `from` and of the IDEAs joined into it are checked again. Throws IdeaNameTaken. */
   async unjoin(owner: string, from: number): Promise<void> {
-    await this.tx(async tx => {
+    await this.tx(owner, [], from, async tx => {
       await tx.query(`update ideas set merged_into=null where id=$1`, [from]);
       const members = [from, ...(await this.joinedInto(from, tx))];
       await this.relive(tx, owner, members);
@@ -164,7 +169,7 @@ export class Ideas {
 
   /** Archive or bring back an IDEA; archiving frees the names of it and of all joined into it. Throws IdeaNameTaken. */
   async setArchived(owner: string, id: number, archived: boolean, by: string): Promise<void> {
-    await this.tx(async tx => {
+    await this.tx(owner, [], id, async tx => {
       const members = [id, ...(await this.joinedInto(id, tx))];
       await tx.query(`update ideas set state=$2, decided_at=now(), decided_by=$3 where id=$1`, [id, archived ? 'archived' : 'final', by]);
       if (archived) await tx.query(`update idea_names set live=false where idea_id = any($1::bigint[])`, [members]);
@@ -189,15 +194,27 @@ export class Ideas {
     return r.rows.length ? LIVE(r.rows[0].state) : false;
   }
 
-  /** A transaction; a unique-name violation becomes IdeaNameTaken (the database message would carry the name). */
-  private async tx<T>(f: (tx: Transaction) => Promise<T>): Promise<T> {
+  /** A name another live IDEA has (not `self`) throws IdeaNameTaken with that IDEA's id. */
+  private async mustBeFree(q: Q, owner: string, names: string[], self: number | null) {
+    for (const n of names) {
+      const h = (await q.query<{ id: number }>(`select idea_id::int id from idea_names where owner=$1 and norm=$2 and live and ($3::bigint is null or idea_id <> $3)`,
+        [owner, normIdeaName(n), self])).rows[0];
+      if (h) throw new IdeaNameTaken(h.id);
+    }
+  }
+
+  /**
+   * A transaction. The database's unique index is the last guard (two writers at once): its violation becomes
+   * IdeaNameTaken, the holder looked up from the names of this operation, never from the database message
+   * (which would carry the name).
+   */
+  private async tx<T>(owner: string, names: string[], self: number | null, f: (tx: Transaction) => Promise<T>): Promise<T> {
     try { return await this.db.transaction(f); }
     catch (e) {
       if (e instanceof IdeaNameTaken) throw e;
       if ((e as { code?: string }).code === '23505') {
-        const m = /\(owner, norm\)=\((.*), (.*)\)/.exec(String((e as { detail?: string }).detail ?? ''));
-        const h = m ? (await this.db.query<{ id: number }>(`select idea_id::int id from idea_names where owner=$1 and norm=$2 and live`, [m[1], m[2]])).rows[0] : undefined;
-        throw new IdeaNameTaken(h?.id ?? 0);
+        try { await this.mustBeFree(this.db, owner, names, self); } catch (t) { if (t instanceof IdeaNameTaken) throw t; }
+        throw new IdeaNameTaken(0);
       }
       throw e;
     }
@@ -219,15 +236,24 @@ export class Ideas {
       [o.idea, o.item, o.quote ?? null, o.state, o.origin, o.how, o.score ?? null, decided, o.by ?? null]);
   }
 
-  /** Decide suggested pairs of the owner's IDEAs, several at once; returns how many changed. */
+  /**
+   * Decide waiting suggestions, several at once, each named by its head IDEA (as `suggestions` lists them). The
+   * decision is a row on the head: a joined IDEA's own rows never change, so an unjoin is exact. A pair that is
+   * not waiting (no suggestion, already decided, not the owner's, not a final head) is skipped. Returns how many.
+   */
   async decide(owner: string, pairs: { idea: number; item: number }[], state: 'accepted' | 'rejected', by: string): Promise<number> {
     if (!pairs.length) return 0;
     return this.db.transaction(async tx => {
       let n = 0;
       for (const p of pairs) {
-        const r = await tx.query(`update idea_items ii set state=$3, decided_at=now(), decided_by=$4 from ideas i
-          where ii.idea_id=$1 and ii.item_id=$2 and ii.state='suggested' and i.id = ii.idea_id and i.owner=$5`, [p.idea, p.item, state, by, owner]);
-        n += r.affectedRows ?? 0;
+        const w = (await tx.query<{ quote: string | null; how: FoundBy; score: number | null }>(
+          `with ${this.waitingCte(1, 2)} select quote, how, score from sug where h = $2 and item_id = $3`, [owner, p.idea, p.item])).rows[0];
+        if (!w) continue;
+        await tx.query(`insert into idea_items(idea_id,item_id,quote,state,origin,how,score,decided_at,decided_by)
+          values($1,$2,$3,$4,'person',$5,$6,now(),$7)
+          on conflict (idea_id, item_id) do update set state=excluded.state, decided_at=now(), decided_by=excluded.decided_by`,
+          [p.idea, p.item, w.quote, state, w.how, w.score, by]);
+        n++;
       }
       return n;
     });
@@ -275,25 +301,39 @@ export class Ideas {
     return new Set(r.rows.map(x => x.item));
   }
 
-  /** Suggested pairs of the owner's live IDEAs, visible to the caller, best first. */
+  /**
+   * Suggested pairs waiting, under their head IDEA (final, not joined): a suggestion of an IDEA joined into it is
+   * listed under the head. A pair is waiting while no decided row (accepted, rejected) for the item exists on the
+   * head or on an IDEA joined into it. One row per head and item, the best suggestion's quote and score.
+   */
+  private waitingCte(owner: number, idea: number) {
+    return `recursive
+      heads(h) as (select id from ideas where owner = $${owner} and state = 'final' and merged_into is null and ($${idea}::bigint is null or id = $${idea})),
+      mx(h, id) as (select h, h from heads union all select mx.h, i.id from ideas i join mx on i.merged_into = mx.id),
+      sug as (select distinct on (mx.h, ii.item_id) mx.h, ii.item_id, ii.quote, ii.how, ii.score
+        from mx join idea_items ii on ii.idea_id = mx.id and ii.state = 'suggested'
+        where not exists (select 1 from mx m2 join idea_items d on d.idea_id = m2.id where m2.h = mx.h and d.item_id = ii.item_id and d.state <> 'suggested')
+        order by mx.h, ii.item_id, ii.score desc nulls last)`;
+  }
+
   async suggestions(p: Principal, owner: string, idea: number | null, limit: number, offset: number) {
     const params: unknown[] = [owner, idea];
-    const w = filterSql(p, { includeArchived: false }, params);
+    const w = filterSql(p, {}, params);
     params.push(limit, offset);
     const rows = (await this.db.query<{ idea: number; name: string; item: number; title: string; created_at: string; body: string; held: boolean; quote: string | null; how: FoundBy; score: number | null; total: number }>(
-      `select d.id::int idea, d.name, i.id::int item, i.title, i.created_at::text created_at, i.body, i.held, ii.quote, ii.how, ii.score, count(*) over ()::int total
-       from idea_items ii join ideas d on d.id = ii.idea_id join items i on i.id = ii.item_id
-       where d.owner = $1 and ($2::bigint is null or d.id = $2) and d.state = 'final' and d.merged_into is null and ii.state = 'suggested' and ${w}
-       order by ii.score desc nulls last, i.created_at desc, i.id desc limit $${params.length - 1} offset $${params.length}`, params)).rows;
+      `with ${this.waitingCte(1, 2)}
+       select d.id::int idea, d.name, i.id::int item, i.title, i.created_at::text created_at, i.body, i.held, sug.quote, sug.how, sug.score, count(*) over ()::int total
+       from sug join ideas d on d.id = sug.h join items i on i.id = sug.item_id
+       where ${w}
+       order by sug.score desc nulls last, i.created_at desc, i.id desc limit $${params.length - 1} offset $${params.length}`, params)).rows;
     return { rows, total: rows[0]?.total ?? 0 };
   }
 
   /** How many suggestions wait for the owner (visible ones). */
   async suggestionCount(p: Principal, owner: string): Promise<number> {
-    const params: unknown[] = [owner];
+    const params: unknown[] = [owner, null];
     const w = filterSql(p, {}, params);
-    return (await this.db.query<{ n: number }>(`select count(*)::int n from idea_items ii join ideas d on d.id = ii.idea_id join items i on i.id = ii.item_id
-      where d.owner = $1 and d.state = 'final' and d.merged_into is null and ii.state = 'suggested' and ${w}`, params)).rows[0].n;
+    return (await this.db.query<{ n: number }>(`with ${this.waitingCte(1, 2)} select count(*)::int n from sug join items i on i.id = sug.item_id where ${w}`, params)).rows[0].n;
   }
 
   /** The final IDEAs (by their head: a joined IDEA shows as the one it is joined into) each item belongs to, for a page of items. */

@@ -244,6 +244,12 @@ export class IdeaService {
     const from = await this.own(p, id);
     if (!from.merged_into) throw new IdeaRefused('bad-request', `IDEA ${from.id} is not joined into another`);
     const into = from.merged_into;
+    // back under its parent: the levels may have changed while it was away (one level only)
+    const parent = from.parent ? await this.repo.get(p.user, from.parent) : null;
+    if (parent && parent.state === 'final' && !parent.merged_into) {
+      if (parent.parent) throw new IdeaRefused('bad-request', `undoing the join would put IDEA ${from.id} inside ${parent.id}, which is inside ${parent.parent} now: one level only`);
+      if ((await this.repo.childrenOf(from.id)).length) throw new IdeaRefused('bad-request', `undoing the join would put IDEA ${from.id}, which has IDEAs inside it, inside ${parent.id}: one level only`);
+    }
     await this.named(() => this.repo.unjoin(p.user, from.id));
     const intoHead = await this.repo.get(p.user, into);
     return { restored: await this.brief(p, from.id), from: await this.brief(p, intoHead!.id) };

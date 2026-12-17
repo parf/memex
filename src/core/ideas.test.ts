@@ -353,3 +353,61 @@ test('done when: an IDEA made from a two-year-old item is listed at all time and
   expect((await x.call(owner, 'feed', { idea: id })).map((h: any) => h.id)).toEqual([it]);
   expect((await x.call(owner, 'feed', { idea: id, since: '5y' })).map((h: any) => h.id)).toEqual([it]);
 });
+
+test('join and suggestions: a suggestion on into never hides a joined document; joined suggestions are listed and decided under the head, the joined IDEA\'s rows untouched', async () => {
+  const x = await setup();
+  const d1 = await x.doc('one', 'the topic word here');
+  const d2 = await x.doc('two', 'beta words');
+  const into = await x.idea('topic word');                                              // matching suggests d1 on into
+  expect((await x.call(owner, 'idea', { action: 'suggestions', id: into })).suggestions.map((s: any) => s.item)).toEqual([d1]);
+  const from = await x.idea('beta words');                                              // suggests d2 on from
+  await x.add(from, d1);                                                                // from has d1 accepted
+  const rows = async () => JSON.stringify((await x.store.db.query(`select item_id, state, quote, how from idea_items where idea_id=$1 order by item_id`, [from])).rows);
+  const before = await rows();
+  await x.call(owner, 'idea', { action: 'join', into, from });
+  // d1: suggested on into, accepted on from: counted
+  expect(await x.count(into)).toBe(1);
+  expect((await x.call(owner, 'feed', { idea: into })).map((h: any) => h.id)).toEqual([d1]);
+  // d2: from's suggestion, listed under into; d1 is not waiting any more (decided through from)
+  const s = await x.call(owner, 'idea', { action: 'suggestions' });
+  expect(s.suggestions.map((q: any) => [q.idea.id, q.item])).toEqual([[into, d2]]);
+  expect((await x.call(owner, 'status')).idea_suggestions).toBe(1);
+  // deciding a joined IDEA's own id is skipped (not a head); on the head it is a row on the head
+  expect(await x.call(owner, 'idea', { action: 'accept', pairs: [{ idea: from, item: d2 }] })).toEqual({ accepted: 0, skipped: 1 });
+  expect(await x.call(owner, 'idea', { action: 'accept', pairs: [{ idea: into, item: d2 }] })).toEqual({ accepted: 1, skipped: 0 });
+  expect(await x.count(into)).toBe(2);
+  expect(await rows()).toBe(before);
+  await x.call(owner, 'idea', { action: 'remove-item', id: into, item: d2 });
+  expect(await rows()).toBe(before);
+  // undo: from as it was, its suggestion of d2 waiting under it again
+  await x.call(owner, 'idea', { action: 'unjoin', id: from });
+  expect(await rows()).toBe(before);
+  expect((await x.call(owner, 'idea', { action: 'suggestions', id: from })).suggestions.map((q: any) => q.item)).toEqual([d2]);
+  expect(await x.count(from)).toBe(1);
+});
+
+test('undoing a join refuses to make two levels: the parent was nested meanwhile, or the IDEA has children now', async () => {
+  const x = await setup();
+  const parent = await x.idea('parent'), child = await x.idea('child'), into = await x.idea('into'), q = await x.idea('q');
+  await x.call(owner, 'idea', { action: 'nest', id: child, parent });
+  await x.call(owner, 'idea', { action: 'join', into, from: child });
+  // while child is away, parent has no children and may be nested under q
+  await x.call(owner, 'idea', { action: 'nest', id: parent, parent: q });
+  expect((await x.fail(owner, 'idea', { action: 'unjoin', id: child })).message).toBe(`undoing the join would put IDEA ${child} inside ${parent}, which is inside ${q} now: one level only`);
+  await x.call(owner, 'idea', { action: 'nest', id: parent, parent: null });
+  expect((await x.call(owner, 'idea', { action: 'unjoin', id: child })).restored.parent).toEqual({ id: parent, name: 'parent' });
+});
+
+test('names in other scripts and with commas: case aside, whole words; a taken name names its holder', async () => {
+  const x = await setup();
+  const hit = await x.doc('Заметка', 'Здесь про Постоянную Память агента и ещё.');
+  const longer = await x.doc('Другое', 'постоянная памятливость агента');
+  const r = await x.call(owner, 'idea', { action: 'create', name: 'постоянную память агента' });
+  expect(r.documents_with_name).toBe(1);
+  const s = (await x.call(owner, 'idea', { action: 'suggestions', id: r.idea.id })).suggestions;
+  expect(s.map((q: any) => q.item)).toEqual([hit]);
+  expect(s.map((q: any) => q.item)).not.toContain(longer);
+  const comma = await x.idea('memory, agents, and tools');
+  expect((await x.fail(owner, 'idea', { action: 'create', name: 'Memory,  agents, and TOOLS' })).message).toBe(`the name is already an IDEA: ${comma}`);
+  expect((await x.fail(owner, 'idea', { action: 'add-name', id: r.idea.id, name: 'memory, agents, and tools' })).message).toBe(`the name is already an IDEA: ${comma}`);
+});
