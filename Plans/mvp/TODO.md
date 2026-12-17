@@ -266,7 +266,8 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Status (CTO, 2026-12-09): [SETUP.md](../../SETUP.md) was followed from a clean clone by W5: install, build and tests work, and the gaps found are fixed (dev a16ca3b). Registration and the runner steps need the live bus and are not yet followed once.
 - [ ] M36 IDEAs in the web interface, added by hand <a id="M36"></a>
   [№D58](DECISIONS.md#D58), background in [future/Idea.md](future/Idea.md). In the release after the one being prepared on 2026-12-16; not added to that one.
-  - **Panel:** a section "Ideas · all time" next to the tags, all time by default. Tags keep their 3 months and 2 weeks. The period can be narrowed on the ideas page. No section while there are no IDEAs.
+  - **Panel:** the same two sections as tags, "Top ideas" and "New ideas", next to them. No section while there are no IDEAs.
+  - **Period:** parf, 2026-12-16: "Для ideas - те же + more time frames up to unlim". The viewer picks it in the section: 2 weeks, 3 months, 6 months, 1 year, 2 years, 5 years, all time. The steps after 3 months are 💡 CEO. Top starts at all time, New at 3 months (💡); the choice is remembered per browser. The `/ideas` page has the same periods. Tags keep their fixed 3 months and 2 weeks.
   - **Filter:** a click filters the feed over all dates. It combines with category, tags and search as tags do. An item shows its IDEAs, visibly different from tags.
   - **Page `/ideas`:** every final IDEA with its sentence, number of items, first and last date, sorted by count, name or newest, like `/tags`. One IDEA's page shows its items with their quotes.
   - **By hand:** "+ IDEA" on an item, with selected text as the quote, and `mmx idea "…"`. Final at once. Rename, join two, remove an item, archive.
