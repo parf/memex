@@ -107,7 +107,11 @@ export class IdeaService {
   }
 
   /** `ideas`: the caller's final (or archived) IDEAs with counts under the facets' filters. */
-  async list(p: Principal, o: ListOptions & { q?: string }, a: { since?: string; made_since?: string; sort: 'count' | 'name' | 'newest'; state: 'final' | 'archived'; limit: number; offset: number }) {
+  /**
+   * Under a period other than all, or any filter, an IDEA with no document there is left out and not counted in
+   * `total`, as tags are. With no narrowing (made_since alone included) an IDEA without documents stays listed.
+   */
+  async list(p: Principal, o: ListOptions & { q?: string }, a: { since?: string; made_since?: string; sort: 'count' | 'name' | 'newest'; state: 'final' | 'archived'; limit: number; offset: number; narrowed: boolean }) {
     const all = await this.repo.all(p.user);
     const made = a.made_since && a.made_since !== 'all' ? scopeDays(a.made_since) : null;
     const after = made !== null ? Date.now() - made * 864e5 : null;
@@ -116,6 +120,7 @@ export class IdeaService {
     // made_since: the IDEAs decided in the period, counted over all dates
     const counted = { ...o, since: a.made_since ? undefined : a.since };
     let briefs = await this.briefs(p, rows, all, counted);
+    if (a.narrowed) briefs = briefs.filter(b => b.count > 0);
     briefs.sort(a.sort === 'name' ? (x, y) => x.name.localeCompare(y.name)
       : a.sort === 'newest' ? (x, y) => String(y.decided_at ?? '').localeCompare(String(x.decided_at ?? '')) || y.id - x.id
       : (x, y) => y.count - x.count || x.name.localeCompare(y.name));

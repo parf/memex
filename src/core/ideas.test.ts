@@ -347,7 +347,7 @@ test('done when: an IDEA made from a two-year-old item is listed at all time and
   const id = await x.idea('compiled truth', { item: it, quote: 'compiled truth' });
   const top = await x.call(owner, 'ideas', { since: 'all' });
   expect(top.ideas.find((i: any) => i.id === id).count).toBe(1);
-  expect((await x.call(owner, 'ideas', { since: '1y' })).ideas.find((i: any) => i.id === id).count).toBe(0);
+  expect((await x.call(owner, 'ideas', { since: '1y' })).ideas.find((i: any) => i.id === id)).toBeUndefined();   // no document there: left out
   const fresh = await x.call(owner, 'ideas', { made_since: '1w', sort: 'newest' });
   expect(fresh.ideas.find((i: any) => i.id === id).count).toBe(1);
   expect((await x.call(owner, 'feed', { idea: id })).map((h: any) => h.id)).toEqual([it]);
@@ -410,4 +410,49 @@ test('names in other scripts and with commas: case aside, whole words; a taken n
   const comma = await x.idea('memory, agents, and tools');
   expect((await x.fail(owner, 'idea', { action: 'create', name: 'Memory,  agents, and TOOLS' })).message).toBe(`the name is already an IDEA: ${comma}`);
   expect((await x.fail(owner, 'idea', { action: 'add-name', id: r.idea.id, name: 'memory, agents, and tools' })).message).toBe(`the name is already an IDEA: ${comma}`);
+});
+
+test('a narrowing period or filter leaves out IDEAs with no document there, total too; no narrowing (made_since alone too) keeps them', async () => {
+  const x = await setup();
+  const old = await x.doc('old', 'x', { days: 760, category: 'ai' });
+  const a = await x.idea('two years back', { item: old });
+  const empty = await x.idea('nothing yet');
+  const ids = async (args: Record<string, unknown>) => { const r = await x.call(owner, 'ideas', args); return { ids: r.ideas.map((i: any) => i.id).sort(), total: r.total }; };
+  expect(await ids({})).toEqual({ ids: [a, empty].sort(), total: 2 });
+  expect(await ids({ since: 'all' })).toEqual({ ids: [a, empty].sort(), total: 2 });
+  expect(await ids({ since: '1w' })).toEqual({ ids: [], total: 0 });
+  expect(await ids({ since: '5y' })).toEqual({ ids: [a], total: 1 });
+  expect(await ids({ category: 'ai' })).toEqual({ ids: [a], total: 1 });
+  expect(await ids({ made_since: '1w' })).toEqual({ ids: [a, empty].sort(), total: 2 });
+  expect(await ids({ made_since: '1w', category: 'ai' })).toEqual({ ids: [a], total: 1 });
+  expect((await x.call(owner, 'ideas', { since: '1w' })).any_ideas).toBe(true);
+});
+
+test('a late suggestion never replaces a decision: matching that read the items before a rejection does not bring it back', async () => {
+  const x = await setup();
+  const d = await x.doc('d', 'the late topic here');
+  const id = await x.idea('late topic');                                                // suggests d
+  await x.call(owner, 'idea', { action: 'reject', pairs: [{ idea: id, item: d }] });
+  await x.store.ideas.setPair({ idea: id, item: d, state: 'suggested', how: 'name', origin: 'person', quote: 'q', score: 2 });   // as a match that read earlier
+  expect(await x.store.ideas.pair(id, d)).toMatchObject({ state: 'rejected' });
+  expect((await x.call(owner, 'idea', { action: 'suggestions', id })).suggestions).toEqual([]);
+  await x.add(id, d);
+  await x.store.ideas.setPair({ idea: id, item: d, state: 'suggested', how: 'name', origin: 'person' });
+  expect(await x.store.ideas.pair(id, d)).toMatchObject({ state: 'accepted' });
+});
+
+test('"Review… filtered items" takes idea=: the same ids as the feed, a person\'s own IDEA only', async () => {
+  const x = await setup();
+  const [d1, d2, d3] = [await x.doc('a', 'x', { days: 3 }), await x.doc('b', 'y', { days: 2 }), await x.doc('c', 'z', { days: 1 })];
+  const id = await x.idea('reviewed', { item: d1 });
+  await x.add(id, d3);
+  const filtered = (p: any, f: string) => (x.api as any).filtered(p, f, 50);
+  const feedIds = (await x.call(owner, 'feed', { idea: id })).map((h: any) => h.id);
+  expect((await filtered(owner, `idea=${id}&order=newest`)).ids).toEqual(feedIds);
+  expect(feedIds).toEqual([d3, d1]);
+  expect(feedIds).not.toContain(d2);
+  await expect(filtered(other, `idea=${id}`)).rejects.toThrow(`no IDEA ${id}`);
+  await expect(filtered(busAdmin, `idea=${id}`)).rejects.toThrow('the idea filter is for a person');
+  const r: any = await x.api.call(owner, 'categorysuggest', { filter: `idea=${id}` });
+  expect(r.ok && r.data.filtered).toBe(2);
 });

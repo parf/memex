@@ -82,7 +82,7 @@ const num = (a: Record<string, unknown>, k: string, required = true): number | u
   return n;
 };
 /** The feed query-string keys a "review N filtered items" takes (the feed page's own; page is ignored). */
-const FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order'];
+const FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order', 'idea'];
 /** limit for "review N filtered items": 1 to 500, default 50. */
 const reviewLimit = (a: Record<string, unknown>): number => {
   const n = num(a, 'limit', false) ?? 50;
@@ -206,6 +206,8 @@ export class Api {
     if (a.unread !== undefined) { if (bool(a, 'unread')) a.read = 'false'; delete a.unread; }
     const o = filters(a, p);
     if (a.tag !== undefined && !o.tags?.length) throw new Bad('bad-request', 'filter: tag is not a tag name');
+    // M36: as for the feed, a person's own IDEA (filters() refuses anyone else; another owner's id is not there)
+    if (o.idea !== undefined && !(await this.d.store.ideas.get(p.user, o.idea))) throw new Bad('not-found', `no IDEA ${o.idea}`);
     const q = str(a, 'q', false)?.trim();
     const ord = str(a, 'order', false) ?? '';
     if (ord && !(q ? ['relevant', 'newest', 'important'] : ['newest', 'important']).includes(ord)) throw new Bad('bad-request', `filter: order is ${q ? 'relevant, ' : ''}newest or important`);
@@ -1061,8 +1063,10 @@ export class Api {
     if (made && !parseScope(made)) throw new Bad('bad-request', 'made_since is a period (1w..5y, all)');
     const f = filters({ ...a, limit: undefined, offset: undefined }, p);
     delete f.limit; delete f.offset;
-    const q = str(a, 'q', false);
-    return this.ideasSvc.list(p, { ...f, ...(q ? { q } : {}) }, { since: f.since, made_since: made, sort: sort as 'count', state: state as 'final', limit, offset });
+    const q = str(a, 'q', false)?.trim();
+    // narrowed: a period other than all (made_since counts over all dates), or any filter
+    const narrowed = Boolean(q) || Object.entries(f).some(([k, v]) => k !== 'since' && v !== undefined) || (!made && Boolean(f.since) && f.since !== 'all');
+    return this.ideasSvc.list(p, { ...f, ...(q ? { q } : {}) }, { since: f.since, made_since: made, sort: sort as 'count', state: state as 'final', limit, offset, narrowed });
   }
 
   private async ideaOp(p: Principal, a: Record<string, unknown>) {
