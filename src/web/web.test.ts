@@ -3135,3 +3135,19 @@ test('TRIAGE M1: the Review… menu on a feed filtered by two tags carries both,
   expect(post.headers.get('location')).toBe('/config/categories?recat_note=No%20eligible%20items%20to%20re-categorize.');
   await core.close();
 });
+
+test('TRIAGE M2: adding on the web what is already there and not the reader\'s to see goes back to the feed, not to an item', async () => {
+  const { core, req, admin, client } = await setup();
+  await req('/api/add', { method: 'POST', token: admin, body: JSON.stringify({ text: 'a private genmaicha plan' }) });
+  await core.command({ from: 'parf', body: 'scope claude-code no-private', message_id: '9' });
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const form = async () => (await (await req('/add', { headers: cookie })).text()).match(/name=_f value="([0-9a-f]+)"/)![1];
+  const post = async (text: string) => req('/add', { method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f: await form(), text }) });
+  const dup = await post('a private genmaicha plan');
+  expect(dup.status).toBe(303);
+  expect(dup.headers.get('location')).toBe('/');
+  const fresh = await post('a fresh hojicha note from the web');
+  expect(fresh.headers.get('location')).toMatch(/^\/item\/\d+$/);
+  await core.close();
+});

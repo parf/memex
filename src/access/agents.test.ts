@@ -163,3 +163,27 @@ test('the words: over the bus and from the terminal', () => {
     .toEqual({ op: 'agent', args: { action: 'grant', name: '#team/lead', groups: ['tea'], add: true, research: true } });
   expect(() => cliRequest(['add', 'x', '--add'])).toThrow('--add is for agent grant');
 });
+
+test('TRIAGE M2: an add or link of an item the caller cannot see names no id and sets no category; a new item does', async () => {
+  const { store, access, call, admin } = await setup();
+  const note = (await call(admin, 'add', { text: 'the owner private plan for oolong' })).data;
+  const link = (await call(admin, 'link', { url: 'https://private.example.org/plan' })).data;
+  await call(admin, 'agent', { action: 'grant', name: '#bot@t', add: true });
+  const bot = await access.ofBusSender('#bot@t');
+  const catOf = async (id: number) => ((await store.items.internal(id))!.extra as any)?.enrich?.categorize ?? null;
+  const before = [await catOf(note.id), await catOf(link.id)];
+
+  const dupNote = (await call(bot, 'add', { text: 'the owner private plan for oolong', category: 'ai' })).data;
+  expect(dupNote).toMatchObject({ status: 'duplicate', id: null });
+  const sameLink = (await call(bot, 'link', { url: 'https://private.example.org/plan', category: 'ai' })).data;
+  expect(sameLink).toMatchObject({ status: 'unchanged', id: null });
+  expect([await catOf(note.id), await catOf(link.id)]).toEqual(before);
+
+  const fresh = (await call(bot, 'add', { text: 'a new bus note about sencha', category: 'ai' })).data;
+  expect(fresh.status).toBe('stored');
+  expect(fresh.id).toBeGreaterThan(0);
+  expect((await catOf(fresh.id))?.category).toBe('ai');
+
+  // the admin, who sees everything, is still told which item it is
+  expect((await call(admin, 'link', { url: 'https://private.example.org/plan' })).data).toMatchObject({ status: 'unchanged', id: link.id });
+});

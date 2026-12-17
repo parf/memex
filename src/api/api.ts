@@ -222,7 +222,7 @@ export class Api {
           addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name,
         });
         const r = await this.deliver('note', body, p);
-        if (category && r.id && r.status !== 'refused') await this.setCategory(r.id, category, p.name);
+        if (category && r.id && r.status !== 'refused') await this.setCategory(r.id, category, p.name);   // r.id: new, or one the caller sees
         return r;
       }
       case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false));
@@ -758,7 +758,7 @@ export class Api {
     const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
     const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, note, surface, by: p.name }), p);
-    if (cat && r.id && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);
+    if (cat && r.id && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);             // r.id: new, or one the caller sees
     if (!research || !r.id || r.status === 'refused') return r;
     if (r.status === 'stored' && allowed) return { ...r, research: 'after-fetch' };
     const it = r.status === 'stored' ? await this.d.store.items.internal(r.id) : await this.d.store.items.get(p, r.id);
@@ -772,7 +772,10 @@ export class Api {
     if (!rs.length) throw new Bad('bad-request', `${source} was not stored (see status: could not ingest)`);
     if (rs.some(r => r.status !== 'refused')) this.d.wake?.();
     const r = rs[0];
-    return { status: r.status, id: r.id, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}) };
+    // an item that was already there (unchanged, duplicate, updated, refused) is named only to a caller who may
+    // see it: the answer must not tell a caller what another's private item is (TRIAGE M2); a new item is its own
+    const id = r.id !== null && r.status !== 'stored' && !(await this.d.store.items.get(p, r.id)) ? null : r.id;
+    return { status: r.status, id, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}) };
   }
 
   private async source(p: Principal, a: Record<string, unknown>) {
