@@ -530,6 +530,7 @@ export function ideaReviewView(
   existingIdeas: readonly IdeaBrief[],
   form: () => string,
   draft?: IdeaReviewDraft | null,
+  opts?: { backUrl?: string; pager?: (pos: 'top' | 'bottom') => string; pageSize?: number },
 ): string {
   const list = data?.proposals ?? [];
   const total = data?.total ?? list.length;
@@ -636,8 +637,14 @@ export function ideaReviewView(
     </div>`;
   }).join('');
 
-  return `${nav}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''}>
+  const backUrl = opts?.backUrl ?? '/ideas/review';
+  const multiPage = Boolean(opts?.pager && opts.pageSize && total > opts.pageSize);
+  const topPager = multiPage ? opts!.pager!('top') : '';
+  const bottomPager = multiPage ? opts!.pager!('bottom') : '';
+
+  return `${nav}${topPager}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''}>
     ${hidden(form())}
+    <input type=hidden name=back value="${esc(backUrl)}">
     <div class="card">
       <div class="mmx-review-bar d-flex flex-nowrap align-items-center justify-content-between gap-2">
         <h2 class="h4 mb-0 text-truncate">Suggested ideas (${total})</h2>
@@ -652,5 +659,5 @@ export function ideaReviewView(
         <button class="btn btn-primary btn-sm">Save</button>
       </div>
     </div>
-  </form>`;
+  </form>${bottomPager}`;
 }
