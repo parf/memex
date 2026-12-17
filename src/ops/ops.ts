@@ -7,22 +7,32 @@ import type { Budget } from '../models/budget.js';
 import type { Principal } from '../core/model.js';
 import { adminPrincipal } from '../core/model.js';
 import { folderWatchStatus } from '../bus/filescan.js';
+import { checkBackupDir } from './backup-path.js';
+
+export const BACKUP_ERROR_META_KEY = 'backup_error';
 
 export interface BackupResult { id: number; path: string; size: number; items: number }
 
 /** A dump from inside the memex process; readable by its user only; old ones age out (H37, H56). */
 export async function backup(store: Store, dir: string, keep = 7): Promise<BackupResult> {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  const check = checkBackupDir(dir);
+  if (!check.ok) {
+    await store.setMeta(BACKUP_ERROR_META_KEY, JSON.stringify({ at: new Date().toISOString(), error: check.reason }));
+    throw new Error(check.reason);
+  }
+  const targetDir = check.realPath;
+  mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  chmodSync(targetDir, 0o700);
   const dump = await store.dump();
   const name = `memex-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-')}.tar.gz`;
-  const path = join(dir, name);
+  const path = join(targetDir, name);
   writeFileSync(path, new Uint8Array(await dump.arrayBuffer()), { mode: 0o600 });
   const items = await store.items.total();
   const size = statSync(path).size;
   const id = await store.access.addBackup(path, size, items);
-  const old = readdirSync(dir).filter(f => /^memex-.*\.tar\.gz$/.test(f)).sort().reverse().slice(keep);
-  for (const f of old) unlinkSync(join(dir, f));
+  const old = readdirSync(targetDir).filter(f => /^memex-.*\.tar\.gz$/.test(f)).sort().reverse().slice(keep);
+  for (const f of old) unlinkSync(join(targetDir, f));
+  if (await store.getMeta(BACKUP_ERROR_META_KEY)) await store.setMeta(BACKUP_ERROR_META_KEY, '');
   return { id, path, size, items };
 }
 
@@ -60,6 +70,14 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const held_items = await store.items.heldCount();
   const suggestions = await store.items.suggestedResearchCount();
   const parked_count = Number((base.jobs as any)?.failed ?? parked.length);
+  let backup_error: { at: string; error: string } | null = null;
+  const rawBkErr = await store.getMeta(BACKUP_ERROR_META_KEY);
+  if (rawBkErr) {
+    try {
+      const parsed = JSON.parse(rawBkErr);
+      if (parsed && typeof parsed.error === 'string') backup_error = { at: String(parsed.at ?? ''), error: parsed.error };
+    } catch { backup_error = { at: '', error: rawBkErr }; }
+  }
   return {
     ...base, sources, parked, estimates, held_items,
     suggestions_count: suggestions,
@@ -67,6 +85,7 @@ export async function status(store: Store, budget: Budget, p: Principal) {
     could_not_ingest_24h: failedIngest,
     arrivals, cost_per_item_usd: arrived7 ? Math.round(Number(spent7) / arrived7 * 1e6) / 1e6 : null,
     last_backup: b ? { at: b.at, items: b.items, checked_at: b.checked_at, check_ok: b.check_ok } : null,
+    ...(backup_error ? { backup_error } : {}),
     schema: await store.schemaVersion(),
     folders: await folderWatchStatus(store),
   };

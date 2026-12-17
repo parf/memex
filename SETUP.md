@@ -81,7 +81,7 @@ and every agent as a principal with its own scope.
 | `triage_model`, `research_model`, `text_model`, `embed_model` | model ids as `#ai` knows them | see `agent.json` |
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |
-| `backup_keep` | daily backups kept | 7 |
+| `backup_dir`, `backup_keep` | backup folder (default `<work>/backups`; empty disables backups) and daily backups kept | `<work>/backups`, 7 |
 | `workers` | concurrent jobs in the core | 4 |
 | `recategorize_confirm_above_usd` | one-click re-categorize limit in USD; larger runs wait in To confirm | 1 |
 | `recategorize_parallel`, `recategorize_pack` | concurrent bulk categorize calls and items packed per call | 8, 20 |
@@ -94,6 +94,8 @@ and every agent as a principal with its own scope.
 | `tinyfish` | on `#memex/research`: read pages through a `#tinyfish` agent (TinyFetch: JS rendered, Markdown), with `#fetch` as fallback; allow `#memex/research` to send to it | false |
 
 Settings may name a secret; they never hold one. memex refuses a setting that looks like a key.
+
+**Backup folder safety:** before creating or writing a backup, memex resolves symlinks on `backup_dir` (or its nearest existing parent) and refuses if the path or any parent is inside a **Git checkout** (`.git` directory or file) or a **synced folder** — markers `.stfolder` (Syncthing), `.dropbox` file / `.dropbox.cache/` dir (Dropbox; a `~/.dropbox/` client config directory in `$HOME` is not refused), `.nextcloudsync.log` / `.owncloudsync.log` / `.csync_journal.db` files (Nextcloud/ownCloud), `.gd` file or dir / `.tmp.drivedownload/` dir (Google Drive), `.icloud` file (iCloud), or known root folder names (`Dropbox`, `Nextcloud`, `ownCloud`, `OneDrive` / `OneDrive - …` — OneDrive is recognised by folder name only, `Google Drive` / `My Drive`, `iCloud Drive`, `Library/Mobile Documents`). A refused backup writes no file, removes no existing backup, raises a `backup-failed` alert, and appears in `memex status` without preventing memex from starting. Symlinked work directories pointing to a safe local folder work normally.
 
 The web package takes `listen` (default `127.0.0.1:7377`) and `allowed_hosts` (default
 `localhost,127.0.0.1`). Keep it on localhost or a Tailscale address, never on a public one. The web UI
