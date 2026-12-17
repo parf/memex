@@ -318,9 +318,11 @@ test('mmx CLI short forms, empty/unknown errors, words-only formatting, and unch
   expect(cliRequest(['add more detail on pgvector']).cmd)
     .toEqual({ op: 'add', args: { text: 'add more detail on pgvector', research: true, surface: 'cli' } });
 
-  // Unknown first word (single or multi-word) -> error with quoted-form hint, never paid research
-  expect(() => cliRequest(['pgvector'])).toThrow(/mmx "pgvector"/);
-  expect(() => cliRequest(['topic', 'without', 'quotes'])).toThrow(/mmx "topic without quotes"/);
+  // Unknown first word: single word -> mmx r <word>, multi-word -> mmx "<words>", quotes/$ -> mmx "<topic>"; never paid research
+  expect(() => cliRequest(['pgvector'])).toThrow('unknown command "pgvector"; to research it: mmx r pgvector (or run "mmx help")');
+  expect(() => cliRequest(['topic', 'without', 'quotes'])).toThrow('unknown command "topic"; to research a topic, quote it: mmx "topic without quotes" (or run "mmx help")');
+  expect(() => cliRequest(['what', 'costs', '$5'])).toThrow('unknown command "what"; to research a topic, quote it: mmx "<topic>" (or run "mmx help")');
+  expect(() => cliRequest(['say', '"hi"'])).toThrow('unknown command "say"; to research a topic, quote it: mmx "<topic>" (or run "mmx help")');
 
   // Short forms stay CLI-only: bus parseCommand does not treat bare URLs or r/s as short forms
   expect(() => parseCommand('https://example.org/article')).toThrow('unknown command');

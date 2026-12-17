@@ -106,8 +106,13 @@ export function cliRequest(argv: string[]): CliRequest {
     } catch (e) {
       const msg = (e as Error).message;
       if (msg.startsWith('unknown command')) {
-        const quoted = pos.join(' ');
-        throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${quoted}" (or run "mmx help")`);
+        if (pos.some(w => /["'`$]/.test(w))) {
+          throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "<topic>" (or run "mmx help")`);
+        }
+        if (pos.length === 1) {
+          throw new Error(`unknown command "${pos[0]}"; to research it: mmx r ${pos[0]} (or run "mmx help")`);
+        }
+        throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${pos.join(' ')}" (or run "mmx help")`);
       }
       throw e;
     }
