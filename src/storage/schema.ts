@@ -347,6 +347,63 @@ create table if not exists golden_runs(
   note text
 );
 create index if not exists golden_runs_kind on golden_runs(kind, id);`,
+  // v15: IDEAs (M36, D58), made so that M37 needs no new table. An IDEA is its owner's alone. idea_names holds
+  // the main and other names; a name is unique per owner over live IDEAs (suggested, final, joined), kept by the
+  // partial index on the `live` flag, which is set in the same transaction as the IDEA's state. idea_items holds
+  // the documents with their quotes; a rejected pair stays so it is never suggested again; item_id lets a purge
+  // remove its rows. idea_pairs: two IDEAs answered "different" (M37).
+  `
+create table if not exists ideas(
+  id bigserial primary key,
+  owner text not null,
+  name text not null,
+  meaning text,
+  state text not null check (state in ('seed','suggested','final','rejected','archived')),
+  origin text not null check (origin in ('person','model')),
+  parent bigint references ideas(id) on delete set null,
+  merged_into bigint references ideas(id) on delete set null,
+  made_by text not null,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  decided_by text
+);
+create index if not exists ideas_owner on ideas(owner, state);
+create index if not exists ideas_parent on ideas(parent) where parent is not null;
+create index if not exists ideas_merged on ideas(merged_into) where merged_into is not null;
+create table if not exists idea_names(
+  idea_id bigint not null references ideas(id) on delete cascade,
+  owner text not null,
+  name text not null,
+  norm text not null,
+  main boolean not null default false,
+  live boolean not null default true,
+  primary key (idea_id, norm)
+);
+create unique index if not exists idea_names_live on idea_names(owner, norm) where live;
+create table if not exists idea_items(
+  idea_id bigint not null references ideas(id) on delete cascade,
+  item_id bigint not null references items(id) on delete cascade,
+  quote text,
+  state text not null check (state in ('suggested','accepted','rejected')),
+  origin text not null check (origin in ('person','model')),
+  how text not null check (how in ('name','vector','person','model')),
+  score real,
+  created_at timestamptz not null default now(),
+  decided_at timestamptz,
+  decided_by text,
+  primary key (idea_id, item_id)
+);
+create index if not exists idea_items_item on idea_items(item_id);
+create index if not exists idea_items_state on idea_items(idea_id, state);
+create table if not exists idea_pairs(
+  a bigint not null references ideas(id) on delete cascade,
+  b bigint not null references ideas(id) on delete cascade,
+  answer text not null default 'different',
+  answered_at timestamptz not null default now(),
+  answered_by text,
+  primary key (a, b),
+  check (a < b)
+);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

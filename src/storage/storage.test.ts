@@ -246,10 +246,10 @@ test('golden migration v13 -> v14 adds golden_runs to a real v13 database and ke
   expect((await old.query(`select to_regclass('golden_runs') r`)).rows).toEqual([{ r: null }]);
   await old.close();
 
-  expect(SCHEMA_VERSION).toBe(14);
+  expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(14);
   expect(MIGRATIONS[13]).toContain('create table if not exists golden_runs');
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(14);
+  expect(await s.schemaVersion()).toBe(SCHEMA_VERSION);
   expect(await s.sources.holdDelivery('team', { from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'm1', body: '{"chat":"-100","message_id":1,"text":"hi"}' })).toBe('held');
   const id = await s.golden.start({ kind: 'items', setName: 's', setHash: 'h', cases: 1, model: 'm', instruction: 'triage@2', weights: null, by: 'owner' });
   expect(await s.golden.running()).toBe(id);
