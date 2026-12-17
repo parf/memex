@@ -840,3 +840,76 @@ test('M4 source remove: admin-only, explicit confirm with item count, keeps item
   void core1;
   await core2.close();
 });
+
+test('M4 source remove invariants: preserves group visibility via item_shares, preserves external_models=false privacy, refuses built-ins note/link, leaves waiting/running jobs intact', async () => {
+  const { api, admin, store } = await setup();
+  const { scopeIds } = await import('../core/recategorize');
+  const raw = new TextEncoder().encode('body');
+
+  // Built-in sources note and link cannot be removed
+  expect(await api.call(admin, 'source', { action: 'remove', name: 'note', confirm: true })).toMatchObject({ ok: false, error: 'bad-request' });
+  expect(await api.call(admin, 'source', { action: 'remove', name: 'link', confirm: true })).toMatchObject({ ok: false, error: 'bad-request' });
+
+  // Setup source `s1` initially external_models=true, store item1, then flip s1 to external_models=false
+  await store.sources.ensure({ name: 's1', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
+  const item1 = await store.items.store({
+    kind: 'mail', source: 's1', sourceKey: 'k1', contentHash: 'hk1', title: 'Shared Private Mail', body: 'secret team memo',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { ingest: { external_models: true } },
+  });
+  await store.sources.update('s1', { external_models: false });
+
+  // Share source `s1` with group `team` containing `alice` (not `bob`)
+  await store.access.upsertPrincipal({ name: 'alice', user_name: 'alice', role: 'client', sees_private: false, may_research: false });
+  await store.access.upsertPrincipal({ name: 'bob', user_name: 'bob', role: 'client', sees_private: false, may_research: false });
+  await store.groups.create('team', 'Team', 'owner');
+  await store.groups.addMember('team', 'alice', 'owner');
+  await store.groups.shareSource('s1', 'team', 'owner');
+  const alice: Principal = { name: 'alice', user: 'alice', role: 'client', seesPrivate: false, mayResearch: false };
+  const bob: Principal = { name: 'bob', user: 'bob', role: 'client', seesPrivate: false, mayResearch: false };
+  expect((await store.items.get(alice, item1.id))?.id).toBe(item1.id);
+  expect(await store.items.get(bob, item1.id)).toBeNull();
+
+  // Add a waiting job (budget) and a running job on item1 (plus a held job on an estimate)
+  const estId = await store.sources.openEstimate('s1', 'backlog');
+  await store.items.store({
+    kind: 'mail', source: 's1', sourceKey: 'k2', contentHash: 'hk2', title: 'Held Mail', body: 'held body',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  }, [{ step: 'enrich', heldBy: estId }]);
+  await store.jobs.add(item1.id, 'free');
+  const runningJob = (await store.jobs.lease(60, ['free']))!;
+  expect(runningJob.item_id).toBe(item1.id);
+  await store.jobs.add(item1.id, 'triage');
+  const waitJob = (await store.jobs.lease(60, ['triage']))!;
+  await store.jobs.wait(waitJob.id, 'daily limit');
+
+  // Remove s1
+  const rm: any = await api.call(admin, 'source', { action: 'remove', name: 's1', confirm: true });
+  expect(rm).toMatchObject({ ok: true, data: { removed: true, items: 2, estimates_closed: 1, jobs_dropped: 1 } });
+
+  // 1. Visibility preserved: alice STILL sees item1 via materialized item_shares; bob STILL cannot
+  expect((await store.items.get(alice, item1.id))?.id).toBe(item1.id);
+  expect(await store.items.get(bob, item1.id)).toBeNull();
+  expect(await store.groups.groupsOfItem(item1.id)).toContain('team');
+
+  // 2. External models stays OFF: stamped extra.ingest.external_models=false so recategorize/paid work excludes item1
+  expect(((await store.items.internal(item1.id))?.extra as any)?.ingest?.external_models).toBe(false);
+  expect(await scopeIds(store, { kind: 'all' })).not.toContain(item1.id);
+
+  // 3. Waiting job stayed waiting; running job finishes cleanly after source removal
+  expect((await store.jobs.get(waitJob.id))?.state).toBe('waiting');
+  expect(await store.jobs.finish(runningJob.id, { ok: true })).toBe(true);
+  expect((await store.jobs.get(runningJob.id))?.state).toBe('done');
+
+  // 4. Removing a source with external_models=true never flips an item's own false to true
+  await store.sources.ensure({ name: 's2', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
+  const itemOff = await store.items.store({
+    kind: 'mail', source: 's2', sourceKey: 'k3', contentHash: 'hk3', title: 'Own Off', body: 'own off',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+    extra: { ingest: { external_models: false } },
+  });
+  await api.call(admin, 'source', { action: 'remove', name: 's2', confirm: true });
+  expect(((await store.items.internal(itemOff.id))?.extra as any)?.ingest?.external_models).toBe(false);
+
+  await store.close();
+});

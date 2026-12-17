@@ -851,6 +851,9 @@ export class Api {
         return { name, state: 'reset' };
       }
       case 'remove': {
+        if (name === 'note' || name === 'link') {
+          throw new Bad('bad-request', `cannot remove built-in source ${name}; pause it instead`);
+        }
         if (bool(a, 'confirm') !== true) {
           const items = await store.sources.itemCount(name);
           return {

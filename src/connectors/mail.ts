@@ -113,6 +113,7 @@ export const mailConnector: Connector = {
     const imap = typeof settings.imap_agent === 'string' ? settings.imap_agent.trim() : '';
     const folder = typeof settings.folder === 'string' ? settings.folder.trim() : '';
     if (!imap || !folder) return { ok: false, message: 'mail source needs imap_agent and folder', sample: [] };
+    if (/[\r\n]/.test(folder) || /(?:^|\s)--/.test(folder)) return { ok: false, message: 'invalid mail folder name', sample: [] };
     if (!io) return { ok: false, message: 'cannot check mail source: no bus connection on this surface', sample: [] };
     try {
       const r = await io.call(imap, `search --limit 5 --folder ${folder}`, 15000);

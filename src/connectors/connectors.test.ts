@@ -393,8 +393,12 @@ test('M4 source test: every connector runs a real read-only check (or refuses ok
     async bigfileGet() { return new Uint8Array(); },
   };
 
-  // Mail: missing settings -> ok:false; no io -> ok:false; unreachable -> ok:false; reachable -> read-only search (no mark)
+  // Mail: missing settings -> ok:false; unsafe folder -> ok:false; no io -> ok:false; unreachable -> ok:false; reachable -> read-only search (no mark)
   expect(await mailConnector.test!({}, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX\n--delete' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: '--all' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX --flag' }, io)).toMatchObject({ ok: false });
+  expect(calls).toHaveLength(0);
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'memex' })).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/dead@t', folder: 'memex' }, io)).toMatchObject({ ok: false });
   const mailOk = await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'memex' }, io);
