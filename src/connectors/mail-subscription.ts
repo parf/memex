@@ -13,7 +13,7 @@
 import type { Store } from '../storage/db.js';
 import type { SourceRow } from '../storage/sources.js';
 import type { ConnectorIO } from './contract.js';
-import { LocalNames } from '../bus/names.js';
+import { LocalNames, parseName } from '../bus/names.js';
 
 export interface ParsedSubscription {
   id: string;
@@ -225,13 +225,22 @@ export function parseSubList(body: string): SubListParseResult {
 
     const idMatch = /\bid[=:]\s*([A-Za-z0-9._-]+)/i.exec(line) ?? /^([A-Za-z0-9._-]+)(?:\s|:)/.exec(line);
     const folderMatch = /\bfolder[=:]\s*(\S+)/i.exec(line) ?? /--folder\s+(\S+)/i.exec(line);
-    const targetMatch = /\btarget[=:]\s*(#\S+)/i.exec(line) ?? /(?:^|\s)(#[A-Za-z0-9._/@-]+)(?:\s|$)/.exec(line);
-    if (!idMatch || !folderMatch || !targetMatch) {
+    const explicitTarget = /\btarget[=:]\s*(#\S+)/i.exec(line);
+    let rawTarget: string | null = explicitTarget ? explicitTarget[1] : null;
+    if (!rawTarget) {
+      // Without explicit target=, a line with multiple #names is ambiguous — treat as not understood.
+      const hashMatches = [...line.matchAll(/(?:^|[\s=:])(#[A-Za-z0-9._/@-]+)/g)];
+      if (hashMatches.length !== 1) {
+        return { ok: false, error: 'unrecognized sub list response format' };
+      }
+      rawTarget = hashMatches[0][1];
+    }
+    if (!idMatch || !folderMatch || !rawTarget) {
       return { ok: false, error: 'unrecognized sub list response format' };
     }
     const id = idMatch[1].replace(/[,;:]$/, '');
     const folder = folderMatch[1].replace(/[,;]$/, '');
-    const target = targetMatch[1].replace(/[,;]$/, '');
+    const target = rawTarget.replace(/[,;]$/, '');
     const fromMatch = /\bfrom[=:]\s*(\S+)/i.exec(line);
     const rejMatch = /\brejected[=:]\s*(\d+)/i.exec(line);
     const filterMatch = /\bfilter[=:]\s*(\/[^/\s]+\/|\S+)/i.exec(line) ?? /(?:^|\s)\/([^/\s]+)\/(?:\s|$)/.exec(line);
@@ -402,6 +411,26 @@ export async function ensureMailSubscription(
     await setMailSubError(store, src.name, error);
     log(`mail subscription ${src.name}: ${error}`);
     return { status: 'refused', error };
+  }
+
+  // 4b. Unknown local realm: keep M27 (never equate bare vs @realm), but refuse to create a
+  //     duplicate if a listed subscription on the same folder (ignoring case) has the same base
+  //     target and is not provably another realm.
+  if (!names.realm) {
+    const tParsed = parseName(validTarget);
+    const ambiguous = parsed.subscriptions.find(sub => {
+      if (sub.folder.toLowerCase() !== folder.toLowerCase()) return false;
+      const sParsed = parseName(sub.target);
+      if (sParsed.base !== tParsed.base) return false;
+      if (sParsed.realm !== null && tParsed.realm !== null && sParsed.realm !== tParsed.realm) return false;
+      return true;
+    });
+    if (ambiguous) {
+      const error = `existing subscription ${ambiguous.id} has the same base target on this folder but local realm is unknown; set AGENT_BUS_REALM or record the subscription id`;
+      await setMailSubError(store, src.name, error);
+      log(`mail subscription ${src.name}: ${error}`);
+      return { status: 'refused', error };
+    }
   }
 
   // 5. If source already has a saved subscription id that is missing from sub list, create nothing.

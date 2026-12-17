@@ -111,6 +111,15 @@ test('parseSubList rejects empty/error/unrecognized answers, accepts explicit em
   const bad = parseSubList('secret-sender@private.example unexpected banner');
   expect(bad.ok).toBe(false);
   if (!bad.ok) expect(bad.error).not.toContain('secret-sender');
+
+  // Text line without target= that holds more than one #name -> not understood (ok: false)
+  const multiHash = parseSubList('sub-1 #owner/cli #memex/mail.in --folder INBOX');
+  expect(multiHash.ok).toBe(false);
+  const multiHashCreator = parseSubList('sub-1 creator=#owner #memex/mail.in --folder INBOX');
+  expect(multiHashCreator.ok).toBe(false);
+  // Explicit target= disambiguates even when creator= also has a #name
+  const explicitTarget = parseSubList('id=sub-1 folder=INBOX creator=#owner target=#memex/mail.in');
+  expect(explicitTarget.ok).toBe(true);
 });
 
 test('parseSubAddResponse rejects errors and never guesses loose English words as ids', () => {
@@ -255,6 +264,43 @@ test('refuses to create duplicate on saved missing subscription id or case-only 
   expect(rCase.status).toBe('refused');
   expect(caseIo.calls.map(c => c.body)).toEqual(['sub list']);
   expect(await getMailSubError(s, 'mail')).toContain('letter case');
+  await s.close();
+});
+
+test('unknown local realm refuses to duplicate bare vs @realm target; known local realm keeps foreign realm separate', async () => {
+  const s = await db.open();
+  await s.sources.ensure({
+    name: 'mail', connector: 'mail',
+    settings: { imap_agent: '#imap/me', folder: 'Newsletters', from: ['a@example.com'] },
+    owner: 'owner', visibility: 'private', external_models: false, accepts_research: true, enrichers: null, priority: 0,
+  });
+
+  // 1. No local realm set (null): #memex/mail.in vs listed #memex/mail.in@t on same folder (ignoring case)
+  //    Must NOT reuse (M27) and must NOT create a duplicate; reports AGENT_BUS_REALM / subscription id.
+  const unknownRealmIo = fakeIO((_to, body) => {
+    if (body === 'sub list') return 'id=sub-realm-1 folder=newsletters target=#memex/mail.in@t from=a@example.com';
+    throw new Error(`must not call: ${body}`);
+  });
+  const rUnknown = await ensureMailSubscription(s, (await s.sources.get('mail'))!, '#memex/mail.in', unknownRealmIo.io, null);
+  expect(rUnknown.status).toBe('refused');
+  expect(unknownRealmIo.calls.map(c => c.body)).toEqual(['sub list']);
+  expect((await s.sources.get('mail'))?.settings.subscription).toBeUndefined();
+  const errUnknown = await getMailSubError(s, 'mail');
+  expect(errUnknown).toContain('AGENT_BUS_REALM');
+  expect(errUnknown).toContain('subscription id');
+
+  // 2. Known local realm ('local'): listed #memex/mail.in@other is provably another realm -> creates our own subscription
+  const knownRealmIo = fakeIO((_to, body) => {
+    if (body === 'sub list') return 'id=sub-foreign-1 folder=Newsletters target=#memex/mail.in@other from=a@example.com';
+    if (body.startsWith('sub add ')) return 'created sub-local-1';
+    throw new Error(`unexpected: ${body}`);
+  });
+  const rKnown = await ensureMailSubscription(s, (await s.sources.get('mail'))!, '#memex/mail.in', knownRealmIo.io, 'local');
+  expect(rKnown).toEqual({ status: 'created', id: 'sub-local-1' });
+  expect(knownRealmIo.calls.map(c => c.body)).toEqual([
+    'sub list',
+    'sub add #memex/mail.in from=a@example.com --folder Newsletters',
+  ]);
   await s.close();
 });
 
