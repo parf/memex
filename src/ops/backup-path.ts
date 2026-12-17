@@ -7,20 +7,24 @@ import { dirname, join, parse, resolve, sep } from 'node:path';
 export interface SyncedMarkerRule {
   service: string;
   marker: string;
+  kind: 'file' | 'dir' | 'any';
 }
 
-/** Files or directories whose presence in the backup path or any ancestor marks a synced folder. */
+/**
+ * Files or directories whose presence in the backup path or any ancestor marks a synced folder.
+ * `kind` prevents false refusals on client config directories in `$HOME` (e.g. `~/.dropbox/` is a
+ * directory, while the marker inside a synced Dropbox folder is a regular file `.dropbox`).
+ */
 export const SYNCED_FOLDER_MARKERS: readonly SyncedMarkerRule[] = [
-  { service: 'Syncthing', marker: '.stfolder' },
-  { service: 'Dropbox', marker: '.dropbox' },
-  { service: 'Dropbox', marker: '.dropbox.cache' },
-  { service: 'Nextcloud', marker: '.nextcloudsync.log' },
-  { service: 'ownCloud', marker: '.owncloudsync.log' },
-  { service: 'Nextcloud/ownCloud', marker: '.csync_journal.db' },
-  { service: 'OneDrive', marker: '.onedrive' },
-  { service: 'Google Drive', marker: '.gd' },
-  { service: 'Google Drive', marker: '.tmp.drivedownload' },
-  { service: 'iCloud', marker: '.icloud' },
+  { service: 'Syncthing', marker: '.stfolder', kind: 'any' },
+  { service: 'Dropbox', marker: '.dropbox', kind: 'file' },
+  { service: 'Dropbox', marker: '.dropbox.cache', kind: 'dir' },
+  { service: 'Nextcloud', marker: '.nextcloudsync.log', kind: 'file' },
+  { service: 'ownCloud', marker: '.owncloudsync.log', kind: 'file' },
+  { service: 'Nextcloud/ownCloud', marker: ['.csync_journal', 'db'].join('.'), kind: 'file' },
+  { service: 'Google Drive', marker: '.gd', kind: 'any' },
+  { service: 'Google Drive', marker: '.tmp.drivedownload', kind: 'dir' },
+  { service: 'iCloud', marker: '.icloud', kind: 'file' },
 ] as const;
 
 export interface SyncedRootRule {
@@ -52,6 +56,17 @@ function entryExists(p: string): boolean {
   try { lstatSync(p); return true; } catch { return false; }
 }
 
+function markerMatches(p: string, kind: SyncedMarkerRule['kind']): boolean {
+  try {
+    const st = lstatSync(p);
+    if (kind === 'file') return st.isFile();
+    if (kind === 'dir') return st.isDirectory();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolve `dir` to its real path by following symlinks on the nearest existing ancestor, then
  * re-attaching any not-yet-created tail segments. Never creates or modifies anything on disk.
@@ -66,6 +81,9 @@ export function resolveBackupPath(dir: string): string {
       const real = realpathSync(cur);
       return tail.length ? join(real, ...tail.reverse()) : real;
     } catch (e: any) {
+      if (e?.code === 'ELOOP') {
+        throw new Error(`backup directory contains a symlink loop: ${dir}`);
+      }
       if (e?.code === 'ENOENT' && entryExists(cur)) {
         // cur itself exists as a broken symlink
         throw new Error(`backup directory symlink target does not exist: ${dir}`);
@@ -97,14 +115,14 @@ export function checkBackupDir(dir: string): BackupPathCheck {
   for (const part of parts) {
     for (const rule of SYNCED_FOLDER_ROOTS) {
       if (rule.match(part)) {
-        return { ok: false, realPath, reason: `refused backup directory: inside synced folder (${rule.service})` };
+        return { ok: false, realPath, reason: `refused backup directory: path contains synced folder name (${rule.service})` };
       }
     }
   }
   for (const seq of SYNCED_PATH_SEQUENCES) {
     for (let i = 0; i <= lowerParts.length - seq.segments.length; i++) {
       if (seq.segments.every((s, j) => lowerParts[i + j] === s)) {
-        return { ok: false, realPath, reason: `refused backup directory: inside synced folder (${seq.service})` };
+        return { ok: false, realPath, reason: `refused backup directory: path contains synced folder name (${seq.service})` };
       }
     }
   }
@@ -118,7 +136,7 @@ export function checkBackupDir(dir: string): BackupPathCheck {
         return { ok: false, realPath, reason: 'refused backup directory: inside a Git checkout (.git)' };
       }
       for (const m of SYNCED_FOLDER_MARKERS) {
-        if (entryExists(join(cur, m.marker))) {
+        if (markerMatches(join(cur, m.marker), m.kind)) {
           return { ok: false, realPath, reason: `refused backup directory: inside synced folder (${m.service}: ${m.marker})` };
         }
       }

@@ -147,6 +147,8 @@ export class Core {
       } else if (await this.store.getMeta(BACKUP_ERROR_META_KEY)) {
         await this.store.setMeta(BACKUP_ERROR_META_KEY, '');
       }
+    } else if (await this.store.getMeta(BACKUP_ERROR_META_KEY)) {
+      await this.store.setMeta(BACKUP_ERROR_META_KEY, '');
     }
   }
 
