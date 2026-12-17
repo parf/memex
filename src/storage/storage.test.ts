@@ -225,10 +225,33 @@ test('M6 migration v12 -> v13 adds held_deliveries and cascades on source remova
   await old.close();
 
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(13);
+  expect(await s.schemaVersion()).toBe(SCHEMA_VERSION);
+  expect(MIGRATIONS[12]).toContain('create table if not exists held_deliveries');   // v13 is M6's table
   expect(await s.sources.holdDelivery('team', { from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'm1', body: '{"chat":"-100","message_id":1,"text":"hi"}' })).toBe('held');
   expect(await s.sources.heldCount('team')).toBe(1);
   await s.sources.remove('team');
   expect(await s.sources.heldCount('team')).toBe(0);
+  await s.close();
+});
+
+test('golden migration v13 -> v14 adds golden_runs to a real v13 database and keeps its data', async () => {
+  const { vector } = await import('@electric-sql/pglite-pgvector');
+  const d = tmp();
+  const old = await PGlite.create(join(d, 'pg'), { extensions: { vector } });
+  for (let v = 0; v < 13; v++) {
+    await old.exec(MIGRATIONS[v]);
+    await old.query(`insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`, [String(v + 1)]);
+  }
+  await old.query(`insert into sources(name,connector,settings,owner,visibility,external_models,accepts_research) values('team','chat','{}','owner','private',false,true)`);
+  expect((await old.query(`select to_regclass('golden_runs') r`)).rows).toEqual([{ r: null }]);
+  await old.close();
+
+  expect(SCHEMA_VERSION).toBe(14);
+  expect(MIGRATIONS[13]).toContain('create table if not exists golden_runs');
+  const s = await Store.open(d);
+  expect(await s.schemaVersion()).toBe(14);
+  expect(await s.sources.holdDelivery('team', { from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'm1', body: '{"chat":"-100","message_id":1,"text":"hi"}' })).toBe('held');
+  const id = await s.golden.start({ kind: 'items', setName: 's', setHash: 'h', cases: 1, model: 'm', instruction: 'triage@2', weights: null, by: 'owner' });
+  expect(await s.golden.running()).toBe(id);
   await s.close();
 });
