@@ -235,7 +235,8 @@ export class Core {
     const d = JSON.parse(r.body);
     let cost = 0;
     for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
-    if (!d.ok) throw new Error(String(d.error ?? 'golden triage failed'));
+    // a failed answer may still have cost money: the cost goes with the error, so the run counts it
+    if (!d.ok) throw Object.assign(new Error(String(d.error ?? 'golden triage failed')), { cost });
     return { result: d.result, cost };
   };
 
@@ -541,6 +542,7 @@ export class Core {
   async close(): Promise<void> {
     this.closing = true;
     this.worker.stop();
+    this.api.stopGolden();   // a golden items run makes no new call and writes nothing more
     await this.connectors.stopDrains();
     if (this.mailSubTask) await this.mailSubTask.catch(() => {});
     await this.store.close();

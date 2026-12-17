@@ -63,7 +63,8 @@ export function querySet(v: unknown): GoldenQuerySet {
 // ---- items: route and category through the triage call ----
 
 export interface TriageDoor {
-  /** One triage call on a payload, nothing stored; its cost is recorded as usage by the door. */
+  /** One triage call on a payload, nothing stored; its cost is recorded as usage by the door. A failed call may
+   *  carry what it still cost as the error's `cost`. */
   call(payload: ReturnType<typeof triagePayload>): Promise<{ result: any; cost: number }>;
   triageModel: string; maxModelChars: number; unclearBelow: number;
 }
@@ -100,25 +101,26 @@ export function itemsEstimate(set: GoldenItemSet) {
  * each call. Writes the result to the run as it goes; ends complete, or incomplete when the limit is reached or a
  * call fails (a failed call is an error, never a miss).
  */
-export async function runItems(store: Store, run: number, set: GoldenItemSet, door: TriageDoor, leftUsd: () => Promise<number>): Promise<GoldenRun> {
+/** Returns null when `signal` stopped it (a shutdown): then nothing more is written, and the next start marks the run interrupted. */
+export async function runItems(store: Store, run: number, set: GoldenItemSet, door: TriageDoor, leftUsd: () => Promise<number>, signal?: AbortSignal): Promise<GoldenRun | null> {
   const installed = await loadCategories(store);
   const known = new Set(Object.keys(installed));
   const missing = [...new Set(set.items.flatMap(i => [i.category!].flat()).filter(c => !known.has(c)))].sort();
   const perCall = ESTIMATE_USD.triage ?? 0.002;
   const outcomes: ItemOutcome[] = [];
   let cost = 0, stop: string | null = null, next = 0, inFlight = 0;
-  const save = async () => { const { scores, misses } = scoreItems(set, outcomes, missing); await store.golden.progress(run, scores, misses, Number(cost.toFixed(6))); };
+  const save = async () => { if (signal?.aborted) return; const { scores, misses } = scoreItems(set, outcomes, missing); await store.golden.progress(run, scores, misses, Number(cost.toFixed(6))); };
   const worker = async () => {
-    while (!stop && next < set.items.length) {
+    while (!stop && !signal?.aborted && next < set.items.length) {
       const it = set.items[next++];
       // the calls still going are not in the record yet: count them against what is left, so two never pass the limit together
       const others = inFlight++;     // counted before the await, so the other worker sees this call too
       const left = await leftUsd();
-      if (stop) { inFlight--; break; }
+      if (stop || signal?.aborted) { inFlight--; break; }
       if (left - others * perCall < perCall) { inFlight--; stop = 'the daily limit is reached'; break; }
       let r;
       try { r = await door.call(triagePayload({ kind: it.kind, author: it.author ?? '', title: it.title, body: it.text }, { maxModelChars: door.maxModelChars, triageModel: door.triageModel }, installed)); }
-      catch (e) { stop = `a triage call failed (item ${it.id}): ${String((e as Error).message).slice(0, 160)}`; break; }
+      catch (e) { cost += Number((e as { cost?: unknown })?.cost ?? 0); stop = `a triage call failed (item ${it.id}): ${String((e as Error).message).slice(0, 160)}`; break; }
       finally { inFlight--; }
       cost += Number(r.cost ?? 0);
       let d;
@@ -132,6 +134,7 @@ export async function runItems(store: Store, run: number, set: GoldenItemSet, do
     }
   };
   await Promise.all(Array.from({ length: Math.min(GOLDEN_PARALLEL, set.items.length) }, worker));
+  if (signal?.aborted) return null;
   await save();
   await store.golden.finish(run, stop ? 'incomplete' : 'complete', stop);
   return (await store.golden.get(run))!;

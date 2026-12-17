@@ -1,6 +1,6 @@
 {
   "name": "triage-items-v1",
-  "about": "Made-up items for the golden set (H49): the route and category each should get. Invented content only. A route or category may be a list of accepted answers. kind is the kind an item is stored with; a link is a page with link: true and is scored for its category only, as triage treats it.",
+  "about": "Made-up items for the golden set (H49): the route and category each should get. Invented content only. A route or category may be a list of accepted answers: h14 and h15 take two routes, as they are honestly ambiguous (a question that may be research or a note; a short chat that may be content or ignored). kind is the kind an item is stored with; a link is a page with link: true and is scored for its category only, as triage treats it.",
   "items": [
     { "id": "n01", "kind": "note", "title": "Context window notes", "text": "Read that the new open-weight model handles a 128k token context but quality drops after about 60k. Retrieval still beats stuffing everything into the prompt for our size of notes.", "route": "content", "category": "ai" },
     { "id": "n02", "kind": "note", "title": "Agents and tool calls", "text": "Pattern that worked: the agent plans in three steps, calls one tool at a time, and writes a short log line after each call. Retries are capped at two.", "route": "content", "category": "ai" },

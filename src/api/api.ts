@@ -938,6 +938,11 @@ export class Api {
   /** The golden items run going in this process, if any (tests wait on it; a restart marks it interrupted). */
   goldenRun: Promise<unknown> = Promise.resolve();
   private goldenBusy = false;
+  private goldenStop: AbortController | null = null;
+
+  /** A shutdown: the items run going makes no new call and writes nothing more; it stays running in the table,
+   *  and the next start marks it interrupted with its partial result. */
+  stopGolden(): void { this.goldenStop?.abort(); }
 
   /**
    * The golden sets (H49): `history`, or a run of an items or search set. Without go: the calls and the estimate,
@@ -974,9 +979,16 @@ export class Api {
     try {
       if (items) {
         const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: door!.triageModel, instruction: triageInstruction(), weights: null, by: p.name });
-        this.goldenRun = runItems(store, run, items, door!, async () => (await budget.state()).left_usd)
-          .catch(async e => { this.d.log?.(`golden run ${run}: ${String((e as Error).message).slice(0, 160)}`); await store.golden.finish(run, 'incomplete', 'the run failed'); })
-          .finally(() => { this.goldenBusy = false; });
+        const stop = this.goldenStop = new AbortController();
+        // never rejects: after a shutdown the database may be closed under it, and nothing is left to write
+        this.goldenRun = runItems(store, run, items, door!, async () => (await budget.state()).left_usd, stop.signal)
+          .catch(async e => {
+            if (stop.signal.aborted) return;
+            this.d.log?.(`golden run ${run}: ${String((e as Error).message).slice(0, 160)}`);
+            await store.golden.finish(run, 'incomplete', 'the run failed');
+          })
+          .catch(() => {})
+          .finally(() => { this.goldenBusy = false; if (this.goldenStop === stop) this.goldenStop = null; });
         handedOff = true;
         return { go: true, run, state: 'running', ...base, see: 'golden history' };
       }

@@ -19,7 +19,7 @@ import { cliRequest, format } from '../cli/cli';
 import { handleExecutorMessage } from '../bus/executor';
 import { loadSettings } from './config';
 import { Core, type CoreBus } from '../bus/core';
-import type { Store } from '../storage/db';
+import { Store as StoreClass, type Store } from '../storage/db';
 
 const db = sharedStore();
 afterAll(() => db.close());
@@ -27,7 +27,7 @@ const admin = adminPrincipal('owner');
 const SET = JSON.parse(readFileSync(join(import.meta.dir, '../../golden/items.json'), 'utf8'));
 
 /** A fake triage executor: the answer for an item is looked up by its title; each call costs `cost` and is recorded. */
-function fakeDoor(store: Store, answers: Record<string, { route: string; category: string; sure?: number } | 'fail'>, cost = 0.002) {
+function fakeDoor(store: Store, answers: Record<string, { route: string; category: string; sure?: number } | 'fail' | 'fail-paid'>, cost = 0.002) {
   const payloads: any[] = [];
   const door: TriageDoor = {
     triageModel: 'fake/triage', maxModelChars: 20000, unclearBelow: 0.6,
@@ -36,6 +36,7 @@ function fakeDoor(store: Store, answers: Record<string, { route: string; categor
       const title = /\nTitle: (.*)\n/.exec(payload.text)?.[1] ?? '';
       const a = answers[title] ?? { route: 'note', category: 'other' };
       if (a === 'fail') throw new Error('executor down');
+      if (a === 'fail-paid') { await store.usage.record({ purpose: 'golden-triage', model: 'fake/triage', cost }); throw Object.assign(new Error('answer refused by the model'), { cost }); }
       await store.usage.record({ purpose: 'golden-triage', model: 'fake/triage', cost });
       return { result: { route: a.route, category: a.category, scores: { route: { [a.route]: a.sure ?? 0.9 }, category: null }, model: 'fake/triage' }, cost };
     },
@@ -272,5 +273,74 @@ test('end to end: the CLI body through the core to the triage executor (fake mod
     expect(usage).toHaveLength(2);
     expect(usage.every((u: any) => u.item_id === null && u.c === 0.0015)).toBe(true);
     expect(Number((await store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n)).toBe(before);
+  } finally { await core.close(); }
+});
+
+test('a failed call that still cost money is counted in the run cost', async () => {
+  const x = await setup({ answers: { 'Title b': 'fail-paid' } });
+  await x.call({ action: 'run', kind: 'items', set: small([it('a', 'content', 'other'), it('b', 'content', 'other')]), go: true });
+  await x.api.goldenRun;
+  const run = (await x.call({ action: 'history' })).runs[0];
+  expect(run.state).toBe('incomplete');
+  expect(run.note).toContain('a triage call failed (item b)');
+  expect(Number(run.cost_usd)).toBeCloseTo(0.004, 6);
+});
+
+test('the core closed during an items run: no new call, no unhandled rejection; the next start marks it interrupted with its partial result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'golden-stop-'));
+  const unhandled: unknown[] = [];
+  const onRejection = (e: unknown) => { unhandled.push(e); };
+  process.on('unhandledRejection', onRejection);
+  try {
+    const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+    const doors: any = { decide: async (model: string) => ({ answers: { route: { choice: 'note', probabilities: { note: 0.95 } }, category: { choice: 'other' } }, cost: 0.001, model, messageId: 'd' }) };
+    let calls = 0, release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const bus: CoreBus = {
+      send: async () => 'x',
+      call: async (_to, body) => {
+        if (++calls > 2) await gate;   // the first two answer at once, the rest wait for the shutdown
+        return { body: (await handleExecutorMessage('triage', S.core, doors, { from: S.core, body, message_id: 'g' + calls }, S.embedModel))!, messageId: 'g' + calls };
+      },
+      bigfileGet: async () => new Uint8Array(),
+    };
+    const core = await Core.open(S, bus, () => {}, await StoreClass.open(dir));
+    const set = small(['a', 'b', 'c', 'd', 'e', 'f'].map(i => it(i, 'content', 'other')));
+    const started = JSON.parse((await core.command({ from: 'owner', body: JSON.stringify({ op: 'golden', action: 'run', kind: 'items', set, go: true }), message_id: 'c1' }))!);
+    while (calls < 4) await Bun.sleep(5);           // two answered, two waiting
+    await core.close();
+    release();
+    await core.api.goldenRun;                        // never rejects
+    await Bun.sleep(20);
+    expect(calls).toBe(4);                           // no new call after the stop
+    expect(unhandled).toEqual([]);
+
+    const again = await Core.open(S, bus, () => {}, await StoreClass.open(dir));
+    try {
+      const run = (await again.store.golden.get(started.run))!;
+      expect(run.state).toBe('interrupted');
+      expect((run.scores as any).route.cases).toBe(2);
+      expect(Number(run.cost_usd)).toBeCloseTo(0.002, 6);
+    } finally { await again.close(); }
+  } finally {
+    process.off('unhandledRejection', onRejection);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
+test('the core: a golden answer that is not ok but carries usage is recorded, and its cost goes with the error', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const bus: CoreBus = {
+    send: async () => 'x',
+    call: async () => ({ body: JSON.stringify({ ok: false, error: 'the model answer could not be read', usage: [{ purpose: 'golden-triage', model: 'm', cost: 0.0012 }] }), messageId: 'g' }),
+    bigfileGet: async () => new Uint8Array(),
+  };
+  const store = await db.open();
+  const core = await Core.open(S, bus, () => {}, store);
+  try {
+    const err: any = await core.goldenTriage({}).catch(e => e);
+    expect(err.message).toBe('the model answer could not be read');
+    expect(err.cost).toBeCloseTo(0.0012, 6);
+    expect((await store.db.query<any>(`select cost_usd::float c from usage where purpose = 'golden-triage'`)).rows).toEqual([{ c: 0.0012 }]);
   } finally { await core.close(); }
 });
