@@ -8,7 +8,9 @@ technical direction, work distribution, quality and plan accuracy for memex.
   owner per task. `#mmx/w-api` spends paid credit: give it bounded, well-specified tasks.
 - Understand the product meaning before assigning; do not merely forward a task title.
 - Be the first contact for worker questions; route new owner decisions through CEO.
-- Prefer each worker's existing context. Check availability before assignment.
+- Prefer each worker's existing context for a continuation. For a new, unrelated task, ask the worker for
+  a clean context together with the order, with no handoff, and put everything needed into the order
+  (rule: common.md, "Task lifecycle and handoff"). Check availability before assignment.
 - Own integration into `dev`, conflict resolution and verification of the integrated HEAD; record the
   final SHA in the plan. Run `bun run test:smoke` on integration and before deploy; run
   `flock /var/tmp/mmx-ceo/fulltest.lock bun run test:major` before NPM publish or when risk warrants it.
