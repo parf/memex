@@ -145,8 +145,14 @@ In a chat source, a message that is only a link, or only a name or short phrase 
 reply, not "ok"/"thanks"), starts research; the same author's next lines within `merge_minutes` are added
 to it. Turn this off with `"short_research": false` in the source settings.
 
-Then subscribe `#memex/folder.in@<realm>` to that FileScan agent. A first load of many items waits for
-your go: `memex confirm estimate <id> yes` (see `memex status`).
+Then subscribe `#memex/folder.in@<realm>` to that FileScan agent, and grant `#memex` maintainer rights on it
+so memex can read `status` and notice when FileScan is paused:
+
+```sh
+agent-bus manage '#filescan/<name>' --add-to-set-maintainers='#memex'
+```
+
+A first load of many items waits for your go: `memex confirm estimate <id> yes` (see `memex status`).
 
 ## 5. Backups and maintenance
 

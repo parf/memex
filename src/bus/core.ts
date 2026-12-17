@@ -29,7 +29,7 @@ import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
 import { LocalNames } from './names.js';
 import { categorizeStep } from '../core/recategorize.js';
-import { readStatus, lastWatch, saveWatch, pausedText, WATCH_TIMEOUT_MS, type FolderWatch } from './filescan.js';
+import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 
 /** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
@@ -411,15 +411,22 @@ export class Core {
       catch (e) { r = { ok: false, error: `unreachable: ${String((e as Error)?.message ?? e).slice(0, 160)}` }; }
       let w: FolderWatch;
       if (!r.ok) {
-        // the last answer is kept; only the error and the time of this check change
-        w = { source: src.name, agent, at, error: r.error, answered_at: prev?.answered_at ?? null, paused: prev?.paused ?? null,
-          pending: prev?.pending ?? null, tracked: prev?.tracked ?? null, effective_mode: prev?.effective_mode ?? null, asked: prev?.asked ?? false };
+        // the last answer and pause state are kept; only the error, failure streak and check time change
+        const failStreak = (prev?.fail_streak ?? 0) + 1;
+        let failTold = Boolean(prev?.fail_told);
         this.log(`filescan ${src.name}: ${r.error}`);
+        if (failStreak >= WATCH_FAIL_THRESHOLD && !failTold) {
+          if (await this.post(watchFailText(src.name, agent, r.error), `filescan-err-${src.name}`)) failTold = true;
+        }
+        w = { source: src.name, agent, at, error: r.error, answered_at: prev?.answered_at ?? null, paused: prev?.paused ?? null,
+          pending: prev?.pending ?? null, tracked: prev?.tracked ?? null, effective_mode: prev?.effective_mode ?? null,
+          asked: prev?.asked ?? false, fail_streak: failStreak, fail_told: failTold };
       } else {
         w = { source: src.name, agent, at, error: null, answered_at: at, paused: r.paused, pending: r.pending, tracked: r.tracked,
           effective_mode: r.effective_mode,
           // asked once per pause: a pause released and tripped again between two checks has another `at`
-          asked: Boolean(r.paused && prev?.asked && prev.paused && String(prev.paused.at) === String(r.paused.at) && prev.paused.kind === r.paused.kind) };
+          asked: Boolean(r.paused && prev?.asked && prev.paused && String(prev.paused.at) === String(r.paused.at) && prev.paused.kind === r.paused.kind),
+          fail_streak: 0, fail_told: false };
         if (r.paused && !w.asked) {
           this.log(`filescan ${src.name}: paused (${r.paused.reason})`);
           if (await this.post(pausedText(src.name, r.paused.reason), `filescan-${src.name}`)) w.asked = true;

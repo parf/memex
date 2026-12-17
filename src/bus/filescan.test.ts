@@ -133,7 +133,9 @@ test('an unreachable or refusing agent is noted, not fatal; the last answer and 
   expect(f.find((x: any) => x.source === 'notes')).toMatchObject({ error: 'refused: denied not admitted', paused: { reason: 'folder missing' } });
   answers.set('#filescan/notes@t', st({ paused: { kind: 'unreadable', reason: 'folder missing', at: 1 } }));
   await core.watchFolders();
-  expect(sent.length).toBe(1);
+  // notes is NOT asked a second time; wiki hits its 3rd consecutive timeout and sends one outage notice
+  expect(sent.filter(m => m.body.includes('notes')).length).toBe(1);
+  expect(sent.filter(m => m.body.includes('wiki') && m.body.includes('no answer')).length).toBe(1);
   await core.close();
 });
 
@@ -170,4 +172,66 @@ test('/status shows the folder card to the admin, escaped, with the way out; not
   expect(html).toContain('scan confirm:true');
   expect(html).toContain('unreachable: timeout');
   expect(statusView({ items: 1, jobs: {}, folders }, null, false, () => 'f')).not.toContain('FileScan');
+});
+
+test('outage alert: quiet for 1-2 failures, notifies once on 3rd (persists across restart, resets on good answer), keeps pause state, never runs scan confirm', async () => {
+  const s = await db.open();
+  const sent: string[] = [];
+  const called: { to: string; body: string }[] = [];
+  let reply: string | Error = JSON.stringify({ error: { code: 'forbidden', text: 'owner or maintainer only' } });
+  const bus: CoreBus = {
+    send: async (_to, body) => { sent.push(body); return 'm'; },
+    call: async (to, body) => {
+      called.push({ to, body });
+      if (reply instanceof Error) throw reply;
+      return { body: reply, messageId: 'c' };
+    },
+    bigfileGet: async () => new Uint8Array(),
+  };
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/owner@t', ask_chat: '1' }) });
+  const core1 = await Core.open(S, bus, () => {}, s);
+  await core1.connectors.ensureSource('wiki', 'folder', 'owner', { filescan_agent: '#filescan/wiki@t', root: 'wiki' });
+
+  // 1. Pre-existing pause is told once
+  reply = st({ paused: { kind: 'deletes', reason: 'mass delete', at: 100 } });
+  await core1.watchFolders();
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain('is paused (mass delete)');
+
+  // 2. Refusal failures: 1st and 2nd stay quiet; 3rd notifies once with maintainer command
+  reply = JSON.stringify({ error: { code: 'forbidden', text: 'owner or maintainer only' } });
+  await core1.watchFolders();
+  await core1.watchFolders();
+  expect(sent).toHaveLength(1);
+  await core1.watchFolders();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toContain("agent-bus manage '#filescan/wiki@t' --add-to-set-maintainers='#memex'");
+
+  // 3. 4th failure and a restart do NOT send a duplicate outage notice
+  await core1.watchFolders();
+  expect(sent).toHaveLength(2);
+  const core2 = await Core.open(S, bus, () => {}, s);
+  await core2.watchFolders();
+  expect(sent).toHaveLength(2);
+
+  // 4. Good answer with the SAME pause resets outage state and does NOT re-ask about the already-known pause
+  reply = st({ paused: { kind: 'deletes', reason: 'mass delete', at: 100 } });
+  await core2.watchFolders();
+  expect(sent).toHaveLength(2);
+
+  // 5. Later non-refusal outage (timeout): 1st/2nd quiet, 3rd says "no answer"
+  reply = new Error('timeout after 20000 ms');
+  await core2.watchFolders();
+  await core2.watchFolders();
+  expect(sent).toHaveLength(2);
+  await core2.watchFolders();
+  expect(sent).toHaveLength(3);
+  expect(sent[2]).toContain('gave no answer');
+
+  // 6. memex NEVER runs scan confirm itself (only read-only 'status')
+  expect(called.length).toBeGreaterThan(0);
+  expect(called.every(c => c.body === 'status')).toBe(true);
+  expect(called.some(c => /scan\s+confirm/i.test(c.body))).toBe(false);
+
+  await core2.close();
 });
