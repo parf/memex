@@ -611,6 +611,17 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   expect(afterNoDocs.html).toContain('value="zebra edited"');
   expect(afterNoDocs.html).toContain('data-mmx-review-dirty="1"');
 
+  // 5b. All rows left at Later with edits: keeps edits, marks form dirty, and says "Nothing decided yet; your edits are kept."
+  const rAllLater = await admin.post('/ideas/review', [
+    ...rowFields(pZebra, 'zebra caching', { verdict: 'later', name: 'zebra kept draft', meaning: 'Kept even with nothing decided.' }),
+  ], '/ideas/review');
+  expect(rAllLater.status).toBe(303);
+  const afterAllLater = await admin.get('/ideas/review');
+  expect(afterAllLater.html).toContain('Nothing decided yet; your edits are kept.');
+  expect(afterAllLater.html).toContain('value="zebra kept draft"');
+  expect(afterAllLater.html).toContain('Kept even with nothing decided.');
+  expect(afterAllLater.html).toContain('data-mmx-review-dirty="1"');
+
   // 6. Real Save:
   //    - accept child (quokka routing) WITHOUT its parent (zebra caching stays Later with edited name)
   //    - reject parent (narwhal indexing) while its child (alpaca sharding) stays Later with edited meaning
@@ -649,11 +660,90 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   const existingPage = await admin.get(`/ideas/${existingId}`);
   expect(existingPage.html).toContain('wombat memory');
 
-  // 8. Client session is denied /ideas/review and /ideas/suggest
+  // 8. Client session is denied /ideas/review (GET and empty POST) and /ideas/suggest
   expect((await client.get('/ideas/review')).status).toBe(403);
+  expect((await client.post('/ideas/review', [], '/')).status).toBe(403);
   expect((await client.post('/ideas/suggest', [], '/')).status).toBe(403);
 
   await core.close();
+});
+
+test('M37 /ideas/review: pagination above 200 keeps ?page= on save/refusal, and stale page keeps parent already accepted as final', async () => {
+  const seenProposalsArgs: any[] = [];
+  let lastDecide: any = null;
+  const page2Proposals = [{
+    id: 302, name: 'stale child', other_names: [], meaning: 'Child whose parent became final.',
+    parent: { id: 301, name: 'already final parent', state: 'suggested' as const },
+    why: 'sources' as const, run: 9, created_at: '2026-12-16T00:00:00Z',
+    documents: [{ item: 55, title: 'Doc 55', kind: 'note', created_at: '2026-12-16T00:00:00Z', quote: null, own_note: false }],
+  }];
+  const relay: Relay = async (_h, _s, op, args) => {
+    if (op === 'help') return { ok: true, data: { operations: ['feed', 'ideas', 'idea', 'status'], you: { name: 'owner', role: 'admin', sees_private: true, may_research: true } } };
+    if (op === 'status') return { ok: true, data: { confirm_count: 0, idea_suggestions: 0 } };
+    if (op === 'ideas') return { ok: true, data: { period: 'all', total: 0, any_ideas: false, ideas: [] } };
+    if (op === 'idea') {
+      if (args.action === 'proposals') {
+        seenProposalsArgs.push({ limit: args.limit, offset: args.offset });
+        return { ok: true, data: { proposals: page2Proposals, total: 205 } };
+      }
+      if (args.action === 'get' && args.id === 301) {
+        return { ok: true, data: { idea: { id: 301, name: 'already final parent', state: 'final' }, documents: [] } };
+      }
+      if (args.action === 'decide') {
+        lastDecide = args.ideas;
+        return { ok: true, data: { accepted: [{ id: 302, name: 'stale child' }], joined: [], rejected: [], skipped: 0 } };
+      }
+    }
+    return { ok: false, error: 'not-found', message: `unknown ${op}` };
+  };
+
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const login = await req('/login', { method: 'POST', headers: FORM, body: new URLSearchParams({ token: ADMIN_TOK }) });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const get = async (path: string) => { const x = await req(path, { headers: { cookie } }); return { status: x.status, html: await x.text() }; };
+  const formOf = async (path: string) => (await get(path)).html.match(/name=_f value="([0-9a-f]+)"/)![1];
+  const post = async (path: string, fields: [string, string][], fromPath: string) => {
+    const f = await formOf(fromPath);
+    return req(path, { method: 'POST', headers: { cookie, ...FORM }, body: new URLSearchParams([['_f', f], ...fields]) });
+  };
+
+  // Page 1 loads 200 and links to ?page=2; page 2 loads offset 200 and embeds back=/ideas/review?page=2
+  const p1 = await get('/ideas/review');
+  expect(p1.html).toContain('href="/ideas/review?page=2"');
+  expect(seenProposalsArgs).toContainEqual({ limit: 200, offset: 0 });
+
+  const p2 = await get('/ideas/review?page=2');
+  expect(seenProposalsArgs).toContainEqual({ limit: 200, offset: 200 });
+  expect(p2.html).toContain('name=back value="/ideas/review?page=2"');
+
+  // Refusal on page 2 redirects back to /ideas/review?page=2
+  const rRefuse = await post('/ideas/review', [
+    ['back', '/ideas/review?page=2'],
+    ['proposal_id', '302'], ['orig_docs_302', '55'], ['orig_name_302', 'stale child'], ['orig_meaning_302', 'Child whose parent became final.'], ['orig_parent_302', 'suggested:301'],
+    ['verdict_302', 'accept'], ['name_302', 'stale child'], ['meaning_302', 'Child whose parent became final.'], ['parent_302', '301'],
+  ], '/ideas/review?page=2');
+  expect(rRefuse.status).toBe(303);
+  expect(rRefuse.headers.get('location')).toBe('/ideas/review?page=2');
+  await get('/ideas/review?page=2'); // consume refusal notice
+
+  // Stale page: parent 301 is already final -> accepting child 302 keeps parent: 301 (NOT null) and redirects to ?page=2
+  const rAccept = await post('/ideas/review', [
+    ['back', '/ideas/review?page=2'],
+    ['proposal_id', '302'], ['orig_docs_302', '55'], ['orig_name_302', 'stale child'], ['orig_meaning_302', 'Child whose parent became final.'], ['orig_parent_302', 'suggested:301'],
+    ['verdict_302', 'accept'], ['name_302', 'stale child'], ['meaning_302', 'Child whose parent became final.'], ['parent_302', '301'], ['doc_302', '55'],
+  ], '/ideas/review?page=2');
+  expect(rAccept.status).toBe(303);
+  expect(rAccept.headers.get('location')).toBe('/ideas/review?page=2');
+  expect(lastDecide).toEqual([{ id: 302, verdict: 'accept', parent: 301, accept_items: [55], reject_items: [] }]);
+  const afterAccept = await get('/ideas/review?page=2');
+  expect(afterAccept.html).toContain('Saved: 1 accepted.');
+  expect(afterAccept.html).not.toContain('proposed parent not accepted');
 });
 
 test('M37 web UI states: failed/capped/stopped with Discard+Continue, too-many reason, done-empty-once, and model suggestion badge', async () => {

@@ -564,6 +564,8 @@ export class WebUi {
         return redirect('/ideas');
       }
       if (path === '/ideas/review') {
+        if (!isPerson) return P('Not possible', '<div class="alert alert-danger" role="alert">idea is not allowed for your role</div>', 403, '/', true);
+        const back = safeLocalBack(v('back'), '/ideas/review');
         const proposalIds = fd.getAll('proposal_id').map(Number).filter(n => Number.isInteger(n) && n > 0);
         const draftRows: Record<number, IdeaReviewRowDraft> = {};
         const meta = new Map<number, { origDocs: number[]; origName: string; origMeaning: string; origParent: string }>();
@@ -593,14 +595,41 @@ export class WebUi {
         if (hasDocError) {
           this.reviewDrafts.set(noticeKey, { rows: draftRows });
           this.notices.set(noticeKey, { kind: 'error-html', html: esc('Some accepted ideas have no documents selected. Tick at least one document or choose Later/Reject.') });
-          return redirect('/ideas/review');
+          return redirect(back);
         }
+
+        const collectLaterEdits = () => {
+          const laterRows: Record<number, IdeaReviewRowDraft> = {};
+          let hasLaterEdits = false;
+          for (const id of proposalIds) {
+            const row = draftRows[id];
+            if (row.verdict !== 'later') continue;
+            const m = meta.get(id)!;
+            const origPId = m.origParent.includes(':') ? m.origParent.split(':')[1] : '';
+            const docsChanged = row.checkedDocs.size !== m.origDocs.length || m.origDocs.some(x => !row.checkedDocs.has(x));
+            if (row.name !== m.origName || row.meaning !== m.origMeaning || row.into !== '' || row.parent !== origPId || docsChanged) {
+              laterRows[id] = row;
+              hasLaterEdits = true;
+            }
+          }
+          return { laterRows, hasLaterEdits };
+        };
 
         const acceptedSuggestedIds = new Set<number>();
         for (const id of proposalIds) {
           const row = draftRows[id];
           if (row.verdict === 'accept' && !row.into) acceptedSuggestedIds.add(id);
         }
+
+        const parentIsFinalCache = new Map<number, boolean>();
+        const isParentFinalNow = async (pid: number): Promise<boolean> => {
+          const cached = parentIsFinalCache.get(pid);
+          if (cached !== undefined) return cached;
+          const gr = await call('idea', { action: 'get', id: pid, limit: 1 });
+          const isFinal = Boolean(gr.ok && (gr.data as any)?.idea?.state === 'final');
+          parentIsFinalCache.set(pid, isFinal);
+          return isFinal;
+        };
 
         const decisions: IdeaDecision[] = [];
         let topLevelChildren = 0;
@@ -630,8 +659,12 @@ export class WebUi {
             const pid = Number(row.parent);
             const isSuggestedParent = pid in draftRows || m.origParent === `suggested:${pid}`;
             if (isSuggestedParent && !acceptedSuggestedIds.has(pid)) {
-              parentOpt = { parent: null };
-              topLevelChildren++;
+              if (await isParentFinalNow(pid)) {
+                parentOpt = { parent: pid };
+              } else {
+                parentOpt = { parent: null };
+                topLevelChildren++;
+              }
             } else if (row.parent !== origPId) {
               parentOpt = { parent: pid };
             }
@@ -640,8 +673,14 @@ export class WebUi {
         }
 
         if (!decisions.length) {
-          this.notices.set(noticeKey, { kind: 'info', text: 'No decisions selected (all left for later).' });
-          return redirect('/ideas/review');
+          const { laterRows, hasLaterEdits } = collectLaterEdits();
+          if (hasLaterEdits) {
+            this.reviewDrafts.set(noticeKey, { rows: laterRows });
+            this.notices.set(noticeKey, { kind: 'info', text: 'Nothing decided yet; your edits are kept.' });
+          } else {
+            this.notices.set(noticeKey, { kind: 'info', text: 'No decisions selected (all left for later).' });
+          }
+          return redirect(back);
         }
 
         const r = await call('idea', { action: 'decide', ideas: decisions });
@@ -649,23 +688,10 @@ export class WebUi {
           if (r.error === 'denied') return err(r);
           this.reviewDrafts.set(noticeKey, { rows: draftRows });
           this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not save decisions.', call) });
-          return redirect('/ideas/review');
+          return redirect(back);
         }
         const ans = r.data as IdeaOps['decide']['answer'];
-        // Preserve edits made on rows left at "Later" so they are not lost after saving other rows
-        const laterRows: Record<number, IdeaReviewRowDraft> = {};
-        let hasLaterEdits = false;
-        for (const id of proposalIds) {
-          const row = draftRows[id];
-          if (row.verdict !== 'later') continue;
-          const m = meta.get(id)!;
-          const origPId = m.origParent.includes(':') ? m.origParent.split(':')[1] : '';
-          const docsChanged = row.checkedDocs.size !== m.origDocs.length || m.origDocs.some(x => !row.checkedDocs.has(x));
-          if (row.name !== m.origName || row.meaning !== m.origMeaning || row.into !== '' || row.parent !== origPId || docsChanged) {
-            laterRows[id] = row;
-            hasLaterEdits = true;
-          }
-        }
+        const { laterRows, hasLaterEdits } = collectLaterEdits();
         if (hasLaterEdits) this.reviewDrafts.set(noticeKey, { rows: laterRows });
         const parts: string[] = [];
         if (ans.accepted?.length) parts.push(`${ans.accepted.length} accepted`);
@@ -674,7 +700,7 @@ export class WebUi {
         if (topLevelChildren > 0) parts.push(`${topLevelChildren} child ${topLevelChildren === 1 ? 'idea' : 'ideas'} saved at top level (proposed parent not accepted)`);
         if (ans.skipped > 0) parts.push(`${ans.skipped} ${ans.skipped === 1 ? 'document' : 'documents'} skipped (no longer visible)`);
         this.notices.set(noticeKey, { kind: 'info', text: `Saved: ${parts.join(' · ') || 'done'}.` });
-        return redirect('/ideas/review');
+        return redirect(back);
       }
       if (path === '/ideas/suggestions') {
         const action = v('action') === 'reject' ? 'reject' : 'accept';
@@ -922,16 +948,22 @@ export class WebUi {
       return P('Ideas', noticeHtml + ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount, proposalsCount, runStatus, doneRunNotice, form: isAdmin ? form : undefined }), 200, '/ideas', true);
     }
     if (path === '/ideas/review') {
+      const pageSize = 200;
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const [r, allRes] = await Promise.all([
-        call('idea', { action: 'proposals', limit: 100 }),
+        call('idea', { action: 'proposals', limit: pageSize, offset: (pageNum - 1) * pageSize }),
         call('ideas', { state: 'final', limit: 500 }),
       ]);
       if (!r.ok) return err(r);
+      const data = r.data as IdeaOps['proposals']['answer'];
       const existingIdeas: IdeaBrief[] = allRes.ok ? (allRes.data as IdeaOps['ideas']['answer']).ideas : [];
       const draft = this.reviewDrafts.get(noticeKey) ?? null;
       if (draft) this.reviewDrafts.delete(noticeKey);
-      const noticeHtml = renderNotice(this.notices, noticeKey, form, '/ideas/review');
-      return P('Suggested ideas', noticeHtml + ideaReviewView(r.data as IdeaOps['proposals']['answer'], existingIdeas, form, draft), 200, '/ideas', false);
+      const backUrl = pageNum > 1 ? `/ideas/review?page=${pageNum}` : '/ideas/review';
+      const hasNext = (pageNum - 1) * pageSize + data.proposals.length < data.total;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas/review', { page: pageNum, pageSize, count: data.proposals.length, hasNext, total: data.total }, pos);
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, backUrl);
+      return P('Suggested ideas', noticeHtml + ideaReviewView(data, existingIdeas, form, draft, { backUrl, pager, pageSize }), 200, '/ideas', false);
     }
     if (path === '/ideas/suggestions') {
       const ideaParam = url.searchParams.get('idea');
