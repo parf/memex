@@ -72,6 +72,32 @@ export const folderConnector: Connector = {
     } });
     return out;
   },
+
+  async test(settings, io) {
+    const agent = typeof settings.filescan_agent === 'string' ? settings.filescan_agent.trim() : '';
+    if (!agent) return { ok: false, message: 'folder source needs filescan_agent', sample: [] };
+    if (!io) return { ok: false, message: 'cannot check folder source: no bus connection on this surface', sample: [] };
+    try {
+      const r = await io.call(agent, 'status', 15000);
+      const body = r.body.trim();
+      if (!body || /^error:/i.test(body)) return { ok: false, message: `${agent} returned error: ${body.slice(0, 160) || 'empty status'}`, sample: [] };
+      let summary = body.slice(0, 120);
+      try {
+        const j = JSON.parse(body);
+        if (j && typeof j === 'object') {
+          const bits = [
+            j.root ? `root ${j.root}` : '',
+            typeof j.files === 'number' ? `${j.files} files` : '',
+            j.paused ? 'paused' : '',
+          ].filter(Boolean);
+          if (bits.length) summary = bits.join(', ');
+        }
+      } catch {}
+      return { ok: true, message: `${agent} answered status (${summary})`, sample: [summary] };
+    } catch (e) {
+      return { ok: false, message: `${agent} unreachable: ${(e as Error).message.slice(0, 160)}`, sample: [] };
+    }
+  },
 };
 
 /** FileScan's confirmation: the answer to its call, only once every arrival is stored (H29). */

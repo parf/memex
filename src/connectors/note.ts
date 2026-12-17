@@ -29,4 +29,8 @@ export const noteConnector: Connector = {
       extra: { added_by: a.by, ...(note ? { note } : {}), ...(typedTitle ? { title_by_person: true } : {}) },
     } }];
   },
+
+  async test() {
+    return { ok: false, message: 'note has no upstream agent to check; it accepts direct adds', sample: [] };
+  },
 };

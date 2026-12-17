@@ -43,6 +43,59 @@ export class Sources {
     return (r.affectedRows ?? 0) > 0;
   }
 
+  /** Number of stored items belonging to this source (for removal confirmation). */
+  async itemCount(name: string): Promise<number> {
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from items where source=$1`, [name]);
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  /** Tombstone so config-driven ensureSource() at next start does not resurrect a removed source. */
+  async isRemoved(name: string): Promise<boolean> {
+    const r = await this.db.query(`select 1 from meta where key=$1`, [`source_removed:${name}`]);
+    return r.rows.length > 0;
+  }
+
+  async clearRemoved(name: string): Promise<void> {
+    await this.db.query(`delete from meta where key=$1`, [`source_removed:${name}`]);
+  }
+
+  /**
+   * Remove a source, its settings, state and shares (cascade), decline any open estimates,
+   * drop held/waiting jobs of that source, and write a removal tombstone.
+   * Stored items, originals and votes stay intact and readable under their existing visibility.
+   */
+  async removeWithCleanup(name: string, by: string): Promise<{ removed: boolean; items: number; estimates: number; jobs: number }> {
+    return this.db.transaction(async tx => {
+      const exists = await tx.query(`select 1 from sources where name=$1`, [name]);
+      if (!exists.rows.length) return { removed: false, items: 0, estimates: 0, jobs: 0 };
+      const items = Number((await tx.query<{ n: number }>(`select count(*)::int n from items where source=$1`, [name])).rows[0]?.n ?? 0);
+      const estRes = await tx.query<{ id: number }>(
+        `update estimates set state='declined', decided_at=now(), decided_by=$2 where source=$1 and state='waiting' returning id`,
+        [name, by],
+      );
+      const estIds = estRes.rows.map(r => Number(r.id));
+      let dropped = 0;
+      if (estIds.length) {
+        const ej = await tx.query(
+          `update jobs set state='dropped', updated_at=now() where estimate_id = any($1::bigint[]) and state='held'`,
+          [estIds],
+        );
+        dropped += ej.affectedRows ?? 0;
+      }
+      const sj = await tx.query(
+        `update jobs set state='dropped', updated_at=now() where item_id in (select id from items where source=$1) and state in ('waiting','held')`,
+        [name],
+      );
+      dropped += sj.affectedRows ?? 0;
+      await tx.query(`delete from sources where name=$1`, [name]);
+      await tx.query(
+        `insert into meta(key,value) values($1,$2) on conflict(key) do update set value=excluded.value`,
+        [`source_removed:${name}`, new Date().toISOString()],
+      );
+      return { removed: true, items, estimates: estIds.length, jobs: dropped };
+    });
+  }
+
   async saveState(name: string, state: Record<string, unknown>, version: number): Promise<void> {
     await this.db.query(`update sources set state=$2, state_version=$3, updated_at=now() where name=$1`, [name, JSON.stringify(state), version]);
   }

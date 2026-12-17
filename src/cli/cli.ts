@@ -17,6 +17,7 @@ export const CLI_HELP = `memex <command> [options]
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
   source pause|resume|sync|reset <name>   source set <name> [--title <text>] [--external-models ..] [--settings ..]
+  source remove <name> [--confirm]        remove a source (stored items stay readable)
   suggestions | confirm estimate <id> yes|no | confirm job <id> retry|drop
   junk | unclear | proposals             folders: Junk (purged after 30 days), Unclear (decide), Proposals
   confirm item <id> release|purge | confirm suggestion <id>
@@ -48,7 +49,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -130,6 +131,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
+  if (cmd.op === 'source' && flags.confirm) a.confirm = true;
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }

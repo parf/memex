@@ -8,7 +8,7 @@ import type { Principal, Surface } from '../core/model.js';
 import { ROUTES, ROLES, type Role } from '../core/model.js';
 import type { Store } from '../storage/db.js';
 import type { ListOptions } from '../storage/items.js';
-import type { Connectors } from '../connectors/contract.js';
+import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
@@ -44,6 +44,8 @@ export interface ApiDeps {
   backupKeep?: number;
   /** A catch-up pass of a source; the bus runtime gives it (it needs the upstream). */
   sync?: (source: string) => Promise<unknown>;
+  /** Read-only upstream bus door for `source test`. */
+  io?: ConnectorIO;
   /** The daily limit changed: the runtime uses the new value at once. */
   setDailyLimit?: (usd: number) => void;
   /** M31: a re-categorize costing more than this (or more than today's remaining budget) waits for a confirm. */
@@ -803,6 +805,7 @@ export class Api {
         const defTitle = defaultSourceTitle(connector, settings);
         if (defTitle) settings.title = defTitle;
       }
+      await store.sources.clearRemoved(name);
       await connectors.ensureSource(name, connector, p.user, settings, {
         ...(vis ? { visibility: vis } : {}),
         ...(bool(a, 'external_models') !== undefined ? { external_models: bool(a, 'external_models') } : {}),
@@ -813,8 +816,8 @@ export class Api {
     if (action === 'test') {
       const c = connectors.connector(src?.connector ?? str(a, 'connector')!);
       if (!c) throw new Bad('bad-request', 'no such connector');
-      if (!c.test) return { ok: true, message: `${c.info.name} has no test; it receives what is sent to it`, sample: [] };
-      return c.test({ ...(src?.settings ?? {}), ...settings });
+      if (!c.test) return { ok: false, message: `${c.info.name} has no check; nothing can be verified`, sample: [] };
+      return c.test({ ...(src?.settings ?? {}), ...settings }, this.d.io);
     }
     if (!src) throw new Bad('not-found', `no source ${name}`);
     switch (action) {
@@ -847,8 +850,29 @@ export class Api {
         await store.sources.saveState(name, {}, c?.info.stateVersion ?? 1);
         return { name, state: 'reset' };
       }
+      case 'remove': {
+        if (bool(a, 'confirm') !== true) {
+          const items = await store.sources.itemCount(name);
+          return {
+            name,
+            removed: false,
+            confirm_required: true,
+            items,
+            message: `removing source ${name} deletes its settings and state; ${items} stored item${items === 1 ? '' : 's'} will stay readable. Pass confirm=true to remove.`,
+          };
+        }
+        const res = await store.sources.removeWithCleanup(name, p.name);
+        return {
+          name,
+          removed: res.removed,
+          items: res.items,
+          estimates_closed: res.estimates,
+          jobs_dropped: res.jobs,
+          message: `source ${name} removed; ${res.items} stored item${res.items === 1 ? '' : 's'} stay readable`,
+        };
+      }
     }
-    throw new Bad('bad-request', 'action is add, test, pause, resume, set, sync or reset');
+    throw new Bad('bad-request', 'action is add, test, pause, resume, set, sync, reset or remove');
   }
 
   /**

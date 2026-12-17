@@ -378,3 +378,43 @@ test('M8: fetchguard blocks all private/loopback/link-local/tailnet/IPv6 ranges;
   expect(jobAfter?.error).toContain('refused');
   await s.close();
 });
+
+test('M4 source test: every connector runs a real read-only check (or refuses ok when nothing can be checked)', async () => {
+  const calls: { to: string; text: string }[] = [];
+  const io: ConnectorIO = {
+    realm: 't',
+    async call(to, text) {
+      calls.push({ to, text });
+      if (to === '#imap/a@t' && text.startsWith('search ')) return { body: 'UID 10 Subject A\nUID 11 Subject B', messageId: 'm1' };
+      if (to === '#filescan/wiki@t' && text === 'status') return { body: JSON.stringify({ root: 'wiki', files: 12 }), messageId: 'm2' };
+      if (to === '#telegram/o@t' && text === 'status') return { body: 'ok connected', messageId: 'm3' };
+      throw new Error('agent offline');
+    },
+    async bigfileGet() { return new Uint8Array(); },
+  };
+
+  // Mail: missing settings -> ok:false; no io -> ok:false; unreachable -> ok:false; reachable -> read-only search (no mark)
+  expect(await mailConnector.test!({}, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'memex' })).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/dead@t', folder: 'memex' }, io)).toMatchObject({ ok: false });
+  const mailOk = await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'memex' }, io);
+  expect(mailOk).toMatchObject({ ok: true });
+  expect(mailOk.sample).toHaveLength(2);
+  expect(calls.some(c => c.text.startsWith('mark '))).toBe(false);
+
+  // Folder: missing filescan_agent -> ok:false; unreachable -> ok:false; reachable -> FileScan status
+  expect(await folderConnector.test!({}, io)).toMatchObject({ ok: false });
+  expect(await folderConnector.test!({ filescan_agent: '#filescan/dead@t' }, io)).toMatchObject({ ok: false });
+  const folderOk = await folderConnector.test!({ filescan_agent: '#filescan/wiki@t' }, io);
+  expect(folderOk).toMatchObject({ ok: true });
+  expect(folderOk.message).toContain('12 files');
+
+  // Chat: missing agent/channel -> ok:false; unreachable -> ok:false; reachable -> agent status
+  expect(await chatConnector.test!({ agent: '#telegram/o@t' }, io)).toMatchObject({ ok: false });
+  expect(await chatConnector.test!({ agent: '#telegram/dead@t', channel: '-100' }, io)).toMatchObject({ ok: false });
+  expect(await chatConnector.test!({ agent: '#telegram/o@t', channel: '-100' }, io)).toMatchObject({ ok: true });
+
+  // Built-ins (note, link): nothing upstream to check -> never report ok:true
+  expect(await noteConnector.test!({}, io)).toMatchObject({ ok: false });
+  expect(await linkConnector.test!({}, io)).toMatchObject({ ok: false });
+});

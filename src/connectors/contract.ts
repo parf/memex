@@ -44,8 +44,8 @@ export interface Connector {
   catchUp?(src: SourceRow, io: ConnectorIO): Promise<CatchUp>;
   /** Tell the upstream "received", after every arrival of the delivery is stored. */
   confirm?(src: SourceRow, d: Delivery, results: IngestResult[]): Promise<void>;
-  /** "Try these settings and show the first items", without storing. */
-  test?(settings: Record<string, unknown>): Promise<{ ok: boolean; message: string; sample: string[] }>;
+  /** "Try these settings and show the first items", without storing, marking read, or spending money. */
+  test?(settings: Record<string, unknown>, io?: ConnectorIO): Promise<{ ok: boolean; message: string; sample: string[] }>;
 }
 
 export function policyOf(src: SourceRow): SourcePolicy {
@@ -68,10 +68,11 @@ export class Connectors {
   connector(name: string): Connector | undefined { return this.byName.get(name); }
   all(): ConnectorInfo[] { return [...this.byName.values()].map(c => c.info); }
 
-  /** Create a source with the connector's defaults, unless it exists. */
+  /** Create a source with the connector's defaults, unless it exists or was explicitly removed. */
   async ensureSource(name: string, connector: string, owner: string, settings: Record<string, unknown> = {}, over: Partial<SourceRow> = {}): Promise<void> {
     const c = this.byName.get(connector);
     if (!c) throw new Error(`no connector ${connector}`);
+    if (await this.store.sources.isRemoved(name)) return;
     await this.store.sources.ensure({
       name, connector, settings, owner, visibility: over.visibility ?? c.info.defaults.visibility,
       external_models: over.external_models ?? c.info.defaults.externalModels,
