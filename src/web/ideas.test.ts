@@ -432,12 +432,14 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   const existingId = JSON.parse((await core.command({ from: 'owner', body: 'idea agent memory', message_id: 'm37idea0' }))!).idea.id as number;
   // Reject any free M36 suggestions on it5/it6? No, leave it5/it6 so we can verify "read by the model" too — or check suggestions!
   const PHRASES = ['zebra caching', 'quokka routing', 'narwhal indexing', 'alpaca sharding', 'wombat memory'];
+  let stopAfterOne: (() => Promise<void>) | null = null;
   const fake: ModelCall = async o => {
     const usage = [{ purpose: o.purpose, model: o.model, cost: 0.0001, inputChars: o.text.length, cut: false, messageId: null } as any];
     const low = o.text.toLowerCase();
     let out: unknown = { pairs: [] };
     if (o.purpose === 'idea-topics') {
       out = { topics: PHRASES.filter(p => low.includes(p)) };
+      if (stopAfterOne) { const fn = stopAfterOne; stopAfterOne = null; await fn(); }
     } else if (o.purpose === 'idea-join') {
       out = {
         topics: [
@@ -512,6 +514,31 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   const afterCancel = await admin.get('/ideas');
   expect(afterCancel.html).toContain('Suggest ideas</button>');
   expect(afterCancel.html).not.toContain('Suggest ideas stopped');
+
+  // 1b. Suggest -> Start -> stop after ONE answer -> shows Stopped + Continue + Discard -> Discard -> normal button only
+  expect((await admin.post('/ideas/suggest', [], '/ideas')).status).toBe(303);
+  const waitDisc = await admin.get('/ideas');
+  const discRunId = waitDisc.html.match(/action="\/ideas\/suggest\/go"[^>]*>[\s\S]*?name=run value="(\d+)"/)![1];
+  expect((await admin.post('/ideas/suggest/go', [['run', discRunId]], '/ideas')).status).toBe(303);
+  stopAfterOne = async () => {
+    expect((await admin.post('/ideas/suggest/stop', [['run', discRunId]], '/ideas')).status).toBe(303);
+  };
+  await runInline({
+    store, call: fake, limitUsd: () => 5,
+    settings: {
+      topicModel: S.ideaTopicModel, joinModel: S.ideaJoinModel, maxDocs: S.ideaRunMaxDocs,
+      maxModelChars: S.maxModelChars, ownPlaces: S.ideaOwnNotes, exclude: S.ideaExclude, joinTimeoutMs: S.ideaJoinTimeoutMs,
+    },
+  });
+  const stoppedWithWork = await admin.get('/ideas');
+  expect(stoppedWithWork.html).toContain('Suggest ideas stopped');
+  expect(stoppedWithWork.html).toContain('>Continue</button>');
+  expect(stoppedWithWork.html).toContain('>Discard</button>');
+  expect((await admin.post('/ideas/suggest/stop', [['run', discRunId]], '/ideas')).status).toBe(303);
+  const afterDiscard = await admin.get('/ideas');
+  expect(afterDiscard.html).toContain('Suggest ideas</button>');
+  expect(afterDiscard.html).not.toContain('Suggest ideas stopped');
+  expect(afterDiscard.html).not.toContain('>Discard</button>');
 
   // 2. Suggest -> Start -> drive real run to completion
   expect((await admin.post('/ideas/suggest', [], '/ideas')).status).toBe(303);
