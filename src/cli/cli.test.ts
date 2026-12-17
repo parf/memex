@@ -11,6 +11,7 @@ import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { cliRequest, captureCommand, captureHttp, coreName, format, splitArgs } from './cli';
 import { parseCommand } from '../bus/commands';
+import { parseScope, scopeDays, TIME_SCOPES } from '../core/scope';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = {
@@ -375,4 +376,50 @@ test('bin/memex-cli.ts: no-args exits 0 with help, empty arg exits 2 with mmx: p
   } finally {
     rmSync(binDir, { recursive: true, force: true });
   }
+});
+
+test('M36: mmx idea and mmx ideas commands, formatting, and 2y/5y periods', () => {
+  // 2y and 5y are valid periods, marked ideasOnly so the feed menu leaves them out
+  expect(parseScope('2y')).toBe('2y');
+  expect(parseScope('5y')).toBe('5y');
+  expect(scopeDays('2y')).toBe(730);
+  expect(scopeDays('5y')).toBe(1825);
+  expect(TIME_SCOPES.filter(s => !s.ideasOnly).map(s => s.key)).not.toContain('2y');
+  expect(TIME_SCOPES.filter(s => !s.ideasOnly).map(s => s.key)).not.toContain('5y');
+
+  // mmx idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]
+  expect(cliRequest(['idea', 'persistent agent memory']).cmd)
+    .toEqual({ op: 'idea', args: { action: 'create', name: 'persistent agent memory' } });
+  expect(cliRequest(['idea', 'persistent agent memory', '--item', '42', '--quote', 'durable memory', '--meaning', 'Memory across agent sessions.']).cmd)
+    .toEqual({ op: 'idea', args: { action: 'create', name: 'persistent agent memory', item: 42, quote: 'durable memory', meaning: 'Memory across agent sessions.' } });
+  expect(() => cliRequest(['idea'])).toThrow('usage: idea');
+  expect(() => cliRequest(['idea', 'x', '--item', '0'])).toThrow('--item needs an item id');
+
+  // mmx ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]
+  expect(cliRequest(['ideas']).cmd).toEqual({ op: 'ideas', args: {} });
+  expect(cliRequest(['ideas', '--since', '2y', '--sort', 'newest', '--limit', '20']).cmd)
+    .toEqual({ op: 'ideas', args: { since: '2y', sort: 'newest', limit: 20 } });
+  expect(cliRequest(['ideas', '--since', '5y', '--archived']).cmd)
+    .toEqual({ op: 'ideas', args: { since: '5y', state: 'archived' } });
+  expect(() => cliRequest(['ideas', '--since', '10y'])).toThrow('--since is');
+  expect(() => cliRequest(['ideas', '--sort', 'random'])).toThrow('--sort is');
+
+  // Refuse IDEA-only flags on other commands
+  expect(() => cliRequest(['add', 'x', '--meaning', 'y'])).toThrow('--meaning is for idea');
+  expect(() => cliRequest(['add', 'x', '--quote', 'q'])).toThrow('--quote is for idea');
+  expect(() => cliRequest(['search', 'x', '--since', '2w'])).toThrow('--since is for ideas');
+  expect(() => cliRequest(['search', 'x', '--sort', 'newest'])).toThrow('--sort is for ideas');
+  expect(() => cliRequest(['search', 'x', '--archived'])).toThrow('--archived is for ideas');
+
+  // Formatting
+  expect(format('ideas', { period: 'all', ideas: [], total: 0, any_ideas: false })).toBe('(no IDEAs yet)');
+  expect(format('ideas', { period: '1w', ideas: [], total: 0, any_ideas: true })).toBe('(no IDEAs in this period)');
+  expect(format('ideas', {
+    period: 'all', total: 46, any_ideas: true,
+    ideas: [{ id: 3, name: 'persistent agent memory', meaning: 'Cross-session memory.', count: 4, first_added: '2025-02-01T00:00:00Z', last_added: '2026-12-01T00:00:00Z', parent: null }],
+  })).toBe('#3  persistent agent memory  (4 items, added 2025-02-01..2026-12-01) — Cross-session memory.\n1 of 46; --limit for more');
+  expect(format('idea', { idea: { id: 7, name: 'compiled truth' }, documents_with_name: 0, suggested: 0 }))
+    .toBe('IDEA #7 "compiled truth" · 0 documents contain this name');
+  expect(format('idea', { idea: { id: 8, name: 'hybrid search' }, documents_with_name: 3, suggested: 5 }))
+    .toBe('IDEA #8 "hybrid search" · 3 documents contain this name · 5 suggested documents');
 });

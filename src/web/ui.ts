@@ -23,6 +23,8 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
+import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, type AddIdeaDraft } from './ideas.js';
+import type { IdeaBrief, IdeaOps, IdeaPeriod } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
@@ -33,7 +35,10 @@ import { Sessions, SESSION_DAYS } from './sessions.js';
 type Notice =
   | { kind: 'archived'; id: number; title: string }
   | { kind: 'unarchived'; id: number; title: string }
-  | { kind: 'deleted'; title: string };
+  | { kind: 'deleted'; title: string }
+  | { kind: 'info'; text: string }
+  | { kind: 'info-html'; html: string }
+  | { kind: 'error-html'; html: string };
 
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -116,6 +121,7 @@ export interface WebUiMeta { version?: string; hostname?: string;
 export class WebUi {
   private readonly sessions: Sessions;
   private readonly notices = new Map<string, Notice>();
+  private readonly ideaDrafts = new Map<string, { itemId: number; draft: AddIdeaDraft }>();
   private readonly lastLists = new Map<string, string>();
   private readonly names: LocalNames;
   private readonly version: string;
@@ -447,6 +453,126 @@ export class WebUi {
         if (args.action === 'test') return P('Source test', `<div class="card mb-3"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, 200, '/sources');
         return redirect('/sources');
       }
+      const itemIdeaPost = path.match(/^\/item\/(\d+)\/idea$/);
+      if (itemIdeaPost) {
+        const itemId = Number(itemIdeaPost[1]);
+        const existingRaw = (v('existing_id') ?? '').trim();
+        const name = (v('name') ?? '').trim();
+        const quote = (v('quote') ?? '').trim() || undefined;
+        const meaning = (v('meaning') ?? '').trim() || undefined;
+        const saveDraft = () => this.ideaDrafts.set(noticeKey, {
+          itemId,
+          draft: { name, existing_id: existingRaw, quote: quote ?? '', meaning: meaning ?? '' },
+        });
+        let r: ApiResult;
+        if (existingRaw && name) {
+          saveDraft();
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('Enter a new idea name or choose an existing idea, not both.') });
+          return redirect(`/item/${itemId}`);
+        } else if (existingRaw && /^\d+$/.test(existingRaw)) {
+          r = await call('idea', { action: 'add-item', id: Number(existingRaw), item: itemId, ...(quote ? { quote } : {}) });
+        } else if (name) {
+          r = await call('idea', { action: 'create', name, item: itemId, ...(quote ? { quote } : {}), ...(meaning ? { meaning } : {}) });
+        } else {
+          saveDraft();
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('Enter an idea name or choose an existing idea.') });
+          return redirect(`/item/${itemId}`);
+        }
+        if (!r.ok) {
+          saveDraft();
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not save idea.', call) });
+          return redirect(`/item/${itemId}`);
+        }
+        const d = r.data as any;
+        if (d?.documents_with_name !== undefined) {
+          const sug = Number(d.suggested ?? 0);
+          if (sug > 0) {
+            const sugHref = d.idea?.id ? `/ideas/suggestions?idea=${d.idea.id}` : '/ideas/suggestions';
+            this.notices.set(noticeKey, {
+              kind: 'info-html',
+              html: `Idea saved · <a href="${sugHref}" class="alert-link">${sug} suggested ${sug === 1 ? 'document' : 'documents'}</a>.`,
+            });
+          } else {
+            const extra = d.documents_with_name === 0 ? ' · 0 documents contain this name' : '';
+            this.notices.set(noticeKey, { kind: 'info', text: `Idea saved${extra}.` });
+          }
+        } else {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Added to idea.' });
+        }
+        return redirect(`/item/${itemId}`);
+      }
+      if (path === '/ideas/suggestions') {
+        const action = v('action') === 'reject' ? 'reject' : 'accept';
+        const back = safeLocalBack(v('back'), '/ideas/suggestions');
+        const pairs: { idea: number; item: number }[] = [];
+        for (const raw of fd.getAll('pair').map(String)) {
+          const m = raw.match(/^(\d+):(\d+)$/);
+          if (m) pairs.push({ idea: Number(m[1]), item: Number(m[2]) });
+        }
+        if (!pairs.length) {
+          this.notices.set(noticeKey, { kind: 'error-html', html: esc('No suggestions selected.') });
+          return redirect(back);
+        }
+        const r = await call('idea', { action, pairs });
+        if (!r.ok) return err(r);
+        const d = r.data as any;
+        const n = action === 'accept' ? Number(d.accepted ?? 0) : Number(d.rejected ?? 0);
+        this.notices.set(noticeKey, { kind: 'info', text: `${action === 'accept' ? 'Accepted' : 'Rejected'} ${n} suggested ${n === 1 ? 'document' : 'documents'}.` });
+        return redirect(back);
+      }
+      const ideaPost = path.match(/^\/ideas\/(\d+)\/(rename|add-name|remove-name|meaning|nest|join|unjoin|remove-item|archive|unarchive|match)$/);
+      if (ideaPost) {
+        const id = Number(ideaPost[1]);
+        const act = ideaPost[2];
+        const back = safeLocalBack(v('back'), `/ideas/${id}`);
+        let r: ApiResult;
+        if (act === 'rename') {
+          r = await call('idea', { action: 'rename', id, name: (v('name') ?? '').trim(), keep_old: v('keep_old') === 'yes' });
+        } else if (act === 'add-name' || act === 'remove-name') {
+          r = await call('idea', { action: act, id, name: (v('name') ?? '').trim() });
+        } else if (act === 'meaning') {
+          const m = (v('meaning') ?? '').trim();
+          r = await call('idea', { action: 'meaning', id, meaning: m || null });
+        } else if (act === 'nest') {
+          const p = (v('parent') ?? '').trim();
+          r = await call('idea', { action: 'nest', id, parent: p && /^\d+$/.test(p) ? Number(p) : null });
+        } else if (act === 'join') {
+          const into = Number(v('into'));
+          r = await call('idea', { action: 'join', into, from: id });
+          if (r.ok) {
+            this.notices.set(noticeKey, { kind: 'info', text: 'Ideas joined.' });
+            return redirect(`/ideas/${into}`);
+          }
+        } else if (act === 'unjoin') {
+          r = await call('idea', { action: 'unjoin', id });
+        } else if (act === 'remove-item') {
+          r = await call('idea', { action: 'remove-item', id, item: Number(v('item')) });
+        } else if (act === 'match') {
+          r = await call('idea', { action: 'match', id });
+          if (r.ok) {
+            const n = Number((r.data as any)?.suggested ?? 0);
+            if (n > 0) {
+              this.notices.set(noticeKey, {
+                kind: 'info-html',
+                html: `Found ${n} new suggested ${n === 1 ? 'document' : 'documents'} — <a href="/ideas/suggestions?idea=${id}" class="alert-link">review suggested documents</a>.`,
+              });
+            } else {
+              this.notices.set(noticeKey, { kind: 'info', text: 'No new matching documents found.' });
+            }
+            return redirect(back);
+          }
+        } else {
+          r = await call('idea', { action: act, id });
+        }
+        if (!r.ok) {
+          this.notices.set(noticeKey, { kind: 'error-html', html: await formatIdeaErrorHtml(r.message || 'Could not update idea.', call) });
+          return redirect(back);
+        }
+        if (act === 'add-name') {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Other name added. Use "Find documents" to match items with it.' });
+        }
+        return redirect(back);
+      }
       return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
     }
 
@@ -464,17 +590,27 @@ export class WebUi {
       const order = q
         ? (orderParam === 'newest' || orderParam === 'important' ? orderParam : 'relevant')
         : (orderParam === 'important' ? 'important' : 'newest');
+      const ideaParam = url.searchParams.get('idea');
+      const activeIdeaId = ideaParam && /^\d+$/.test(ideaParam) ? Number(ideaParam) : null;
       const paramScope = parseScope(url.searchParams.get('since'));
       const cookieScope = parseScope(cookie(req, 'mx_scope'));
       const scope: TimeScope = paramScope ?? cookieScope ?? DEFAULT_WEB_SCOPE;
-      const scopeCookie = paramScope ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      // Do not overwrite mx_scope while filtering by an idea or using an ideasOnly period (2y/5y)
+      const scopeCookie = paramScope && activeIdeaId === null && !scopeInfo(paramScope).ideasOnly ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
       const paramView = parseView(url.searchParams.get('view'));
       const cookieView = parseView(cookie(req, 'mx_view'));
       const view: FeedView = paramView ?? cookieView ?? 'cards';
       const viewCookie = paramView ? `mx_view=${paramView}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
-      const setCookies = [scopeCookie, viewCookie].filter((c): c is string => Boolean(c));
+      const paramIdeasTop = parseScope(url.searchParams.get('ideas_top'));
+      const ideasTopPeriod: IdeaPeriod = (paramIdeasTop ?? parseScope(cookie(req, 'mx_ideas_top')) ?? 'all') as IdeaPeriod;
+      const ideasTopCookie = paramIdeasTop ? `mx_ideas_top=${paramIdeasTop}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      const paramIdeasNew = parseScope(url.searchParams.get('ideas_new'));
+      const ideasNewPeriod: IdeaPeriod = (paramIdeasNew ?? parseScope(cookie(req, 'mx_ideas_new')) ?? '3m') as IdeaPeriod;
+      const ideasNewCookie = paramIdeasNew ? `mx_ideas_new=${paramIdeasNew}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      const setCookies = [scopeCookie, viewCookie, ideasTopCookie, ideasNewCookie].filter((c): c is string => Boolean(c));
       const filterArgs: Record<string, unknown> = {};
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
+      if (activeIdeaId !== null) filterArgs.idea = activeIdeaId;
       if (scope !== 'all') filterArgs.since = scope;
       const activeTags = normTags(url.searchParams.getAll('tag'));
       if (activeTags.length) filterArgs.tag = activeTags;
@@ -482,12 +618,27 @@ export class WebUi {
       const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
       if (q) args.q = q;
       const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}) };
-      const [r, fac, srcsRes, stRes] = await Promise.all([
+      const { since: _s, ...ideaBaseFilters } = facetArgs;
+      const [r, fac, srcsRes, stRes, ideasTopRes, ideasNewRes] = await Promise.all([
         call(q ? 'search' : 'feed', args),
         call('facets', facetArgs),
         isAdmin ? call('sources') : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
         isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? call('ideas', { ...ideaBaseFilters, since: ideasTopPeriod, sort: 'count', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? call('ideas', { ...ideaBaseFilters, made_since: ideasNewPeriod, sort: 'newest', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
+      const ideasTopData = ideasTopRes.ok ? (ideasTopRes.data as IdeaOps['ideas']['answer']) : null;
+      const ideasNewData = ideasNewRes.ok ? (ideasNewRes.data as IdeaOps['ideas']['answer']) : null;
+      let activeIdea: { id: number; name: string } | null = null;
+      if (activeIdeaId !== null) {
+        const found = ideasTopData?.ideas.find(i => i.id === activeIdeaId) ?? ideasNewData?.ideas.find(i => i.id === activeIdeaId);
+        if (found) activeIdea = { id: found.id, name: found.name };
+        else if (isAdmin) {
+          const gr = await call('idea', { action: 'get', id: activeIdeaId, limit: 1 });
+          if (gr.ok && (gr.data as any)?.idea) activeIdea = { id: (gr.data as any).idea.id, name: (gr.data as any).idea.name };
+        }
+        if (!activeIdea) activeIdea = { id: activeIdeaId, name: `#${activeIdeaId}` };
+      }
       const recatPerItemUsd = stRes.ok && typeof (stRes.data as any)?.recat_per_item_usd === 'number'
         ? (stRes.data as any).recat_per_item_usd as number
         : undefined;
@@ -526,14 +677,14 @@ export class WebUi {
         if (!bar && !mr) return '';
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
-      const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+      const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || activeIdeaId !== null || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
       const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-expand" data-mmx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
       const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
-        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed }) +
+        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId }) +
         expandBtn +
         `<div class="mmx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd) +
+        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         pagerWrap(bottomPager, 'bottom') +
@@ -556,6 +707,58 @@ export class WebUi {
       const hasNext = (pageNum - 1) * pageSize + d.tags.length < d.total;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/tags', { page: pageNum, pageSize, count: d.tags.length, hasNext, total: d.total }, pos);
       return P('Tags', tagsView(url, d, { sort, prefix, pager, relativeDate }), 200, '/tags', true);
+    }
+    if (path === '/ideas') {
+      const period: IdeaPeriod = (parseScope(url.searchParams.get('since')) ?? 'all') as IdeaPeriod;
+      const sortParam = url.searchParams.get('sort') ?? 'count';
+      const sort: 'count' | 'name' | 'newest' = sortParam === 'name' || sortParam === 'newest' ? sortParam : 'count';
+      const state: 'final' | 'archived' = url.searchParams.get('state') === 'archived' ? 'archived' : 'final';
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const pageSize = 50;
+      const [r, stRes] = await Promise.all([
+        call('ideas', { since: period, sort, state, limit: pageSize, offset: (pageNum - 1) * pageSize }),
+        isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+      ]);
+      if (!r.ok) return err(r);
+      const data = r.data as IdeaOps['ideas']['answer'];
+      const hasNext = (pageNum - 1) * pageSize + data.ideas.length < data.total;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
+      const suggestionsCount = stRes.ok && typeof (stRes.data as any)?.idea_suggestions === 'number' ? (stRes.data as any).idea_suggestions : 0;
+      return P('Ideas', ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount }), 200, '/ideas', true);
+    }
+    if (path === '/ideas/suggestions') {
+      const ideaParam = url.searchParams.get('idea');
+      const filterIdeaId = ideaParam && /^\d+$/.test(ideaParam) ? Number(ideaParam) : undefined;
+      const [r, ideaRes] = await Promise.all([
+        call('idea', { action: 'suggestions', ...(filterIdeaId ? { id: filterIdeaId } : {}), limit: 100 }),
+        filterIdeaId ? call('idea', { action: 'get', id: filterIdeaId, limit: 1 }) : Promise.resolve<ApiResult | null>(null),
+      ]);
+      if (!r.ok) return err(r);
+      const filterIdea = ideaRes?.ok ? { id: filterIdeaId!, name: (ideaRes.data as IdeaOps['get']['answer']).idea.name } : null;
+      const backUrl = filterIdea ? `/ideas/suggestions?idea=${filterIdea.id}` : '/ideas/suggestions';
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, backUrl);
+      return P('Suggested documents', noticeHtml + ideaSuggestionsCard(r.data as IdeaOps['suggestions']['answer'], form, backUrl, filterIdea), 200, '/ideas', false);
+    }
+    const ideaMatch = path.match(/^\/ideas\/(\d+)$/);
+    if (ideaMatch) {
+      const id = Number(ideaMatch[1]);
+      const period: IdeaPeriod = (parseScope(url.searchParams.get('since')) ?? 'all') as IdeaPeriod;
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const pageSize = 50;
+      const [r, allRes, sugRes] = await Promise.all([
+        call('idea', { action: 'get', id, since: period, limit: pageSize, offset: (pageNum - 1) * pageSize }),
+        call('ideas', { state: 'final', limit: 500 }),
+        call('idea', { action: 'suggestions', id, limit: 1 }),
+      ]);
+      if (!r.ok) return err(r);
+      const data = r.data as IdeaOps['get']['answer'];
+      const allIdeas: IdeaBrief[] = allRes.ok ? (allRes.data as IdeaOps['ideas']['answer']).ideas : [];
+      const suggestionsCount = sugRes.ok ? Number((sugRes.data as IdeaOps['suggestions']['answer']).total ?? 0) : 0;
+      const totalDocs = data.idea.count;
+      const hasNext = (pageNum - 1) * pageSize + data.documents.length < totalDocs;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, `/ideas/${id}`, { page: pageNum, pageSize, count: data.documents.length, hasNext, total: totalDocs }, pos);
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, `/ideas/${id}`);
+      return P(data.idea.name, noticeHtml + ideaDetailView(url, data, { period, pager, pageSize, kindIcon, form, allIdeas, suggestionsCount }), 200, '/ideas', false);
     }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
@@ -603,9 +806,13 @@ export class WebUi {
         citedItems.set(cid, { title: String(d.title || `#${cid}`), excerpt });
       }
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
-      const cr = await call('categories');   // the stored list (admin); others see the defaults and the API refuses their change
+      const [cr, gr, ideasRes] = await Promise.all([
+        call('categories'),
+        isAdmin ? call('groups', { item: id }) : Promise.resolve(null),
+        isAdmin ? call('ideas', { state: 'final', limit: 500 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+      ]);
       const catList = Object.keys(cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category);
-      const gr = isAdmin ? await call('groups', { item: id }) : null;
+      const existingIdeas: IdeaBrief[] = ideasRes.ok ? (ideasRes.data as IdeaOps['ideas']['answer']).ideas : [];
       const unsharedCites = Number(url.searchParams.get('unshared_cites') ?? '0');
       const sharedGroup = url.searchParams.get('shared_group') ?? '';
       const shareWarn = unsharedCites > 0 && sharedGroup
@@ -615,7 +822,9 @@ export class WebUi {
       const itemTitle = displayItemTitle(item);
       const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`) ?? this.lastLists.get(noticeKey), '/');
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle), 200, '/', true);
+      const pendingDraft = this.ideaDrafts.get(noticeKey);
+      const ideaDraft = pendingDraft?.itemId === id ? (this.ideaDrafts.delete(noticeKey), pendingDraft.draft) : null;
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -630,7 +839,8 @@ export class WebUi {
         isAdmin ? call('categorysuggest') : Promise.resolve(null),
       ]);
       if (!st.ok) return err(st);
-      return P('To confirm', confirmView(
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, '/confirm');
+      return P('To confirm', noticeHtml + confirmView(
         st.data as any,
         sug.ok ? sug.data as any[] : [],
         held.ok ? held.data as any[] : [],
@@ -769,6 +979,35 @@ function refererBack(req: Request, currentUrl: URL, excludePath: string): string
   }
 }
 
+/** Turn API IDEA error messages with bare numeric IDs into escaped HTML with linked idea names. */
+async function formatIdeaErrorHtml(
+  message: string,
+  call: (op: string, args?: Record<string, unknown>) => Promise<ApiResult>,
+): Promise<string> {
+  const re = /(already an IDEA:\s*|IDEA\s+|joined into\s+|inside\s+)(\d+)/g;
+  const ids = new Set<number>();
+  for (const m of message.matchAll(re)) ids.add(Number(m[2]));
+  if (!ids.size) return esc(message);
+  const names = new Map<number, string>();
+  await Promise.all([...ids].map(async id => {
+    const r = await call('idea', { action: 'get', id, limit: 1 });
+    if (r.ok && (r.data as any)?.idea?.name) names.set(id, String((r.data as any).idea.name));
+  }));
+  let out = '';
+  let last = 0;
+  for (const m of message.matchAll(re)) {
+    const idx = m.index!;
+    const prefix = m[1];
+    const id = Number(m[2]);
+    out += esc(message.slice(last, idx)) + esc(prefix);
+    const name = names.get(id);
+    out += name ? `<a href="/ideas/${id}" class="alert-link">${esc(name)}</a>` : esc(m[2]);
+    last = idx + m[0].length;
+  }
+  out += esc(message.slice(last));
+  return out;
+}
+
 function renderNotice(notices: Map<string, Notice>, key: string, form: () => string, backUrl: string): string {
   const n = notices.get(key);
   if (!n) return '';
@@ -778,6 +1017,15 @@ function renderNotice(notices: Map<string, Notice>, key: string, form: () => str
   }
   if (n.kind === 'unarchived') {
     return `<div class="alert alert-success mb-3" role="status">Unarchived: <strong>${esc(n.title)}</strong></div>`;
+  }
+  if (n.kind === 'info') {
+    return `<div class="alert alert-info mb-3" role="status">${esc(n.text)}</div>`;
+  }
+  if (n.kind === 'info-html') {
+    return `<div class="alert alert-info mb-3" role="status">${n.html}</div>`;
+  }
+  if (n.kind === 'error-html') {
+    return `<div class="alert alert-danger mb-3" role="alert">${n.html}</div>`;
   }
   return `<div class="alert alert-info mb-3" role="status">Deleted: <strong>${esc(n.title)}</strong></div>`;
 }
@@ -906,7 +1154,17 @@ function facetPanel(
   url: URL,
   basePath: string,
   facets: Facets,
-  opts: { isAdmin: boolean; sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>; closedSections: Set<string>; panelCollapsed?: boolean },
+  opts: {
+    isAdmin: boolean;
+    sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>;
+    closedSections: Set<string>;
+    panelCollapsed?: boolean;
+    ideasTop?: IdeaOps['ideas']['answer'] | null;
+    ideasNew?: IdeaOps['ideas']['answer'] | null;
+    ideasTopPeriod?: IdeaPeriod;
+    ideasNewPeriod?: IdeaPeriod;
+    activeIdeaId?: number | null;
+  },
 ): string {
   const renderSection = (
     secKey: string,
@@ -955,7 +1213,7 @@ function facetPanel(
   const activeTags = normTags(url.searchParams.getAll('tag'));
   const activeTagSet = new Set(activeTags);
   const moreParam = new Set((url.searchParams.get('more_tags') ?? '').split(',').filter(Boolean));
-  const moreToggleHref = (key: 'top' | 'new', currentlyExpanded: boolean) => {
+  const moreToggleHref = (key: 'top' | 'new' | 'itop' | 'inew', currentlyExpanded: boolean) => {
     const q = new URLSearchParams(url.searchParams);
     q.delete('page');
     const next = new Set(moreParam);
@@ -985,11 +1243,57 @@ function facetPanel(
     return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span>${esc(title)} · <span class="mmx-tip" data-tip="${esc(pInfo.tip)}" aria-label="${esc(pInfo.tip)}">${esc(pInfo.label)}</span></span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
   };
 
+  const renderIdeaSection = (
+    secKey: 'topIdeas' | 'newIdeas',
+    paramToken: 'itop' | 'inew',
+    title: string,
+    periodParam: 'ideas_top' | 'ideas_new',
+    activePeriod: IdeaPeriod,
+    clickSince: IdeaPeriod,
+    data: IdeaOps['ideas']['answer'] | null | undefined,
+    footerLink = '',
+  ) => {
+    if (!data?.any_ideas) return '';
+    const openAttr = opts.closedSections.has(secKey) ? '' : ' open';
+    const expanded = opts.closedSections.has(`more:${secKey}`) || moreParam.has(paramToken);
+    const items = data.ideas;
+    const extraCount = Math.max(0, items.length - 10);
+    const pInfo = scopeInfo(activePeriod as TimeScope);
+    const periodMenu = `<details class="mmx-more-menu mmx-panel-period"><summary aria-label="${esc(title)} period: ${esc(pInfo.tip)}">${esc(pInfo.label)} ▾</summary><div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+      TIME_SCOPES.map(s => {
+        const q = new URLSearchParams(url.searchParams);
+        q.set(periodParam, s.key);
+        q.delete('page');
+        const on = s.key === activePeriod;
+        return `<a href="${esc(`${basePath}?${q.toString()}`)}" class="dropdown-item d-flex align-items-center justify-content-between${on ? ' active' : ''}"${on ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`;
+      }).join('') +
+      `</div></details>`;
+    const rows = items.length ? items.slice(0, 50).map((it, idx) => {
+      const active = opts.activeIdeaId === it.id;
+      const hiddenCls = idx >= 10 && !expanded ? ' class="d-none"' : '';
+      const extraAttr = idx >= 10 ? ` data-mmx-more-item="${secKey}"` : '';
+      const q = new URLSearchParams(url.searchParams);
+      q.delete('page');
+      if (active) { q.delete('idea'); q.delete('since'); }
+      else { q.set('idea', String(it.id)); q.set('since', clickSince); }
+      const href = q.toString() ? `${basePath}?${q.toString()}` : basePath;
+      return `<li${hiddenCls}${extraAttr}><a href="${esc(href)}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mmx-facet-label d-inline-flex align-items-center gap-1">${icon('bulb')}<span>${esc(it.name)}</span></span><span class="mmx-facet-count">${it.count}</span></a></li>`;
+    }).join('') : `<li class="text-secondary small px-2 py-1">None in this period.</li>`;
+    const moreLink = extraCount > 0
+      ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mmx-facet-link text-secondary small" data-mmx-more="${secKey}" data-mmx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
+      : '';
+    // Period menu is a sibling of <details>, never nested inside <summary>, so opening it never folds the section
+    return `<div class="mmx-facet-sec-wrap"><details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span>${esc(title)}</span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>${periodMenu}</div>`;
+  };
+
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
   const routeItems = facets.routes.map(b => ({ value: b.name, label: routeLabel(b.name), count: b.count }));
   const allTagsFooter = `<li><a href="/tags" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all tags">All tags →</a></li>`;
+  const allIdeasFooter = `<li><a href="/ideas" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all ideas">All ideas →</a></li>`;
 
   const body = renderSection('category', 'Category', 'category', catItems) +
+    renderIdeaSection('topIdeas', 'itop', 'Top ideas', 'ideas_top', opts.ideasTopPeriod ?? 'all', opts.ideasTopPeriod ?? 'all', opts.ideasTop, allIdeasFooter) +
+    renderIdeaSection('newIdeas', 'inew', 'New ideas', 'ideas_new', opts.ideasNewPeriod ?? '3m', 'all', opts.ideasNew) +
     renderTagSection('topTags', 'top', 'Top tags', '3m', facets.topTags ?? [], allTagsFooter) +
     renderTagSection('newTags', 'new', 'New tags', '2w', facets.newTags ?? []) +
     renderSection('source', 'Source', 'source', srcItems) +
@@ -1014,7 +1318,7 @@ function parseView(raw: string | null | undefined): FeedView | null {
   return null;
 }
 
-const REVIEW_FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order'] as const;
+const REVIEW_FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'idea', 'read', 'unread', 'starred', 'order'] as const;
 
 function reviewFilterQuery(url: URL): string {
   const out = new URLSearchParams();
@@ -1036,6 +1340,7 @@ function filterBar(
   view: FeedView = 'cards',
   form?: () => string,
   recatPerItemUsd?: number,
+  activeIdea: { id: number; name: string } | null = null,
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -1044,11 +1349,13 @@ function filterBar(
   const isStarred = starredParam === 'true';
   const isArchived = archivedParam === 'true';
   const activeTags = normTags(url.searchParams.getAll('tag'));
-  const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+  const hasFilters = Boolean(q || activeTags.length || activeIdea || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
   const primaryScopes = TIME_SCOPES.filter(s => s.primary);
-  const moreScopes = TIME_SCOPES.filter(s => !s.primary);
-  const activeMore = moreScopes.find(s => s.key === scope) ?? null;
+  const moreScopes = TIME_SCOPES.filter(s => !s.primary && !s.ideasOnly);
+  const scopeMeta = scopeInfo(scope);
+  // Show 2y/5y as active when opened from an IDEA, even though the feed's own menu leaves them out
+  const activeMore = moreScopes.find(s => s.key === scope) ?? (scopeMeta.ideasOnly ? scopeMeta : null);
   const scopeButtons = primaryScopes.map(s => {
     const active = scope === s.key;
     const cls = active ? 'btn-primary' : 'btn-outline-secondary';
@@ -1085,18 +1392,30 @@ function filterBar(
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
     `</div></details>`;
-  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', 'view', ...(isAdmin ? ['archived'] : [])];
+  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', 'view', 'idea', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
     return val ? `<input type=hidden name=${k} value="${esc(val)}">` : '';
   }).join('') +
     activeTags.map(t => `<input type=hidden name=tag value="${esc(t)}">`).join('') +
     (url.searchParams.get('order') ? `<input type=hidden name=order value="${esc(url.searchParams.get('order')!)}">` : '');
+  const removeIdeaHref = (() => {
+    const q = new URLSearchParams(url.searchParams);
+    q.delete('page');
+    q.delete('idea');
+    q.delete('since');
+    const s = q.toString();
+    return s ? `${action}?${s}` : action;
+  })();
+  const activeIdeaChip = activeIdea
+    ? `<a href="${esc(removeIdeaHref)}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove idea ${esc(activeIdea.name)}" title="Remove idea filter">${icon('bulb')}${esc(activeIdea.name)} ${icon('x')}</a>`
+    : '';
   const activeTagChips = activeTags.map(t =>
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
   const clearParams = new URLSearchParams();
-  for (const k of ['since', 'order', 'view'] as const) {
+  // When clearing an idea filter, also drop since so the feed returns to the remembered mx_scope period
+  for (const k of (activeIdea ? ['order', 'view'] : ['since', 'order', 'view']) as readonly string[]) {
     const v = url.searchParams.get(k);
     if (v) clearParams.set(k, v);
   }
@@ -1130,7 +1449,7 @@ function filterBar(
   return `<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mmx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
+    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeIdeaChip}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
     ${viewSwitch}${reviewMenu}
   </div></div>`;
@@ -1360,6 +1679,7 @@ function hits(
             ${researchBadge}
             ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
+            ${ideaChips(h.ideas, { max: 3, itemHref: `/item/${h.id}` })}
             ${shownTags}${moreTags}
           </div>
         </div>
@@ -1403,6 +1723,9 @@ function hits(
       if (primaryCat) {
         const catHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'category', primaryCat);
         metaParts.push(`<a href="${esc(catHref)}" class="text-reset text-decoration-none">${esc(primaryCat)}</a>`);
+      }
+      if (Array.isArray(h.ideas) && h.ideas.length) {
+        metaParts.push(ideaChips(h.ideas, { max: 2, itemHref: `/item/${h.id}` }));
       }
       if (tags.length) {
         metaParts.push(tags.map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="text-reset text-decoration-none">#${esc(t)}</a>`).join(' '));
@@ -1564,6 +1887,8 @@ function itemView(
   itemGroups: { shared: string[]; all: string[]; warning?: string } | null = null,
   backUrl = '/',
   parentTitle: string | null = null,
+  existingIdeas: readonly IdeaBrief[] = [],
+  ideaDraft: AddIdeaDraft | null = null,
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -1631,6 +1956,7 @@ function itemView(
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
+    ${ideaChips(it.ideas, { linkToIdeaPage: true })}
     <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${itemUrlHtml}
@@ -1652,6 +1978,7 @@ function itemView(
         ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn', 'Unarchive (e)', 'archive')
         : iconBtn('archive', icon('archive'), 'Archive', backField, 'btn btn-outline-secondary btn-sm btn-icon', 'e', 'archive')) : ''}
       ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
+      ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas, ideaDraft) : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}

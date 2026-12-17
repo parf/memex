@@ -680,6 +680,96 @@ header.navbar .mmx-tip[data-tip]::after,
 .hb.p90 { --p: 90%; }
 .hb.p95 { --p: 95%; }
 .hb.p100 { --p: 100%; }
+/* M36: idea chips (distinct from #tag pills by bulb icon and outline shape; same height as tags, no fill) */
+.mmx-idea-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.125rem 0.375rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.25;
+  border-radius: 3px;
+  border: 1px solid var(--tblr-border-color);
+  background: transparent;
+  color: var(--tblr-secondary);
+  text-decoration: none;
+  max-width: 100%;
+}
+.mmx-idea-chip:hover {
+  border-color: var(--tblr-body-color);
+  color: var(--tblr-body-color);
+  text-decoration: none;
+}
+.mmx-idea-chip svg {
+  width: 0.85em;
+  height: 0.85em;
+  flex: none;
+}
+.mmx-idea-more {
+  border-style: dashed;
+}
+.mmx-more-menu[open] > .mmx-more-dropdown.mmx-idea-pop {
+  left: 0;
+  right: auto;
+  min-width: 20rem;
+  max-width: calc(100vw - 2rem);
+}
+@media (max-width: 575.98px) {
+  .mmx-more-menu[open] > .mmx-more-dropdown.mmx-idea-pop {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    top: auto;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    margin-top: 0.25rem;
+  }
+}
+.mmx-idea-quote {
+  border-left: 3px solid var(--tblr-border-color);
+  padding: 0.25rem 0 0.25rem 0.75rem;
+  color: var(--tblr-secondary);
+  font-size: 0.875rem;
+}
+.mmx-facet-sec-wrap {
+  position: relative;
+  border-top: 1px solid var(--tblr-border-color);
+  padding: 0.75rem 0;
+}
+.mmx-facet-sec-wrap > .mmx-facet-sec {
+  border-top: 0;
+  padding: 0;
+}
+.mmx-panel .mmx-facet-sec-wrap > .mmx-facet-sec > summary {
+  padding-right: 0.5rem;
+}
+.mmx-panel-period {
+  position: absolute;
+  top: 0.92rem;
+  right: 1.85rem;
+  z-index: 2;
+}
+.mmx-panel-period summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0 0.3rem;
+  border-radius: 3px;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: var(--tblr-secondary);
+  border: 1px solid var(--tblr-border-color);
+  background: var(--tblr-card-bg, var(--tblr-bg-surface));
+}
+.mmx-panel-period summary::-webkit-details-marker { display: none; }
+.mmx-panel-period summary:hover { color: var(--tblr-body-color); border-color: var(--tblr-primary); }
+[data-bs-theme="dark"] .mmx-idea-chip {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+[data-bs-theme="dark"] .mmx-idea-chip:hover {
+  border-color: rgba(255, 255, 255, 0.45);
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
@@ -694,8 +784,28 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     else form.submit();
   });
 
-  // 1b. Close user menu and mobile more-filters menu on Escape or outside click
+  // 1b. Capture selection into + Idea quote on pointerdown or keyboard open, and close menus on Escape / outside click
+  function fillIdeaQuote(trigger) {
+    var sel = typeof window.getSelection === 'function' ? String(window.getSelection() || '').trim() : '';
+    if (!sel) return;
+    var wrap = trigger.closest('[data-mmx-idea-add]');
+    var input = wrap && wrap.querySelector('[data-mmx-idea-quote]');
+    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) input.value = sel.slice(0, 600);
+  }
+  document.addEventListener('pointerdown', function (e) {
+    var t = e.target;
+    if (!(t instanceof Element)) return;
+    var trigger = t.closest('[data-mmx-idea-open]');
+    if (trigger) fillIdeaQuote(trigger);
+  });
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      var t = e.target;
+      if (t instanceof Element) {
+        var trigger = t.closest('[data-mmx-idea-open]');
+        if (trigger) fillIdeaQuote(trigger);
+      }
+    }
     if (e.key !== 'Escape') return;
     document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
     if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu, .mmx-more-menu')) {

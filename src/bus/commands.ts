@@ -20,6 +20,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
   golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
+  idea <name>, ideas,
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -117,6 +118,11 @@ export function parseCommand(body: string): Command {
     }
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
+    case 'ideas': return { op: 'ideas', args: {} };
+    case 'idea': {
+      if (!rest) throw new Error('usage: idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]');
+      return { op: 'idea', args: { action: 'create', name: rest } };
+    }
     case 'golden': {
       // the golden sets (H49): a run reads its set from a file, so only the memex command (which reads it) starts one
       const usage = 'usage: golden items|search <file> [--go] | golden history [items|search]';
