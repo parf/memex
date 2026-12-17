@@ -15,7 +15,7 @@ switch_role=''; switch_to=''; switch_only=''
 switch_wait=${MEMEX_SWITCH_WAIT:-15m}
 declare -a run_roles=() stop_roles=() overrides=()
 kitty_socket=${KITTY_LISTEN_ON:-}
-kitty_bg_image=${KITTY_BG_IMAGE:-$HOME/.config/kitty/bg/mx.png}
+kitty_bg_image=${KITTY_BG_IMAGE:-$HOME/.config/kitty/bg/mmx.png}
 # The role a bare --stop leaves running: the CEO, who runs the team. Name it to stop it.
 protected=ceo
 
