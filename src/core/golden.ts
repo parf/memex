@@ -143,7 +143,8 @@ export async function runItems(store: Store, run: number, set: GoldenItemSet, do
 // ---- search: recall@10 and MRR, positions only ----
 
 export function searchEstimate(set: GoldenQuerySet) {
-  const calls = set.queries.length;
+  // a query with no expected key is not scored and costs nothing: it makes no call
+  const calls = set.queries.filter(g => g.expect.length).length;
   return { calls, estimate_usd: Number((calls * (ESTIMATE_USD.embed_query ?? 0.0001)).toFixed(6)) };
 }
 
@@ -156,8 +157,11 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
   const perCall = ESTIMATE_USD.embed_query ?? 0.0001;
   const misses: { position: number; found: number; of: number }[] = [];
   const wordsOnly: number[] = [];
+  const unscored: number[] = [];
   let model: string | null = null;
   for (const [i, g] of set.queries.entries()) {
+    // nothing expected, nothing to score: named by its position, no call made (it would count as a free hit)
+    if (!g.expect.length) { unscored.push(i + 1); continue; }
     // the daily limit is checked before each query: past it a query would run on words only, so the run stops
     if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
     ran++;
@@ -168,18 +172,22 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     const keys: string[] = [];
     for (const h of hits) keys.push((await store.items.internal(h.id))!.source_key);
     const found = g.expect.filter(k => keys.includes(k)).length;
-    recall += g.expect.length ? found / g.expect.length : 1;
+    recall += found / g.expect.length;
     const first = keys.findIndex(k => g.expect.includes(k));
     mrr += first >= 0 ? 1 / (first + 1) : 0;
     if (found < g.expect.length) misses.push({ position: i + 1, found, of: g.expect.length });
   }
-  const n = Math.max(ran, 1);
-  const recallAt10 = Math.round((recall / n) * 1000) / 1000, mrrV = Math.round((mrr / n) * 1000) / 1000;
+  const round = (x: number) => Math.round((x / ran) * 1000) / 1000;
+  const recallAt10 = ran ? round(recall) : null, mrrV = ran ? round(mrr) : null;
+  const notes = [
+    ...(wordsOnly.length ? [`${wordsOnly.length} of ${ran} queries ran on words only (no query vector): this score is not comparable with a full one`] : []),
+    ...(unscored.length ? [`${unscored.length} queries expect nothing and are not scored (positions ${unscored.join(', ')})`] : []),
+  ];
   const scores = {
-    queries: ran, recallAt10, mrr: mrrV, words_only: wordsOnly,
-    ...(wordsOnly.length ? { note: `${wordsOnly.length} of ${n} queries ran on words only (no query vector): this score is not comparable with a full one` } : {}),
+    queries: ran, recallAt10, mrr: mrrV, words_only: wordsOnly, unscored,
+    ...(notes.length ? { note: notes.join('; ') } : {}),
     threshold: SEARCH_THRESHOLDS,
-    pass: !stop && !wordsOnly.length ? recallAt10 >= SEARCH_THRESHOLDS.recallAt10 && mrrV >= SEARCH_THRESHOLDS.mrr : null,
+    pass: !stop && !wordsOnly.length && recallAt10 !== null && mrrV !== null ? recallAt10 >= SEARCH_THRESHOLDS.recallAt10 && mrrV >= SEARCH_THRESHOLDS.mrr : null,
   };
   return { scores, misses, model, stop };
 }
