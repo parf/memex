@@ -11,7 +11,7 @@ import type { ListOptions } from '../storage/items.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, feed, similar, type EmbedQuery } from '../search/search.js';
+import { search, searchWithReason, feed, similar, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
 import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
@@ -151,7 +151,7 @@ export class Api {
     if (p.role === 'none') {
       // D57: an agent with no grant may do nothing; every refusal is audited so the owner sees who asked
       await this.d.store.access.audit(p.name, 'denied', op, { why: 'no grant' }).catch(() => {});
-      return { ok: false, error: 'denied', message: `${op} needs a grant: memex agent grant '${p.name}' [group:<g>] [--add] [--research]` };
+      return { ok: false, error: 'denied', message: `${op} needs a grant: mmx agent grant '${p.name}' [group:<g>] [--add] [--research]` };
     }
     if (!may(p, op)) {
       if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
@@ -250,7 +250,9 @@ export class Api {
       case 'search': {
         const order = str(a, 'order', false);
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
-        return search(store, p, str(a, 'q')!, { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' }, this.embedFor(p));
+        const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' };
+        if (bool(a, 'with_reason')) return searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p));
+        return search(store, p, str(a, 'q')!, opts, this.embedFor(p));
       }
       case 'feed': {
         const order = str(a, 'order', false);
@@ -932,7 +934,7 @@ export class Api {
   /** The query-vector call for this principal: its cost is recorded under its name, inside the daily limit. */
   private embedFor(p: Principal): EmbedQuery | null {
     const e = this.d.embedQuery;
-    return e ? (q: string) => e(q, p.name) : null;
+    return e ? (q: string, _who?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => e(q, p.name, onWordsOnly) : null;
   }
 
   /** The golden items run going in this process, if any (tests wait on it; a restart marks it interrupted). */
@@ -958,7 +960,7 @@ export class Api {
       return { runs: await store.golden.history(num(a, 'limit', false) ?? 20, kind as 'items' | 'search' | undefined) };
     }
     if (action !== 'run') throw new Bad('bad-request', 'action is run or history');
-    if (a.set === undefined && a.file !== undefined) throw new Bad('bad-request', 'a golden run takes its set from a file: start it with the memex command (memex golden items|search <file>)');
+    if (a.set === undefined && a.file !== undefined) throw new Bad('bad-request', 'a golden run takes its set from a file: start it with the mmx command (mmx golden items|search <file>)');
     const kind = str(a, 'kind', false) ?? 'search';
     if (kind !== 'items' && kind !== 'search') throw new Bad('bad-request', 'kind is items or search');
     let items, queries;
@@ -1080,7 +1082,7 @@ export class Api {
         if (other) { out.push({ name: other.name, state: `kept (hand-made ${other.role} row, not a grant)`, evidence: evid, ...more }); continue; }
         // two hand-made rows of one agent, neither granted: which groups it keeps is the admin's choice, not migrate's
         if (x.rows.length > 1) {
-          out.push({ name: x.rows[0].name, state: 'two rows, no grant proposed: make it by hand with memex agent grant', evidence: evid, ...more,
+          out.push({ name: x.rows[0].name, state: 'two rows, no grant proposed: make it by hand with mmx agent grant', evidence: evid, ...more,
             rows: x.rows.map(r => ({ name: r.name, groups: r.groups, add: r.may_add, research: r.may_research })) });
           continue;
         }

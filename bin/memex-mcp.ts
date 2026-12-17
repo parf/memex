@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 // memex MCP server (stdio). Configure in an AI client, e.g. Claude Code:
-//   claude mcp add memex -e MEMEX_TOKEN=<token> -- bun /path/to/memex/bin/memex-mcp.ts
+//   claude mcp add mmx -e MEMEX_TOKEN=<token> -- bun /path/to/memex/bin/memex-mcp.ts
 // MEMEX_URL: the local endpoint, default http://127.0.0.1:7377. MEMEX_TOKEN: this client's own token
-// (memex token issue <name> client); by default it sees nothing private until the admin widens it.
-// MEMEX_MCP_TOOLS: the tools to offer, a comma list (e.g. memex_search,memex_get); default all five.
+// (mmx token issue <name> client); by default it sees nothing private until the admin widens it.
+// MEMEX_MCP_TOOLS: the tools to offer, a comma list (e.g. mmx_search,mmx_get); default all five.
 import { McpServer, httpApi, offeredTools } from '../src/mcp/server.js';
 
 const token = process.env.MEMEX_TOKEN ?? '';

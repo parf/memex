@@ -46,7 +46,7 @@ test('no grant: every operation is refused with "needs a grant" and audited; a p
   for (const op of Object.keys(OPS)) {
     const r = await call(none, op, { id: 1, q: 'x', text: 'x', url: 'https://a.example.org/' });
     expect(r).toMatchObject({ ok: false, error: 'denied' });
-    expect(r.message).toStartWith(`${op} needs a grant: memex agent grant '#stranger@t'`);
+    expect(r.message).toStartWith(`${op} needs a grant: mmx agent grant '#stranger@t'`);
   }
   const lines = (await audit()).filter(x => x.principal === '#stranger@t');
   expect(lines.map(x => x.target).sort()).toEqual(Object.keys(OPS).sort());

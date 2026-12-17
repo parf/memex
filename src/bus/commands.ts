@@ -7,7 +7,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   add <text>                 keep a note; a note starting with "research:" asks for research
   link <url> [note]          keep a web page (fetched once)
   research <id|url|topic>    research an item, a link or a topic (paid, within the daily limit)
-  search <words>             search everything you may see
+  search <words>             search everything you may see (JSON with_reason: true adds words_only when keyword-only)
   recent [n] | important [n] the newest or most important items
   get <id> | original <id> | similar <id> | related <id> | runs <id>
   mark <id> read|unread|star|unstar
@@ -19,7 +19,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
-  golden history [items|search] (a golden run starts from the memex command: memex golden items|search <file> [--go]),
+  golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 

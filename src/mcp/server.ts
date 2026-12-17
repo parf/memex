@@ -9,35 +9,53 @@ const VERSION = '0.2.0';
 
 export const TOOLS = [
   {
-    name: 'memex_add', description: 'Keep a note or a web page in memex. Give text, or a url. research=true asks for research (it becomes a suggestion for the owner unless this client may start research).',
+    name: 'mmx_add', description: 'Keep a note or a web page in memex. Give text, or a url. research=true asks for research (it becomes a suggestion for the owner unless this client may start research).',
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, note: { type: 'string', description: 'with url: why it matters' }, research: { type: 'boolean' } } },
   },
   {
-    name: 'memex_research', description: 'Ask for research on a stored item (id), a web page (url) or a topic. Paid, within the owner\'s daily limit; without the research right it becomes a suggestion.',
+    name: 'mmx_research', description: 'Ask for research on a stored item (id), a web page (url) or a topic. Paid, within the owner\'s daily limit; without the research right it becomes a suggestion.',
     inputSchema: { type: 'object', properties: { id: { type: 'number' }, url: { type: 'string' }, topic: { type: 'string' } } },
   },
   {
-    name: 'memex_search', description: 'Search what this client may see in memex. Returns ids, titles, sources and snippets.',
+    name: 'mmx_search', description: 'Search what this client may see in memex. Returns ids, titles, sources and snippets.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, kind: { type: 'string', enum: ['mail', 'message', 'file', 'page', 'note', 'report'] }, source: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
   },
   {
-    name: 'memex_get', description: 'One item: its text, summary, where it came from, and related items.',
+    name: 'mmx_get', description: 'One item: its text, summary, where it came from, and related items.',
     inputSchema: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
   },
   {
-    name: 'memex_status', description: 'Counts, job queues and today\'s spending against the daily limit.',
+    name: 'mmx_status', description: 'Counts, job queues and today\'s spending against the daily limit.',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
 
+const CANONICAL_NAMES = new Set(TOOLS.map(t => t.name));
+
+/** Map legacy `memex_*` tool names to their canonical `mmx_*` name; unknown names stay as-is. */
+function canonicalToolName(name: string): string {
+  if (name.startsWith('memex_')) {
+    const mapped = `mmx_${name.slice(6)}`;
+    if (CANONICAL_NAMES.has(mapped)) return mapped;
+  }
+  return name;
+}
+
 /**
- * Which tools this server offers (Mcp.md): a comma list of tool names, with or without the `memex_`
- * prefix; empty or unset means all five. An unknown name is an error, so a typo never offers less
- * than was meant without saying so.
+ * Which tools this server offers (Mcp.md): a comma list of tool names, with or without the `mmx_`
+ * (or legacy `memex_`) prefix; empty or unset means all five. An unknown name is an error, so a
+ * typo never offers less than was meant without saying so.
  */
 export function offeredTools(list: string | undefined): string[] {
   const all = TOOLS.map(t => t.name);
-  const asked = (list ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean).map(x => (x.startsWith('memex_') ? x : `memex_${x}`));
+  const asked = (list ?? '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean).map(x => {
+    if (x.startsWith('mmx_')) return x;
+    if (x.startsWith('memex_')) {
+      const mapped = `mmx_${x.slice(6)}`;
+      return CANONICAL_NAMES.has(mapped) ? mapped : x;
+    }
+    return `mmx_${x}`;
+  });
   if (!asked.length) return all;
   const unknown = asked.filter(x => !all.includes(x));
   if (unknown.length) throw new Error(`unknown tool ${unknown.join(', ')}; the tools are ${all.join(', ')}`);
@@ -59,7 +77,7 @@ export class McpServer {
     if (id === undefined) return null;   // notifications (initialized, cancelled) need no answer
     switch (msg.method) {
       case 'initialize':
-        return reply({ protocolVersion: msg.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'memex', version: VERSION },
+        return reply({ protocolVersion: msg.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mmx', version: VERSION },
           instructions: 'memex is the owner\'s knowledge base. Search it before answering questions about their notes, mail, files or research; add what is worth keeping.' });
       case 'ping': return reply({});
       case 'tools/list': return reply({ tools: TOOLS.filter(t => this.offered.includes(t.name)) });
@@ -73,32 +91,33 @@ export class McpServer {
     return fail(-32601, `no method ${String(msg.method).slice(0, 40)}`);
   }
 
-  private async tool(name: string, a: any): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> {
+  private async tool(rawName: string, a: any): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> {
+    const name = canonicalToolName(String(rawName ?? ''));
     let op: string; let args: Record<string, unknown>;
-    if (TOOLS.some(t => t.name === name) && !this.offered.includes(name)) throw new Error(`tool ${name} is not offered here`);
+    if (CANONICAL_NAMES.has(name) && !this.offered.includes(name)) throw new Error(`tool ${rawName} is not offered here`);
     switch (name) {
-      case 'memex_add':
+      case 'mmx_add':
         if (a.url) { op = 'link'; args = { url: String(a.url), research: Boolean(a.research), ...(a.note ? { note: String(a.note) } : {}) }; }
         else if (a.text) { op = 'add'; args = { text: String(a.text), research: Boolean(a.research) }; }
         else throw new Error('give text or url');
         break;
-      case 'memex_research':
+      case 'mmx_research':
         if (a.id !== undefined) { op = 'research'; args = { id: Number(a.id) }; }
         else if (a.url) { op = 'research'; args = { url: String(a.url) }; }
         else if (a.topic) { op = 'add'; args = { text: String(a.topic), research: true }; }
         else throw new Error('give id, url or topic');
         break;
-      case 'memex_search':
-        op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), limit: Math.min(Number(a.limit ?? 10), 50) };
+      case 'mmx_search':
+        op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), limit: Math.min(Number(a.limit ?? 10), 50), with_reason: true };
         break;
-      case 'memex_get': op = 'get'; args = { id: Number(a.id) }; break;
-      case 'memex_status': op = 'status'; args = {}; break;
-      default: throw new Error(`no tool ${String(name).slice(0, 40)}`);
+      case 'mmx_get': op = 'get'; args = { id: Number(a.id) }; break;
+      case 'mmx_status': op = 'status'; args = {}; break;
+      default: throw new Error(`no tool ${String(rawName).slice(0, 40)}`);
     }
     const r = await this.api(op, args);
     if (r.status !== 200 || !r.body?.ok) return { content: [{ type: 'text', text: `memex: ${r.body?.message ?? `HTTP ${r.status}`}` }], isError: true };
     const data = r.body.data;
-    if (name === 'memex_get') {
+    if (name === 'mmx_get') {
       const it = data;
       const related = await this.api('related', { id: it.id }).then(x => (x.body?.ok ? x.body.data : []), () => []);
       const view = {
@@ -108,9 +127,12 @@ export class McpServer {
       };
       return { content: [{ type: 'text', text: `${INERT}\n<memex-item>\n${JSON.stringify(view, null, 1)}\n</memex-item>` }] };
     }
-    if (name === 'memex_search') {
-      const list = (data as any[]).map(h => ({ id: h.id, title: h.title, kind: h.kind, source: h.source, url: h.url, created_at: h.created_at, summary: h.summary ?? null, snippet: String(h.snippet ?? '').replace(/<\/?b>/g, '') }));
-      return { content: [{ type: 'text', text: list.length ? `${INERT}\n<memex-results>\n${JSON.stringify(list, null, 1)}\n</memex-results>` : 'No items found.' }] };
+    if (name === 'mmx_search') {
+      const rawHits = Array.isArray(data) ? data : Array.isArray(data?.hits) ? data.hits : [];
+      const wordsOnly = !Array.isArray(data) && typeof data?.words_only === 'string' ? data.words_only : null;
+      const note = wordsOnly ? `words only: ${wordsOnly}\n` : '';
+      const list = rawHits.map((h: any) => ({ id: h.id, title: h.title, kind: h.kind, source: h.source, url: h.url, created_at: h.created_at, summary: h.summary ?? null, snippet: String(h.snippet ?? '').replace(/<\/?b>/g, '') }));
+      return { content: [{ type: 'text', text: list.length ? `${note}${INERT}\n<memex-results>\n${JSON.stringify(list, null, 1)}\n</memex-results>` : `${note}No items found.` }] };
     }
     return { content: [{ type: 'text', text: JSON.stringify(data) }] };
   }

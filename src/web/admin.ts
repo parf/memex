@@ -65,7 +65,7 @@ export function userBlock(
     adminItems.map(renderItem).join(''),
   ].join('');
   const helpMenu = `<details class="memex-user-menu">
-    <summary class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" aria-label="Help" title="Help" data-tip="Help">
+    <summary class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip" aria-label="Help" title="Help" data-tip="Help">
       ${icon('help')}
     </summary>
     <div class="dropdown-menu dropdown-menu-end memex-user-dropdown">
@@ -73,10 +73,10 @@ export function userBlock(
       ${docsUrl ? `<a class="dropdown-item d-flex align-items-center justify-content-between gap-2" href="${esc(docsUrl)}" target="_blank" rel="noopener noreferrer"><span>Documentation</span>${icon('external-link')}</a>` : ''}
     </div>
   </details>`;
-  const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex mx-tip" data-mx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)" data-tip="Full width (w)">${icon('arrows-horizontal')}</button>`;
+  const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex mmx-tip" data-mmx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)" data-tip="Full width (w)">${icon('arrows-horizontal')}</button>`;
   const gearMenu = settings.length
     ? `<details class="memex-user-menu d-none d-md-block">
-      <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings" title="Settings (g ,)" data-tip="Settings (g ,)">
+      <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings" title="Settings (g ,)" data-tip="Settings (g ,)">
         ${icon('settings')}
         ${icon('chevron-down')}
       </summary>
@@ -88,11 +88,11 @@ export function userBlock(
     : '';
   const themeItems = THEME_OPTIONS.map(t => {
     const on = theme === t.key;
-    return `<form method=post action="/theme" class="m-0">${hidden(form())}<input type=hidden name=theme value="${t.key}"><input type=hidden name=back value="${esc(back)}"><button type="submit" class="dropdown-item d-flex align-items-center justify-content-between gap-2${on ? ' active' : ''}" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-mx-theme-set="${t.key}"><span>${t.label}</span><span class="mx-theme-check${on ? '' : ' invisible'}" aria-hidden="true">${icon('check')}</span></button></form>`;
+    return `<form method=post action="/theme" class="m-0">${hidden(form())}<input type=hidden name=theme value="${t.key}"><input type=hidden name=back value="${esc(back)}"><button type="submit" class="dropdown-item d-flex align-items-center justify-content-between gap-2${on ? ' active' : ''}" role="menuitemradio" aria-checked="${on ? 'true' : 'false'}" data-mmx-theme-set="${t.key}"><span>${t.label}</span><span class="mmx-theme-check${on ? '' : ' invisible'}" aria-hidden="true">${icon('check')}</span></button></form>`;
   }).join('');
   return `<div class="navbar-nav flex-row order-md-last align-items-center gap-2">
     ${helpMenu}
-    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn mx-tip" title="Add (a)" data-tip="Add (a)">${icon('plus')}Add</a>
+    <a href="/add" class="btn btn-primary btn-sm memex-icon-btn mmx-tip" title="Add (a)" data-tip="Add (a)">${icon('plus')}Add</a>
     ${wideBtn}
     ${gearMenu}
     <details class="memex-user-menu">

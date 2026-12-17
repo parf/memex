@@ -10,8 +10,9 @@ import { isDemoted, type Tally, type VoteValue } from '../storage/votes.js';
 import { bodySnippet } from '../models/guard.js';
 
 export interface QueryVector { model: string; vector: number[] }
+export type WordsOnlyReason = 'daily budget used up' | 'the model call failed' | 'no embedder';
 /** A query vector; `principal` names who searched, so its cost is shown per principal (D57). */
-export type EmbedQuery = (q: string, principal?: string) => Promise<QueryVector | null>;
+export type EmbedQuery = (q: string, principal?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => Promise<QueryVector | null>;
 
 export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number }
 export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75 };
@@ -105,19 +106,29 @@ function toHit(
 /** Demoted hits after the others, then by score, then newest. */
 const byRank = (a: Hit, b: Hit) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.score - a.score || b.id - a.id;
 
-export async function search(
+export interface SearchAnswer { hits: Hit[]; words_only?: WordsOnlyReason }
+
+export async function searchWithReason(
   store: Store, p: Principal, q: string, o: ListOptions & { order?: 'relevant' | 'newest' | 'important' } = {},
   embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS,
-): Promise<Hit[]> {
+): Promise<SearchAnswer> {
   const limit = Math.min(o.limit ?? 20, 100);
   const offset = o.offset ?? 0;
   const poolLimit = Math.min((offset + limit) * 3, 500);
   const pool = { ...o, limit: poolLimit, offset: 0 };
   const kw = await store.items.searchText(p, q, pool);
   let vec: { id: number; distance: number; chunk: string }[] = [];
-  if (embed) {
-    const qv = await embed(q).catch(() => null);
-    if (qv) vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit)).filter(v => v.distance <= w.maxVectorDistance);
+  let wordsOnly: WordsOnlyReason | undefined;
+  if (!embed) {
+    wordsOnly = 'no embedder';
+  } else {
+    let reported: WordsOnlyReason | undefined;
+    const qv = await embed(q, undefined, r => { reported = r; }).catch(() => null);
+    if (qv) {
+      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit)).filter(v => v.distance <= w.maxVectorDistance);
+    } else {
+      wordsOnly = reported ?? 'the model call failed';
+    }
   }
   const scores = new Map<number, { score: number; via: string[]; snippet: string }>();
   kw.forEach((r, i) => scores.set(r.id, { score: w.keyword / (w.rrfK + i + 1), via: ['keyword'], snippet: r.snippet }));
@@ -154,7 +165,14 @@ export async function search(
   } else {
     hits.sort(byRank);
   }
-  return hits.slice(o.offset ?? 0, (o.offset ?? 0) + limit);
+  return { hits: hits.slice(o.offset ?? 0, (o.offset ?? 0) + limit), ...(wordsOnly ? { words_only: wordsOnly } : {}) };
+}
+
+export async function search(
+  store: Store, p: Principal, q: string, o: ListOptions & { order?: 'relevant' | 'newest' | 'important' } = {},
+  embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS,
+): Promise<Hit[]> {
+  return (await searchWithReason(store, p, q, o, embed, w)).hits;
 }
 
 /** The feed: the same filters with no query; newest or most important first (D26). */

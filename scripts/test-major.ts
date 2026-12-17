@@ -26,7 +26,7 @@ if (cliFiles.length > 0) {
   files.sort();
 }
 
-const snapDir = mkdtempSync(join(tmpdir(), 'mx-test-snap-'));
+const snapDir = mkdtempSync(join(tmpdir(), 'mmx-test-snap-'));
 const snapPath = join(snapDir, 'schema.tar.gz');
 
 interface FileResult {

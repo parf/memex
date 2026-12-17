@@ -15,31 +15,34 @@ function server(offered?: string[]) {
 
 test('the list: unset or empty is all five; names with or without the prefix, in the tools\' own order; a typo is an error', () => {
   for (const v of [undefined, '', ' ', ' , ,']) expect(offeredTools(v)).toEqual(ALL);
-  expect(offeredTools('memex_get,memex_search')).toEqual(['memex_search', 'memex_get']);
-  expect(offeredTools(' Search , get,search ')).toEqual(['memex_search', 'memex_get']);
+  expect(offeredTools('mmx_get,mmx_search')).toEqual(['mmx_search', 'mmx_get']);
+  expect(offeredTools('memex_get,memex_search')).toEqual(['mmx_search', 'mmx_get']);
+  expect(offeredTools(' Search , get,search ')).toEqual(['mmx_search', 'mmx_get']);
   expect(offeredTools(ALL.join(','))).toEqual(ALL);
+  expect(() => offeredTools('mmx_search,mmx_purge')).toThrow('unknown tool mmx_purge');
   expect(() => offeredTools('memex_search,memex_purge')).toThrow('unknown tool memex_purge');
-  expect(() => offeredTools('serach')).toThrow('unknown tool memex_serach');
+  expect(() => offeredTools('serach')).toThrow('unknown tool mmx_serach');
 });
 
 test('by default all five are listed and answer', async () => {
   const s = server();
   expect(await s.list()).toEqual(ALL);
+  expect((await s.call('mmx_status')).isError).toBeUndefined();
   expect((await s.call('memex_status')).isError).toBeUndefined();
 });
 
 test('only the offered tools are listed; a call to another tool is an error and reaches no API', async () => {
-  const s = server(offeredTools('memex_search,memex_get'));
-  expect(await s.list()).toEqual(['memex_search', 'memex_get']);
-  expect((await s.call('memex_search', { query: 'x' })).isError).toBeUndefined();
+  const s = server(offeredTools('mmx_search,mmx_get'));
+  expect(await s.list()).toEqual(['mmx_search', 'mmx_get']);
+  expect((await s.call('mmx_search', { query: 'x' })).isError).toBeUndefined();
   expect((await s.call('memex_get', { id: 1 })).isError).toBeUndefined();
   expect(s.seen).toEqual(['search', 'get', 'related']);
-  for (const [name, args] of [['memex_add', { text: 'a' }], ['memex_add', { url: 'https://x.example.org' }], ['memex_research', { topic: 't' }], ['memex_status', {}]] as const) {
+  for (const [name, args] of [['mmx_add', { text: 'a' }], ['memex_add', { url: 'https://x.example.org' }], ['mmx_research', { topic: 't' }], ['mmx_status', {}]] as const) {
     const r = await s.call(name, args);
     expect(r.isError).toBe(true);
     expect(r.content[0].text).toBe(`memex: tool ${name} is not offered here`);
   }
-  expect((await s.call('memex_purge')).content[0].text).toBe('memex: no tool memex_purge');
+  expect((await s.call('mmx_purge')).content[0].text).toBe('memex: no tool mmx_purge');
   expect(s.seen).toEqual(['search', 'get', 'related']);
 });
 
@@ -54,9 +57,9 @@ test('bin/memex-mcp.ts reads MEMEX_MCP_TOOLS: it lists only those, and a bad nam
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
     return { code, err, answers: out.trim() ? out.trim().split('\n').map(l => JSON.parse(l)) : [] };
   };
-  const some = await run('search,memex_status');
+  const some = await run('search,mmx_status');
   expect(some.code).toBe(0);
-  expect(some.answers.find(a => a.id === 1).result.tools.map((t: any) => t.name)).toEqual(['memex_search', 'memex_status']);
+  expect(some.answers.find(a => a.id === 1).result.tools.map((t: any) => t.name)).toEqual(['mmx_search', 'mmx_status']);
   expect(some.answers.find(a => a.id === 2).result).toMatchObject({ isError: true, content: [{ text: 'memex: tool memex_add is not offered here' }] });
   expect((await run()).answers.find(a => a.id === 1).result.tools.map((t: any) => t.name)).toEqual(ALL);
   const bad = await run('memex_search,memex_token');

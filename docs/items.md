@@ -37,7 +37,7 @@ Web pages, links, and reports render their body as safe Markdown (headings, list
 If a fetched web page was stored with broken or empty text (for example after an upstream fetch glitch), admins can inspect and re-fetch affected pages from the CLI:
 
 ```sh
-memex pages repair                 # count pages with broken text and show the estimated cost
-memex pages repair go              # re-fetch them and re-summarize any that changed
-memex pages repair go --item 42    # re-fetch one specific page by id
+mmx pages repair                 # count pages with broken text and show the estimated cost
+mmx pages repair go              # re-fetch them and re-summarize any that changed
+mmx pages repair go --item 42    # re-fetch one specific page by id
 ```

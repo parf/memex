@@ -71,7 +71,7 @@ test('M1: pre-commit check-private.sh refuses a staged canary and passes clean s
   const { tmpdir } = require('node:os');
   const { join, resolve } = require('node:path');
   const script = resolve(import.meta.dir, '../../scripts/check-private.sh');
-  const dir = mkdtempSync(join(tmpdir(), 'mx-priv-'));
+  const dir = mkdtempSync(join(tmpdir(), 'mmx-priv-'));
   try {
     const run = (cmd: string[], env: Record<string, string> = {}) =>
       Bun.spawnSync(cmd, { cwd: dir, env: { ...process.env, MEMEX_PRIVATE_PATTERNS: join(dir, 'none'), ...env }, stdout: 'pipe', stderr: 'pipe' });

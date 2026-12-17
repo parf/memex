@@ -12,7 +12,7 @@ import { McpServer, httpApi, TOOLS, type CallApi } from './server';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
-const NAMES = ['memex_add', 'memex_research', 'memex_search', 'memex_get', 'memex_status'];
+const NAMES = ['mmx_add', 'mmx_research', 'mmx_search', 'mmx_get', 'mmx_status'];
 const ADMIN_ONLY = Object.keys(OPS).filter(op => !OPS[op]!.includes('client'));
 
 /** A core, the gateway in front of it, a client token, and an MCP server that records every API call it makes. */
@@ -47,11 +47,11 @@ test('clause 1: tools/list gives exactly the five tools, each with a description
   }
   const props = Object.fromEntries(tools.map(t => [t.name, Object.keys(t.inputSchema.properties).sort()]));
   expect(props).toEqual({
-    memex_add: ['note', 'research', 'text', 'url'], memex_research: ['id', 'topic', 'url'],
-    memex_search: ['kind', 'limit', 'query', 'source'], memex_get: ['id'], memex_status: [],
+    mmx_add: ['note', 'research', 'text', 'url'], mmx_research: ['id', 'topic', 'url'],
+    mmx_search: ['kind', 'limit', 'query', 'source'], mmx_get: ['id'], mmx_status: [],
   });
-  expect(tools.find(t => t.name === 'memex_search').inputSchema.required).toEqual(['query']);
-  expect(tools.find(t => t.name === 'memex_get').inputSchema.required).toEqual(['id']);
+  expect(tools.find(t => t.name === 'mmx_search').inputSchema.required).toEqual(['query']);
+  expect(tools.find(t => t.name === 'mmx_get').inputSchema.required).toEqual(['id']);
 });
 
 test('clause 2: a client adds a link and finds it again only once its scope allows', async () => {
@@ -61,7 +61,7 @@ test('clause 2: a client adds a link and finds it again only once its scope allo
   const id = JSON.parse(add.content[0].text).id as number;
   expect(id).toBeGreaterThan(0);
   // default scope: nothing private, so neither search nor get shows it
-  expect((await call('memex_search', { query: 'sencha' })).content[0].text).toBe('No items found.');
+  expect((await call('memex_search', { query: 'sencha' })).content[0].text).toBe('words only: the model call failed\nNo items found.');
   expect((await call('memex_get', { id })).isError).toBe(true);
   await bus('scope claude-code private');
   const hits = block((await call('memex_search', { query: 'sencha' })).content[0].text, 'memex-results');
@@ -114,7 +114,7 @@ test('clause 4a: every tool, in every argument shape, calls only operations a cl
   expect(ops).toEqual(['add', 'get', 'link', 'related', 'research', 'search', 'status']);
   for (const op of ops) expect(OPS[op]).toContain('client');
   // no argument reaches the API except the ones the tool names
-  const allowed: Record<string, string[]> = { add: ['text', 'research'], link: ['url', 'research', 'note'], research: ['id', 'url'], search: ['q', 'kind', 'source', 'limit'], get: ['id'], related: ['id'], status: [] };
+  const allowed: Record<string, string[]> = { add: ['text', 'research'], link: ['url', 'research', 'note'], research: ['id', 'url'], search: ['q', 'kind', 'source', 'limit', 'with_reason'], get: ['id'], related: ['id'], status: [] };
   for (const s of seen) for (const k of Object.keys(s.args)) expect(allowed[s.op]).toContain(k);
   expect(Math.max(...seen.filter(s => s.op === 'search').map(s => Number(s.args.limit)))).toBeLessThanOrEqual(50);
   await core.close();
@@ -156,7 +156,7 @@ test('clause 1, as a client starts it: bin/memex-mcp.ts lists the five tools ove
   const lines = (await new Response(p.stdout).text()).trim().split('\n').map(l => JSON.parse(l));
   expect(await p.exited).toBe(0);
   expect(lines.map(l => l.id)).toEqual([1, 2]);   // one answer per request, none for the notification
-  expect(lines[0].result.serverInfo.name).toBe('memex');
+  expect(lines[0].result.serverInfo.name).toBe('mmx');
   expect(lines[1].result.tools.map((t: any) => t.name)).toEqual(NAMES);
   const bare = Bun.spawn(['bun', bin], { env: { PATH: process.env.PATH ?? '' }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
   expect(await bare.exited).toBe(2);

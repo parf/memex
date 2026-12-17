@@ -38,8 +38,8 @@ An admin can also re-categorize or suggest categories over a specific slice of t
 - **From the CLI:**
 
 ```sh
-memex categories recategorize --filter 'source=mail&order=important' --limit 50
-memex categories suggest go --filter 'category=__uncategorized__' --limit 100
+mmx categories recategorize --filter 'source=mail&order=important' --limit 50
+mmx categories suggest go --filter 'category=__uncategorized__' --limit 100
 ```
 
 Only eligible items in that slice are sent (the rest are counted and skipped), person picks are never changed, and the same `"up to $x"` cost ceiling and one-click rule apply.
