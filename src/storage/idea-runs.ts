@@ -110,9 +110,17 @@ export class IdeaRuns {
 
   /** End a stopped, capped or failed run for good: it is not offered again; its paid answers stay valid for a new run. */
   async end(run: number, by: string): Promise<boolean> {
-    const r = await this.db.query(`update estimates set state='ended', decided_by=coalesce(decided_by, $2) where id=$1 and source=$3 and state in ('stopped','capped','failed')`,
-      [run, by, IDEA_RUN_SOURCE]);
-    return (r.affectedRows ?? 0) > 0;
+    return this.db.transaction(async tx => {
+      const r = await tx.query(`update estimates set state='ended', decided_by=coalesce(decided_by, $2) where id=$1 and source=$3 and state in ('stopped','capped','failed')`,
+        [run, by, IDEA_RUN_SOURCE]);
+      if (!(r.affectedRows ?? 0)) return false;
+      // finished: the list and pairs (topics) go, step-3 answers keep only their count; step-1 answers stay for a next run
+      await tx.query(`update idea_runs set list=null, pairs=null, finished_at=now(), updated_at=now() where run=$1`, [run]);
+      await tx.query(`update jobs set result = jsonb_build_object('count', coalesce(jsonb_array_length(result->'topics'), 0))
+        where estimate_id=$1 and step='idea-check' and result ? 'topics'`, [run]);
+      await tx.query(`delete from jobs where estimate_id=$1 and step='idea-check' and state in ('held','ready','waiting')`, [run]);
+      return true;
+    });
   }
 
   async latest(owner: string): Promise<RunRow | null> {
@@ -230,14 +238,15 @@ export class IdeaRuns {
 
   /** The valid answers of a step for the run, by item. */
   /**
-   * The answers valid for `key` (instruction, model, and for step 3 the list). sameText: also for the document's
-   * text as it is now (an offer again asks the rest anew); without it, a going run keeps an answer made before an
-   * edit (its quotes are checked against the text again before they are stored).
+   * Answers of the run. With `now` (an offer again): only those valid now, for this instruction, model (and list)
+   * and the document's text as it is now; the rest is asked anew. Without it (a going run, also across a deploy
+   * that changed the model or the instruction): every answer of this run, for step 3 only with the list `list`.
    */
-  async answers(run: number, step: IdeaJobStep, key: string, sameText = true): Promise<Map<number, any>> {
+  async answers(run: number, step: IdeaJobStep, o: { now?: string; list?: string } = {}): Promise<Map<number, any>> {
     const r = await this.db.query<{ item: number; result: any }>(`select j.item_id::int item, j.result from jobs j join items i on i.id = j.item_id
-      where j.estimate_id=$1 and j.step=$2 and j.state='done' and case when $4
-        then j.result->>'key' = $3 || md5(i.title || E'\n' || i.body) else left(j.result->>'key', length($3)) = $3 end`, [run, step, key, sameText]);
+      where j.estimate_id=$1 and j.step=$2 and j.state='done' and j.result ? 'key'
+        and ($3::text is null or j.result->>'key' = $3 || md5(i.title || E'\n' || i.body))
+        and ($4::text is null or position('|' || $4 || '|' in j.result->>'key') > 0)`, [run, step, o.now ?? null, o.list ?? null]);
     return new Map(r.rows.map(x => [x.item, x.result]));
   }
 
