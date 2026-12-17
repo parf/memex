@@ -14,7 +14,7 @@ From the command line, use `mmx idea "<name>"`; see the [CLI reference](cli.md).
 
 ## Suggested documents
 
-When you add an idea, Memex looks for your existing items that contain its name or are similar to it. **Find documents** on the idea's page repeats the search, for example after you add another name. No AI model is asked to judge the matches.
+When you add an idea, Memex looks for your existing items that contain one of its names, and for items similar to the documents already in the idea. **Find documents** on the idea's page repeats the search, for example after you add another name. No AI model is asked to judge the matches.
 
 The matches wait on the **Suggested documents** page, best first, with nothing ticked. Tick the right ones and click **Accept selected**, or tick the wrong ones and click **Reject selected**. A suggestion does not appear in the Feed under the idea until you accept it, and a rejected one is not suggested again for that idea.
 
