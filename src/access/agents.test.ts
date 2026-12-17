@@ -329,3 +329,49 @@ test('capitals: migrate go turns a hand-made agent row saved in capitals into on
   expect((await store.access.agentGrants()).filter((g: any) => g.name.toLowerCase() === '#caps@t').map((g: any) => [g.name, g.groups])).toEqual([['#caps@t', ['g1']]]);
   expect((await access.ofBusSender('#caps')).role).toBe('agent');
 });
+
+// ---- review of 0414575 (#mx/review): a revoke, a grant and each migrate line with its audit line are one step ----
+
+/** A test-only trigger: the given write throws, as a stop in the middle would. */
+async function failOn(store: any, sql: string) {
+  await store.db.query(`create or replace function stop_fail() returns trigger language plpgsql as $$ begin raise exception 'stopped in the middle'; end $$`);
+  await store.db.query(sql);
+}
+const snapshot = async (store: any) => JSON.stringify([
+  (await store.db.query(`select name, role, may_add, may_research from principals order by name`)).rows,
+  (await store.db.query(`select group_name, principal from group_members order by 1, 2`)).rows,
+  (await store.db.query(`select principal, op, target, detail from audit where op = 'agent' order by id`)).rows,
+]);
+
+test('a revoke stopped in the middle (the second drop, or the audit line) changes nothing: rows, memberships and audit as before', async () => {
+  for (const where of ['drop', 'audit'] as const) {
+    const { store, access, call, admin } = await setup('t');
+    await call(admin, 'group', { action: 'create', name: 'g1' });
+    await store.access.setGrant('#two', 'owner', { groups: ['g1'], add: true, research: false }, 'owner');
+    await store.access.setGrant('#two@t', 'owner', { groups: ['g1'], add: false, research: false }, 'owner');
+    await failOn(store, where === 'drop'
+      ? `create trigger stop_mid before delete on principals for each row when (old.name = '#two@t') execute function stop_fail()`
+      : `create trigger stop_mid before insert on audit for each row when (new.op = 'agent') execute function stop_fail()`);
+    const before = await snapshot(store);
+    expect((await call(admin, 'agent', { action: 'revoke', name: '#two' })).ok).toBe(false);
+    expect(await snapshot(store)).toBe(before);
+    expect((await access.ofBusSender('#two@t')).role).toBe('agent');
+    await store.db.query(`drop trigger stop_mid on ${where === 'drop' ? 'principals' : 'audit'}`);
+  }
+});
+
+test('a grant stopped at its audit line changes nothing; a migrate line likewise, so the last decision is always recorded', async () => {
+  const { store, call, admin } = await setup('t');
+  await call(admin, 'group', { action: 'create', name: 'g1' });
+  await store.access.setGrant('#old@t', 'owner', { groups: [], add: true, research: false }, 'owner');
+  await added(store, 'm1', '#mig@t');
+  await failOn(store, `create trigger stop_mid before insert on audit for each row when (new.op = 'agent') execute function stop_fail()`);
+  const before = await snapshot(store);
+  expect((await call(admin, 'agent', { action: 'grant', name: '#old', groups: ['g1'], add: true })).ok).toBe(false);
+  expect(await snapshot(store)).toBe(before);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).ok).toBe(false);
+  expect(await snapshot(store)).toBe(before);
+  await store.db.query(`drop trigger stop_mid on audit`);
+  expect((await call(admin, 'agent', { action: 'migrate', go: true })).data.created).toBe(1);
+  expect((await store.access.agentDecisions()).find((d: any) => d.name === '#mig@t')).toMatchObject({ action: 'grant' });
+});

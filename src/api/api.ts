@@ -882,9 +882,9 @@ export class Api {
         }
         const target = drop[0].name;
         const before = (await store.access.agentGrants(target))[0] ?? null;
-        for (const f of drop) await store.access.dropPrincipal(f.name);
         const also = drop.slice(1).map(f => f.name);
-        await store.access.audit(p.name, 'agent', target, { action: 'revoke', before, ...(also.length ? { also } : {}) });
+        // every row and the audit line in one transaction: a stop leaves no spelling with access and no unrecorded revoke
+        await store.access.revokeAgent(drop.map(f => f.name), p.name, target, { before, ...(also.length ? { also } : {}) });
         return { revoked: target, ...(also.length ? { also } : {}) };
       }
       if (adminRow) throw new Bad('denied', `${adminRow.name} is an admin principal: it is changed by hand, not by a grant`);
@@ -899,11 +899,10 @@ export class Api {
       const keep = name;
       const merged = found.map(f => f.name).filter(n => n !== keep);
       const before = found[0] ? (await store.access.agentGrants(found[0].name))[0] ?? null : null;
-      await store.access.setGrant(keep, this.d.owner, g, p.name, merged);
-      const after = (await store.access.agentGrants(keep))[0];
-      await store.access.audit(p.name, 'agent', keep, { action: 'grant', before, after: { groups: after.groups, add: after.may_add, research: after.may_research },
-        ...(merged.length ? { merged } : {}) });
-      return after;
+      // the grant and its audit line in one transaction
+      await store.access.setGrant(keep, this.d.owner, g, p.name, merged, after => ({ principal: p.name,
+        detail: { action: 'grant', before, after: { groups: after.groups, add: after.may_add, research: after.may_research }, ...(merged.length ? { merged } : {}) } }));
+      return (await store.access.agentGrants(keep))[0];
     }
     if (action === 'migrate') {
       // one line per agent identity (both local spellings of a name are one agent, M27)
@@ -962,8 +961,8 @@ export class Api {
         if (x.state !== 'proposed') continue;
         const g = x.grant as { groups: string[]; add: boolean; research: boolean };
         const name = String(x.name);
-        await store.access.setGrant(name, this.d.owner, g, p.name, (x.replaces as string[] | undefined) ?? []);
-        await store.access.audit(p.name, 'agent', name, { action: 'grant', migrated: true, grant: g, evidence: x.evidence });
+        await store.access.setGrant(name, this.d.owner, g, p.name, (x.replaces as string[] | undefined) ?? [],
+          () => ({ principal: p.name, detail: { action: 'grant', migrated: true, grant: g, evidence: x.evidence } }));
         x.state = 'granted now'; created++;
       }
       return { go: true, created, agents: out };
