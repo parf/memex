@@ -56,6 +56,16 @@ test('the redacting logger masks and cuts', () => {
   expect(redact('ok')).toBe('ok');
 });
 
+test('memex tokens are masked in both mx_ and mmx_ forms', () => {
+  const oldTok = 'mx_' + '0123abcd_' + 'A'.repeat(24);
+  const newTok = 'mmx_' + 'deadbeef_' + 'B'.repeat(24);
+  const r = scanText(`old=${oldTok} new=${newTok} ok`);
+  expect(r.held).toBe(true);
+  expect(r.hits.map(h => h.kind)).toEqual(['memex-token', 'memex-token']);
+  expect(r.masked).toBe('old=[secret:memex-token] new=[secret:memex-token] ok');
+  expect(redact(`bearer ${oldTok} and ${newTok}`)).toBe('bearer [secret:memex-token] and [secret:memex-token]');
+});
+
 test('M1: pre-commit check-private.sh refuses a staged canary and passes clean staged files', () => {
   const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
   const { tmpdir } = require('node:os');

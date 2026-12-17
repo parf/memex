@@ -155,7 +155,7 @@ export class Access {
 
   /** A token presented by a client (MCP, web, syndication, desktop). */
   async ofToken(token: string | null | undefined): Promise<Principal | null> {
-    if (!token || !/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
+    if (!token || !/^(?:mmx|mx)_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return null;
     return this.ofTokenHash(sha256(token));
   }
 
@@ -177,7 +177,7 @@ export class Access {
     const mayResearch = role === 'admin' ? true : existing?.may_research ?? scope.mayResearch ?? false;
     await this.store.access.upsertPrincipal({ name, user_name: this.owner, role, sees_private: seesPrivate, may_research: mayResearch });
     const id = randomBytes(4).toString('hex');
-    const token = `mx_${id}_${randomBytes(24).toString('base64url')}`;
+    const token = `mmx_${id}_${randomBytes(24).toString('base64url')}`;
     await this.store.access.addToken(id, sha256(token), name, label);
     return { token, id };
   }

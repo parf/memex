@@ -3,7 +3,7 @@ import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 const db = sharedStore();
 afterAll(() => db.close());
-import { Access, may } from './access';
+import { Access, may, sha256 } from './access';
 import type { NewItem } from '../storage/items';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -15,7 +15,7 @@ test('a new client token sees nothing private until widened, and is refused admi
   const a = new Access(s, 'owner');
   await s.items.store(it('p1'));
   const { token } = await a.issue('claude-code', 'client', 'MCP');
-  expect(token).toMatch(/^mx_[0-9a-f]{8}_/);
+  expect(token).toMatch(/^mmx_[0-9a-f]{8}_/);
   const p = (await a.ofToken(token))!;
   expect(p).toMatchObject({ role: 'client', seesPrivate: false, mayResearch: false });
   expect(await s.items.count(p)).toBe(0);
@@ -40,6 +40,14 @@ test('a wrong or revoked token is refused; tokens are stored only as hashes', as
   expect(may(r, 'add')).toBe(false);
   await s.access.revoke(id);
   expect(await a.ofToken(token)).toBeNull();
+  // legacy mx_ token still works until revoked, and stays revoked
+  const legacyId = 'a1b2c3d4';
+  const legacy = `mx_${legacyId}_${'L'.repeat(32)}`;
+  await s.access.upsertPrincipal({ name: 'legacy-client', user_name: 'owner', role: 'client', sees_private: false, may_research: false });
+  await s.access.addToken(legacyId, sha256(legacy), 'legacy-client', 'legacy');
+  expect((await a.ofToken(legacy))?.name).toBe('legacy-client');
+  await s.access.revoke(legacyId);
+  expect(await a.ofToken(legacy)).toBeNull();
   await s.close();
 });
 

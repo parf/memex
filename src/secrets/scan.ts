@@ -2,13 +2,14 @@
 // (Secrets.md, H35, H51). Simple on purpose: it catches the obvious, not everything.
 
 /** Bump when PATTERNS change: stored items with an older version get a free re-scan job. */
+// Adding the new mmx_ prefix did not raise this: no mmx_ token existed before this release, so stored items cannot hold one.
 export const PATTERNS_VERSION = 2;
 
 interface Pattern { kind: string; re: RegExp; group?: number }
 
 const PATTERNS: Pattern[] = [
   { kind: 'private-key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g },
-  { kind: 'memex-token', re: /\bmx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}/g },
+  { kind: 'memex-token', re: /\b(?:mmx|mx)_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}/g },
   { kind: 'anthropic-key', re: /\bsk-ant-[A-Za-z0-9_-]{10,}/g },
   { kind: 'openai-style-key', re: /\bsk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{20,}/g },
   { kind: 'aws-key', re: /\bAKIA[0-9A-Z]{16}\b/g },
