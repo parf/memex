@@ -89,8 +89,8 @@ export async function decide(store: Store, p: Principal, raw: unknown): Promise<
       newNames.set(k, d.id);
     }
     if (plan.name !== undefined) {
-      const holder = await store.db.query<{ id: number }>(`select idea_id::int id from idea_names where owner=$1 and norm=$2 and live and idea_id <> $3 limit 1`, [p.user, normIdeaName(plan.name), d.id]);
-      if (holder.rows[0]) throw new IdeaRefused('bad-request', `the name is already an IDEA: ${holder.rows[0].id}`);
+      const holder = await store.ideaReview.nameHolder(p.user, normIdeaName(plan.name), d.id);
+      if (holder !== null) throw new IdeaRefused('bad-request', `the name is already an IDEA: ${holder}`);
     }
     // the parent: given, or the proposed one if it is final or accepted in this call
     let parent: number | null;

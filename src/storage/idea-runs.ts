@@ -338,6 +338,12 @@ export class IdeaRunsReview {
     return new Map(r.rows.map((x: any) => [x.id, x]));
   }
 
+  /** The IDEA that holds a name now (a live name), other than `self`; null when the name is free. */
+  async nameHolder(owner: string, norm: string, self: number): Promise<number | null> {
+    const r = await this.db.query<{ id: number }>(`select idea_id::int id from idea_names where owner=$1 and norm=$2 and live and idea_id <> $3 limit 1`, [owner, norm, self]);
+    return r.rows[0]?.id ?? null;
+  }
+
   async ownOfRuns(runs: number[]): Promise<Set<number>> {
     if (!runs.length) return new Set();
     const r = await this.db.query<{ x: number }>(`select unnest(own)::int x from idea_runs where run = any($1::bigint[])`, [runs]);

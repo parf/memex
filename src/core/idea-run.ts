@@ -246,7 +246,12 @@ export async function advance(d: RunDeps): Promise<IdeaRunPhase | 'done' | null>
  * Steps 1 and 3 without the worker (a script on a backup file): each ready job of the run, one at a time, through
  * the same build, reserve, call and check. Returns how many it ran.
  */
-export async function runInline(d: RunDeps): Promise<number> {
+export async function runInline(d: RunDeps, parallel = 1): Promise<number> {
+  const counts = await Promise.all(Array.from({ length: Math.max(1, parallel) }, () => inlineLoop(d)));
+  return counts.reduce((a, b) => a + b, 0);
+}
+
+async function inlineLoop(d: RunDeps): Promise<number> {
   const run = await d.store.ideaRuns.open();
   if (!run || run.state !== 'confirmed') return 0;
   let n = 0;

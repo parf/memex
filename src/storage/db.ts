@@ -80,6 +80,14 @@ export class Store {
     return new Store(db, null);
   }
 
+  /** M37: a backup opened in memory and brought to this schema, for a trial that never touches the live database. */
+  static async trialFromDump(dump: Blob): Promise<Store> {
+    const db = await PGlite.create({ loadDataDir: dump, extensions: { vector } });
+    await migrate(db);
+    await db.query(`update jobs set state='ready', lease_until=null where state='running'`);
+    return new Store(db, null);
+  }
+
   async schemaVersion(): Promise<number> { return schemaVersion(this.db); }
 
   /** Installation settings changed at run time (e.g. the daily limit), kept in the database. */

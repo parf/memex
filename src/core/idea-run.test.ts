@@ -347,3 +347,28 @@ test('through the worker and the enrich executor: the same run, each answer chec
   const purposes = (await x.store.db.query<{ purpose: string; n: number }>(`select purpose, count(*)::int n from usage group by 1 order by 1`)).rows;
   expect(purposes).toEqual([{ purpose: 'idea-check', n: 2 }, { purpose: 'idea-join', n: 1 }, { purpose: 'idea-topics', n: 2 }]);
 });
+
+test('the trial on a backup file: opened in memory, the file never written; counted without --go, run to the end with it', async () => {
+  const { ideaTrial } = await import('../ops/idea-trial');
+  const { mkdtempSync, writeFileSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const x = await setup();
+  await x.doc('A', 'hybrid search one');
+  await x.doc('B', 'hybrid search two');
+  const file = join(mkdtempSync(join(tmpdir(), 'memex-trial-')), 'backup.tar.gz');
+  writeFileSync(file, new Uint8Array(await (await x.store.dump()).arrayBuffer()));
+  const before = readFileSync(file);
+  const o = { backup: file, owner: 'owner', person: 'owner', go: false, settings: S, limitUsd: 1, parallel: 3 };
+  const counted: any = await ideaTrial(o, fake(x.log));
+  expect(counted.status).toMatchObject({ state: 'waiting', items: 2 });
+  expect(x.log.length).toBe(0);
+  const ran: any = await ideaTrial({ ...o, go: true, out: join(file, '..', 'out.json') }, fake(x.log));
+  expect(ran.status).toMatchObject({ state: 'done', suggested: 1 });
+  expect(ran.proposals.proposals.map((p: any) => p.name)).toEqual(['hybrid search']);
+  expect(JSON.parse(readFileSync(join(file, '..', 'out.json'), 'utf8')).status.state).toBe('done');
+  expect(readFileSync(file).equals(before)).toBe(true);
+  expect(await x.store.ideaRuns.open()).toBeNull();                       // the store the backup came from: untouched
+  await expect(ideaTrial({ ...o, person: '#bus/agent' }, fake(x.log))).rejects.toThrow('a person');
+  (await import('node:fs')).rmSync(join(file, '..'), { recursive: true, force: true });
+});
