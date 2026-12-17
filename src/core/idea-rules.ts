@@ -23,8 +23,8 @@ export function jsonOf(text: string): any {
   try { return JSON.parse(text.slice(a, b + 1)); } catch { throw new InvalidModelOutput('the answer is not valid JSON'); }
 }
 
-/** What a name may not be: the run's categories and the tags its documents carry (product and tool names). */
-export interface NameRules { categories: Set<string>; tags: Set<string> }
+/** What a name may not be: a category (a person reviews the rest; tags like "hybrid search" are good topics). */
+export interface NameRules { categories: Set<string> }
 
 const plainName = (s: string) => normIdeaName(s.replace(/^["'“”‘’\s]+|["'“”‘’.\s]+$/g, ''));
 
@@ -38,7 +38,6 @@ export function nameProblem(raw: unknown, r: NameRules): string | null {
   if (!/^[\p{L}\p{N}][\p{L}\p{N} '+#&/-]*$/u.test(n)) return 'not a topic';   // a sentence, a list, markup
   const dashed = n.replace(/[\s_]+/g, '-');
   if (r.categories.has(n) || r.categories.has(dashed)) return 'category';
-  if (r.tags.has(n) || r.tags.has(dashed)) return 'tag';
   return null;
 }
 
@@ -187,7 +186,7 @@ export interface Assembled {
  * documents (copies and items of one parent count once) or one own note; else it is dropped as a seed.
  */
 export function assemble(nodes: Node[], fits: Map<number, Fit[]>, docs: Map<number, DocInfo>, pairs: Pair[], verdicts: Map<number, Verdict>,
-  decided: Set<string>, d: Dropped): Assembled {
+  decided: Set<string>, d: Dropped, notTop: Set<number> = new Set()): Assembled {
   const N = nodes.length;
   const into = Array.from({ length: N }, (_, i) => i);                  // squashed: the node it went into
   const root = (i: number): number => { while (into[i] !== i) i = into[i]; return i; };
@@ -241,6 +240,14 @@ export function assemble(nodes: Node[], fits: Map<number, Fit[]>, docs: Map<numb
     if (nodes[w].idea) { if (nodes[w].idea!.state === 'final') out.proposals[c].parent = { kind: 'idea', id: nodes[w].idea!.id }; continue; }
     const wi = indexOf.get(w);
     if (wi !== undefined && wi !== c) out.proposals[c].parent = { kind: 'new', index: wi };
+  }
+  // one level, checked once more on the result (squashes may have chained parts): a parent must stand on the top
+  // level, and a suggestion with children stands there itself
+  const hasChildren = new Set(out.proposals.flatMap(p => p.parent?.kind === 'new' ? [p.parent.index] : []));
+  for (const [k, p] of out.proposals.entries()) {
+    if (!p.parent) continue;
+    const bad = p.parent.kind === 'idea' ? notTop.has(p.parent.id) : out.proposals[p.parent.index].parent !== null || hasChildren.has(k);
+    if (bad || hasChildren.has(k)) { p.parent = null; drop(d, 'nesting refused'); }
   }
   return out;
 }

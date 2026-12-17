@@ -92,12 +92,6 @@ export class IdeaRuns {
     return r.rows[0]?.e ?? null;
   }
 
-  /** The tags the owner's items carry (summary tags: mostly product and tool names): never a topic's name. */
-  async tagNames(owner: string): Promise<string[]> {
-    return (await this.db.query<{ t: string }>(`select distinct jsonb_array_elements_text(extra #> '{enrich,summarize,tags}') t from items
-      where owner=$1 and jsonb_typeof(extra #> '{enrich,summarize,tags}') = 'array'`, [owner])).rows.map(x => x.t.toLowerCase());
-  }
-
   async get(run: number): Promise<RunRow | null> {
     return (await this.db.query<RunRow>(`select ${ROW} from idea_runs r join estimates e on e.id = r.run where r.run = $1`, [run])).rows[0] ?? null;
   }
@@ -157,11 +151,36 @@ export class IdeaRuns {
       where not (jobs.estimate_id is not distinct from $1 and jobs.state = 'done' and jobs.result ? 'key')`, [run, items, step]);
   }
 
-  /** Step 3's jobs, after the list: ready at once (the run is going). */
-  async holdChecks(run: number, items: number[], key: string): Promise<void> {
-    await this.db.transaction(async tx => {
-      await this.hold(tx, run, 'idea-check', items, key);
-      await tx.query(`update jobs set state='ready', updated_at=now() where estimate_id=$1 and step='idea-check' and state='held'`, [run]);
+  /**
+   * A write after a call in flight: only if the run is still as it was when the call went out (its phase and its
+   * documents, and a state allowed here), checked and locked in the write's own transaction. Else the answer is
+   * thrown away; its cost stays recorded. Returns the run's state, or null.
+   */
+  private async still(tx: Q, run: number, phases: RunPhase[], items: number[], states: string[]): Promise<string | null> {
+    const r = await tx.query<{ state: string }>(`select e.state from idea_runs r join estimates e on e.id = r.run
+      where r.run = $1 and r.phase = any($2::text[]) and r.items = $3::bigint[] and e.state = any($4::text[]) for update of r`, [run, phases, items, states]);
+    return r.rows[0]?.state ?? null;
+  }
+
+  /** After the joining call: the list kept (a plain stop meanwhile keeps it too: it is paid), step 3 held and, if
+   *  the run is going, ready. False when the run changed meanwhile (a purge, an end): nothing written. */
+  async storeList(run: number, items: number[], list: unknown, joinCall: unknown, checkItems: number[], key: string): Promise<boolean> {
+    return this.db.transaction(async tx => {
+      const state = await this.still(tx, run, ['joining'], items, ['confirmed', 'stopped', 'capped']);
+      if (!state) return false;
+      await tx.query(`update idea_runs set phase='checking', list=$2, join_call=$3, updated_at=now() where run=$1`, [run, JSON.stringify(list), JSON.stringify(joinCall)]);
+      await this.hold(tx, run, 'idea-check', checkItems, key);
+      if (state === 'confirmed') await tx.query(`update jobs set state='ready', updated_at=now() where estimate_id=$1 and step='idea-check' and state='held'`, [run]);
+      return true;
+    });
+  }
+
+  /** After the pairs call: kept only if the run is still going with the same documents. */
+  async storePairs(run: number, items: number[], pairs: unknown): Promise<boolean> {
+    return this.db.transaction(async tx => {
+      if (!(await this.still(tx, run, ['pairs'], items, ['confirmed']))) return false;
+      await tx.query(`update idea_runs set phase='storing', pairs=$2, updated_at=now() where run=$1`, [run, JSON.stringify(pairs)]);
+      return true;
     });
   }
 
@@ -268,8 +287,9 @@ export class IdeaRuns {
   async storeSuggestions(run: RunRow, s: {
     proposals: { name: string; other_names: string[]; meaning: string; docs: { item: number; quote: string | null }[]; parent: { kind: 'new'; index: number } | { kind: 'idea'; id: number } | null; why: 'sources' | 'own-note' }[];
     add: { idea: number; item: number; quote: string | null }[];
-  }, result: Record<string, unknown>, spent: number): Promise<{ suggested: number; added: number; taken: number }> {
+  }, result: Record<string, unknown>, spent: number): Promise<{ suggested: number; added: number; taken: number } | null> {
     return this.db.transaction(async tx => {
+      if (!(await this.still(tx, run.run, ['joining', 'pairs', 'storing'], run.items, ['confirmed']))) return null;
       const ids: (number | null)[] = [];
       let taken = 0;
       for (const p of s.proposals) {
@@ -298,6 +318,9 @@ export class IdeaRuns {
         added += r.affectedRows ?? 0;
       }
       const suggested = ids.filter(Boolean).length;
+      // the step-3 answers (quotes) are not kept past the run: only how many
+      await tx.query(`update jobs set result = jsonb_build_object('count', coalesce(jsonb_array_length(result->'topics'), 0))
+        where estimate_id=$1 and step='idea-check' and result ? 'topics'`, [run.run]);
       await tx.query(`update idea_runs set phase='done', list=null, pairs=null, result=$2, spent_usd=$3, finished_at=now(), updated_at=now() where run=$1`,
         [run.run, JSON.stringify({ ...result, suggested, added_to_final: added, name_taken: taken }), spent]);
       return { suggested, added, taken };
@@ -320,6 +343,10 @@ export class IdeaRuns {
  * the run goes back to the joining step and stops, and `suggest` offers it again.
  */
 export async function purgeFromRuns(tx: Q, itemId: number): Promise<void> {
+  // a waiting suggestion whose last document this is goes with it (its names with it; children lose it as parent)
+  await tx.query(`delete from ideas d where d.state = 'suggested'
+    and exists (select 1 from idea_items ii where ii.idea_id = d.id and ii.item_id = $1)
+    and not exists (select 1 from idea_items ii where ii.idea_id = d.id and ii.item_id <> $1)`, [itemId]);
   const r = await tx.query<{ run: number; listed: boolean }>(`update idea_runs set items = array_remove(items, $1::bigint), own = array_remove(own, $1::bigint), updated_at = now()
     where phase <> 'done' and $1::bigint = any(items) returning run::int run, (list is not null) listed`, [itemId]);
   for (const x of r.rows) {
@@ -370,7 +397,14 @@ export class IdeaRunsReview {
         if (d.verdict === 'reject') {
           await tx.query(`update ideas set state='rejected', decided_at=now(), decided_by=$3 where id=$1 and owner=$2 and state='suggested'`, [d.id, owner, by]);
           await tx.query(`update idea_names set live=false where idea_id=$1`, [d.id]);
+          // its undecided children lose it as their proposed parent: they stand on the top level
+          await tx.query(`update ideas set parent=null where parent=$1 and state='suggested'`, [d.id]);
           continue;
+        }
+        if (d.verdict === 'join') {
+          // undecided children follow it into `into` when that is on the top level; else they stand on the top level
+          await tx.query(`update ideas set parent = (select case when i.parent is null then i.id end from ideas i where i.id=$2)
+            where parent=$1 and state='suggested'`, [d.id, d.into]);
         }
         if (d.name !== undefined) {
           await tx.query(`update idea_names set main=false where idea_id=$1`, [d.id]);

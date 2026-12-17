@@ -1,7 +1,8 @@
 // M37: an IDEAs run on a copy of a backup, for the trial before the release (run by the CEO, judged by the owner).
 //   bun scripts/ideas-trial.ts <backup.tar.gz> --owner <user> --person <name> [--go] [--out result.json] [--save after.tar.gz]
 //     [--ai '#ai'] [--topic-model m] [--join-model m] [--max-docs 400] [--own source[:folder/]]... [--exclude source[:folder/]]...
-//     [--limit-usd 1] [--parallel 6] [--max-chars 12000]
+//     [--limit-usd 1] [--parallel 6] [--max-chars 12000] [--items ids.txt]
+// --items: a file of item ids, one per line: the run takes exactly those (of the documents that may take part).
 // Without --go it only counts and estimates (free). The backup file is read, never written. The models are called
 // through the agent-bus command (`agent-bus call <ai>`), as the trial did: a paid call needs the owner's approval.
 import { ideaTrial } from '../src/ops/idea-trial.ts';
@@ -42,6 +43,7 @@ const r = await ideaTrial({
   },
   limitUsd: Number(one('--limit-usd', '1')), parallel: Math.max(1, Number(one('--parallel', '6'))),
   out: one('--out'), save: one('--save'), log: m => console.error(m),
+  ...(one('--items') ? { items: (await Bun.file(one('--items')!).text()).split(/\s+/).filter(Boolean).map(Number).filter(n => Number.isSafeInteger(n) && n > 0) } : {}),
 }, call);
 console.log(JSON.stringify(r.status, null, 1));
 if (r.proposals && !one('--out')) for (const x of r.proposals.proposals) console.log(`${x.documents.length}\t${x.parent ? '  ' : ''}${x.name}${x.why === 'own-note' ? ' (own note)' : ''}`);
