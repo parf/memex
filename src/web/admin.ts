@@ -19,9 +19,11 @@ export interface SettingsNavItem {
   readonly label: string;
   readonly group: 'ops' | 'admin';
   readonly roles: readonly string[];
+  readonly personOnly?: boolean;
 }
 
 export const SETTINGS_NAV: readonly SettingsNavItem[] = [
+  { href: '/ideas', label: 'Ideas', group: 'ops', roles: ['admin'], personOnly: true },
   { href: '/sources', label: 'Sources', group: 'ops', roles: ['admin'] },
   { href: '/status', label: 'Status', group: 'ops', roles: ['admin', 'client', 'agent'] },
   { href: '/config/categories', label: 'Categories', group: 'admin', roles: ['admin'] },
@@ -31,7 +33,7 @@ export const SETTINGS_NAV: readonly SettingsNavItem[] = [
 
 export function settingsNavFor(who: Who | null): readonly SettingsNavItem[] {
   if (!who) return [];
-  return SETTINGS_NAV.filter(n => n.roles.includes(who.role));
+  return SETTINGS_NAV.filter(n => n.roles.includes(who.role) && (!n.personOnly || !who.name.includes('#')));
 }
 
 export type ThemePref = 'auto' | 'light' | 'dark';
@@ -51,6 +53,7 @@ export function userBlock(
   docsUrl: string | null = null,
   theme: ThemePref = 'auto',
   back = '/',
+  ideaProposalsCount = 0,
 ): string {
   if (!who) return '';
   const initial = esc(who.name.trim().charAt(0).toUpperCase() || '?');
@@ -58,7 +61,12 @@ export function userBlock(
   const settingsActive = settings.some(n => n.href === active);
   const opsItems = settings.filter(n => n.group === 'ops');
   const adminItems = settings.filter(n => n.group === 'admin');
-  const renderItem = (n: SettingsNavItem) => `<a class="dropdown-item${active === n.href ? ' active' : ''}" href="${n.href}">${esc(n.label)}</a>`;
+  const renderItem = (n: SettingsNavItem) => {
+    const badge = n.href === '/ideas' && ideaProposalsCount > 0
+      ? ` <span class="badge bg-primary-lt text-primary ms-auto">${ideaProposalsCount}</span>`
+      : '';
+    return `<a class="dropdown-item d-flex align-items-center justify-content-between gap-2${active === n.href ? ' active' : ''}" href="${n.href}"><span>${esc(n.label)}</span>${badge}</a>`;
+  };
   const settingsBody = [
     opsItems.map(renderItem).join(''),
     opsItems.length && adminItems.length ? '<div class="dropdown-divider"></div>' : '',

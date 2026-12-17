@@ -4,6 +4,7 @@ import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
+import { advance, runInline, type ModelCall } from '../core/idea-run';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 import { ideaChips } from './ideas';
@@ -397,4 +398,349 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
   expect((await client.get('/ideas/suggestions')).status).toBe(403);
 
   await core.close();
+});
+
+test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /ideas/review (accept child without parent, reject parent with child at Later, join existing, preserve Later edits, reload), and model suggestions', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const store = await db.open();
+  const core = await Core.open(S, nobus, () => {}, store);
+  const relay: Relay = async (token_hash, surface, op, args) => JSON.parse(JSON.stringify(await core.relay(JSON.stringify({ token_hash, surface, op, args }))));
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+
+  const adminTok = JSON.parse((await core.command({ from: 'owner', body: 'token issue boss admin', message_id: 'm37t1' }))!).token as string;
+  const clientTok = JSON.parse((await core.command({ from: 'owner', body: 'token issue claude client', message_id: 'm37t2' }))!).token as string;
+
+  // Enable external models on the default note source so items are eligible for M37 runs
+  await store.db.query(`update sources set external_models = true where name = 'note'`);
+
+  const addContent = async (body: string, mid: string) => {
+    const id = JSON.parse((await core.command({ from: 'owner', body: `add ${body}`, message_id: mid }))!).id as number;
+    await store.db.query(`update items set route = 'content' where id = $1`, [id]);
+    return id;
+  };
+  const it0 = await addContent('Seed document about agent memory across runs.', 'm37i0');
+  await addContent('First essay on zebra caching and quokka routing in distributed systems.', 'm37i1');
+  await addContent('Second study on zebra caching and quokka routing benchmarks.', 'm37i2');
+  await addContent('Deep dive on narwhal indexing and alpaca sharding for storage engines.', 'm37i3');
+  await addContent('Field notes on narwhal indexing and alpaca sharding trade-offs.', 'm37i4');
+  await addContent('Notes on wombat memory buffers and agent memory persistence.', 'm37i5');
+  await addContent('Follow-up on wombat memory design and agent memory recall.', 'm37i6');
+
+  // Create one existing final IDEA ("agent memory")
+  const existingId = JSON.parse((await core.command({ from: 'owner', body: 'idea agent memory', message_id: 'm37idea0' }))!).idea.id as number;
+  // Reject any free M36 suggestions on it5/it6? No, leave it5/it6 so we can verify "read by the model" too — or check suggestions!
+  const PHRASES = ['zebra caching', 'quokka routing', 'narwhal indexing', 'alpaca sharding', 'wombat memory'];
+  let stopAfterOne: (() => Promise<void>) | null = null;
+  const fake: ModelCall = async o => {
+    const usage = [{ purpose: o.purpose, model: o.model, cost: 0.0001, inputChars: o.text.length, cut: false, messageId: null } as any];
+    const low = o.text.toLowerCase();
+    let out: unknown = { pairs: [] };
+    if (o.purpose === 'idea-topics') {
+      out = { topics: PHRASES.filter(p => low.includes(p)) };
+      if (stopAfterOne) { const fn = stopAfterOne; stopAfterOne = null; await fn(); }
+    } else if (o.purpose === 'idea-join') {
+      out = {
+        topics: [
+          { name: 'zebra caching', meaning: 'Caching layer for fast reads.', aka: [] },
+          { name: 'quokka routing', meaning: 'Request routing across cache shards.', aka: [], parent: 'zebra caching' },
+          { name: 'narwhal indexing', meaning: 'Inverted and vector index structures.', aka: [] },
+          { name: 'alpaca sharding', meaning: 'Partitioning index data across nodes.', aka: [], parent: 'narwhal indexing' },
+          { name: 'wombat memory', meaning: 'Long-term working memory buffers.', aka: [] },
+        ],
+      };
+    } else if (o.purpose === 'idea-check') {
+      const [head, doc] = o.text.split('\n\n<document');
+      const lines = head.split('\n').slice(1).map(l => /^(\d+)\. ([^:]+)/.exec(l)).filter(Boolean) as RegExpExecArray[];
+      out = { topics: lines.filter(m => doc.toLowerCase().includes(m[2].toLowerCase())).map(m => ({ n: Number(m[1]), quote: m[2] })) };
+    } else if (o.purpose === 'idea-pairs') {
+      const pairs: any[] = [];
+      for (const line of o.text.split('\n')) {
+        const m = /^(\d+)\.\s+(.+)/.exec(line);
+        if (!m) continue;
+        const n = Number(m[1]);
+        const body = m[2].toLowerCase();
+        if (body.includes('zebra caching') && body.includes('quokka routing')) pairs.push({ n, verdict: 'part', keep: 'zebra caching' });
+        else if (body.includes('narwhal indexing') && body.includes('alpaca sharding')) pairs.push({ n, verdict: 'part', keep: 'narwhal indexing' });
+        else pairs.push({ n, verdict: 'different' });
+      }
+      out = { pairs };
+    }
+    return { text: JSON.stringify(out), model: o.model, usage };
+  };
+  const drive = async () => {
+    const ideaRunSettings = {
+      topicModel: S.ideaTopicModel, joinModel: S.ideaJoinModel, maxDocs: S.ideaRunMaxDocs,
+      maxModelChars: S.maxModelChars, ownPlaces: S.ideaOwnNotes, exclude: S.ideaExclude, joinTimeoutMs: S.ideaJoinTimeoutMs,
+    };
+    const deps = { store, call: fake, settings: ideaRunSettings, limitUsd: () => 5 };
+    for (let i = 0; i < 30; i++) {
+      const ran = await runInline(deps);
+      const ph = await advance(deps);
+      if (!ran && (ph === null || ph === 'done')) break;
+    }
+  };
+
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const signIn = async (tok: string) => {
+    const r = await req('/login', { method: 'POST', headers: FORM, body: new URLSearchParams({ token: tok }) });
+    const cookie = r.headers.get('set-cookie')!.split(';')[0];
+    const get = async (path: string) => { const x = await req(path, { headers: { cookie } }); return { status: x.status, html: await x.text() }; };
+    const formOf = async (path: string) => (await get(path)).html.match(/name=_f value="([0-9a-f]+)"/)![1];
+    const post = async (path: string, fields: [string, string][], fromPath: string) => {
+      const f = await formOf(fromPath);
+      return req(path, { method: 'POST', headers: { cookie, ...FORM }, body: new URLSearchParams([['_f', f], ...fields]) });
+    };
+    return { get, post, cookie };
+  };
+
+  const admin = await signIn(adminTok);
+  const client = await signIn(clientTok);
+
+  // 1. /ideas idle -> Suggest -> waiting (Start + Cancel) -> Cancel -> back to normal button only (no stopped banner!)
+  const idle = await admin.get('/ideas');
+  expect(idle.html).toContain('Suggest ideas</button>');
+  expect((await admin.post('/ideas/suggest', [], '/ideas')).status).toBe(303);
+  const waiting = await admin.get('/ideas');
+  expect(waiting.html).toContain('action="/ideas/suggest/go"');
+  expect(waiting.html).toContain('>Cancel</button>');
+  const cancelRunId = waiting.html.match(/action="\/ideas\/suggest\/stop"[^>]*>[\s\S]*?name=run value="(\d+)"/)![1];
+  expect((await admin.post('/ideas/suggest/stop', [['run', cancelRunId]], '/ideas')).status).toBe(303);
+  const afterCancel = await admin.get('/ideas');
+  expect(afterCancel.html).toContain('Suggest ideas</button>');
+  expect(afterCancel.html).not.toContain('Suggest ideas stopped');
+
+  // 1b. Suggest -> Start -> stop after ONE answer -> shows Stopped + Continue + Discard -> Discard -> normal button only
+  expect((await admin.post('/ideas/suggest', [], '/ideas')).status).toBe(303);
+  const waitDisc = await admin.get('/ideas');
+  const discRunId = waitDisc.html.match(/action="\/ideas\/suggest\/go"[^>]*>[\s\S]*?name=run value="(\d+)"/)![1];
+  expect((await admin.post('/ideas/suggest/go', [['run', discRunId]], '/ideas')).status).toBe(303);
+  stopAfterOne = async () => {
+    expect((await admin.post('/ideas/suggest/stop', [['run', discRunId]], '/ideas')).status).toBe(303);
+  };
+  await runInline({
+    store, call: fake, limitUsd: () => 5,
+    settings: {
+      topicModel: S.ideaTopicModel, joinModel: S.ideaJoinModel, maxDocs: S.ideaRunMaxDocs,
+      maxModelChars: S.maxModelChars, ownPlaces: S.ideaOwnNotes, exclude: S.ideaExclude, joinTimeoutMs: S.ideaJoinTimeoutMs,
+    },
+  });
+  const stoppedWithWork = await admin.get('/ideas');
+  expect(stoppedWithWork.html).toContain('Suggest ideas stopped');
+  expect(stoppedWithWork.html).toContain('>Continue</button>');
+  expect(stoppedWithWork.html).toContain('>Discard</button>');
+  expect((await admin.post('/ideas/suggest/stop', [['run', discRunId]], '/ideas')).status).toBe(303);
+  const afterDiscard = await admin.get('/ideas');
+  expect(afterDiscard.html).toContain('Suggest ideas</button>');
+  expect(afterDiscard.html).not.toContain('Suggest ideas stopped');
+  expect(afterDiscard.html).not.toContain('>Discard</button>');
+
+  // 2. Suggest -> Start -> drive real run to completion
+  expect((await admin.post('/ideas/suggest', [], '/ideas')).status).toBe(303);
+  const waiting2 = await admin.get('/ideas');
+  const runId = waiting2.html.match(/action="\/ideas\/suggest\/go"[^>]*>[\s\S]*?name=run value="(\d+)"/)![1];
+  expect((await admin.post('/ideas/suggest/go', [['run', runId]], '/ideas')).status).toBe(303);
+  await drive();
+
+  // /ideas now shows Suggested ideas (5) + Settings menu badge 5
+  const afterRun = await admin.get('/ideas');
+  expect(afterRun.html).toContain('href="/ideas/review"');
+  expect(afterRun.html).toContain('Suggested ideas (5)');
+  expect(afterRun.html).toContain('href="/ideas"><span>Ideas</span> <span class="badge bg-primary-lt text-primary ms-auto">5</span></a>');
+
+  // 3. /ideas/review renders all 5 real proposals, Later checked, children indented, pencil, zero inline styles
+  const rev = await admin.get('/ideas/review');
+  expect(rev.status).toBe(200);
+  expect(rev.html).toContain('Suggested ideas (5)');
+  expect(rev.html).toContain('value="later" checked');
+  expect(rev.html).toContain('mmx-prop-child');
+  expect(rev.html).toContain('mmx-prop-pencil');
+  expect(rev.html).not.toContain('style=');
+  expect(rev.html).not.toContain('data-mmx-review-dirty="1"');
+
+  // Parse real proposal IDs & original doc lists from the rendered form
+  const parseProposal = (name: string) => {
+    const re = new RegExp(`data-proposal-id="(\\d+)">[\\s\\S]*?name="orig_docs_\\1" value="([^"]*)"[\\s\\S]*?name="orig_name_\\1" value="${name}"[\\s\\S]*?name="orig_meaning_\\1" value="([^"]*)"[\\s\\S]*?name="orig_parent_\\1" value="([^"]*)"`);
+    const m = rev.html.match(re);
+    if (!m) throw new Error(`missing proposal ${name}`);
+    return { id: m[1], docs: m[2], meaning: m[3], origParent: m[4] };
+  };
+  const pZebra = parseProposal('zebra caching');
+  const pQuokka = parseProposal('quokka routing');
+  const pNarwhal = parseProposal('narwhal indexing');
+  const pAlpaca = parseProposal('alpaca sharding');
+  const pWombat = parseProposal('wombat memory');
+
+  const rowFields = (
+    p: ReturnType<typeof parseProposal>,
+    origName: string,
+    opts: { verdict: 'accept' | 'reject' | 'later'; name?: string; meaning?: string; into?: string; parent?: string; checkedDocs?: string[] },
+  ): [string, string][] => {
+    const docs = opts.checkedDocs ?? p.docs.split(',').filter(Boolean);
+    const parentVal = opts.parent ?? (p.origParent.includes(':') ? p.origParent.split(':')[1] : '');
+    return [
+      ['proposal_id', p.id],
+      [`orig_docs_${p.id}`, p.docs],
+      [`orig_name_${p.id}`, origName],
+      [`orig_meaning_${p.id}`, p.meaning],
+      [`orig_parent_${p.id}`, p.origParent],
+      [`verdict_${p.id}`, opts.verdict],
+      [`name_${p.id}`, opts.name ?? origName],
+      [`meaning_${p.id}`, opts.meaning ?? p.meaning],
+      [`into_${p.id}`, opts.into ?? ''],
+      [`parent_${p.id}`, parentVal],
+      ...docs.map(d => [`doc_${p.id}`, d] as [string, string]),
+    ];
+  };
+
+  // 4. CSRF required on /ideas/review
+  expect((await req('/ideas/review', { method: 'POST', headers: { cookie: admin.cookie, ...FORM }, body: new URLSearchParams() })).status).toBe(403);
+
+  // 5. Unticking all documents of an accepted IDEA refuses without saving and marks form dirty
+  const rNoDocs = await admin.post('/ideas/review', [
+    ...rowFields(pZebra, 'zebra caching', { verdict: 'accept', name: 'zebra edited', checkedDocs: [] }),
+  ], '/ideas/review');
+  expect(rNoDocs.status).toBe(303);
+  const afterNoDocs = await admin.get('/ideas/review');
+  expect(afterNoDocs.html).toContain('Select at least one document to accept this idea.');
+  expect(afterNoDocs.html).toContain('value="zebra edited"');
+  expect(afterNoDocs.html).toContain('data-mmx-review-dirty="1"');
+
+  // 6. Real Save:
+  //    - accept child (quokka routing) WITHOUT its parent (zebra caching stays Later with edited name)
+  //    - reject parent (narwhal indexing) while its child (alpaca sharding) stays Later with edited meaning
+  //    - join wombat memory into existing final IDEA ("agent memory")
+  const rSave = await admin.post('/ideas/review', [
+    ...rowFields(pZebra, 'zebra caching', { verdict: 'later', name: 'zebra later edit' }),
+    ...rowFields(pQuokka, 'quokka routing', { verdict: 'accept' }),
+    ...rowFields(pNarwhal, 'narwhal indexing', { verdict: 'reject' }),
+    ...rowFields(pAlpaca, 'alpaca sharding', { verdict: 'later', meaning: 'Alpaca later meaning.' }),
+    ...rowFields(pWombat, 'wombat memory', { verdict: 'accept', into: String(existingId) }),
+  ], '/ideas/review');
+  expect(rSave.status).toBe(303);
+
+  const afterSave = await admin.get('/ideas/review');
+  expect(afterSave.html).toContain('1 accepted · 1 joined · 1 rejected · 1 child idea saved at top level (proposed parent not accepted)');
+  // Kept Later edits are preserved AND form is marked dirty so browser warns on leaving
+  expect(afterSave.html).toContain('data-mmx-review-dirty="1"');
+  expect(afterSave.html).toContain('value="zebra later edit"');
+  expect(afterSave.html).toContain('Alpaca later meaning.');
+
+  // 7. Reload /ideas/review: only zebra caching and alpaca sharding remain as proposals; alpaca sharding is no longer a child of rejected narwhal indexing
+  const reloaded = await admin.get('/ideas/review');
+  expect(reloaded.html).toContain('Suggested ideas (2)');
+  expect(reloaded.html).toContain(`data-proposal-id="${pZebra.id}"`);
+  expect(reloaded.html).toContain(`data-proposal-id="${pAlpaca.id}"`);
+  expect(reloaded.html).not.toContain(`data-proposal-id="${pQuokka.id}"`);
+  expect(reloaded.html).not.toContain(`data-proposal-id="${pNarwhal.id}"`);
+  expect(reloaded.html).not.toContain(`data-proposal-id="${pWombat.id}"`);
+  expect(reloaded.html).toContain(`<option value="${pQuokka.id}">quokka routing</option>`);
+  expect(reloaded.html).not.toContain('mmx-prop-child');
+  expect(reloaded.html).not.toContain('data-mmx-review-dirty="1"');
+
+  // Verify accepted child is top-level in /ideas and joined idea appears on existing idea's page
+  const dirAfter = await admin.get('/ideas');
+  expect(dirAfter.html).toContain('quokka routing');
+  const existingPage = await admin.get(`/ideas/${existingId}`);
+  expect(existingPage.html).toContain('wombat memory');
+
+  // 8. Client session is denied /ideas/review and /ideas/suggest
+  expect((await client.get('/ideas/review')).status).toBe(403);
+  expect((await client.post('/ideas/suggest', [], '/')).status).toBe(403);
+
+  await core.close();
+});
+
+test('M37 web UI states: failed/capped/stopped with Discard+Continue, too-many reason, done-empty-once, and model suggestion badge', async () => {
+  let runStatus: any = null;
+  let suggestResp: any = { run: null, state: 'too-many', reason: 'too many eligible documents (600 > 400)', items: 600, max_items: 400 };
+  const relay: Relay = async (_h, _s, op, args) => {
+    if (op === 'help') return { ok: true, data: { operations: ['feed', 'ideas', 'idea', 'status'], you: { name: 'owner', role: 'admin', sees_private: true, may_research: true } } };
+    if (op === 'status') return { ok: true, data: { confirm_count: 0, idea_suggestions: 1 } };
+    if (op === 'ideas') return { ok: true, data: { period: 'all', total: 0, any_ideas: false, ideas: [] } };
+    if (op === 'idea') {
+      if (args.action === 'proposals') return { ok: true, data: { proposals: [], total: 0 } };
+      if (args.action === 'suggest-status') return runStatus ? { ok: true, data: runStatus } : { ok: false, error: 'not-found', message: 'no run' };
+      if (args.action === 'suggest') return { ok: true, data: suggestResp };
+      if (args.action === 'suggest-stop') {
+        runStatus = { ...runStatus, state: 'stopped', finished_at: '2026-12-16T01:00:00Z' };
+        return { ok: true, data: runStatus };
+      }
+      if (args.action === 'suggestions') {
+        return {
+          ok: true,
+          data: {
+            total: 1,
+            suggestions: [{ idea: { id: 1, name: 'agent memory' }, item: 10, title: 'Doc A', created_at: '2026-12-10T00:00:00Z', quote: 'Quote A', how: 'model', score: 1 }],
+          },
+        };
+      }
+    }
+    return { ok: false, error: 'not-found', message: `unknown ${op}` };
+  };
+
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const login = await req('/login', { method: 'POST', headers: FORM, body: new URLSearchParams({ token: ADMIN_TOK }) });
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const get = async (path: string) => { const x = await req(path, { headers: { cookie } }); return { status: x.status, html: await x.text() }; };
+  const formOf = async (path: string) => (await get(path)).html.match(/name=_f value="([0-9a-f]+)"/)![1];
+  const post = async (path: string, fields: [string, string][], fromPath: string) => {
+    const f = await formOf(fromPath);
+    return req(path, { method: 'POST', headers: { cookie, ...FORM }, body: new URLSearchParams([['_f', f], ...fields]) });
+  };
+
+  // too-many shows API's reason string
+  expect((await post('/ideas/suggest', [], '/ideas')).status).toBe(303);
+  expect((await get('/ideas')).html).toContain('too many eligible documents (600 &gt; 400)');
+
+  // failed, capped, stopped (with spend) each show Continue + Discard; Discard ends it and restores normal button
+  const baseRun = { run: 9, phase: 'topics', items: 42, max_items: 400, not_eligible: {}, own_notes: 2, calls: 86, cost_usd: 0.12, cost_label: 'up to 0.12 USD', spent_usd: 0.03, documents: { topics: { done: 10, open: 32, failed: 2 }, checking: { done: 0, open: 42, failed: 0 } }, created_at: '2026-12-16', decided_at: '2026-12-16', finished_at: null };
+  runStatus = { ...baseRun, state: 'confirmed' };
+  expect((await get('/ideas')).html).toContain('topics 10/42 (2 failed)');
+
+  runStatus = { ...baseRun, state: 'failed', phase: 'joining', error: 'timeout' };
+  const fHtml = (await get('/ideas')).html;
+  expect(fHtml).toContain('Suggest ideas failed at joining');
+  expect(fHtml).toContain('>Continue</button>');
+  expect(fHtml).toContain('>Discard</button>');
+
+  runStatus = { ...baseRun, state: 'capped' };
+  const cHtml = (await get('/ideas')).html;
+  expect(cHtml).toContain('Stopped at the limit of up to 0.12 USD');
+  expect(cHtml).toContain('32 documents left');
+  expect(cHtml).toContain('>Discard</button>');
+
+  runStatus = { ...baseRun, state: 'stopped' };
+  const sHtml = (await get('/ideas')).html;
+  expect(sHtml).toContain('Suggest ideas stopped');
+  expect(sHtml).toContain('>Discard</button>');
+  expect((await post('/ideas/suggest/stop', [['run', '9']], '/ideas')).status).toBe(303);
+  const afterDiscard = (await get('/ideas')).html;
+  expect(afterDiscard).toContain('Suggest ideas</button>');
+  expect(afterDiscard).not.toContain('Suggest ideas stopped');
+
+  // done with 0 new shows notice once; done with failed > 0 also shows failed count once
+  runStatus = { ...baseRun, state: 'done', run: 10, suggested: 0, added_to_final: 0, documents: { topics: { done: 10, open: 0, failed: 0 }, checking: { done: 10, open: 0, failed: 0 } }, finished_at: '2026-12-16T02:00:00Z' };
+  expect((await get('/ideas')).html).toContain('The last suggestion run found no new ideas.');
+  expect((await get('/ideas')).html).not.toContain('The last suggestion run found no new ideas.');
+
+  runStatus = { ...baseRun, state: 'done', run: 11, suggested: 3, added_to_final: 0, documents: { topics: { done: 10, open: 0, failed: 2 }, checking: { done: 10, open: 0, failed: 1 } }, finished_at: '2026-12-16T02:05:00Z' };
+  expect((await get('/ideas')).html).toContain('The last suggestion run finished with 3 failed documents (left out).');
+  expect((await get('/ideas')).html).not.toContain('3 failed documents');
+
+  // /ideas/suggestions shows "read by the model" and nothing ticked
+  const sug = await get('/ideas/suggestions');
+  expect(sug.html).toContain('read by the model');
+  expect(sug.html).not.toMatch(/name=pair[^>]*checked/);
 });

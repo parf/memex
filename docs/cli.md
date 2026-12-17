@@ -39,6 +39,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx junk` / `mmx unclear` / `mmx proposals` — view the Junk, Unclear, or Proposals folders.
 - `mmx idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]` — add an IDEA by hand (final at once; matches existing documents for review in Suggested documents).
 - `mmx ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]` — list your IDEAs with item counts and added dates (`--since` accepts `1w`..`5y` and `all`).
+- `mmx ideas suggest [go <run> | status [<run>] | stop <run>]` — count and estimate an automatic IDEA suggestion run, start it with `go <run>`, check progress with `status`, or stop it with `stop <run>`.
 
 ## Categories & maintenance
 

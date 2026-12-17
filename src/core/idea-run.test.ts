@@ -596,3 +596,52 @@ test('a going run: a document edited after its step-3 answer keeps it, but a quo
   expect(p.docs.find(q => q.item === a)).toMatchObject({ quote: null });
   expect(p.docs.find(q => q.item !== a)!.quote).toBe('hybrid search two');
 });
+
+test('a going run across a deploy that changed the model or an instruction keeps every answer it has (only the list must match in step 3)', async () => {
+  const { IDEA_TOPICS, IDEA_CHECK } = await import('../models/instructions');
+  for (const change of ['model', 'instruction'] as const) {
+    const x = await setup();
+    await x.doc('A', 'hybrid search one'); await x.doc('B', 'hybrid search two');
+    const run = await start(x);
+    const d = x.deps();
+    await runInline(d);                                                  // step 1 answered under the old setting
+    const v1 = IDEA_TOPICS.version, v3 = IDEA_CHECK.version;
+    const S2 = change === 'model' ? { ...S, topicModel: 'after-deploy' } : S;
+    if (change === 'instruction') { (IDEA_TOPICS as any).version = v1 + 1; (IDEA_CHECK as any).version = v3 + 1; }
+    try {
+      const d2 = { ...x.deps(), settings: S2 };
+      await advance(d2);                                                 // the list from the old answers
+      await runInline(d);                                                // step 3 under the old setting
+      x.log.length = 0;
+      await x.drive(d2);
+      expect((await x.store.ideaRuns.get(run))!.phase).toBe('done');
+      expect(x.log.filter(l => l.purpose === 'idea-topics' || l.purpose === 'idea-check').length).toBe(0);
+      expect((await x.store.ideaRuns.proposals('owner')).map(p => p.name)).toEqual(['hybrid search']);
+    } finally { (IDEA_TOPICS as any).version = v1; (IDEA_CHECK as any).version = v3; }
+  }
+});
+
+test('Discard (end): finished_at set, list and pairs emptied, step-3 answers reduced to a count; step-1 answers serve the next run', async () => {
+  const x = await setup();
+  await x.doc('A', 'hybrid search one'); await x.doc('B', 'hybrid search two');
+  const run = await start(x);
+  const d = x.deps();
+  await runInline(d); await advance(d); await runInline(d);
+  expect((await x.store.ideaRuns.get(run))!.phase).toBe('checking');
+  await x.store.ideaRuns.stop(run, 'stopped', 'owner');
+  expect(await x.store.ideaRuns.end(run, 'owner')).toBe(true);
+  const r = (await x.store.ideaRuns.get(run))!;
+  expect(r.finished_at).not.toBeNull();
+  expect(r.list).toBeNull();
+  expect(r.pairs).toBeNull();
+  const checks = (await x.store.db.query<{ result: any }>(`select result from jobs where step='idea-check'`)).rows.map(q => q.result);
+  expect(checks.length).toBeGreaterThan(0);
+  expect(checks.every(q => !('topics' in q) && typeof q.count === 'number')).toBe(true);
+  x.log.length = 0;
+  const next: any = await suggest(x.store, S, owner);
+  expect(next.run).not.toBe(run);
+  await x.store.ideaRuns.go(next.run, 'owner');
+  await x.drive(x.deps());
+  expect(x.log.filter(l => l.purpose === 'idea-topics').length).toBe(0);
+  expect((await x.store.ideaRuns.get(next.run))!.phase).toBe('done');
+});
