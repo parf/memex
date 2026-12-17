@@ -527,11 +527,11 @@ export class WebUi {
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
       const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
-      const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-expand" data-mx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
-      const shell = `<div class="mx-feed-shell${panelCollapsed ? ' mx-panel-collapsed' : ''}">` +
+      const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-expand" data-mmx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
+      const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed }) +
         expandBtn +
-        `<div class="mx-feed-main">` +
+        `<div class="mmx-feed-main">` +
         noticeHtml +
         filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd) +
         pagerWrap(topPager, 'top') +
@@ -923,16 +923,16 @@ function facetPanel(
     }
     const allActive = !selected;
     const reserveDot = secKey === 'source' && list.some(i => Boolean(i.prefixHtml));
-    const dotSlot = reserveDot ? '<span class="mx-src-dot-slot" aria-hidden="true"></span>' : '';
+    const dotSlot = reserveDot ? '<span class="mmx-src-dot-slot" aria-hidden="true"></span>' : '';
     const rows = [
-      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mx-facet-link mx-facet-all"${allActive ? ' aria-current="true"' : ''}><span class="mx-facet-label">${dotSlot}All</span></a></li>`,
+      `<li><a href="${esc(toggleHref(url, basePath, paramKey, null))}" class="mmx-facet-link mmx-facet-all"${allActive ? ' aria-current="true"' : ''}><span class="mmx-facet-label">${dotSlot}All</span></a></li>`,
       ...list.map(it => {
         const active = selected === it.value;
         const prefix = it.prefixHtml || dotSlot;
-        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mx-facet-label">${prefix}${esc(it.label)}</span><span class="mx-facet-count">${it.count}</span></a></li>`;
+        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mmx-facet-label">${prefix}${esc(it.label)}</span><span class="mmx-facet-count">${it.count}</span></a></li>`;
       }),
     ].join('');
-    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}</ul></details>`;
+    return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}</ul></details>`;
   };
 
   const catItems = facets.categories.map(b => ({ value: b.name, label: b.name, count: b.count }));
@@ -946,7 +946,7 @@ function facetPanel(
       const st = opts.sourceStatus.get(b.name);
       if (st) {
         const cls = st.state === 'error' ? 'bg-danger' : st.state === 'paused' ? 'bg-warning' : 'bg-secondary';
-        dot = `<span class="mx-src-dot mx-tip ${cls}" data-tip="${esc(st.tip)}" aria-label="${esc(st.tip)}"></span>`;
+        dot = `<span class="mmx-src-dot mmx-tip ${cls}" data-tip="${esc(st.tip)}" aria-label="${esc(st.tip)}"></span>`;
       }
     }
     return { value: b.name, label: displaySourceTitle(b.name, b.title), count: b.count, prefixHtml: dot };
@@ -973,21 +973,21 @@ function facetPanel(
     const rows = items.slice(0, 50).map((it, idx) => {
       const active = activeTagSet.has(it.name);
       const hiddenCls = idx >= 10 && !expanded ? ' class="d-none"' : '';
-      const extraAttr = idx >= 10 ? ` data-mx-more-item="${secKey}"` : '';
+      const extraAttr = idx >= 10 ? ` data-mmx-more-item="${secKey}"` : '';
       const href = tagHref(url, basePath, it.name, active ? 'remove' : 'add');
       const tip = secKey === 'newTags' && it.first_seen ? ` data-tip="First seen ${esc(relativeDate(it.first_seen))}"` : '';
-      const tipCls = tip ? ' mx-tip' : '';
-      return `<li${hiddenCls}${extraAttr}><a href="${esc(href)}" class="mx-facet-link${active ? ' active' : ''}${tipCls}"${active ? ' aria-current="true"' : ''}${tip}><span class="mx-facet-label">#${esc(it.name)}</span><span class="mx-facet-count">${it.count}</span></a></li>`;
+      const tipCls = tip ? ' mmx-tip' : '';
+      return `<li${hiddenCls}${extraAttr}><a href="${esc(href)}" class="mmx-facet-link${active ? ' active' : ''}${tipCls}"${active ? ' aria-current="true"' : ''}${tip}><span class="mmx-facet-label">#${esc(it.name)}</span><span class="mmx-facet-count">${it.count}</span></a></li>`;
     }).join('');
     const moreLink = extraCount > 0
-      ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mx-facet-link text-secondary small" data-mx-more="${secKey}" data-mx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
+      ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mmx-facet-link text-secondary small" data-mmx-more="${secKey}" data-mmx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
       : '';
-    return `<details class="mx-facet-sec" data-mx-sec="${secKey}"${openAttr}><summary><span>${esc(title)} · <span class="mx-tip" data-tip="${esc(pInfo.tip)}" aria-label="${esc(pInfo.tip)}">${esc(pInfo.label)}</span></span>${icon('chevron-down')}</summary><ul class="mx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
+    return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span>${esc(title)} · <span class="mmx-tip" data-tip="${esc(pInfo.tip)}" aria-label="${esc(pInfo.tip)}">${esc(pInfo.label)}</span></span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
   };
 
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
   const routeItems = facets.routes.map(b => ({ value: b.name, label: routeLabel(b.name), count: b.count }));
-  const allTagsFooter = `<li><a href="/tags" class="mx-facet-link text-secondary small mx-tip" data-tip="Browse all tags">All tags →</a></li>`;
+  const allTagsFooter = `<li><a href="/tags" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all tags">All tags →</a></li>`;
 
   const body = renderSection('category', 'Category', 'category', catItems) +
     renderTagSection('topTags', 'top', 'Top tags', '3m', facets.topTags ?? [], allTagsFooter) +
@@ -996,11 +996,11 @@ function facetPanel(
     renderSection('kind', 'Kind', 'kind', kindItems) +
     renderSection('route', 'Route', 'route', routeItems);
 
-  const collapseBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-collapse d-none d-xl-inline-flex" data-mx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mx-facets-drawer" aria-label="Hide panel" data-tip="Hide panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-collapse')}</button>`;
-  return `<aside id="mx-facets-drawer" class="mx-panel offcanvas-xl offcanvas-start" tabindex="-1" aria-label="Facets">
+  const collapseBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-collapse d-none d-xl-inline-flex" data-mmx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Hide panel" data-tip="Hide panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-collapse')}</button>`;
+  return `<aside id="mmx-facets-drawer" class="mmx-panel offcanvas-xl offcanvas-start" tabindex="-1" aria-label="Facets">
     <div class="offcanvas-header border-bottom">
       <h2 class="offcanvas-title h4 mb-0">Filters</h2>
-      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#mx-facets-drawer" aria-label="Close"></button>
+      <button type="button" class="btn-close" data-bs-dismiss="offcanvas" data-bs-target="#mmx-facets-drawer" aria-label="Close"></button>
     </div>
     <div class="offcanvas-body">
       <div class="card w-100"><div class="card-body p-2 position-relative">${collapseBtn}${body}</div></div>
@@ -1052,21 +1052,21 @@ function filterBar(
   const scopeButtons = primaryScopes.map(s => {
     const active = scope === s.key;
     const cls = active ? 'btn-primary' : 'btn-outline-secondary';
-    return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls} mx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
+    return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
   }).join('');
-  const scopeDropdown = `<details class="mx-more-menu mx-scope-menu d-inline-block">` +
-    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : '…'}</summary>` +
-    `<div class="dropdown-menu dropdown-menu-start mx-more-dropdown">` +
-      moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join('') +
+  const scopeDropdown = `<details class="mmx-more-menu mmx-scope-menu d-inline-block">` +
+    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : '…'}</summary>` +
+    `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
+      moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join('') +
     `</div></details>`;
-  const scopeSwitch = `<div class="d-inline-flex align-items-center gap-1" data-mx-scope-switch role="group" aria-label="Time scope"><div class="btn-group btn-group-sm">${scopeButtons}</div>${scopeDropdown}</div>`;
+  const scopeSwitch = `<div class="d-inline-flex align-items-center gap-1" data-mmx-scope-switch role="group" aria-label="Time scope"><div class="btn-group btn-group-sm">${scopeButtons}</div>${scopeDropdown}</div>`;
 
   const orderButtons = q
-    ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Best match first"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
-      `<a href="${esc(toggleHref(url, action, 'order', 'newest'))}" class="btn ${order === 'newest' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Newest first"${order === 'newest' ? ' aria-current="true"' : ''}>New</a>` +
-      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Upvoted and recent first"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`
-    : `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order !== 'important' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Newest first"${order !== 'important' ? ' aria-current="true"' : ''}>New</a>` +
-      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip mx-tip-below" data-tip="Upvoted and recent first"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`;
+    ? `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order === 'relevant' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip mmx-tip-below" data-tip="Best match first"${order === 'relevant' ? ' aria-current="true"' : ''}>Relevant</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'newest'))}" class="btn ${order === 'newest' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip mmx-tip-below" data-tip="Newest first"${order === 'newest' ? ' aria-current="true"' : ''}>New</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip mmx-tip-below" data-tip="Upvoted and recent first"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`
+    : `<a href="${esc(toggleHref(url, action, 'order', null))}" class="btn ${order !== 'important' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip mmx-tip-below" data-tip="Newest first"${order !== 'important' ? ' aria-current="true"' : ''}>New</a>` +
+      `<a href="${esc(toggleHref(url, action, 'order', 'important'))}" class="btn ${order === 'important' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip mmx-tip-below" data-tip="Upvoted and recent first"${order === 'important' ? ' aria-current="true"' : ''}>Important</a>`;
   const orderToggle = `<div class="btn-group btn-group-sm" role="group" aria-label="Order">${orderButtons}</div>`;
   const readToggle = `<div class="btn-group btn-group-sm" role="group" aria-label="Read">` +
     `<a href="${esc(toggleHref(url, action, 'read', null))}" class="btn ${!isUnread ? 'btn-primary' : 'btn-outline-secondary'}"${!isUnread ? ' aria-current="true"' : ''}>All</a>` +
@@ -1074,14 +1074,14 @@ function filterBar(
     `</div>`;
   const starHref = toggleHref(url, action, 'starred', isStarred ? null : 'true');
   const archHref = toggleHref(url, action, 'archived', isArchived ? null : 'true');
-  const starSwitch = `<a href="${esc(starHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mx-tip ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}" aria-label="Starred only" data-tip="Starred only">${icon('star', isStarred)}</a>`;
+  const starSwitch = `<a href="${esc(starHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mmx-tip ${isStarred ? 'btn-warning' : 'btn-outline-secondary'}" aria-pressed="${isStarred ? 'true' : 'false'}" aria-label="Starred only" data-tip="Starred only">${icon('star', isStarred)}</a>`;
   const archivedSwitch = isAdmin
-    ? `<a href="${esc(archHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mx-tip ${isArchived ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}" aria-label="Include archived" data-tip="Include archived">${icon('archive', isArchived)}</a>`
+    ? `<a href="${esc(archHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mmx-tip ${isArchived ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}" aria-label="Include archived" data-tip="Include archived">${icon('archive', isArchived)}</a>`
     : '';
   const moreActive = isStarred || isArchived;
-  const moreMenu = `<details class="mx-more-menu d-sm-none">` +
+  const moreMenu = `<details class="mmx-more-menu d-sm-none">` +
     `<summary class="btn btn-sm btn-icon ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">⋯</summary>` +
-    `<div class="dropdown-menu dropdown-menu-end mx-more-dropdown">` +
+    `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
     `</div></details>`;
@@ -1102,9 +1102,9 @@ function filterBar(
   }
   const clearQs = clearParams.toString();
   const clearHref = clearQs ? `${action}?${clearQs}` : action;
-  const viewSwitch = `<div class="btn-group btn-group-sm ms-auto" role="group" aria-label="View" data-mx-view-switch>` +
-    `<a href="${esc(toggleHref(url, action, 'view', 'cards'))}" class="btn ${view === 'cards' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="cards" aria-label="Cards view" data-tip="Cards view (v)"${view === 'cards' ? ' aria-current="true"' : ''}>${icon('layout-grid')}</a>` +
-    `<a href="${esc(toggleHref(url, action, 'view', 'list'))}" class="btn ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'} mx-tip" data-mx-view="list" aria-label="List view" data-tip="List view (v)"${view === 'list' ? ' aria-current="true"' : ''}>${icon('list')}</a>` +
+  const viewSwitch = `<div class="btn-group btn-group-sm ms-auto" role="group" aria-label="View" data-mmx-view-switch>` +
+    `<a href="${esc(toggleHref(url, action, 'view', 'cards'))}" class="btn ${view === 'cards' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip" data-mmx-view="cards" aria-label="Cards view" data-tip="Cards view (v)"${view === 'cards' ? ' aria-current="true"' : ''}>${icon('layout-grid')}</a>` +
+    `<a href="${esc(toggleHref(url, action, 'view', 'list'))}" class="btn ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip" data-mmx-view="list" aria-label="List view" data-tip="List view (v)"${view === 'list' ? ' aria-current="true"' : ''}>${icon('list')}</a>` +
     `</div>`;
   let reviewMenu = '';
   if (isAdmin && form) {
@@ -1114,22 +1114,22 @@ function filterBar(
       `<option value="${n}"${n === 50 ? ' selected' : ''}>${n} items · ${esc(upTo(runCost(n, per)))}</option>`,
     ).join('');
     const sugCost = upTo(ESTIMATE_USD.suggest ?? 0.02);
-    reviewMenu = `<details class="mx-more-menu" data-mx-review-menu>` +
-      `<summary class="btn btn-sm btn-icon btn-outline-secondary mx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
-      `<div class="dropdown-menu dropdown-menu-end mx-more-dropdown p-2">` +
+    reviewMenu = `<details class="mmx-more-menu" data-mmx-review-menu>` +
+      `<summary class="btn btn-sm btn-icon btn-outline-secondary mmx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
+      `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown p-2">` +
         `<div class="dropdown-header px-1 py-1">Review filtered items</div>` +
         `<form method=post action="/feed/review" class="d-flex flex-column gap-2 px-1">` +
           `${hidden(form())}<input type=hidden name=filter value="${esc(rf)}">` +
-          `<div class="d-flex align-items-center gap-2"><label class="form-label mb-0 small text-secondary" for="mx-review-limit">Items</label><select id="mx-review-limit" name=limit class="form-select form-select-sm w-auto">${limitOpts}</select></div>` +
+          `<div class="d-flex align-items-center gap-2"><label class="form-label mb-0 small text-secondary" for="mmx-review-limit">Items</label><select id="mmx-review-limit" name=limit class="form-select form-select-sm w-auto">${limitOpts}</select></div>` +
           `<button name=op value=recategorize class="btn btn-primary btn-sm text-nowrap">Re-categorize</button>` +
           `<button name=op value=suggest class="btn btn-outline-primary btn-sm text-nowrap">Suggest categories (${esc(sugCost)})</button>` +
         `</form>` +
       `</div></details>`;
   }
 
-  return `<div class="mx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
+  return `<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
-    <form action="${action}" role="search" class="d-flex flex-grow-1 mx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
+    <form action="${action}" role="search" class="d-flex flex-grow-1 mmx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
     ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
     ${viewSwitch}${reviewMenu}
@@ -1233,13 +1233,13 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   const back = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const upVal = mine === 'up' ? 'none' : 'up';
   const downVal = mine === 'down' ? 'none' : 'down';
-  const upCls = `btn btn-sm ${mine === 'up' ? 'btn-success mx-act-pressed' : `btn-outline-secondary${cardMode ? ' mx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mx-act-btn' : ''}`;
-  const downCls = `btn btn-sm ${mine === 'down' ? 'btn-danger mx-act-pressed' : `btn-outline-secondary${cardMode ? ' mx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mx-act-btn' : ''}`;
+  const upCls = `btn btn-sm ${mine === 'up' ? 'btn-success mmx-act-pressed' : `btn-outline-secondary${cardMode ? ' mmx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mmx-act-btn' : ''}`;
+  const downCls = `btn btn-sm ${mine === 'down' ? 'btn-danger mmx-act-pressed' : `btn-outline-secondary${cardMode ? ' mmx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mmx-act-btn' : ''}`;
   const upAria = `Thumbs up, ${up} ${up === 1 ? 'vote' : 'votes'}`;
   const downAria = `Thumbs down, ${down} ${down === 1 ? 'vote' : 'votes'}`;
   const upCount = up > 0 ? `<span>${up}</span>` : '';
   const downCount = down > 0 ? `<span>${down}</span>` : '';
-  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls} mx-tip" aria-label="${upAria}" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}${upCount}</button><button name=value value="${downVal}" class="${downCls} mx-tip" aria-label="${downAria}" title="Thumbs down (-)" data-tip="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}${downCount}</button></form>`;
+  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls} mmx-tip" aria-label="${upAria}" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}${upCount}</button><button name=value value="${downVal}" class="${downCls} mmx-tip" aria-label="${downAria}" title="Thumbs down (-)" data-tip="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}${downCount}</button></form>`;
 }
 
 /**
@@ -1250,7 +1250,7 @@ export function catChips(list: readonly CatEntry[]): string {
   return list.map(c => {
     const p = Math.min(100, Math.max(30, Math.round(c.weight * 20) * 5));
     const label = c.by_person ? `${c.category}, chosen by a person` : `${c.category}, ${Math.round(c.weight * 100)}% confidence`;
-    return `<span class="badge bg-secondary-lt cat mx-tip" tabindex="0" data-tip="${esc(label)}" aria-label="${esc(label)}"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
+    return `<span class="badge bg-secondary-lt cat mmx-tip" tabindex="0" data-tip="${esc(label)}" aria-label="${esc(label)}"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
   }).join(' ');
 }
 
@@ -1311,18 +1311,18 @@ function hits(
     const isReport = h.kind === 'report';
     const citeCount = typeof h.citations_count === 'number' ? h.citations_count : null;
     const starBtn = form && opts.isAdmin
-      ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mx-act-btn mx-tip ${starred ? 'btn-warning' : 'btn-ghost-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
-      : (starred ? `<span class="badge bg-yellow-lt mx-tip" data-tip="Starred" aria-label="Starred">${icon('star', true)}</span>` : '');
+      ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-tip ${starred ? 'btn-warning' : 'btn-ghost-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
+      : (starred ? `<span class="badge bg-yellow-lt mmx-tip" data-tip="Starred" aria-label="Starred">${icon('star', true)}</span>` : '');
     const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, opts.canVote, true) : '';
     const adminActions = form && opts.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
-      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon mx-act-btn mx-tip btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-tip="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
-      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mx-act-btn mx-tip btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-tip="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
-      `<form method=post action="/item/${h.id}/research" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mx-act-btn mx-tip btn-outline-secondary" aria-label="Research this" title="Research this" data-tip="Research this">${icon('flask')}</button></form>` +
-      `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon mx-act-btn mx-tip btn-outline-danger" aria-label="Delete" title="Delete" data-tip="Delete">${icon('trash')}</a>` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-tip="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
+      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-tip="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
+      `<form method=post action="/item/${h.id}/research" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-secondary" aria-label="Research this" title="Research this" data-tip="Research this">${icon('flask')}</button></form>` +
+      `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-danger" aria-label="Delete" title="Delete" data-tip="Delete">${icon('trash')}</a>` +
       `</span>` : '';
     const summaryHtml = opts.q && h.snippet
-      ? `<p class="mx-summary mx-clamp-3 mb-2">${highlightSnippet(String(h.snippet))}</p>`
-      : (h.summary || h.snippet ? `<p class="mx-summary mx-clamp-3 mb-2">${esc(String(h.summary || h.snippet).replace(/<\/?b>/g, ''))}</p>` : '');
+      ? `<p class="mmx-summary mmx-clamp-3 mb-2">${highlightSnippet(String(h.snippet))}</p>`
+      : (h.summary || h.snippet ? `<p class="mmx-summary mmx-clamp-3 mb-2">${esc(String(h.summary || h.snippet).replace(/<\/?b>/g, ''))}</p>` : '');
 
     const tags: string[] = Array.isArray(h.tags) ? h.tags : [];
     const shownTags = tags.slice(0, 2).map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('');
@@ -1339,20 +1339,20 @@ function hits(
       : '';
     const cardSafeUrl = safeHttpUrl(h.url);
     const cardUrlHtml = cardSafeUrl
-      ? `<div class="mx-card-url mb-1"><a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="text-secondary small d-inline-flex align-items-center gap-1 mx-tip text-decoration-none" data-tip="${esc(cardSafeUrl)}" aria-label="${esc(cardSafeUrl)}"><span>${esc(shortUrl(cardSafeUrl))}</span>${icon('external-link')}</a></div>`
+      ? `<div class="mmx-card-url mb-1"><a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="text-secondary small d-inline-flex align-items-center gap-1 mmx-tip text-decoration-none" data-tip="${esc(cardSafeUrl)}" aria-label="${esc(cardSafeUrl)}"><span>${esc(shortUrl(cardSafeUrl))}</span>${icon('external-link')}</a></div>`
       : '';
 
-    return `<article id="i${h.id}" class="card mx-card${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
+    return `<article id="i${h.id}" class="card mmx-card${unread ? ' mmx-unread' : ''}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
       <div class="card-body d-flex flex-column p-3">
-        <div class="mx-card-head d-flex align-items-start gap-2 mb-1">
-          <span class="mx-kind-icon mx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(h.kind))}" aria-label="${esc(kindLabel(h.kind))}">${kindIcon(h.kind)}</span>
-          <h3 class="mx-title mx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
-          <div class="mx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${adminActions}${starBtn}</div>
+        <div class="mmx-card-head d-flex align-items-start gap-2 mb-1">
+          <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(h.kind))}" aria-label="${esc(kindLabel(h.kind))}">${kindIcon(h.kind)}</span>
+          <h3 class="mmx-title mmx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
+          <div class="mmx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${adminActions}${starBtn}</div>
         </div>
         ${cardUrlHtml}
         ${summaryHtml}
-        <div class="mx-card-footer mt-auto pt-2 border-top">
-          <div class="mx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
+        <div class="mmx-card-footer mt-auto pt-2 border-top">
+          <div class="mmx-card-meta d-flex flex-wrap align-items-center gap-1 text-secondary small">
             <a href="${esc(sourceHref)}" class="text-reset text-decoration-none">${esc(sourceLabel)}</a>
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
@@ -1381,12 +1381,12 @@ function hits(
       const mine = h.votes?.mine === 'up' || h.votes?.mine === 'down' ? h.votes.mine : null;
       const upVal = mine === 'up' ? 'none' : 'up';
       const upCtrl = form && opts.canVote
-        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="mx-list-up${mine === 'up' ? ' active' : ''}" aria-label="${mine === 'up' ? 'Remove upvote' : 'Upvote'}, ${up} ${up === 1 ? 'vote' : 'votes'}" title="${mine === 'up' ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${mine === 'up'}" data-shortcut-action="up">▲</button></form>`
-        : `<span class="mx-list-up" aria-hidden="true">▲</span>`;
+        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="mmx-list-up${mine === 'up' ? ' active' : ''}" aria-label="${mine === 'up' ? 'Remove upvote' : 'Upvote'}, ${up} ${up === 1 ? 'vote' : 'votes'}" title="${mine === 'up' ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${mine === 'up'}" data-shortcut-action="up">▲</button></form>`
+        : `<span class="mmx-list-up" aria-hidden="true">▲</span>`;
       const cardSafeUrl = safeHttpUrl(h.url);
       const domain = cardSafeUrl ? shortUrl(cardSafeUrl).split('/')[0] : '';
       const domainHtml = cardSafeUrl && domain
-        ? `<a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="mx-list-domain text-secondary text-decoration-none">(${esc(domain)})</a>`
+        ? `<a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="mmx-list-domain text-secondary text-decoration-none">(${esc(domain)})</a>`
         : '';
       const sourceLabel = displaySourceTitle(h.source, h.source_title);
       const sourceHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'source', h.source);
@@ -1413,15 +1413,15 @@ function hits(
       if (researchBadge) metaParts.push(researchBadge);
       if (archived) metaParts.push('<span class="badge bg-secondary text-secondary-fg">Archived</span>');
       if (form && opts.isAdmin) {
-        metaParts.push(`<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mx-list-act${starred ? ' text-warning' : ''}" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${starred ? 'unstar' : 'star'}</button></form>`);
-        metaParts.push(`<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="mx-list-act" data-shortcut-action="archive" aria-label="${archived ? 'Unhide' : 'Hide'}" title="${archived ? 'Unhide (e)' : 'Hide (e)'}">${archived ? 'unhide' : 'hide'}</button></form>`);
+        metaParts.push(`<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mmx-list-act${starred ? ' text-warning' : ''}" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${starred ? 'unstar' : 'star'}</button></form>`);
+        metaParts.push(`<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="mmx-list-act" data-shortcut-action="archive" aria-label="${archived ? 'Unhide' : 'Hide'}" title="${archived ? 'Unhide (e)' : 'Hide (e)'}">${archived ? 'unhide' : 'hide'}</button></form>`);
       }
-      return `<li id="i${h.id}" class="mx-list-row${unread ? ' mx-unread' : ''}${demoted ? ' mx-demoted' : ''}${archived ? ' mx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
-        `<div class="mx-list-line1"><span class="mx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span></div>` +
-        `<div class="mx-list-line2">${metaParts.join(' <span aria-hidden="true">·</span> ')}</div>` +
+      return `<li id="i${h.id}" class="mmx-list-row${unread ? ' mmx-unread' : ''}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
+        `<div class="mmx-list-line1"><span class="mmx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mmx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mmx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span></div>` +
+        `<div class="mmx-list-line2">${metaParts.join(' <span aria-hidden="true">·</span> ')}</div>` +
         `</li>`;
     };
-    return `<ol class="mx-list card list-unstyled mb-0">${list.map(renderRow).join('')}</ol>`;
+    return `<ol class="mmx-list card list-unstyled mb-0">${list.map(renderRow).join('')}</ol>`;
   }
 
   // Group by day headers in Newest order (when not searching)
@@ -1433,9 +1433,9 @@ function hits(
       if (last && last.label === label) last.cards.push(renderCard(h));
       else groups.push({ label, cards: [renderCard(h)] });
     }
-    return groups.map(g => `<h2 class="mx-day-hdr">${esc(g.label)}</h2><div class="mx-grid">${g.cards.join('')}</div>`).join('');
+    return groups.map(g => `<h2 class="mmx-day-hdr">${esc(g.label)}</h2><div class="mmx-grid">${g.cards.join('')}</div>`).join('');
   }
-  return `<div class="mx-grid">${list.map(renderCard).join('')}</div>`;
+  return `<div class="mmx-grid">${list.map(renderCard).join('')}</div>`;
 }
 
 const fmtCost = (c: unknown): string | null =>
@@ -1457,7 +1457,7 @@ function shortMonthDay(iso: unknown): string | null {
 function researchStatusBadge(st: { state: string; reason?: string | null } | undefined): string {
   if (!st || !st.state) return '';
   const mk = (cls: string, tip: string, label: string) =>
-    `<span class="badge ${cls} mx-tip" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${esc(label)}</span>`;
+    `<span class="badge ${cls} mmx-tip" tabindex="0" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${esc(label)}</span>`;
   switch (st.state) {
     case 'ready':
     case 'queued':
@@ -1549,7 +1549,7 @@ function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: 
     const refList = refs.length
       ? `<ul class="mb-0 mt-2 small">${refs.map(ref => `<li><a href="/item/${esc(ref.item_id)}">${esc(ref.title || ref.url)}</a>${ref.title && ref.url && !ref.url.startsWith('memex:') ? ` <span class="text-secondary">${esc(ref.url)}</span>` : ''}</li>`).join('')}</ul>`
       : '';
-    parts.push(`<div class="mx-research-run"><div>Research report: <a href="/item/${esc(r.report_item)}" class="fw-medium">${esc(repTitle)}</a> <span class="text-secondary">(#${esc(r.report_item)})</span>${metaStr}</div>${refList}</div>`);
+    parts.push(`<div class="mmx-research-run"><div>Research report: <a href="/item/${esc(r.report_item)}" class="fw-medium">${esc(repTitle)}</a> <span class="text-secondary">(#${esc(r.report_item)})</span>${metaStr}</div>${refList}</div>`);
   }
 
   if (!parts.length) return '';
@@ -1575,7 +1575,7 @@ function itemView(
   const read = Boolean(it.state?.read);
   const iconBtn = (action: string, svg: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm btn-icon', keyHint = '', shortcut = '') => {
     const tip = keyHint ? `${label} (${keyHint})` : label;
-    return `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls} mx-tip" aria-label="${esc(label)}" title="${esc(tip)}" data-tip="${esc(tip)}"${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${svg}</button></form>`;
+    return `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls} mmx-tip" aria-label="${esc(label)}" title="${esc(tip)}" data-tip="${esc(tip)}"${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${svg}</button></form>`;
   };
   const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn', title = '', shortcut = '') =>
     `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}"${title ? ` title="${esc(title)}"` : ''}${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${label}</button></form>`;
@@ -1616,7 +1616,7 @@ function itemView(
   const lastResearchedDate = lastRun ? shortMonthDay(lastRun.finished_at || lastRun.report_created_at || lastRun.created_at) : null;
   const researchAgainTip = lastResearchedDate ? `Last researched ${lastResearchedDate}` : 'Already researched';
   const researchBtnHtml = lastRun
-    ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mx-tip" data-tip="${esc(researchAgainTip)}" aria-label="${esc(`Research again (${researchAgainTip})`)}">${icon('flask')}Research again</button></form>`
+    ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mmx-tip" data-tip="${esc(researchAgainTip)}" aria-label="${esc(`Research again (${researchAgainTip})`)}">${icon('flask')}Research again</button></form>`
     : btn('research', `${icon('flask')}Research this`, '', 'btn btn-outline-primary btn-sm memex-icon-btn');
   const routeChoices: string[] = [...ALL_ROUTES];
   if (curRoute && !routeChoices.includes(curRoute)) routeChoices.push(curRoute);
@@ -1626,10 +1626,10 @@ function itemView(
   const delHref = `/item/${it.id}/delete?back=${encodeURIComponent(backUrl)}`;
   const itemSafeUrl = safeHttpUrl(it.url);
   const itemUrlHtml = itemSafeUrl
-    ? `<span class="d-inline-flex align-items-center gap-1">· <a href="${esc(itemSafeUrl)}" target="_blank" rel="noopener noreferrer" class="d-inline-flex align-items-center gap-1 text-break">${esc(itemSafeUrl)}${icon('external-link')}</a><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mx-tip" data-mx-copy="${esc(itemSafeUrl)}" aria-label="Copy URL" title="Copy URL" data-tip="Copy URL">${icon('copy')}</button></span>`
+    ? `<span class="d-inline-flex align-items-center gap-1">· <a href="${esc(itemSafeUrl)}" target="_blank" rel="noopener noreferrer" class="d-inline-flex align-items-center gap-1 text-break">${esc(itemSafeUrl)}${icon('external-link')}</a><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip" data-mmx-copy="${esc(itemSafeUrl)}" aria-label="Copy URL" title="Copy URL" data-tip="Copy URL">${icon('copy')}</button></span>`
     : '';
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
-    <span class="mx-kind-icon mx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
+    <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
     <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
@@ -1845,7 +1845,7 @@ function resolveTheme(req: Request): ResolvedTheme {
 
 function head(title: string, theme: ResolvedTheme = { pref: 'auto' }): string {
   const bsAttr = theme.resolved ? ` data-bs-theme="${theme.resolved}"` : '';
-  return `<!doctype html><html lang="en" data-mx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
+  return `<!doctype html><html lang="en" data-mmx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
 }
 
 function htmlResponse(html: string, status = 200, setCookie?: string | string[]): Response {
@@ -1991,13 +1991,13 @@ function page(
       mobileSettingsList.map(n => `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`).join('')
     : '';
   const mobileFilters = opts.hasPanel
-    ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mx-panel-toggle aria-controls="mx-facets-drawer">Filters</button></li>`
+    ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mmx-panel-toggle aria-controls="mmx-facets-drawer">Filters</button></li>`
     : '';
-  const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
+  const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mmx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const theme = opts.theme ?? { pref: 'auto' };
-  const html = `${head(title, theme)}<body${opts.wide ? ' class="mx-wide"' : ''}><div class="page">
+  const html = `${head(title, theme)}<body${opts.wide ? ' class="mmx-wide"' : ''}><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
-      <div class="${ctr}" data-mx-container>
+      <div class="${ctr}" data-mmx-container>
         <div class="d-flex align-items-center">
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
           <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
@@ -2008,8 +2008,8 @@ function page(
     </header>
     <div class="page-wrapper">
       ${header}
-      <div class="page-body"><div class="${ctr}" data-mx-container>${body}</div></div>
-      ${memexDocsUrl() ? `<footer class="footer footer-transparent d-print-none py-3"><div class="${ctr} text-center text-secondary small" data-mx-container><a href="${esc(memexDocsUrl()!)}" target="_blank" rel="noopener noreferrer" class="text-secondary d-inline-flex align-items-center gap-1"><span>Documentation</span>${icon('external-link')}</a></div></footer>` : ''}
+      <div class="page-body"><div class="${ctr}" data-mmx-container>${body}</div></div>
+      ${memexDocsUrl() ? `<footer class="footer footer-transparent d-print-none py-3"><div class="${ctr} text-center text-secondary small" data-mmx-container><a href="${esc(memexDocsUrl()!)}" target="_blank" rel="noopener noreferrer" class="text-secondary d-inline-flex align-items-center gap-1"><span>Documentation</span>${icon('external-link')}</a></div></footer>` : ''}
     </div>
   </div>${SHORTCUTS_MODAL}</body></html>`;
   return htmlResponse(html, status, opts.setCookie);

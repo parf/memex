@@ -20,7 +20,7 @@ afterAll(async () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-function mkTmp(prefix = 'mx-bkpath-'): string {
+function mkTmp(prefix = 'mmx-bkpath-'): string {
   const d = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(d);
   return d;

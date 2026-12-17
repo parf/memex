@@ -522,7 +522,7 @@ test('M19: scheduled backup + backup-check reports last_backup.items, check_ok=t
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
-  const dir = mkdtempSync(join(tmpdir(), 'mx-bk-sched-'));
+  const dir = mkdtempSync(join(tmpdir(), 'mmx-bk-sched-'));
   try {
     const sb = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', backup_dir: dir }) });
     const f = fakeBus();

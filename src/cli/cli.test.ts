@@ -240,7 +240,7 @@ test('M16: bin/memex-cli.ts capture reads real clipboard via wl-paste on PATH an
   const { mkdtempSync, rmSync, writeFileSync, chmodSync, readFileSync } = require('node:fs');
   const { tmpdir } = require('node:os');
   const { join, resolve } = require('node:path');
-  const binDir = mkdtempSync(join(tmpdir(), 'mx-clip-'));
+  const binDir = mkdtempSync(join(tmpdir(), 'mmx-clip-'));
   const received: { url: string; auth: string | null; surface: string | null; body: any }[] = [];
   const srv = Bun.serve({
     port: 0,

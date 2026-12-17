@@ -33,7 +33,7 @@ export function tagsView(url: URL, data: { tags: TagRow[]; total: number }, o: T
   }).join('');
 
   const topBar = `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center gap-2">
-    <form action="/tags" role="search" class="d-flex flex-grow-1 mx-search-form">${o.sort !== 'count' ? `<input type=hidden name=sort value="${esc(o.sort)}">` : ''}<div class="input-group input-group-sm"><input type="search" name=prefix value="${esc(o.prefix)}" class="form-control" placeholder="Filter tags by prefix…" aria-label="Filter tags by prefix"><button class="btn btn-primary memex-icon-btn" aria-label="Filter tags">${icon('search')}</button></div></form>
+    <form action="/tags" role="search" class="d-flex flex-grow-1 mmx-search-form">${o.sort !== 'count' ? `<input type=hidden name=sort value="${esc(o.sort)}">` : ''}<div class="input-group input-group-sm"><input type="search" name=prefix value="${esc(o.prefix)}" class="form-control" placeholder="Filter tags by prefix…" aria-label="Filter tags by prefix"><button class="btn btn-primary memex-icon-btn" aria-label="Filter tags">${icon('search')}</button></div></form>
     <div class="btn-group btn-group-sm" role="group" aria-label="Sort tags">${sortBtns}</div>
     ${hasFilter ? `<a href="/tags" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
   </div></div></div>`;

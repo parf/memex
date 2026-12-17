@@ -464,7 +464,7 @@ test('browse & read (M26 T2): feed paging past 50, facet selects with counts, se
   expect(p1).not.toContain('Duplicate Alpha');
   expect(p1).toContain('href="/?page=2"');
   expect(p1).toContain('href="/?source=note"');
-  expect(p1).toContain('<span class="mx-facet-count">52</span>');
+  expect(p1).toContain('<span class="mmx-facet-count">52</span>');
   expect(p1).toContain('href="/?category=ai"');
   expect(p1).toContain('<span class="visually-hidden">Unread </span>');
   expect(p1).not.toContain('class="status-dot bg-primary" title="Unread"');
@@ -807,7 +807,7 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
   expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
   expect(itemAfterUp).toContain('<span>1</span>');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mx-act-pressed memex-icon-btn mx-tip" aria-label="Thumbs up, 1 vote" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="true"');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mmx-act-pressed memex-icon-btn mmx-tip" aria-label="Thumbs up, 1 vote" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="true"');
   expect(itemAfterUp).toContain('Mark read');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
@@ -847,7 +847,7 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   expect(clientItem2).toContain('aria-label="Demoted"');
 
   const clientFeed2 = await (await req('/', { headers: clientCookie })).text();
-  expect(clientFeed2).toContain('mx-demoted');
+  expect(clientFeed2).toContain('mmx-demoted');
   expect(clientFeed2).not.toContain('opacity-75');
   // Demoted newer item (second) sorts after non-demoted older item (first)
   expect(clientFeed2.indexOf('First Tea Note')).toBeLessThan(clientFeed2.indexOf('Second Tea Note'));
@@ -1838,8 +1838,8 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
 
   // 2. Left panel SSR open by default; mx_panel=0 collapses server-side; mx_panel_sec closes named section
   const openHtml = await (await req('/?category=science', { headers: { cookie: sidCookie } })).text();
-  expect(openHtml).toContain('<div class="mx-feed-shell">');
-  expect(openHtml).toContain('id="mx-facets-drawer"');
+  expect(openHtml).toContain('<div class="mmx-feed-shell">');
+  expect(openHtml).toContain('id="mmx-facets-drawer"');
   expect(openHtml).not.toContain('<select name=source');
   expect(openHtml).not.toContain('<select name=category');
   expect(openHtml).not.toContain('<select name=kind');
@@ -1858,12 +1858,12 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   expect(openHtml).toContain('#tea');
   expect(openHtml).toContain('#green');
   expect(openHtml).toContain('+1');
-  expect(openHtml).toContain('mx-day-hdr');
+  expect(openHtml).toContain('mmx-day-hdr');
 
   const collapsedHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_panel=0; mx_panel_sec=route` } })).text();
-  expect(collapsedHtml).toContain('<div class="mx-feed-shell mx-panel-collapsed">');
-  expect(collapsedHtml).toContain('<details class="mx-facet-sec" data-mx-sec="route"><summary>');
-  expect(collapsedHtml).toContain('<details class="mx-facet-sec" data-mx-sec="category" open>');
+  expect(collapsedHtml).toContain('<div class="mmx-feed-shell mmx-panel-collapsed">');
+  expect(collapsedHtml).toContain('<details class="mmx-facet-sec" data-mmx-sec="route"><summary>');
+  expect(collapsedHtml).toContain('<details class="mmx-facet-sec" data-mmx-sec="category" open>');
 
   // 3. Search highlights escaped <mark> and Relevant default order
   const qHtml = await (await req('/?q=matcha', { headers: { cookie: sidCookie } })).text();
@@ -1898,13 +1898,13 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   // 7. feed-polish: range text appears ONCE (by pager, not duplicated in filterBar), mobile "⋯" dropdown, align-items: start on grid
   const homeHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
   expect(homeHtml.match(/1–2 of 2/g)?.length).toBe(1);
-  expect(homeHtml).toContain('class="mx-more-menu d-sm-none"');
+  expect(homeHtml).toContain('class="mmx-more-menu d-sm-none"');
   expect(homeHtml).toContain('aria-label="More filters"');
   const css = await (await req('/assets/memex.css')).text();
   expect(css).toContain('align-items: start;');
-  expect(css).toContain('.mx-card-head-acts');
-  expect(homeHtml).toContain('mx-card-head-acts');
-  expect(homeHtml).not.toContain('mx-card-footer-acts');
+  expect(css).toContain('.mmx-card-head-acts');
+  expect(homeHtml).toContain('mmx-card-head-acts');
+  expect(homeHtml).not.toContain('mmx-card-footer-acts');
   await core.close();
 });
 
@@ -1932,10 +1932,10 @@ test('star-hover: unstarred feed card star hidden until hover/focus/selected, st
 
   // CSS hides only unstarred card star via opacity: 0 (no layout shift), reveals on hover/focus-within/selected & hover:none
   const css = await (await req('/assets/memex.css')).text();
-  expect(css).toContain('.mx-card [data-shortcut-action="star"][aria-pressed="false"]');
-  expect(css).toContain('.mx-card:hover [data-shortcut-action="star"][aria-pressed="false"]');
-  expect(css).toContain('.mx-card:focus-within [data-shortcut-action="star"][aria-pressed="false"]');
-  expect(css).toContain('.mx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mmx-card [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mmx-card:hover [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mmx-card:focus-within [data-shortcut-action="star"][aria-pressed="false"]');
+  expect(css).toContain('.mmx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"]');
   expect(css).toContain('@media (hover: none) and (pointer: coarse)');
 
   await core.close();
@@ -2073,28 +2073,28 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
 
   const feedHtml = await (await req('/?source=note', { headers: adminCookie })).text();
 
-  // (A) & (B): first row has kind icon + title + .mx-card-head-acts; Report badge in footer meta; visually-hidden Unread only on unread card
+  // (A) & (B): first row has kind icon + title + .mmx-card-head-acts; Report badge in footer meta; visually-hidden Unread only on unread card
   const cardA = feedHtml.slice(feedHtml.indexOf(`id="i${a.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${a.id}"`)));
   const cardB = feedHtml.slice(feedHtml.indexOf(`id="i${b.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${b.id}"`)));
-  expect(cardA).toContain('mx-card-head');
-  expect(cardA).toContain('mx-card-head-acts');
-  expect(cardA).toContain('mx-kind-icon');
+  expect(cardA).toContain('mmx-card-head');
+  expect(cardA).toContain('mmx-card-head-acts');
+  expect(cardA).toContain('mmx-kind-icon');
   expect(cardA).toContain('<span class="visually-hidden">Unread </span>');
   expect(cardB).not.toContain('visually-hidden">Unread');
-  expect(cardA.indexOf('2 sources')).toBeGreaterThan(cardA.indexOf('mx-card-footer'));
+  expect(cardA.indexOf('2 sources')).toBeGreaterThan(cardA.indexOf('mmx-card-footer'));
   expect(cardA).not.toContain('Report · 2 sources');
 
-  // (C): default "All" is NOT .active; count pills use .mx-facet-count; dot slot reserved
-  expect(feedHtml).toContain('class="mx-facet-link mx-facet-all"');
-  expect(feedHtml).not.toContain('class="mx-facet-link mx-facet-all active"');
-  expect(feedHtml).toContain('class="mx-facet-count"');
+  // (C): default "All" is NOT .active; count pills use .mmx-facet-count; dot slot reserved
+  expect(feedHtml).toContain('class="mmx-facet-link mmx-facet-all"');
+  expect(feedHtml).not.toContain('class="mmx-facet-link mmx-facet-all active"');
+  expect(feedHtml).toContain('class="mmx-facet-count"');
 
   // (D): gear menu for admin (not in main desktop nav), hidden for client; highlighted on /config/categories; shortcut g ,
   expect(feedHtml).toContain('aria-label="Settings" title="Settings (g ,)"');
   expect(feedHtml).toContain('icon-tabler-settings');
   expect(feedHtml).toContain('<kbd>g</kbd> <kbd>,</kbd>');
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
-  expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings"');
+  expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings"');
   const clientFeed = await (await req('/', { headers: clientCookie })).text();
   expect(clientFeed).toContain('aria-label="Settings"');
   expect(clientFeed).toContain('href="/status"');
@@ -2119,7 +2119,7 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   await core.close();
 });
 
-test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, source titles & non-ok dots, shortUrl + copy + http(s)-only links', async () => {
+test('ui-batch2 (F-M): navbar panel/wide toggles, .mmx-tip, no duplicate kind, source titles & non-ok dots, shortUrl + copy + http(s)-only links', async () => {
   const { safeHttpUrl, shortUrl } = await import('../core/url');
   expect(shortUrl('https://www.example.com/very/long/middle/path/article-name?id=42', 48)).toBe('example.com/…/article-name?id=42');
   expect(shortUrl('https://xn--mnchen-3ya.de/guides/tea', 48)).toBe('münchen.de/guides/tea');
@@ -2154,28 +2154,28 @@ test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, so
 
   // (F) Panel collapse inside panel + expand handle, no search-row menu-2 button
   const feedHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
-  expect(feedHtml).toContain('data-mx-panel-toggle');
+  expect(feedHtml).toContain('data-mmx-panel-toggle');
   expect(feedHtml).toContain('data-tip="Hide panel (Ctrl+B)"');
   expect(feedHtml).not.toContain('aria-label="Open filters"');
 
   // (H) Full width toggle + server-side mx_wide=1
-  expect(feedHtml).toContain('data-mx-wide-toggle');
+  expect(feedHtml).toContain('data-mmx-wide-toggle');
   expect(feedHtml).toContain('data-tip="Full width (w)"');
   expect(feedHtml).toContain('<kbd>w</kbd>');
   const wideHtml = await (await req('/', { headers: { cookie: `${sidCookie}; mx_wide=1` } })).text();
-  expect(wideHtml).toContain('<body class="mx-wide">');
+  expect(wideHtml).toContain('<body class="mmx-wide">');
   expect(wideHtml).toContain('container-fluid px-3 px-xl-4');
 
-  // (I) & (J) Instant .mx-tip on kind icon ("Web page"), source title linked in footer
+  // (I) & (J) Instant .mmx-tip on kind icon ("Web page"), source title linked in footer
   expect(feedHtml).toContain('data-tip="Web page"');
   expect(feedHtml).toContain('href="/?source=research"');
   expect(feedHtml).toContain('>Research</a>');
 
   // (L) Source dots only for non-ok sources (red for bad_src, amber for paused_src, none for healthy)
-  expect(feedHtml).toContain('mx-src-dot mx-tip bg-danger');
+  expect(feedHtml).toContain('mmx-src-dot mmx-tip bg-danger');
   expect(feedHtml).toContain('Last run failed: timeout fetching');
-  expect(feedHtml).toContain('mx-src-dot mx-tip bg-warning');
-  expect(feedHtml).not.toContain('mx-src-dot bg-green');
+  expect(feedHtml).toContain('mmx-src-dot mmx-tip bg-warning');
+  expect(feedHtml).not.toContain('mmx-src-dot bg-green');
 
   // (M) Card URL line (shortened, rel=noopener noreferrer, external-link), javascript: never linked, item page full URL + copy button
   expect(feedHtml).toContain('example.com/…/deep-dive-oolong-tea?ref=1');
@@ -2184,7 +2184,7 @@ test('ui-batch2 (F-M): navbar panel/wide toggles, .mx-tip, no duplicate kind, so
   expect(feedHtml).not.toContain('href="javascript:alert(1)"');
 
   const itemHtml = await (await req(`/item/${itemOk.id}`, { headers: { cookie: sidCookie } })).text();
-  expect(itemHtml).toContain(`data-mx-copy="https://www.example.com/blog/2026/05/deep-dive-oolong-tea?ref=1"`);
+  expect(itemHtml).toContain(`data-mmx-copy="https://www.example.com/blog/2026/05/deep-dive-oolong-tea?ref=1"`);
   expect(itemHtml).toContain('icon-tabler-copy');
   expect(itemHtml).toContain('from <strong>Research</strong>');
 
@@ -2221,36 +2221,36 @@ test('M33 web: panel Top tags & New tags (10 + Show more via cookie/link fallbac
 
   // 1. Panel sections order: Category -> Top tags -> New tags -> Source; 10 visible + Show more (4)
   const html = await (await req('/?category=science&tag=common', { headers: { cookie: adminSid } })).text();
-  const posCat = html.indexOf('data-mx-sec="category"');
-  const posTop = html.indexOf('data-mx-sec="topTags"');
-  const posNew = html.indexOf('data-mx-sec="newTags"');
-  const posSrc = html.indexOf('data-mx-sec="source"');
+  const posCat = html.indexOf('data-mmx-sec="category"');
+  const posTop = html.indexOf('data-mmx-sec="topTags"');
+  const posNew = html.indexOf('data-mmx-sec="newTags"');
+  const posSrc = html.indexOf('data-mmx-sec="source"');
   expect(posCat).toBeGreaterThan(0);
   expect(posTop).toBeGreaterThan(posCat);
   expect(posNew).toBeGreaterThan(posTop);
   expect(posSrc).toBeGreaterThan(posNew);
-  expect(html).toContain('Top tags · <span class="mx-tip" data-tip="Last 3 months" aria-label="Last 3 months">3M</span>');
-  expect(html).toContain('New tags · <span class="mx-tip" data-tip="Last 2 weeks (default)" aria-label="Last 2 weeks (default)">2W</span>');
+  expect(html).toContain('Top tags · <span class="mmx-tip" data-tip="Last 3 months" aria-label="Last 3 months">3M</span>');
+  expect(html).toContain('New tags · <span class="mmx-tip" data-tip="Last 2 weeks (default)" aria-label="Last 2 weeks (default)">2W</span>');
 
   // Active tag uses quiet active class + aria-current, link toggles it off while keeping category=science
-  expect(html).toContain('href="/?category=science" class="mx-facet-link active" aria-current="true"><span class="mx-facet-label">#common</span>');
+  expect(html).toContain('href="/?category=science" class="mmx-facet-link active" aria-current="true"><span class="mmx-facet-label">#common</span>');
   // Unselected tag link keeps category=science + common
   expect(html).toContain('href="/?category=science&amp;tag=common&amp;tag=tag-01"');
   // Items past 10 are hidden by default with Show more link fallback
-  expect(html).toContain('data-mx-more="topTags"');
+  expect(html).toContain('data-mmx-more="topTags"');
   expect(html).toContain('Show more (');
-  expect(html).toContain('class="d-none" data-mx-more-item="topTags"');
+  expect(html).toContain('class="d-none" data-mmx-more-item="topTags"');
   expect(html).toContain('href="/tags"');
 
   // Cookie mx_panel_sec=more:topTags expands server-side (no d-none, shows "Show less")
   const cookieExpanded = await (await req('/', { headers: { cookie: `${adminSid}; mx_panel_sec=more%3AtopTags` } })).text();
   expect(cookieExpanded).toContain('Show less</a>');
-  expect(cookieExpanded).not.toContain('class="d-none" data-mx-more-item="topTags"');
+  expect(cookieExpanded).not.toContain('class="d-none" data-mmx-more-item="topTags"');
 
   // Query param fallback ?more_tags=top also expands server-side without JS
   const linkExpanded = await (await req('/?more_tags=top', { headers: { cookie: adminSid } })).text();
   expect(linkExpanded).toContain('Show less</a>');
-  expect(linkExpanded).not.toContain('class="d-none" data-mx-more-item="topTags"');
+  expect(linkExpanded).not.toContain('class="d-none" data-mmx-more-item="topTags"');
 
   // 2. /tags page: lists visible tags with count + first seen, sort switches, prefix search, visibility enforced
   const tagsAdmin = await (await req('/tags', { headers: { cookie: adminSid } })).text();
@@ -2282,8 +2282,8 @@ test('panel-toggle-fix: SVGElement click handled via Element, capture-phase wind
   const sidCookie = login.headers.get('set-cookie')!.split(';')[0];
 
   const html = await (await req('/', { headers: { cookie: sidCookie } })).text();
-  expect(html).toContain('mx-panel-collapse');
-  expect(html).toContain('mx-panel-expand');
+  expect(html).toContain('mmx-panel-collapse');
+  expect(html).toContain('mmx-panel-expand');
   expect(html).toContain('icon-tabler-layout-sidebar-left-collapse');
   expect(html).toContain('icon-tabler-layout-sidebar-left-expand');
 
@@ -2316,7 +2316,7 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(defHtml).not.toContain('Old Note');
   expect(defHtml.indexOf('data-shortcuts-open')).toBeLessThan(defHtml.indexOf('href="/add"'));
   expect(defHtml).toContain('data-tip="Include archived"');
-  expect(defHtml).toContain('data-mx-scope-switch');
+  expect(defHtml).toContain('data-mmx-scope-switch');
   expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
   expect(defHtml).toContain('data-tip="More periods">…<');
   expect(defHtml).toContain('<kbd>t</kbd>');
@@ -2347,8 +2347,8 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(memexDocsUrl()).toBe('https://github.com/parf/memex/blob/main/docs/README.md');
   expect(defHtml).toContain(`href="${memexDocsUrl()}" target="_blank" rel="noopener noreferrer"`);
   const css = await (await req('/assets/memex.css')).text();
-  expect(css).toContain('--mx-title-unread: #1a56a8');
-  expect(css).toContain('--mx-title-unread: #6ea8fe');
+  expect(css).toContain('--mmx-title-unread: #1a56a8');
+  expect(css).toContain('--mmx-title-unread: #6ea8fe');
 
   await core.close();
 });
@@ -2389,7 +2389,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   expect(legacyHtml).toContain('3 sources · 1 page fetched');
   expect(legacyHtml).toContain(`href="/item/${citedPage.id}"`);
   expect(legacyHtml).toContain('Tool Docs');
-  // Already-researched item shows "Research again" with "Last researched <date>" .mx-tip (no native title)
+  // Already-researched item shows "Research again" with "Last researched <date>" .mmx-tip (no native title)
   expect(legacyHtml).toContain('Research again</button>');
   expect(legacyHtml).toMatch(/data-tip="Last researched [A-Z][a-z]{2} \d+" aria-label="Research again \(Last researched [A-Z][a-z]{2} \d+\)">/);
   expect(legacyHtml).not.toMatch(/data-tip="Last researched[^"]*" title=/);
@@ -2463,11 +2463,11 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   expect(failedHtml).toContain(`name=back value="/item/${failedId}"`);
   expect(failedHtml).toContain('>Retry</button>');
 
-  // Feed card badges with instant .mx-tip reason tooltips
+  // Feed card badges with instant .mmx-tip reason tooltips
   const feedHtml = await (await req('/', { headers: cookie })).text();
-  expect(feedHtml).toContain('class="badge bg-azure-lt mx-tip" tabindex="0" data-tip="Research queued"');
-  expect(feedHtml).toContain('class="badge bg-warning-lt mx-tip" tabindex="0" data-tip="Daily limit reached (resumes at 00:00)"');
-  expect(feedHtml).toContain('class="badge bg-danger-lt mx-tip" tabindex="0" data-tip="Research failed: upstream timeout"');
+  expect(feedHtml).toContain('class="badge bg-azure-lt mmx-tip" tabindex="0" data-tip="Research queued"');
+  expect(feedHtml).toContain('class="badge bg-warning-lt mmx-tip" tabindex="0" data-tip="Daily limit reached (resumes at 00:00)"');
+  expect(feedHtml).toContain('class="badge bg-danger-lt mmx-tip" tabindex="0" data-tip="Research failed: upstream timeout"');
 
   // Submit Retry form -> redirects back to /item/failedId and job becomes ready (Research queued)
   const fTok = /name=_f value="([^"]+)"/.exec(failedHtml)![1];
@@ -2528,7 +2528,7 @@ test('item-render: page/link safe Markdown, parent title link (visibility-checke
   expect(pageHtml).not.toContain('<script>alert(1)</script>');
   expect(pageHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   expect(pageHtml).toContain(`<strong>Part of:</strong> <a href="/item/${pubParent.id}" class="alert-link">Research: Oolong Tea</a>`);
-  expect(pageHtml).toContain('class="mx-kind-icon mx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="Web page"');
+  expect(pageHtml).toContain('class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="Web page"');
   expect(pageHtml).not.toContain('<span class="badge bg-azure-lt">page</span>');
   expect(pageHtml).not.toContain('<span class="badge bg-purple-lt">content</span>');
   expect(pageHtml).toContain('<select id="item-route"');
@@ -2605,7 +2605,7 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   // 1. Default view is Cards; view switch has layout-grid + list icons and shortcut 'v' in modal
   const cardsRes = await req('/', { headers: { cookie: adminSid } });
   const cardsHtml = await cardsRes.text();
-  expect(cardsHtml).toContain('data-mx-view-switch');
+  expect(cardsHtml).toContain('data-mmx-view-switch');
   expect(cardsHtml).toContain('icon-tabler-layout-grid');
   expect(cardsHtml).toContain('icon-tabler-list');
   expect(cardsHtml).toContain('<kbd>v</kbd>');
@@ -2615,12 +2615,12 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   const listRes = await req('/?view=list', { headers: { cookie: adminSid } });
   expect(listRes.headers.get('set-cookie') ?? '').toContain('mx_view=list');
   const listHtml = await listRes.text();
-  expect(listHtml).toContain('<ol class="mx-list card list-unstyled mb-0">');
+  expect(listHtml).toContain('<ol class="mmx-list card list-unstyled mb-0">');
   expect(listHtml).not.toContain('UNIQUE-SUMMARY-HIDDEN-IN-LIST');
   // Line 1: rank, upvote ▲, title, (domain)
-  expect(listHtml).toContain('<span class="mx-list-rank text-secondary">1.</span>');
+  expect(listHtml).toContain('<span class="mmx-list-rank text-secondary">1.</span>');
   expect(listHtml).toContain('data-shortcut-action="up">▲</button>');
-  expect(listHtml).toContain(`data-shortcut-open href="/item/${rep.id}" class="mx-list-title"`);
+  expect(listHtml).toContain(`data-shortcut-open href="/item/${rep.id}" class="mmx-list-title"`);
   expect(listHtml).toContain('>(tea.example.org)</a>');
   // Line 2: points, source title, category, tags, N sources, star, hide
   expect(listHtml).toContain('1 point');
@@ -2633,12 +2633,12 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   expect(listHtml).toContain('data-shortcut-action="archive"');
   expect(listHtml).toContain('>hide</button>');
   // Unread vs read + demoted row classes
-  expect(listHtml).toContain(`id="i${rep.id}" class="mx-list-row mx-unread" data-shortcut-card data-item-id="${rep.id}"`);
-  expect(listHtml).toContain(`id="i${readDemoted.id}" class="mx-list-row mx-demoted" data-shortcut-card data-item-id="${readDemoted.id}"`);
+  expect(listHtml).toContain(`id="i${rep.id}" class="mmx-list-row mmx-unread" data-shortcut-card data-item-id="${rep.id}"`);
+  expect(listHtml).toContain(`id="i${readDemoted.id}" class="mmx-list-row mmx-demoted" data-shortcut-card data-item-id="${readDemoted.id}"`);
 
   // 3. Cookie mx_view=list persists without query param; client sees no hide button
   const cookieListHtml = await (await req('/', { headers: { cookie: `${clientSid}; mx_view=list` } })).text();
-  expect(cookieListHtml).toContain('<ol class="mx-list card list-unstyled mb-0">');
+  expect(cookieListHtml).toContain('<ol class="mmx-list card list-unstyled mb-0">');
   expect(cookieListHtml).not.toContain('>hide</button>');
 
   // 4. memex.js registers 'v' shortcut
@@ -2669,7 +2669,7 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   expect(voteRes.headers.get('location')).toBe(`/?view=list#i${unvoted.id}`);
   const cardsAfter = await (await req('/?view=cards', { headers: { cookie: adminSid } })).text();
   const cardAfter = cardsAfter.slice(cardsAfter.indexOf(`id="i${unvoted.id}"`), cardsAfter.indexOf('</article>', cardsAfter.indexOf(`id="i${unvoted.id}"`)));
-  expect(cardAfter).toContain('btn-success mx-act-pressed');
+  expect(cardAfter).toContain('btn-success mmx-act-pressed');
   expect(cardAfter).toContain('aria-label="Thumbs up, 1 vote"');
   expect(cardAfter).toContain('<span>1</span></button>');
 
@@ -2685,9 +2685,9 @@ test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear
   const aCookie = await login(admin);
   const cCookie = await login(client);
 
-  // 1. Feed HTML: flush .mx-filter-bar (not wrapped in .card), icon-only Starred & Archived toggles, mobile menu keeps text labels
+  // 1. Feed HTML: flush .mmx-filter-bar (not wrapped in .card), icon-only Starred & Archived toggles, mobile menu keeps text labels
   const feed = await (await req('/', { headers: aCookie })).text();
-  expect(feed).toContain('<div class="mx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">');
+  expect(feed).toContain('<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">');
   expect(feed).toContain('aria-label="Starred only" data-tip="Starred only"');
   expect(feed).toContain('aria-label="Include archived" data-tip="Include archived"');
   expect(feed).toContain('Starred</a>');
@@ -2701,10 +2701,10 @@ test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear
 
   // 2. Panel toggle removed from navbar; collapse inside panel + expand handle outside navbar with data-tip-pos="right"
   const headerPart = feed.slice(feed.indexOf('<header'), feed.indexOf('</header>'));
-  expect(headerPart).not.toContain('mx-panel-btn');
-  expect(feed).toContain('class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-collapse d-none d-xl-inline-flex" data-mx-panel-toggle');
+  expect(headerPart).not.toContain('mmx-panel-btn');
+  expect(feed).toContain('class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-collapse d-none d-xl-inline-flex" data-mmx-panel-toggle');
   expect(feed).toContain('data-tip="Hide panel (Ctrl+B)" data-tip-pos="right"');
-  expect(feed).toContain('class="btn btn-ghost-secondary btn-sm btn-icon mx-tip mx-panel-expand" data-mx-panel-toggle');
+  expect(feed).toContain('class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-expand" data-mmx-panel-toggle');
   expect(feed).toContain('data-tip="Show panel (Ctrl+B)" data-tip-pos="right"');
 
   // 3. Main nav keeps Feed only when To confirm is 0; Sources & Status live in gear menu in order with divider
@@ -2732,7 +2732,7 @@ test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear
   // Gear is highlighted on /sources and /status
   for (const p of ['/sources', '/status', '/config/categories', '/users', '/groups']) {
     const pHtml = await (await req(p, { headers: aCookie })).text();
-    expect(pHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mx-tip" aria-label="Settings"');
+    expect(pHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings"');
   }
 
   // Non-admin client gets gear with ONLY Status (no Sources, no divider, no admin entries); reader gets NO gear
@@ -2751,9 +2751,9 @@ test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear
 
   // 4. CSS & JS assets contain downward tip rules, right tip rules, and positionTip clamping
   const css = await (await req('/assets/memex.css')).text();
-  expect(css).toContain('header.navbar .mx-tip[data-tip]::after');
-  expect(css).toContain('.mx-filter-bar .mx-tip[data-tip]::after');
-  expect(css).toContain('.mx-tip[data-tip-pos="right"]::after');
+  expect(css).toContain('header.navbar .mmx-tip[data-tip]::after');
+  expect(css).toContain('.mmx-filter-bar .mmx-tip[data-tip]::after');
+  expect(css).toContain('.mmx-tip[data-tip-pos="right"]::after');
   const js = await (await req('/assets/memex.js')).text();
   expect(js).toContain('function positionTip');
 
@@ -2765,9 +2765,9 @@ test('order-clear: New/Important/Relevant order tooltips, Clear only for real fi
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  // 1. Default feed: "New" + "Important" with downward .mx-tip tooltips inside .mx-filter-bar; no Clear
+  // 1. Default feed: "New" + "Important" with downward .mmx-tip tooltips inside .mmx-filter-bar; no Clear
   const defHtml = await (await req('/', { headers: cookie })).text();
-  expect(defHtml).toContain('class="mx-filter-bar');
+  expect(defHtml).toContain('class="mmx-filter-bar');
   expect(defHtml).toContain('data-tip="Newest first" aria-current="true">New</a>');
   expect(defHtml).toContain('data-tip="Upvoted and recent first">Important</a>');
   expect(defHtml).not.toContain('>Clear</a>');
@@ -2826,10 +2826,10 @@ test('no-zero: hides 0 points in list view and 0 vote count spans on cards/item 
   const rowZero = listHtml.slice(listHtml.indexOf(`id="i${zeroItem.id}"`), listHtml.indexOf('</li>', listHtml.indexOf(`id="i${zeroItem.id}"`)));
   expect(rowZero).not.toContain('0 points');
   expect(rowZero).not.toContain('>0<');
-  expect(rowZero).toContain('<div class="mx-list-line2"><a href="/?view=list&amp;source=note"');
+  expect(rowZero).toContain('<div class="mmx-list-line2"><a href="/?view=list&amp;source=note"');
   expect(rowZero).toContain('aria-label="Upvote, 0 votes"');
   const rowUp = listHtml.slice(listHtml.indexOf(`id="i${upItem.id}"`), listHtml.indexOf('</li>', listHtml.indexOf(`id="i${upItem.id}"`)));
-  expect(rowUp).toContain('<div class="mx-list-line2"><span>1 point</span>');
+  expect(rowUp).toContain('<div class="mmx-list-line2"><span>1 point</span>');
   expect(rowUp).toContain('aria-label="Remove upvote, 1 vote"');
 
   // Item page: zeroItem shows icon alone (no >0<), aria-label keeps count
@@ -2847,8 +2847,8 @@ test('dark-keys: memex.css keys dark overrides on [data-bs-theme="dark"], never 
   expect(res).not.toBeNull();
   const css = await res!.text();
   expect(css).not.toContain('prefers-color-scheme');
-  expect(css).toMatch(/:root\s*\{[^}]*--mx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
-  expect(css).toMatch(/\[data-bs-theme="dark"\]\s*\{[^}]*--mx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
+  expect(css).toMatch(/:root\s*\{[^}]*--mmx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
+  expect(css).toMatch(/\[data-bs-theme="dark"\]\s*\{[^}]*--mmx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
 });
 
 test('theme: Light/Dark/Auto cookie -> html attr, Sec-CH hint, blocking theme.js (no inline script), user menu POST with _f', async () => {
@@ -2866,26 +2866,26 @@ test('theme: Light/Dark/Auto cookie -> html attr, Sec-CH hint, blocking theme.js
   expect(defRes.headers.get('accept-ch')).toContain('Sec-CH-Prefers-Color-Scheme');
   expect(defRes.headers.get('vary')).toContain('Sec-CH-Prefers-Color-Scheme');
   const defHtml = await defRes.text();
-  expect(defHtml).toContain('<html lang="en" data-mx-theme="auto">');
+  expect(defHtml).toContain('<html lang="en" data-mmx-theme="auto">');
   expect(defHtml).toMatch(/<script src="\/assets\/theme\.js\?v=[0-9a-f]{10}"><\/script>/);
   expect(defHtml).not.toMatch(/<script(?![^>]*\bsrc=)/i);
-  expect(defHtml).toContain('role="menuitemradio" aria-checked="true" data-mx-theme-set="auto"');
-  expect(defHtml).toContain('role="menuitemradio" aria-checked="false" data-mx-theme-set="light"');
-  expect(defHtml).toContain('role="menuitemradio" aria-checked="false" data-mx-theme-set="dark"');
+  expect(defHtml).toContain('role="menuitemradio" aria-checked="true" data-mmx-theme-set="auto"');
+  expect(defHtml).toContain('role="menuitemradio" aria-checked="false" data-mmx-theme-set="light"');
+  expect(defHtml).toContain('role="menuitemradio" aria-checked="false" data-mmx-theme-set="dark"');
 
-  // 2. Auto + Sec-CH-Prefers-Color-Scheme: dark -> SSR data-bs-theme="dark" while keeping data-mx-theme="auto"
+  // 2. Auto + Sec-CH-Prefers-Color-Scheme: dark -> SSR data-bs-theme="dark" while keeping data-mmx-theme="auto"
   const chHtml = await (await req('/', { headers: { cookie: sid, 'sec-ch-prefers-color-scheme': 'dark' } })).text();
-  expect(chHtml).toContain('<html lang="en" data-mx-theme="auto" data-bs-theme="dark">');
+  expect(chHtml).toContain('<html lang="en" data-mmx-theme="auto" data-bs-theme="dark">');
 
   // 3. Explicit cookie mx_theme=dark / mx_theme=light -> SSR data-bs-theme + menu aria-checked
   const darkHtml = await (await req('/', { headers: { cookie: `${sid}; mx_theme=dark` } })).text();
-  expect(darkHtml).toContain('<html lang="en" data-mx-theme="dark" data-bs-theme="dark">');
-  expect(darkHtml).toContain('role="menuitemradio" aria-checked="true" data-mx-theme-set="dark"');
-  expect(darkHtml).toContain('role="menuitemradio" aria-checked="false" data-mx-theme-set="auto"');
+  expect(darkHtml).toContain('<html lang="en" data-mmx-theme="dark" data-bs-theme="dark">');
+  expect(darkHtml).toContain('role="menuitemradio" aria-checked="true" data-mmx-theme-set="dark"');
+  expect(darkHtml).toContain('role="menuitemradio" aria-checked="false" data-mmx-theme-set="auto"');
 
   const lightHtml = await (await req('/', { headers: { cookie: `${sid}; mx_theme=light` } })).text();
-  expect(lightHtml).toContain('<html lang="en" data-mx-theme="light" data-bs-theme="light">');
-  expect(lightHtml).toContain('role="menuitemradio" aria-checked="true" data-mx-theme-set="light"');
+  expect(lightHtml).toContain('<html lang="en" data-mmx-theme="light" data-bs-theme="light">');
+  expect(lightHtml).toContain('role="menuitemradio" aria-checked="true" data-mmx-theme-set="light"');
 
   // 4. POST /theme requires valid _f form token, sets mx_theme cookie, redirects safely to local back
   const noTok = await req('/theme', {
@@ -2953,7 +2953,7 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
 
   // Admin sees quiet Review… menu in top row with current feed filters (excluding since/view) and count 25/50/100/200 (default 50)
   const adminHtml = await (await req('/?source=note&order=important&since=1m&view=list', { headers: adminCookie })).text();
-  expect(adminHtml).toContain('data-mx-review-menu');
+  expect(adminHtml).toContain('data-mmx-review-menu');
   expect(adminHtml).toContain('action="/feed/review"');
   expect(adminHtml).toContain('name=filter value="source=note&amp;order=important"');
   expect(adminHtml).toContain('<option value="25">25 items · up to ');
@@ -2965,7 +2965,7 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
 
   // Non-admin does NOT see Review… menu and is refused on POST /feed/review
   const clientHtml = await (await req('/?source=note', { headers: clientCookie })).text();
-  expect(clientHtml).not.toContain('data-mx-review-menu');
+  expect(clientHtml).not.toContain('data-mmx-review-menu');
   const clientTok = /name=_f value="([^"]+)"/.exec(clientHtml)![1];
   const clientPost = await req('/feed/review', {
     method: 'POST',
