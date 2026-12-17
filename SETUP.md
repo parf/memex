@@ -193,6 +193,10 @@ dedicated to memex alone.
 checks that it restores, and reports the check in `mmx status` (you can also run `mmx backup` or
 `mmx backup check` on demand). Keep backups out of Git and synced folders.
 
+Before upgrading to a newer checkout, test the schema migration offline against a backup file in memory
+with `bun run test:upgrade <backup file>`: it prints the version change, elapsed time, new tables, and
+exits non-zero if the upgrade fails or changes any existing table's row count (never touching the live database).
+
 If fetched web pages were stored with broken or empty text, inspect and re-fetch them with:
 
 ```sh

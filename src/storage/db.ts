@@ -100,19 +100,20 @@ export class Store {
   tx<T>(fn: (q: Transaction) => Promise<T>): Promise<T> { return this.db.transaction(fn); }
 }
 
-async function schemaVersion(db: Q): Promise<number> {
+export async function schemaVersion(db: Q): Promise<number> {
   const t = await db.query<{ n: number }>(`select count(*)::int n from information_schema.tables where table_name='meta'`);
   if (!t.rows[0].n) return 0;
   const r = await db.query<{ value: string }>(`select value from meta where key='schema'`);
   return r.rows.length ? Number(r.rows[0].value) : 0;
 }
 
-async function migrate(db: PGlite): Promise<void> {
+export async function migrate(db: PGlite, migrations: readonly string[] = MIGRATIONS): Promise<void> {
+  const target = migrations.length;
   const have = await schemaVersion(db);
-  if (have > SCHEMA_VERSION) throw new Error(`memex: database schema ${have} is newer than this code (${SCHEMA_VERSION})`);
-  for (let v = have; v < SCHEMA_VERSION; v++) {
+  if (have > target) throw new Error(`memex: database schema ${have} is newer than this code (${target})`);
+  for (let v = have; v < target; v++) {
     await db.transaction(async tx => {
-      await tx.exec(MIGRATIONS[v]);
+      await tx.exec(migrations[v]);
       await tx.query(`insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`, [String(v + 1)]);
     });
   }
