@@ -3,6 +3,7 @@
 // carry (settings, the external-models answer) are sent as a JSON command.
 import { parseCommand, type Command } from '../bus/commands.js';
 import { displaySourceTitle } from '../core/sources.js';
+import { parseScope } from '../core/scope.js';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
@@ -37,6 +38,8 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
                                           score a golden set: without --go the calls and the estimate only
   agents | agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research] | agent revoke '<#agent>' | agent migrate [go]
                                           bus agents act only by a grant: groups to read, --add, --research; none = status only
+  idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]  add an IDEA by hand (final at once)
+  ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]  list your IDEAs
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
 
@@ -55,8 +58,8 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go']);
+const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -166,6 +169,28 @@ export function cliRequest(argv: string[]): CliRequest {
     const n = Number(flags.item);
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
+  }
+  if (cmd.op === 'idea') {
+    if (typeof flags.item === 'string') {
+      const n = Number(flags.item);
+      if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
+      a.item = n;
+    }
+    if (typeof flags.quote === 'string') a.quote = flags.quote;
+    if (typeof flags.meaning === 'string') a.meaning = flags.meaning;
+  }
+  if (cmd.op === 'ideas') {
+    if (typeof flags.since === 'string') {
+      const p = parseScope(flags.since);
+      if (!p) throw new Error('--since is 1w, 2w, 1m, 2m, 3m, 6m, 9m, 1y, 2y, 5y or all');
+      a.since = p;
+    }
+    if (typeof flags.sort === 'string') {
+      if (!['count', 'name', 'newest'].includes(flags.sort)) throw new Error('--sort is count, name or newest');
+      a.sort = flags.sort;
+    }
+    if (flags.archived) a.state = 'archived';
+    if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
   }
   if (cmd.op === 'source' && flags.confirm) a.confirm = true;
   if (cmd.op === 'golden' && a.action === 'run') {
@@ -309,6 +334,8 @@ export function format(op: string, data: any): string {
   }
   if (op === 'agent') return formatAgents(data);
   if (op === 'golden') return formatGolden(data);
+  if (op === 'ideas') return formatIdeas(data);
+  if (op === 'idea') return formatIdea(data);
   if (op === 'repairpages') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
@@ -370,4 +397,47 @@ function formatAgents(data: any): string {
     return (lines.join('\n') || 'no bus agent used memex') + tail;
   }
   return grantLine(data);
+}
+
+function fmtAddedDates(first: string | null | undefined, last: string | null | undefined): string {
+  const d1 = first ? String(first).slice(0, 10) : null;
+  const d2 = last ? String(last).slice(0, 10) : null;
+  if (!d1 && !d2) return '';
+  if (d1 && d2 && d1 !== d2) return `, added ${d1}..${d2}`;
+  return `, added ${d1 ?? d2}`;
+}
+
+function formatIdeas(data: any): string {
+  const list = Array.isArray(data?.ideas) ? data.ideas : [];
+  if (!list.length) return data?.any_ideas ? '(no IDEAs in this period)' : '(no IDEAs yet)';
+  return list.map((x: any) => {
+    const count = Number(x.count ?? 0);
+    const unit = count === 1 ? 'item' : 'items';
+    const dates = fmtAddedDates(x.first_added, x.last_added);
+    const parent = x.parent?.name ? ` [in ${x.parent.name}]` : '';
+    const meaning = x.meaning ? ` — ${one(x.meaning)}` : '';
+    return `#${x.id}  ${x.name}${parent}  (${count} ${unit}${dates})${meaning}`;
+  }).join('\n');
+}
+
+function formatIdea(data: any): string {
+  if (data?.idea && data.documents_with_name !== undefined) {
+    const dwn = Number(data.documents_with_name);
+    const sug = Number(data.suggested ?? 0);
+    const matchNote = dwn === 0 ? '0 documents contain this name' : `${dwn} ${dwn === 1 ? 'document contains' : 'documents contain'} this name`;
+    const sugNote = sug > 0 ? ` · ${sug} ${sug === 1 ? 'suggestion' : 'suggestions'} in Proposals` : '';
+    return `IDEA #${data.idea.id} "${data.idea.name}" · ${matchNote}${sugNote}`;
+  }
+  if (data?.idea && Array.isArray(data.documents)) {
+    const x = data.idea;
+    const head = `#${x.id}  ${x.name}${x.meaning ? ` — ${one(x.meaning)}` : ''} (${Number(x.count ?? 0)} items${fmtAddedDates(x.first_added, x.last_added)})`;
+    if (!data.documents.length) return head;
+    const docs = data.documents.map((d: any) => {
+      const title = d.title ? one(d.title) : '(held item)';
+      const quote = d.quote ? `\n        "${one(d.quote).slice(0, 180)}"` : d.quote_changed ? '\n        (quote no longer in item text)' : '';
+      return `  #${d.item}  ${d.kind}  ${title}${quote}`;
+    }).join('\n');
+    return `${head}\n${docs}`;
+  }
+  return JSON.stringify(data, null, 2);
 }

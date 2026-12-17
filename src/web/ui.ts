@@ -1047,7 +1047,7 @@ function filterBar(
   const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
   const primaryScopes = TIME_SCOPES.filter(s => s.primary);
-  const moreScopes = TIME_SCOPES.filter(s => !s.primary);
+  const moreScopes = TIME_SCOPES.filter(s => !s.primary && !s.ideasOnly);
   const activeMore = moreScopes.find(s => s.key === scope) ?? null;
   const scopeButtons = primaryScopes.map(s => {
     const active = scope === s.key;
