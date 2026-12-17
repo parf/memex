@@ -237,7 +237,7 @@ test('M1: plain CLI add note is found by CLI search', async () => {
 });
 
 test('M16: bin/memex-cli.ts capture reads real clipboard via wl-paste on PATH and posts over HTTP', async () => {
-  const { mkdtempSync, rmSync, writeFileSync, chmodSync } = require('node:fs');
+  const { mkdtempSync, rmSync, writeFileSync, chmodSync, readFileSync } = require('node:fs');
   const { tmpdir } = require('node:os');
   const { join, resolve } = require('node:path');
   const binDir = mkdtempSync(join(tmpdir(), 'mx-clip-'));
@@ -259,6 +259,11 @@ test('M16: bin/memex-cli.ts capture reads real clipboard via wl-paste on PATH an
     const wl = join(binDir, 'wl-paste');
     writeFileSync(wl, '#!/bin/sh\nprintf "https://example.org/from-clipboard"\n');
     chmodSync(wl, 0o755);
+    // capture notifies the desktop: a fake one, so a test run never shows a notice on the real desktop
+    const notified = join(binDir, 'notified');
+    const ns = join(binDir, 'notify-send');
+    writeFileSync(ns, `#!/bin/sh\nprintf '%s\\n' "$@" >> '${notified}'\n`);
+    chmodSync(ns, 0o755);
     const cliBin = resolve(import.meta.dir, '../../bin/memex-cli.ts');
     const proc = Bun.spawn(['bun', cliBin, 'capture'], {
       env: {
@@ -278,6 +283,7 @@ test('M16: bin/memex-cli.ts capture reads real clipboard via wl-paste on PATH an
       surface: 'desktop',
       body: { url: 'https://example.org/from-clipboard', research: false },
     });
+    expect(readFileSync(notified, 'utf8')).toBe('memex\nstored item 7\n');
   } finally {
     srv.stop(true);
     rmSync(binDir, { recursive: true, force: true });
