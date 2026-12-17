@@ -42,6 +42,27 @@
 // IDEA adds its documents there as M36 suggestions (unticked), one equal to a rejected IDEA is dropped. Models,
 // own-notes places, excluded places and the most documents of a run are settings. Spend goes through the daily
 // limit and the run's ceiling, every call recorded as usage.
+//
+// Where a run's answers wait (CTO, 2026-12-16): steps 1 and 3 in `jobs` (steps idea-topics, idea-check, estimate_id
+// = run, the checked answer in `result` with its validity: instruction, model, text hash, list hash); the list of
+// step 2, the answers of step 4 and the phase in `idea_runs` (schema 16), one row per run.
+// - Privacy: the topics, quotes and names in those answers are shown to nobody but the run's owner in person, and
+//   only through `proposals`. Everywhere jobs, runs and estimates appear (trace, the runs of an item, status,
+//   estimates, the audit, logs, errors) a job of these steps shows its id, step, state and counts, never its result;
+//   a bus administrator sees no more than that.
+// - Another person's run: `suggest` answers only that a run is going (IdeaRunBusy, no numbers); `suggest-status`
+//   and `suggest-stop` answer not-found, the same as a wrong id.
+// - Names that go out: the joining call sees the names and sentences of the owner's IDEAs (rejected ones too), but
+//   an IDEA that has documents and none of them allowed for external models is left out of the call and compared
+//   by code only (its names).
+// - Step 3 checks each document against the new list and also the owner's final IDEAs and waiting suggestions, so
+//   a known IDEA gets its new documents and a second run makes no second suggestion; a pair already decided (an
+//   accepted or rejected row, also through a join) is left out.
+// - When a run is done, its `list` and `pairs` are emptied (only counts stay for the status). An item purged while
+//   a run is not done: its job rows go with it (purge removes every row with its item_id); if its topics already
+//   went into the run's list, the list and the run's step-3 answers are dropped and the run is stopped, because the
+//   list may carry its words; `suggest` then offers the run again, paying the joining and checking again, never
+//   step 1 of the other documents.
 
 /** The feed's scopes plus 2y and 5y, accepted everywhere a period is, marked so the feed's menu leaves them out. */
 export type IdeaPeriod = '1w' | '2w' | '1m' | '2m' | '3m' | '6m' | '9m' | '1y' | '2y' | '5y' | 'all';
@@ -82,7 +103,7 @@ export interface IdeaSuggestion {
   idea: { id: number; name: string };
   item: number; title: string | null; created_at: string;
   quote: string | null;             // the matched words in context, for a name hit; null for a vector hit
-  how: 'name' | 'vector' | 'model';
+  how: 'name' | 'vector' | 'model';     // model: added by an IDEAs run (M37) to a final IDEA; shown, unticked like the others
   score: number;                    // best first; nothing is ticked in advance
 }
 
@@ -144,7 +165,7 @@ export interface IdeaOps {
   /** Count and estimate, free. Opens the run as an estimate waiting for the go (items held, nothing sent). With a
    *  run already waiting, going, or stopped/capped before its end, answers that run instead: a stopped or capped
    *  run is offered again for what is left (`resumes`), its ceiling = spent + the estimate of what is left. */
-  suggest: { args: { action: 'suggest' }; answer: IdeaRunStatus };
+  suggest: { args: { action: 'suggest' }; answer: IdeaRunStatus | IdeaRunBusy };
   /** The owner's go for exactly the run counted (`run` from `suggest`); refused when it is not waiting. Only this
    *  starts an IDEAs run: the generic `confirm estimate <n> yes` refuses an IDEAs estimate (it would let a bus
    *  admin start a paid run that is a person's). */
@@ -160,8 +181,10 @@ export interface IdeaOps {
   /**
    * Decide several suggested IDEAs at once. All of one call or nothing: any refusal changes nothing, and the error
    * names ids only. Refused when an id is not a waiting suggestion of the caller, an item is not one of its
-   * documents or is no longer visible, a document of an accepted IDEA is in neither list, a name is taken (the
-   * holder's id), or the result would break a M36 rule (two levels, a join into a joined IDEA).
+   * documents, a document of an accepted IDEA is in neither list, a name is taken (the holder's id), or the result
+   * would break a M36 rule (two levels, a join into a joined IDEA). A document deleted, held or no longer visible
+   * since the page was opened is skipped and counted in `skipped` (never accepted), not a refusal; it must still
+   * be in one of the lists.
    * - accept: the IDEA becomes final (origin model, decided by the caller); `accept_items` become accepted pairs,
    *   `reject_items` rejected ones (remembered: the run never suggests them again for this IDEA). Optional `name`
    *   (the old one becomes another name), `meaning`, `parent` (a final IDEA, another IDEA accepted in this call, or
@@ -174,11 +197,14 @@ export interface IdeaOps {
    */
   decide: {
     args: { action: 'decide'; ideas: IdeaDecision[] };
-    answer: { accepted: IdeaBrief[]; joined: IdeaBrief[]; rejected: number[] };
+    answer: { accepted: IdeaBrief[]; joined: IdeaBrief[]; rejected: number[]; skipped: number };
   };
 }
 
 // ---- M37 types ----
+
+/** `suggest` while another person's run is going: no numbers, no ids. */
+export interface IdeaRunBusy { run: null; state: 'busy'; note: string }
 
 /** waiting: counted, the go not given; confirmed: going (see phase); done: suggestions stored; stopped and
  *  capped (the ceiling was reached) can go on; failed: a step could not finish (error says which, ids only);
@@ -204,9 +230,10 @@ export interface IdeaRunStatus {
   resumes?: true;                         // suggest: a stopped or capped run offered for what is left
   documents: { topics: { done: number; open: number; failed: number }; checking: { done: number; open: number; failed: number } };
   suggested?: number;                     // done: IDEAs stored as suggestions
-  added_to_final?: number;                // done: documents suggested under a final IDEA the list equalled (M36 suggestions)
+  added_to_final?: number;                // done: documents suggested under final IDEAs (M36 suggestions, how 'model', unticked)
   dropped?: Record<string, number>;       // done: what code removed, by reason (category, product tag, too long, rejected name, unknown number, …)
   error?: string;                         // failed: which step and why, ids only
+  join_call?: { input_chars: number; output_chars: number; seconds: number };   // measured, after the joining call
   reason?: string; confirm?: string;      // waiting: why it waits (as re-categorize) and the command for the go
   created_at: string | null; decided_at: string | null; finished_at: string | null;
 }
