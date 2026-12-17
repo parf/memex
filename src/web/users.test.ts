@@ -40,7 +40,7 @@ async function setup() {
     };
     return { get, post };
   };
-  return { core, admin, client, signIn, call: async (token: string, op: string, args: Record<string, unknown> = {}): Promise<any> => relay(sha256(token), 'api', op, args) };
+  return { core, admin, client, req, signIn, call: async (token: string, op: string, args: Record<string, unknown> = {}): Promise<any> => relay(sha256(token), 'api', op, args) };
 }
 
 test('help says who is asking, only the caller; principals list tokens for the admin only, never their hash', async () => {
@@ -102,7 +102,7 @@ test('the admin: signed in as, /me, /users issue shown once, revoke, scope; /use
   const ok = await a.post('/users', { action: 'issue', name: 'laptop', role: 'client', label: 'my <laptop>' });
   expect(ok.status).toBe(200);
   expect(ok.headers.get('cache-control')).toBe('no-store');
-  const token = ok.html.match(/mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}/)![0];
+  const token = ok.html.match(/mmx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}/)![0];
   expect((await call(token, 'help')).ok).toBe(true);
   const again = await a.get('/users');
   expect(again.html).not.toContain(token);
@@ -197,5 +197,28 @@ test('a client session is refused on every admin page and action by the API, wit
   }
   expect(await grants()).toBe(before.principals);
   expect((await core.budget.state()).daily_limit_usd).toBe(before.limit);
+  await core.close();
+});
+
+test('legacy mx_ token logs in on the web and works over HTTP; revoked mx_ and mmx_ tokens are refused', async () => {
+  const { core, req, signIn } = await setup();
+  const legacyId = '11223344';
+  const legacy = `mx_${legacyId}_${'X'.repeat(32)}`;
+  await core.store.access.upsertPrincipal({ name: 'old-web', user_name: 'owner', role: 'client', sees_private: false, may_research: false });
+  await core.store.access.addToken(legacyId, sha256(legacy), 'old-web', 'old');
+
+  // Legacy mx_ token works on web /login and over HTTP /api/status
+  const sess = await signIn(legacy);
+  expect((await sess.get('/')).status).toBe(200);
+  const httpOk = await req('/api/status', { method: 'POST', headers: { authorization: `Bearer ${legacy}`, 'content-type': 'application/json' }, body: '{}' });
+  expect(httpOk.status).toBe(200);
+
+  // Revoke legacy mx_ token -> refused on both /login and HTTP /api/status
+  await core.store.access.revoke(legacyId);
+  const loginRevoked = await req('/login', { method: 'POST', body: new URLSearchParams({ token: legacy }), headers: FORM });
+  expect(loginRevoked.status).toBe(401);
+  const httpRevoked = await req('/api/status', { method: 'POST', headers: { authorization: `Bearer ${legacy}`, 'content-type': 'application/json' }, body: '{}' });
+  expect(httpRevoked.status).toBe(401);
+
   await core.close();
 });

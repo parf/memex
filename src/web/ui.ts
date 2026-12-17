@@ -714,7 +714,7 @@ export class WebUi {
   private async login(req: Request, theme: ResolvedTheme = { pref: 'auto' }): Promise<Response> {
     const fd = await req.formData().catch(() => null);
     const token = String(fd?.get('token') ?? '').trim();
-    if (!/^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401, { version: this.version, hostname: this.host, theme });
+    if (!/^(?:mmx|mx)_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/.test(token)) return authPage('Sign in', '<div class="alert alert-danger" role="alert">That is not a memex token.</div>' + loginForm(), 401, { version: this.version, hostname: this.host, theme });
     const hash = sha256(token);
     const r = await this.relay(hash, 'web', 'help', {});
     if (!r.ok) return authPage('Sign in', '<div class="alert alert-danger" role="alert">Token refused.</div>' + loginForm(), 401, { version: this.version, hostname: this.host, theme });
@@ -742,7 +742,7 @@ function cookie(req: Request, name: string): string | null {
 }
 const redirect = (to: string, setCookie?: string) => new Response(null, { status: 303, headers: { location: to, ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
 const hidden = (f: string) => `<input type=hidden name=_f value="${f}">`;
-const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
+const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mmx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
 
 function safeLocalBack(raw: string | null | undefined, fallback: string): string {
   const clean = typeof raw === 'string' ? raw.split('#')[0] : '';

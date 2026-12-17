@@ -7,7 +7,7 @@
 import { McpServer, httpApi, offeredTools } from '../src/mcp/server.js';
 
 const token = process.env.MEMEX_TOKEN ?? '';
-if (!/^mx_[0-9a-f]{8}_/.test(token)) { process.stderr.write('memex-mcp: set MEMEX_TOKEN to this client\'s memex token\n'); process.exit(2); }
+if (!/^(?:mmx|mx)_[0-9a-f]{8}_/.test(token)) { process.stderr.write('memex-mcp: set MEMEX_TOKEN to this client\'s memex token\n'); process.exit(2); }
 let offered: string[];
 try { offered = offeredTools(process.env.MEMEX_MCP_TOOLS); }
 catch (e) { process.stderr.write(`memex-mcp: MEMEX_MCP_TOOLS: ${(e as Error).message}\n`); process.exit(2); }

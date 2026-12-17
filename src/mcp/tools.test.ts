@@ -63,4 +63,16 @@ test('bin/memex-mcp.ts reads MEMEX_MCP_TOOLS: it lists only those, and a bad nam
   expect(bad.code).toBe(2);
   expect(bad.err).toContain('MEMEX_MCP_TOOLS: unknown tool memex_token');
   expect(bad.answers).toEqual([]);
+
+  // Accepts both new mmx_ tokens and legacy mx_ tokens; rejects non-tokens
+  const runTok = async (tok: string) => {
+    const p = Bun.spawn(['bun', bin], { env: { PATH: process.env.PATH ?? '', MEMEX_TOKEN: tok, MEMEX_URL: 'http://127.0.0.1:9' }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n');
+    p.stdin.end();
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { code, err, out };
+  };
+  expect((await runTok(`mmx_${'a'.repeat(8)}_${'b'.repeat(32)}`)).code).toBe(0);
+  expect((await runTok(`mx_${'a'.repeat(8)}_${'b'.repeat(32)}`)).code).toBe(0);
+  expect((await runTok('not-a-token')).code).toBe(2);
 });

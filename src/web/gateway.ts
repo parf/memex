@@ -18,7 +18,7 @@ export interface GatewayOptions {
   title?: string;
 }
 
-const TOKEN = /^mx_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/;
+const TOKEN = /^(?:mmx|mx)_[0-9a-f]{8}_[A-Za-z0-9_-]{20,}$/;
 
 export function statusOf(r: ApiResult): number {
   if (r.ok) return 200;
