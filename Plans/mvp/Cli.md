@@ -4,7 +4,7 @@ Subsystem 11 of [the MVP plan](README.md). Decisions (№D…) and hypotheses (�
 
 ## Purpose
 
-The `memex` command: a first-class surface for people ([№D16](DECISIONS.md#D16)), the first surface that exists, and the place where setup and admin happen before the web surface can do them.
+The `mmx` command (`memex` is a working alias, [№D59](DECISIONS.md#D59)): a first-class surface for people ([№D16](DECISIONS.md#D16)), the first surface that exists, and the place where setup and admin happen before the web surface can do them.
 
 ## MVP slice
 
@@ -14,6 +14,17 @@ Proposed command names ([Glossary.md](Glossary.md#proposed-names)); names only, 
 - **Then, as the stages land:** add with the research option, and research; sources (list, add, test, pause, resume, sync); confirm (estimates, research suggestions, parked jobs, held-back items); purge; usage (spending, cost per item and per research run); trace (the whole story of one item, [№H55](DECISIONS.md#H55)).
 
 Everything goes through the API; the command never opens the database.
+
+Short forms ([№D59](DECISIONS.md#D59)), in the command only, not in the text commands over the bus:
+
+| Typed | Does |
+|---|---|
+| `mmx r <id, address or topic>` | research, with its flags |
+| `mmx <http(s) address>` | research of that page; quote it when it holds `&` or `?` |
+| `mmx "<topic with a space>"` | research of the topic |
+| `mmx s <words>` | search |
+| `mmx <unknown word> …` | an error with a hint; nothing is started |
+| `mmx` | the help |
 
 ## Already have
 

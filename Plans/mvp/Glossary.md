@@ -88,8 +88,8 @@ Names only, to be confirmed when built; no syntax is fixed here.
 
 | Where | Names |
 |---|---|
-| CLI | memex add (with a research option), research, search, show, sources (list, add, test, pause, resume, sync), confirm, purge, usage, status, trace |
-| MCP tools | memex_add, memex_research, memex_search, memex_get, memex_status |
+| CLI | mmx add (with a research option), research, search, show, sources (list, add, test, pause, resume, sync), confirm, purge, usage, status, trace |
+| MCP tools | mmx_add, mmx_research, mmx_search, mmx_get, mmx_status |
 | Web screens | Feed, Search, Item, Add, To confirm, Sources, Status |
 
 ## Two words to keep apart
