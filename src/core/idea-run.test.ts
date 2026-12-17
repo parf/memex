@@ -187,8 +187,9 @@ test('too many documents: refused before anything is opened or spent', async () 
   for (let i = 0; i < 3; i++) await x.doc(`D${i}`, 'hybrid search');
   const r: any = await suggest(x.store, { ...S, maxDocs: 2 }, owner);
   expect(r).toMatchObject({ run: null, state: 'too-many', items: 3, max_items: 2 });
-  expect(r.note).toContain('at most 2 documents');
-  expect(await x.store.ideaRuns.open()).toBeNull();
+  expect(r.reason).toContain('at most 2 documents');
+  expect(r).toMatchObject({ phase: null, calls: 0, cost_usd: 0, documents: { topics: { done: 0 } } });
+  expect(await x.store.ideaRuns.going()).toBeNull();
 });
 
 test('stopped and offered again: no document is paid twice; the ceiling counts what was spent', async () => {
@@ -368,7 +369,78 @@ test('the trial on a backup file: opened in memory, the file never written; coun
   expect(ran.proposals.proposals.map((p: any) => p.name)).toEqual(['hybrid search']);
   expect(JSON.parse(readFileSync(join(file, '..', 'out.json'), 'utf8')).status.state).toBe('done');
   expect(readFileSync(file).equals(before)).toBe(true);
-  expect(await x.store.ideaRuns.open()).toBeNull();                       // the store the backup came from: untouched
+  expect(await x.store.ideaRuns.going()).toBeNull();                       // the store the backup came from: untouched
   await expect(ideaTrial({ ...o, person: '#bus/agent' }, fake(x.log))).rejects.toThrow('a person');
   (await import('node:fs')).rmSync(join(file, '..'), { recursive: true, force: true });
+});
+
+test('a document that cannot be answered fails the step (no join on partial input); offered again it is asked again', async () => {
+  const x = await setup();
+  await x.doc('A', 'hybrid search one');
+  const b = await x.doc('B', 'hybrid search two');
+  const run = await start(x);
+  let bad = true;
+  const d = x.deps({ 'idea-topics': t => (bad && t.includes('two') ? 'no json here' : JSON.stringify({ topics: PHRASES.filter(p => t.toLowerCase().includes(p)) })) });
+  await x.drive(d);
+  const r = (await x.store.ideaRuns.get(run))!;
+  expect(r).toMatchObject({ state: 'failed', phase: 'topics', error: 'step topics: 1 document(s) could not be answered' });
+  expect(x.log.some(l => l.purpose === 'idea-join')).toBe(false);
+  bad = false;
+  expect(await suggest(x.store, S, owner)).toMatchObject({ run, resumes: true });
+  await x.store.ideaRuns.go(run, 'owner');
+  await x.drive(d);
+  expect((await x.store.ideaRuns.get(run))!.phase).toBe('done');
+  expect(x.log.filter(l => l.purpose === 'idea-topics' && l.text.includes('two')).length).toBe(3 + 1);   // 3 attempts, then once more
+  void b;
+});
+
+test('a job skipped at a stop (no answer) is asked again when the run goes on; held after the go: skipped, never sent', async () => {
+  const x = await setup();
+  const a = await x.doc('A', 'hybrid search one');
+  const b = await x.doc('B', 'hybrid search two');
+  const run = await start(x);
+  await x.store.db.query(`update jobs set state='done', result='{"skipped":"the IDEAs run is not going"}' where item_id=$1 and step='idea-topics'`, [a]);
+  await x.store.ideaRuns.stop(run, 'stopped', 'owner');
+  await suggest(x.store, S, owner);
+  expect((await x.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='idea-topics'`, [a])).rows[0].state).toBe('held');
+  await x.store.ideaRuns.go(run, 'owner');
+  await x.store.db.query(`update items set held=true where id=$1`, [b]);
+  await x.drive(x.deps());
+  expect(x.log.filter(l => l.purpose === 'idea-topics').map(l => l.text.includes('one'))).toEqual([true]);
+  expect((await x.store.db.query<{ result: any }>(`select result from jobs where item_id=$1 and step='idea-topics'`, [b])).rows[0].result).toEqual({ skipped: 'not allowed for an external model' });
+});
+
+test('a run that stopped does not keep another person waiting; stop on it again ends it, and suggest counts afresh', async () => {
+  const x = await setup();
+  await x.doc('A', 'hybrid search one');
+  const run = await start(x);
+  expect(await x.store.ideaRuns.stop(run, 'stopped', 'owner')).toBe(true);
+  await x.doc('K', 'hybrid search kim', { owner: 'kim' });
+  const k: any = await suggest(x.store, S, kim);
+  expect(k).toMatchObject({ state: 'waiting', items: 1 });
+  expect(await suggest(x.store, S, owner)).toMatchObject({ state: 'busy' });
+  await x.store.ideaRuns.stop(k.run, 'stopped', 'kim');
+  expect(await x.store.ideaRuns.end(run, 'owner')).toBe(true);
+  const fresh: any = await suggest(x.store, S, owner);
+  expect(fresh.run).not.toBe(run);
+  expect(fresh.resumes).toBeUndefined();
+});
+
+test('places: own notes and excluded folders by the path a folder item keeps', async () => {
+  const x = await setup();
+  const own = await x.doc('mine', 'hybrid search, mine', { key: 'root/x1' });
+  const plan = await x.doc('plan', 'hybrid search plan', { key: 'root/x2' });
+  await x.store.db.query(`update items set extra = extra || '{"path": "own/idea.md"}'::jsonb where id=$1`, [own]);
+  await x.store.db.query(`update items set extra = extra || '{"path": "plans/m.md"}'::jsonb where id=$1`, [plan]);
+  const s: any = await suggest(x.store, S, owner);
+  expect(s).toMatchObject({ items: 1, own_notes: 1, not_eligible: { 'excluded place': 1 } });
+});
+
+test('the joining call\'s own wait reaches the chat at the executor', async () => {
+  const { handleExecutorMessage } = await import('../bus/executor');
+  let waited: number | undefined;
+  const doors: any = { chat: async (_m: string, _s: string, _u: string, t?: number) => { waited = t; return { text: '{}', citations: [], cost: 0, model: 'm', messageId: 'x' }; } };
+  const r = await handleExecutorMessage('enrich', '#memex', doors, { from: '#memex', body: JSON.stringify({ idea_call: true, purpose: 'idea-join', model: 'm', instruction: { name: 'idea-join', version: 1, text: 'x' }, text: 'y', timeout_ms: 585000 }), message_id: 'q' }, 'e');
+  expect(JSON.parse(r!).ok).toBe(true);
+  expect(waited).toBe(585000);
 });

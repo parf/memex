@@ -251,7 +251,7 @@ export class Core {
 
   /** M37: a run's own call (joining, pairs) on the enrich executor; the core checks the answer, records the cost. */
   readonly ideaCall: ModelCall = async o => {
-    const r = await this.bus.call(this.s.enrich, JSON.stringify({ idea_call: true, purpose: o.purpose, model: o.model, instruction: o.instruction, text: o.text }), o.timeoutMs);
+    const r = await this.bus.call(this.s.enrich, JSON.stringify({ idea_call: true, purpose: o.purpose, model: o.model, instruction: o.instruction, text: o.text, timeout_ms: Math.max(10000, o.timeoutMs - 15000) }), o.timeoutMs);
     const d = JSON.parse(r.body);
     const usage = (d.usage ?? []).map((u: any) => ({ ...u, messageId: u.messageId ?? r.messageId }));
     if (!d.ok) {

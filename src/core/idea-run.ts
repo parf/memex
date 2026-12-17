@@ -9,7 +9,7 @@ import type { UsageEntry } from '../storage/usage.js';
 import { IDEA_PURPOSES, parsePlaces, type RunRow, type IdeaJobStep } from '../storage/idea-runs.js';
 import { normIdeaName } from '../storage/ideas.js';
 import { IDEA_TOPICS, IDEA_JOIN, IDEA_CHECK, IDEA_PAIRS, ESTIMATE_USD, id as instrId, type Instruction } from '../models/instructions.js';
-import { cut, InvalidModelOutput } from '../models/guard.js';
+import { cut, InvalidModelOutput, mayCallModel } from '../models/guard.js';
 import { loadCategories } from './categories.js';
 import { upTo, MIN_CEILING_USD } from './recategorize.js';
 import {
@@ -126,6 +126,10 @@ async function join(d: RunDeps, run: RunRow): Promise<Outcome> {
   const lines = docs.flatMap(x => ((answers.get(x.id)?.topics ?? []) as string[]).map(t => ({ topic: t, title: x.title, own: own.has(x.id) })));
   const known = await store.ideaRuns.known(run.owner);
   const out = known.filter(k => k.out);
+  if (!lines.length) {                                               // no document has a topic: nothing to join, no call
+    await store.ideaRuns.storeSuggestions(run, { proposals: [], add: [] }, { dropped: {} }, await store.ideaRuns.spent((await store.ideaRuns.get(run.run))!));
+    return 'done';
+  }
   const text = joinText(lines, out.map(k => ({ name: k.name, others: k.others, rejected: k.state === 'rejected' })), docs.length);
   const t0 = Date.now();
   const reply = await ownCall(d, run, 'idea-join', IDEA_JOIN, text);
@@ -210,11 +214,18 @@ const busy = new Set<number>();
  * the step-1 jobs all finished → the joining call; the step-3 jobs all finished → pairs and storing.
  */
 export async function advance(d: RunDeps): Promise<IdeaRunPhase | 'done' | null> {
-  const run = await d.store.ideaRuns.open();
+  const run = await d.store.ideaRuns.going();
   if (!run || run.state !== 'confirmed' || busy.has(run.run)) return null;
   busy.add(run.run);
   try {
-    const open = (step: string) => d.store.ideaRuns.jobCounts(run.run).then(r => r.filter(x => x.step === step && ['held', 'ready', 'running', 'waiting'].includes(x.state)).length > 0);
+    const open = async (step: string) => {
+      const r = (await d.store.ideaRuns.jobCounts(run.run)).filter(x => x.step === step);
+      if (r.some(x => ['held', 'ready', 'running', 'waiting'].includes(x.state))) return true;
+      const failed = r.filter(x => x.state === 'failed').reduce((a, x) => a + Number(x.n), 0);
+      // a document that could not be answered: the step stops here, it is not joined on partial input
+      if (failed) { await d.store.ideaRuns.stop(run.run, 'failed', 'memex', `step ${run.phase}: ${failed} document(s) could not be answered`); return true; }
+      return false;
+    };
     if (run.phase === 'topics') {
       if (await open('idea-topics')) return 'topics';
       await d.store.ideaRuns.setPhase(run.run, 'joining');
@@ -252,7 +263,7 @@ export async function runInline(d: RunDeps, parallel = 1): Promise<number> {
 }
 
 async function inlineLoop(d: RunDeps): Promise<number> {
-  const run = await d.store.ideaRuns.open();
+  const run = await d.store.ideaRuns.going();
   if (!run || run.state !== 'confirmed') return 0;
   let n = 0;
   for (;;) {
@@ -262,6 +273,7 @@ async function inlineLoop(d: RunDeps): Promise<number> {
     const item = await d.store.items.internal(job.item_id);
     const cur = await d.store.ideaRuns.get(run.run);
     if (!item || !cur || cur.state !== 'confirmed') { await d.store.jobs.fail(job.id, 'item or run gone', 0); continue; }
+    if (!mayCallModel(item).ok) { await d.store.jobs.finish(job.id, { skipped: 'not allowed for an external model' }); continue; }   // the worker's gate
     const c = await jobCeiling(d.store, job.id, job.step);
     if (c === 'capped') { await d.store.jobs.dropCapped(job.id); continue; }
     const ok = await d.store.usage.reserve(job.id, item.id, job.step, c.amount, d.limitUsd(), c.ceiling);
@@ -291,7 +303,7 @@ export async function statusOf(store: Store, s: IdeaRunSettings, run: RunRow, ex
     return { done: n(['done']), open: n(['held', 'ready', 'running', 'waiting']), failed: n(['failed', 'parked']) };
   };
   const done = run.phase === 'done';
-  const state: IdeaRunState = done ? 'done' : (STATES.includes(run.state as IdeaRunState) ? run.state as IdeaRunState : 'stopped');
+  const state: IdeaRunState = done ? 'done' : (STATES.includes(run.state as IdeaRunState) ? run.state as IdeaRunState : 'stopped');   // ended: stopped for good
   const res = run.result ?? {};
   return {
     run: run.run, state, phase: done ? null : run.phase as IdeaRunPhase, items: run.items.length, max_items: s.maxDocs,
@@ -307,13 +319,24 @@ export async function statusOf(store: Store, s: IdeaRunSettings, run: RunRow, ex
   };
 }
 
-/** `suggest`: the run going on, offered again, or a new one counted and held (nothing sent). */
-export async function suggest(store: Store, s: IdeaRunSettings, p: Principal): Promise<IdeaRunStatus | IdeaRunBusy | { run: null; state: 'nothing' | 'too-many'; items: number; max_items: number; not_eligible: Record<string, number>; note?: string }> {
-  const open = await store.ideaRuns.open();
-  if (open && open.owner !== p.user) return { run: null, state: 'busy', note: 'another person\'s IDEAs run is going: try later' };
+/** nothing and too-many: the status's shape, nothing opened. */
+const empty = (s: IdeaRunSettings, state: 'nothing' | 'too-many', items: number, not_eligible: Record<string, number>, own: number, reason?: string): IdeaRunStatus => ({
+  run: null, state, phase: null, items, max_items: s.maxDocs, not_eligible, own_notes: own, calls: 0, cost_usd: 0, cost_label: upTo(0), spent_usd: 0,
+  documents: { topics: { done: 0, open: 0, failed: 0 }, checking: { done: 0, open: 0, failed: 0 } }, ...(reason ? { reason } : {}),
+  created_at: null, decided_at: null, finished_at: null,
+});
+
+/**
+ * `suggest`: the run going on, the owner's run that stopped before its end offered again for what is left, or a
+ * new one counted and held (nothing sent). Another person's going run: busy, no numbers.
+ */
+export async function suggest(store: Store, s: IdeaRunSettings, p: Principal): Promise<IdeaRunStatus | IdeaRunBusy> {
+  const going = await store.ideaRuns.going();
+  if (going && going.owner !== p.user) return { run: null, state: 'busy', note: 'another person\'s IDEAs run is going: try later' };
+  if (going) return statusOf(store, s, going);
   const exclude = parsePlaces(s.exclude), ownPlaces = parsePlaces(s.ownPlaces);
+  const open = await store.ideaRuns.unfinished(p.user);
   if (open) {
-    if (open.state === 'waiting' || open.state === 'confirmed') return statusOf(store, s, open);
     // stopped, capped or failed: what is left, the ceiling = spent + the rest
     const answered = open.phase === 'topics' ? await store.ideaRuns.answers(open.run, 'idea-topics')
       : open.phase === 'checking' ? await store.ideaRuns.answers(open.run, 'idea-check') : new Map();
@@ -332,10 +355,9 @@ export async function suggest(store: Store, s: IdeaRunSettings, p: Principal): P
     return statusOf(store, s, (await store.ideaRuns.get(open.run))!, { resumes: true });
   }
   const el = await store.ideaRuns.eligible(p, exclude, ownPlaces);
-  const base = { run: null, items: el.ids.length, max_items: s.maxDocs, not_eligible: el.not_eligible };
-  if (!el.ids.length) return { ...base, state: 'nothing' };
-  if (el.ids.length > s.maxDocs) return { ...base, state: 'too-many',
-    note: `IDEAs from ${el.ids.length} documents need more than one joining call, which memex cannot do yet: at most ${s.maxDocs} documents take part (setting idea_run_max_docs). Nothing was started or spent.` };
+  if (!el.ids.length) return empty(s, 'nothing', 0, el.not_eligible, 0);
+  if (el.ids.length > s.maxDocs) return empty(s, 'too-many', el.ids.length, el.not_eligible, el.own.length,
+    `IDEAs from ${el.ids.length} documents need more than one joining call, which memex cannot do yet: at most ${s.maxDocs} documents take part (setting idea_run_max_docs). Nothing was started or spent.`);
   const est = estimate(el.ids.length, (await store.ideaRuns.known(p.user)).length);
   const run = await store.ideaRuns.create(p, el.ids, el.own, est.calls, est.cost, topicsKey(s));
   return statusOf(store, s, (await store.ideaRuns.get(run))!, { not_eligible: el.not_eligible });

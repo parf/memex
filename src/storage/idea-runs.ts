@@ -102,10 +102,23 @@ export class IdeaRuns {
     return (await this.db.query<RunRow>(`select ${ROW} from idea_runs r join estimates e on e.id = r.run where r.run = $1`, [run])).rows[0] ?? null;
   }
 
-  /** The run that is not finished (waiting, going, stopped, capped or failed), of any owner: one at a time. */
-  async open(): Promise<RunRow | null> {
+  /** The run that is going (waiting for its go, or confirmed), of any owner: one at a time. */
+  async going(): Promise<RunRow | null> {
     return (await this.db.query<RunRow>(`select ${ROW} from idea_runs r join estimates e on e.id = r.run
-      where r.phase <> 'done' and e.state <> 'declined' order by r.run desc limit 1`)).rows[0] ?? null;
+      where r.phase <> 'done' and e.state in ('waiting','confirmed') order by r.run desc limit 1`)).rows[0] ?? null;
+  }
+
+  /** The owner's run that stopped before its end (stopped, capped, failed): offered again until it is ended. */
+  async unfinished(owner: string): Promise<RunRow | null> {
+    return (await this.db.query<RunRow>(`select ${ROW} from idea_runs r join estimates e on e.id = r.run
+      where r.owner = $1 and r.phase <> 'done' and e.state in ('stopped','capped','failed') order by r.run desc limit 1`, [owner])).rows[0] ?? null;
+  }
+
+  /** End a stopped, capped or failed run for good: it is not offered again; its paid answers stay valid for a new run. */
+  async end(run: number, by: string): Promise<boolean> {
+    const r = await this.db.query(`update estimates set state='ended', decided_by=coalesce(decided_by, $2) where id=$1 and source=$3 and state in ('stopped','capped','failed')`,
+      [run, by, IDEA_RUN_SOURCE]);
+    return (r.affectedRows ?? 0) > 0;
   }
 
   async latest(owner: string): Promise<RunRow | null> {
@@ -141,7 +154,7 @@ export class IdeaRuns {
         estimate_id = $1, attempts = case when jobs.state = 'running' then jobs.attempts else 0 end, run_after = now(),
         error = null, wait_reason = null, updated_at = now(),
         result = case when jobs.state = 'running' then jsonb_build_object('rerun', true) else null end
-      where not (jobs.estimate_id is not distinct from $1 and jobs.state = 'done')`, [run, items, step]);
+      where not (jobs.estimate_id is not distinct from $1 and jobs.state = 'done' and jobs.result ? 'key')`, [run, items, step]);
   }
 
   /** Step 3's jobs, after the list: ready at once (the run is going). */

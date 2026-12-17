@@ -116,7 +116,8 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
 async function ideaChat(d: Doors, purpose: string, p: any): Promise<{ text: string; model: string; usage: unknown[] }> {
   if (typeof p?.text !== 'string' || !p.instruction?.text) throw new Error('an IDEAs call needs a text and an instruction');
   const model = typeof p.model === 'string' && p.model ? p.model : 'default';
-  const r = await d.chat(model, String(p.instruction.text), p.text);
+  const wait = Number.isFinite(p.timeout_ms) && p.timeout_ms > 0 ? Math.min(Number(p.timeout_ms), 900000) : undefined;
+  const r = await d.chat(model, String(p.instruction.text), p.text, wait);
   const instr = `${p.instruction.name ?? purpose}@${p.instruction.version ?? 1}`;
   return { text: r.text, model: r.model, usage: [{ purpose, model: r.model, cost: r.cost, inputChars: p.text.length, cut: Boolean(p.cut), messageId: r.messageId, instruction: instr }] };
 }
@@ -164,7 +165,7 @@ export const isLinearIssue = (url: string) => /^https:\/\/linear\.app\/[^/]+\/is
 export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'> & Partial<Pick<Settings, 'linear'>>): Doors {
   return {
     decide: (model, state, questions) => decide(bus, s.ai, model, state, questions),
-    chat: (model, system, user) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }]),
+    chat: (model, system, user, timeoutMs) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs),
     embed: (model, input) => embed(bus, s.ai, model, input),
     async fetch(url, cond) {
       if (s.linear && isLinearIssue(url)) {

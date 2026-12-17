@@ -1147,8 +1147,8 @@ export class Api {
     if (action === 'suggest-status') {
       const id = num(a, 'run', false);
       if (id !== undefined) return ideaRunStatus(store, settings, await mine(id));
-      const open = await store.ideaRuns.open();
-      const r = open && open.owner === p.user ? open : await store.ideaRuns.latest(p.user);
+      const going = await store.ideaRuns.going();
+      const r = going && going.owner === p.user ? going : await store.ideaRuns.latest(p.user);
       if (!r) throw new Bad('not-found', 'no IDEAs run');
       return ideaRunStatus(store, settings, r);
     }
@@ -1157,8 +1157,9 @@ export class Api {
       if (r.state !== 'waiting') throw new Bad('bad-request', `IDEAs run ${r.run} is ${r.phase === 'done' ? 'done' : r.state}: count again with suggest`);
       if (!(await store.ideaRuns.go(r.run, p.name))) throw new Bad('bad-request', `IDEAs run ${r.run} is not waiting`);
       this.d.wake?.();
-    } else if (!(await store.ideaRuns.stop(r.run, 'stopped', p.name))) {
-      throw new Bad('bad-request', `IDEAs run ${r.run} is ${r.phase === 'done' ? 'done' : r.state}: nothing to stop`);
+    } else if (!(await store.ideaRuns.stop(r.run, 'stopped', p.name)) && !(await store.ideaRuns.end(r.run, p.name))) {
+      // stop on a run that already stopped before its end ends it for good: the next suggest counts afresh
+      throw new Bad('bad-request', `IDEAs run ${r.run} is ${r.phase === 'done' ? 'done' : 'ended'}: nothing to stop`);
     }
     return ideaRunStatus(store, settings, (await store.ideaRuns.get(r.run))!);
   }

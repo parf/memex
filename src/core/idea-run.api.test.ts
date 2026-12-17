@@ -118,6 +118,18 @@ test('decide: several at once, accepted and rejected documents, reject remembere
   void d1; void d2;
 });
 
+test('decide: a document deleted since the page was read is skipped, not a refusal; an item that never was a document refuses', async () => {
+  const x = await setup();
+  const a = await x.doc('A', 'zebra caching one'), b = await x.doc('B', 'zebra caching two'), c = await x.doc('C', 'zebra caching three');
+  const other = await x.doc('O', 'nothing here');
+  const { by } = await x.fullRun();
+  const z = by['zebra caching'].id;
+  expect((await x.fail(owner, 'idea', { action: 'decide', ideas: [{ id: z, verdict: 'accept', accept_items: [a, b, c, other] }] })).message).toBe(`item ${other} is not a document of IDEA ${z}`);
+  await x.store.items.purge(c);
+  const r = await x.call(owner, 'idea', { action: 'decide', ideas: [{ id: z, verdict: 'accept', accept_items: [a, b, c] }] });
+  expect(r).toMatchObject({ skipped: 1, accepted: [{ id: z, count: 2 }] });
+});
+
 test('decide is all or nothing: one bad decision changes nothing; a document in neither list refuses; errors carry ids only', async () => {
   const x = await setup();
   const a = await x.doc('A', 'zebra caching one'), b = await x.doc('B', 'zebra caching two');

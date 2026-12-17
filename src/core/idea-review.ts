@@ -75,11 +75,16 @@ export async function decide(store: Store, p: Principal, raw: unknown): Promise<
     if (d.verdict === 'reject') { plans.push({ id: d.id, verdict: 'reject', accept: [], reject: [] }); continue; }
     const docs = new Set(row.docs.map(x => x.item));
     const acc = ids(d.accept_items, 'accept_items'), rej = ids(d.reject_items, 'reject_items');
-    for (const x of [...acc, ...rej]) if (!docs.has(x)) throw new IdeaRefused('bad-request', `item ${x} is not a document of IDEA ${d.id}`);
+    // an id that is no document now: skipped if the item is gone or hidden since the page was read, else refused
+    const gone = [...acc, ...rej].filter(x => !docs.has(x));
+    if (gone.length) {
+      const still = await store.ideaReview.seen(p, gone);
+      for (const x of gone) if (still.has(x)) throw new IdeaRefused('bad-request', `item ${x} is not a document of IDEA ${d.id}`);
+    }
     for (const x of acc) if (rej.includes(x)) throw new IdeaRefused('bad-request', `item ${x} of IDEA ${d.id} is in both lists`);
     for (const x of docs) if (!acc.includes(x) && !rej.includes(x)) throw new IdeaRefused('bad-request', `item ${x} of IDEA ${d.id} is in neither list`);
     const visible = (x: number) => { const it = seen.get(x); return Boolean(it && !it.held); };
-    const plan: DecidePlan = { id: d.id, verdict: d.verdict, accept: acc.filter(visible), reject: rej.filter(visible) };
+    const plan: DecidePlan = { id: d.id, verdict: d.verdict, accept: acc.filter(x => docs.has(x) && visible(x)), reject: rej.filter(x => docs.has(x) && visible(x)) };
     skipped += acc.length + rej.length - plan.accept.length - plan.reject.length;
     if (d.name !== undefined) plan.name = cleanName(d.name);
     if (d.meaning !== undefined) plan.meaning = cleanMeaning(d.meaning);
