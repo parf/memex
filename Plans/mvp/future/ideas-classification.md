@@ -73,12 +73,51 @@ For memex:
 - Regular review of everything. It is not done in practice; ask only about what is used.
 - Scores for people by how much they share.
 
-## First test
+## Personal first <a id="cls-11"></a>
 
-Label the same 199 items by kind and look at the spread. It is useful if no kind holds more than a third, and parf agrees with at least 8 of 10 in a sample. No code change.
+parf, 2026-12-16: **"focus on personal"**. The company ideas above wait.
+
+For one person the useful question is not "what is this document?" but **"when will I come back to it?"**
+
+| Moment | He comes back to | What memex should show |
+| --- | --- | --- |
+| **choose** | pick a tool or an option | the alternatives side by side, and what he decided last time |
+| **do** | carry out work | steps, open points |
+| **look up** | check a fact | the fact itself, and its age |
+| **learn** | study a subject | an order to read in |
+| **think** | develop his own idea | his earlier notes, and what others wrote since |
+| **record** | recall what happened | nothing, unless asked |
+
+### Test, 2026-12-16
+
+The same 199 pages, labelled twice by a small model from the title and the first 900 characters. Cost $0.02, no code changed. parf has not checked the labels.
+
+| Axis | Largest value | Second | Same label in both runs |
+| --- | --- | --- | --- |
+| Category today | software, 70% | ai, 29% | |
+| Kind | reference, 33% | review, 24% | 89% |
+| Moment | choose, 34% | do, 30% | 81% |
+
+Without the pages of memex's own plan (136 left), the largest are reference at 43% and choose at 46%. So both axes divide better than the category, but not evenly. "Reference" and "review" are often mixed up: tool pages were put in both.
+
+What it shows about this base:
+
+- **Almost half of it is for choosing** (63 of 136), but **only one page is mainly a decision.** There is much research, and the outcome is seldom a thing of its own.
+- **His own thoughts are 7 of 136.** All seven were found correctly by the look of their titles. They are easily lost among the tool pages, and they are the best source of [IDEAs](Idea.md).
+
+### Ideas for personal use, in order
+
+1. <a id="cls-12"></a>**The outcome of a choice.** On a page for choosing, one click: using it, tried, rejected, later, and one line why. Next time memex starts with "you looked at this in November and rejected it because …".
+2. <a id="cls-13"></a>**My thoughts apart.** A place with only his own ideas. They are never outranked by saved pages, and new material that touches one is shown there.
+3. <a id="cls-14"></a>**Moment as a filter.** Choose, do, look up, learn, think. Set by the model, changed by a click. Kind stays inside, as a help for ranking.
+4. <a id="cls-15"></a>**"Why I saved it".** One optional line when saving ([cls-7](#cls-7)). It is the best hint for the moment.
+5. <a id="cls-16"></a>**Compare.** From several pages for choosing on one subject, a table of options. Written on request, with sources.
+6. <a id="cls-17"></a>**Comes back by itself.** When he saves or searches something, memex shows at most one old item that fits. No daily list of reminders.
+7. <a id="cls-18"></a>**Quiet ageing.** "Later" with no movement for half a year goes to the archive, still found by search.
 
 ## Questions for parf
 
-- ❓ **cls-q1** Which comes first: personal use, or the company? Suggestion: kind of knowledge first, because both need it.
-- ❓ **cls-q2** Is the list of kinds right? Anything missing for your company?
-- ❓ **cls-q3** May memex look for decisions in company chats and offer them to the team, or only to you? Suggestion: only to those who were in that chat.
+- ✅ **cls-q1** Personal or company first? Personal (2026-12-16).
+- ❓ **cls-q2** Are the six moments right for you?
+- ❓ **cls-q3** For later: who may see decisions found in company chats? Suggestion: only those who were in that chat.
+- ❓ **cls-q4** Build the outcome of a choice ([cls-12](#cls-12)) first? Suggestion: yes. It needs no model, and covers the largest group.
