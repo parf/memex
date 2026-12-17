@@ -7,6 +7,8 @@ import { IdeaNameTaken, normIdeaName, type IdeaRow, type NameRow } from '../stor
 import { facetWhere, type ListOptions } from '../storage/items.js';
 import type { IdeaBrief, IdeaDocument, IdeaSuggestion, IdeaPeriod } from './ideas-api.js';
 import { scopeDays } from './scope.js';
+import { shows, plainOfMarkdown } from './shown.js';
+import { shouldRenderMarkdown } from '../web/markdown.js';
 import { DEFAULT_WEIGHTS } from '../search/search.js';
 
 export class IdeaRefused extends Error {
@@ -18,10 +20,8 @@ export const isPerson = (p: Principal) => p.role === 'admin' && !p.name.startsWi
 
 export const MAX_NAME = 120, MAX_MEANING = 400, MAX_QUOTE = 600, MATCH_CAP = 50;
 
-const flat = (s: string) => s.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
-
-/** Does the item's text (title and the masked body the owner sees) still have the quote, whitespace and case aside? */
-export const textHas = (title: string, body: string, quote: string) => flat(`${title}\n${body}`).includes(flat(quote));
+/** The quote rule (saving and reading): the item still shows it, in the text the owner sees (core/shown.ts). */
+export { shows } from './shown.js';
 
 /** A name as a whole phrase, case aside, whitespace runs as any whitespace: a Postgres regular expression. */
 export function phrasePattern(name: string): string {
@@ -139,7 +139,7 @@ export class IdeaService {
     return {
       idea,
       documents: docs.map(d => {
-        const keep = d.quote && !d.held && textHas(d.title, d.body, d.quote);
+        const keep = d.quote && !d.held && shows(d, d.quote);
         return {
           item: d.item, title: d.held ? null : d.title, kind: d.kind, created_at: d.created_at,
           quote: keep ? d.quote : null, ...(d.quote && !d.held && !keep ? { quote_changed: true as const } : {}),
@@ -161,7 +161,7 @@ export class IdeaService {
     if (typeof quote !== 'string') throw new IdeaRefused('bad-request', 'quote is text');
     const q = quote.replace(/\s+/g, ' ').trim();
     if (q.length > MAX_QUOTE) throw new IdeaRefused('bad-request', `quote is at most ${MAX_QUOTE} characters`);
-    if (it.held || !textHas(it.title, it.body, q)) throw new IdeaRefused('bad-request', `the quote is not in the text of item ${it.id}`);
+    if (it.held || !shows(it, q)) throw new IdeaRefused('bad-request', `the quote is not in the text of item ${it.id}`);
     return { item: it.id, quote: q };
   }
 
@@ -311,7 +311,9 @@ export class IdeaService {
         const times = Math.min(10, (text.toLowerCase().match(new RegExp(normIdeaName(name).replace(/[\\.^$|?*+()[\]{}]/g, '\\$&').replace(/ /g, '\\s+'), 'g')) ?? []).length);
         const score = 1 + times / 10;
         const cur = found.get(h.id);
-        if (!cur || cur.score < score) found.set(h.id, { score, how: 'name', quote: around(h.body, name) ?? around(h.title, name) });
+        // the words around the hit as the owner sees them (a Markdown page without its marks)
+        const seen = shouldRenderMarkdown({ kind: h.kind, source_key: h.source_key, title: h.title }) ? plainOfMarkdown(h.body) : h.body;
+        if (!cur || cur.score < score) found.set(h.id, { score, how: 'name', quote: around(seen, name) ?? around(h.title, name) });
       }
     }
     for (const doc of accepted.slice(0, 20)) {
@@ -336,7 +338,7 @@ export class IdeaService {
     return {
       total: r.total,
       suggestions: r.rows.map(s => {
-        const keep = s.quote && !s.held && textHas(s.title, s.body, s.quote.replace(/^…|…$/g, ''));
+        const keep = s.quote && !s.held && shows(s, s.quote.replace(/^…|…$/g, ''));
         return { idea: { id: s.idea, name: s.name }, item: s.item, title: s.held ? null : s.title, created_at: s.created_at,
           quote: keep ? s.quote : null, how: s.how as 'name' | 'vector' | 'model', score: s.score ?? 0 };
       }),
