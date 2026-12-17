@@ -14,7 +14,7 @@ export function shownResult(step: string, result: any): unknown {
   if (!PRIVATE_RESULT.has(step)) return result;
   if (!result || typeof result !== 'object') return null;
   if ('skipped' in result) return { skipped: true };
-  return { count: Array.isArray(result.topics) ? result.topics.length : 0 };
+  return { count: Array.isArray(result.topics) ? result.topics.length : Number(result.count ?? 0) };
 }
 
 export class Jobs {
