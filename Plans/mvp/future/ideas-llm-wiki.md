@@ -67,11 +67,6 @@ This belongs with the weekly "what changed" ([lab-3](ideas-memex-lab.md#lab-3)):
 - **An editor and a desktop app.** The wiki and its tools do this.
 - **memex writing the wiki directly.** Two writers on the same files need merging and repair. One agent owns the wiki; memex supplies it.
 
-## The two lists together
+## Order
 
-1. Clean page text ([wiki-1](#wiki-1), [lab-12](ideas-memex-lab.md#lab-12)): small, and everything after it gains.
-2. Written answers with sources, and their measurement ([lab-1](ideas-memex-lab.md#lab-1), [lab-2](ideas-memex-lab.md#lab-2)).
-3. Keep good answers ([wiki-3](#wiki-3)).
-4. One page per subject ([wiki-2](#wiki-2)).
-5. Weekly "what changed" with the monthly check ([lab-3](ideas-memex-lab.md#lab-3), [wiki-5](#wiki-5)).
-6. The hand-off to the wiki ([wiki-4](#wiki-4)), after parf's answers.
+One order for all three lists is at the end of [ideas-gbrain.md](ideas-gbrain.md#one-order-for-all-three-lists). The timeline in idea 2 is worked out there ([gb-1](ideas-gbrain.md#gb-1)).
