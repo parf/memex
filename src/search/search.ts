@@ -205,24 +205,4 @@ export async function similar(store: Store, p: Principal, id: number, k = 10): P
   return out;
 }
 
-// ---- the golden set (H49): queries with their expected hits, scored on every change ----
-
-export interface GoldenQuery { q: string; expect: string[] }   // expected: source keys (stable across databases)
-export interface GoldenScore { queries: number; recallAt10: number; mrr: number; misses: string[] }
-
-export async function scoreGolden(store: Store, p: Principal, set: GoldenQuery[], embed?: EmbedQuery | null): Promise<GoldenScore> {
-  let recall = 0, mrr = 0;
-  const misses: string[] = [];
-  for (const g of set) {
-    const hits = await search(store, p, g.q, { limit: 10 }, embed);
-    const keys: string[] = [];
-    for (const h of hits) keys.push((await store.items.internal(h.id))!.source_key);
-    const found = g.expect.filter(k => keys.includes(k)).length;
-    recall += g.expect.length ? found / g.expect.length : 1;
-    const first = keys.findIndex(k => g.expect.includes(k));
-    mrr += first >= 0 ? 1 / (first + 1) : 0;
-    if (first < 0) misses.push(g.q);
-  }
-  const n = set.length || 1;
-  return { queries: set.length, recallAt10: Math.round((recall / n) * 1000) / 1000, mrr: Math.round((mrr / n) * 1000) / 1000, misses };
-}
+// the golden set (H49) is scored in core/golden.ts through search() below

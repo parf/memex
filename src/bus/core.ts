@@ -104,7 +104,8 @@ export class Core {
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
-      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep, alert: (k, d) => this.alert(k, d),
+      embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories,
+      goldenTriage: { call: this.goldenTriage, triageModel: s.triageModel, maxModelChars: s.maxModelChars, unclearBelow: s.unclearBelow }, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep, alert: (k, d) => this.alert(k, d),
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       io: this.io,
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
@@ -121,6 +122,9 @@ export class Core {
   }
 
   async init(): Promise<void> {
+    // a golden run cut off by a stop ends interrupted, its partial result kept; it never resumes by itself
+    const cut = await this.store.golden.interruptRunning();
+    if (cut) this.log(`golden: ${cut} run(s) left going by a stop marked interrupted`);
     const kept = Number(await this.store.getMeta('daily_usd'));
     if (await this.store.getMeta('daily_usd') !== null && Number.isFinite(kept)) this.limitUsd = kept;
     await this.connectors.ensureSource('note', 'note', this.s.owner);
@@ -223,6 +227,17 @@ export class Core {
     for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
     if (!d.ok) throw new Error(String(d.error ?? 'suggest failed'));
     return { text: String(d.text ?? ''), model: String(d.model ?? this.s.textModel), cost };
+  };
+
+  /** The golden set's triage call (H49): one made-up item through the triage executor; nothing stored, its cost recorded. */
+  readonly goldenTriage = async (payload: unknown) => {
+    const r = await this.bus.call(this.s.triage, JSON.stringify({ golden_triage: true, payload }), 60000);
+    const d = JSON.parse(r.body);
+    let cost = 0;
+    for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
+    // a failed answer may still have cost money: the cost goes with the error, so the run counts it
+    if (!d.ok) throw Object.assign(new Error(String(d.error ?? 'golden triage failed')), { cost });
+    return { result: d.result, cost };
   };
 
   /** A message in #memex's inbox: a schedule firing, or a command. The returned text is the answer. */
@@ -527,6 +542,7 @@ export class Core {
   async close(): Promise<void> {
     this.closing = true;
     this.worker.stop();
+    this.api.stopGolden();   // a golden items run makes no new call and writes nothing more
     await this.connectors.stopDrains();
     if (this.mailSubTask) await this.mailSubTask.catch(() => {});
     await this.store.close();

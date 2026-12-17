@@ -11,7 +11,8 @@ import type { ListOptions } from '../storage/items.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, feed, similar, scoreGolden, type EmbedQuery, type GoldenQuery } from '../search/search.js';
+import { search, feed, similar, type EmbedQuery } from '../search/search.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
@@ -55,6 +56,8 @@ export interface ApiDeps {
   recategorizePack?: number;
   /** M31: one chat call for category proposals, through the enrich executor; records its usage. */
   suggestCategories?: (input: string) => Promise<{ text: string; model: string; cost: number }>;
+  /** The golden set's triage calls (H49): the core's triage executor; absent on surfaces without it. */
+  goldenTriage?: TriageDoor;
   /** New work was written: the worker should look now. */
   wake?: () => void;
   /** Chat merge window in minutes for draining paused chat deliveries (M6). */
@@ -545,11 +548,7 @@ export class Api {
           throw new Bad('failed', msg);
         }
       }
-      case 'golden': {
-        const set = a.set as GoldenQuery[];
-        if (!Array.isArray(set) || !set.every(g => g && typeof g.q === 'string' && Array.isArray(g.expect))) throw new Bad('bad-request', 'set is [{q, expect:[source keys]}]');
-        return scoreGolden(store, p, set, this.embedFor(p));
-      }
+      case 'golden': return this.golden(p, a);
       case 'categories': {
         const previewYaml = str(a, 'preview', false);
         if (previewYaml !== undefined) {
@@ -934,6 +933,78 @@ export class Api {
   private embedFor(p: Principal): EmbedQuery | null {
     const e = this.d.embedQuery;
     return e ? (q: string) => e(q, p.name) : null;
+  }
+
+  /** The golden items run going in this process, if any (tests wait on it; a restart marks it interrupted). */
+  goldenRun: Promise<unknown> = Promise.resolve();
+  private goldenBusy = false;
+  private goldenStop: AbortController | null = null;
+
+  /** A shutdown: the items run going makes no new call and writes nothing more; it stays running in the table,
+   *  and the next start marks it interrupted with its partial result. */
+  stopGolden(): void { this.goldenStop?.abort(); }
+
+  /**
+   * The golden sets (H49): `history`, or a run of an items or search set. Without go: the calls and the estimate,
+   * nothing run. With go: one run at a time, recorded; an items run goes on in the background (the answer is its
+   * run id), a search run answers its score. Nothing of a search set (queries, expected keys) is kept or answered.
+   */
+  private async golden(p: Principal, a: Record<string, unknown>) {
+    const { store, budget } = this.d;
+    const action = str(a, 'action', false) ?? (a.set !== undefined ? 'run' : 'history');
+    if (action === 'history') {
+      const kind = str(a, 'kind', false);
+      if (kind && kind !== 'items' && kind !== 'search') throw new Bad('bad-request', 'kind is items or search');
+      return { runs: await store.golden.history(num(a, 'limit', false) ?? 20, kind as 'items' | 'search' | undefined) };
+    }
+    if (action !== 'run') throw new Bad('bad-request', 'action is run or history');
+    if (a.set === undefined && a.file !== undefined) throw new Bad('bad-request', 'a golden run takes its set from a file: start it with the memex command (memex golden items|search <file>)');
+    const kind = str(a, 'kind', false) ?? 'search';
+    if (kind !== 'items' && kind !== 'search') throw new Bad('bad-request', 'kind is items or search');
+    let items, queries;
+    try { if (kind === 'items') items = itemSet(a.set); else queries = querySet(a.set); }
+    catch (e) { throw new Bad('bad-request', (e as Error).message); }
+    const est = items ? itemsEstimate(items) : searchEstimate(queries!);
+    const name = (items ?? queries)!.name;
+    const hash = setHash(items ? items.items : queries!.queries);
+    const base = { kind, set: name, set_hash: hash.slice(0, 16), cases: est.calls, calls: est.calls, estimate_usd: est.estimate_usd, cost_label: upTo(est.estimate_usd) };
+    const door = this.d.goldenTriage;
+    if (items && !door) throw new Bad('failed', 'golden items needs the triage executor: run it through the core');
+    if (!bool(a, 'go')) return { go: false, ...base, left_today_usd: (await budget.state()).left_usd };
+    if (this.goldenBusy) throw new Bad('bad-request', 'a golden run is going; see golden history');
+    this.goldenBusy = true;  // taken before any await: two starts at the same moment cannot both pass
+    let handedOff = false;   // an items run clears goldenBusy itself when it ends
+    try {
+      const going = await store.golden.running();
+      if (going) throw new Bad('bad-request', `golden run ${going} is going; see golden history`);
+      if (items) {
+        const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: door!.triageModel, instruction: triageInstruction(), weights: null, by: p.name });
+        const stop = this.goldenStop = new AbortController();
+        // never rejects: after a shutdown the database may be closed under it, and nothing is left to write
+        this.goldenRun = runItems(store, run, items, door!, async () => (await budget.state()).left_usd, stop.signal)
+          .catch(async e => {
+            if (stop.signal.aborted) return;
+            this.d.log?.(`golden run ${run}: ${String((e as Error).message).slice(0, 160)}`);
+            await store.golden.finish(run, 'incomplete', 'the run failed');
+          })
+          .catch(() => {})
+          .finally(() => { this.goldenBusy = false; if (this.goldenStop === stop) this.goldenStop = null; });
+        handedOff = true;
+        return { go: true, run, state: 'running', ...base, see: 'golden history' };
+      }
+      const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null, weights: searchWeights(), by: p.name });
+      const started = (await store.golden.get(run))!.started_at;
+      try {
+        const r = await runSearch(store, p, queries!, this.embedFor(p), async () => (await budget.state()).left_usd);
+        await store.golden.progress(run, r.scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
+        await store.golden.setModel(run, r.model);
+        await store.golden.finish(run, r.stop ? 'incomplete' : 'complete', r.stop);
+      } catch (e) {
+        await store.golden.finish(run, 'incomplete', 'the run failed');
+        throw e;
+      }
+      return store.golden.get(run);
+    } finally { if (!handedOff) this.goldenBusy = false; }
   }
 
   private async agentOp(p: Principal, a: Record<string, unknown>) {

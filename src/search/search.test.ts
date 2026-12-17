@@ -3,7 +3,8 @@ import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 const db = sharedStore();
 afterAll(() => db.close());
-import { search, feed, similar, scoreGolden, type EmbedQuery } from './search';
+import { search, feed, similar, type EmbedQuery } from './search';
+import { runSearch } from '../core/golden';
 import { adminPrincipal, type Principal } from '../core/model';
 import type { NewItem } from '../storage/items';
 
@@ -70,12 +71,13 @@ test('feed: newest first, or important first; similar finds the topic neighbour'
   await s.close();
 });
 
-test('golden set: recall@10 and MRR are computed and misses named', async () => {
+test('golden set: recall@10 and MRR are computed; a miss is named by its position, never its query', async () => {
   const { s } = await corpus();
-  const g = await scoreGolden(s, admin, [{ q: 'postgres', expect: ['pg'] }, { q: 'lease', expect: ['q'] }, { q: 'nothingmatches', expect: ['tea'] }], null);
-  expect(g.queries).toBe(3);
-  expect(g.mrr).toBeCloseTo(2 / 3, 2);
-  expect(g.misses).toEqual(['nothingmatches']);
+  const g = await runSearch(s, admin, { name: 't', queries: [{ q: 'postgres', expect: ['pg'] }, { q: 'lease', expect: ['q'] }, { q: 'nothingmatches', expect: ['tea'] }] }, null);
+  expect(g.scores.queries).toBe(3);
+  expect(g.scores.mrr).toBeCloseTo(2 / 3, 2);
+  expect(g.misses).toEqual([{ position: 3, found: 0, of: 1 }]);
+  expect(JSON.stringify(g)).not.toContain('nothingmatches');
   await s.close();
 });
 

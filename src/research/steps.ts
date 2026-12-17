@@ -25,6 +25,32 @@ export interface ResearchSettings {
 
 type Extra = Record<string, any>;
 
+/** What triage sends for one item: the same text, cut, model, instruction and labels everywhere (the golden set too, H49). */
+export function triagePayload(item: { kind: string; author?: string | null; title: string; body: string }, s: Pick<ResearchSettings, 'maxModelChars' | 'triageModel' | 'labels'>,
+  category: Record<string, string>) {
+  const labels = s.labels ?? DEFAULT_LABELS;
+  const c = cut(`Kind: ${item.kind}\nFrom: ${item.author ?? ''}\nTitle: ${item.title}\n\n${item.body}`, Math.min(s.maxModelChars, 6000));
+  return { text: c.text, cut: c.cut, model: s.triageModel, instruction: TRIAGE, labels: { route: labels.route, category } };
+}
+
+/**
+ * What triage decides from the model's answer: the label (refused when outside the set), the route (Unclear
+ * when the model is less sure than unclearBelow), and the weighted category list. One function for the
+ * item and for the golden set.
+ */
+export function triageDecision(r: any, routeLabels: Record<string, string>, categories: Record<string, string>, unclearBelow = 0.6) {
+  const label = checkChoice(r.route, Object.keys(routeLabels), 'route');
+  const chosen = checkChoice(r.category, Object.keys(categories), 'category');
+  // M30: the list from the model's probabilities; with none, its one choice at 0.5 (not sure)
+  const scores = r.scores?.category ?? null;
+  const list = scores ? categoryList(scores, Object.keys(categories)) : [{ category: chosen, weight: CAT_UNSCORED }];
+  const category: string | null = list[0]?.category ?? null;
+  const sure = Number(r.scores?.route?.[label] ?? r.confidence ?? 1);
+  // not sure what it is: the Unclear folder, where the owner decides (the label is kept)
+  const route = sure < unclearBelow ? 'unclear' : LABEL_ROUTE[label] ?? 'content';
+  return { label, route, category, list, scores };
+}
+
 export function researchSteps(s: ResearchSettings): StepSpec[] {
   const labels = s.labels ?? DEFAULT_LABELS;
 
@@ -32,25 +58,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180,
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
-      const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, Math.min(s.maxModelChars, 6000));
-      const category = s.labels?.category ?? await loadCategories(ctx.store);
-      return { text: c.text, cut: c.cut, model: s.triageModel, instruction: TRIAGE, labels: { route: labels.route, category } };
+      return triagePayload(ctx.item, s, s.labels?.category ?? await loadCategories(ctx.store));
     },
     async refused(ctx, reason) { await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' }); },
     async apply(ctx, r) {
       // a link's route is its connector's ('content'), and its research is the person's ask: triage gives
       // it a category only (no route change, no research suggestion, no second enrich)
       const categoryOnly = Boolean((ctx.item.extra as any)?.link);
-      const label = checkChoice(r.route, Object.keys(labels.route), 'route');
-      const storedCats = s.labels?.category ?? await loadCategories(ctx.store);
-      const chosen = checkChoice(r.category, Object.keys(storedCats), 'category');
-      // M30: the list from the model's probabilities; with none, its one choice at 0.5 (not sure)
-      const scores = r.scores?.category ?? null;
-      const list = scores ? categoryList(scores, Object.keys(storedCats)) : [{ category: chosen, weight: CAT_UNSCORED }];
-      const category = list[0]?.category ?? null;
-      const sure = Number(r.scores?.route?.[label] ?? r.confidence ?? 1);
-      // not sure what it is: the Unclear folder, where the owner decides (the label is kept)
-      const route = sure < (s.unclearBelow ?? 0.6) ? 'unclear' : LABEL_ROUTE[label] ?? 'content';
+      const { label, route, category, list, scores } = triageDecision(r, labels.route, s.labels?.category ?? await loadCategories(ctx.store), s.unclearBelow ?? 0.6);
       const made = { model: r.model, instruction: instrId(TRIAGE), input_hash: ctx.item.content_hash };
       if (!categoryOnly) await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
       const extra = ctx.item.extra as Extra;

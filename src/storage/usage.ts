@@ -90,6 +90,11 @@ export class Usage {
     return (await this.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where at > now() - interval '1 day'`)).rows[0].n;
   }
 
+  /** What calls of one purpose made for one principal cost since a time (a golden search run's query vectors). */
+  async spentFor(principal: string, purpose: string, since: string): Promise<number> {
+    return Number((await this.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where principal=$1 and purpose=$2 and at >= $3`, [principal, purpose, since])).rows[0].s);
+  }
+
   /** A candidate that could not be ingested leaves a record, so the upstream can still be told "received" (H42). */
   async couldNotIngest(source: string, key: string | null, reason: string, messageId?: string | null): Promise<void> {
     await this.db.query(`insert into failed_ingest(source,source_key,reason,bus_message_id) values($1,$2,$3,$4)`, [source, key, reason.slice(0, 300), messageId ?? null]);

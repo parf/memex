@@ -3,6 +3,8 @@
 // carry (settings, the external-models answer) are sent as a JSON command.
 import { parseCommand, type Command } from '../bus/commands.js';
 import { displaySourceTitle } from '../core/sources.js';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 
 export const CLI_HELP = `memex <command> [options]
   add <text> [--research]                 keep a note
@@ -28,6 +30,8 @@ export const CLI_HELP = `memex <command> [options]
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
+  golden items|search <file> [--go] | golden history [items|search]
+                                          score a golden set: without --go the calls and the estimate only
   agents | agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research] | agent revoke '<#agent>' | agent migrate [go]
                                           bus agents act only by a grant: groups to read, --add, --research; none = status only
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
@@ -49,7 +53,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -132,6 +136,15 @@ export function cliRequest(argv: string[]): CliRequest {
     a.item = n;
   }
   if (cmd.op === 'source' && flags.confirm) a.confirm = true;
+  if (cmd.op === 'golden' && a.action === 'run') {
+    // the set is read here and sent whole; the core keeps its name and hash, never the file or its path
+    const file = String(a.file);
+    let set: unknown;
+    try { set = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new Error(`golden: cannot read ${file}: ${(e as Error).message}`); }
+    a.set = Array.isArray(set) ? { name: basename(file).replace(/\.json$/i, ''), queries: set } : set;
+    delete a.file;
+    if (flags.go) a.go = true;
+  } else if (flags.go) throw new Error('--go is for golden items|search');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
@@ -187,6 +200,36 @@ export async function captureHttp(
 const one = (s: unknown) => String(s ?? '').replace(/\s+/g, ' ').replace(/<\/?b>/g, '');
 
 /** Human output for the terminal; --json prints the raw answer. */
+const pct = (v: unknown) => typeof v === 'number' ? `${(v * 100).toFixed(1)}%` : 'n/a';
+
+function goldenScores(r: any): string {
+  const s = r.scores ?? {};
+  if (r.kind === 'search') {
+    const verdict = s.pass === true ? 'pass' : s.pass === false ? 'fail' : r.state === 'complete' ? 'no verdict' : '';
+    return `recall@10 ${s.recallAt10 ?? 'n/a'}, MRR ${s.mrr ?? 'n/a'} over ${s.queries ?? 0} queries (needs ≥ ${s.threshold?.recallAt10} and ≥ ${s.threshold?.mrr})${r.state === 'complete' && verdict ? `: ${verdict}` : ''}`
+      + (s.note ? `\n  ${s.note}` : '') + (r.misses?.length ? `\n  missed at positions ${r.misses.map((m: any) => `${m.position} (${m.found}/${m.of})`).join(', ')}` : '');
+  }
+  const lines = [
+    `route ${pct(s.route?.correct)} of ${s.route?.cases ?? 0} cases${s.route?.unclear ? ` (${s.route.unclear} misses were unclear: the threshold, not the model)` : ''} — ${s.route?.threshold ?? ''}`,
+    `category ${pct(s.category?.correct)} of ${s.category?.cases ?? 0} cases — ${s.category?.threshold ?? ''}`,
+  ];
+  if (s.route?.note) lines.push(`  ${s.route.note}`);
+  if (s.category?.left_out) lines.push(`  ${s.category.left_out}`);
+  for (const m of r.misses ?? []) lines.push(`  miss ${m.id} ${m.score}: expected ${[m.expected].flat().join('|')}, got ${m.actual ?? 'none'}${m.label ? ` (label ${m.label})` : ''}`);
+  return lines.join('\n');
+}
+
+function formatGolden(data: any): string {
+  if (Array.isArray(data?.runs)) {
+    if (!data.runs.length) return '(no golden runs)';
+    return data.runs.map((r: any) => `#${r.id} ${String(r.started_at).slice(0, 16)} ${r.kind} "${r.set_name}" (${r.cases} cases, ${String(r.set_hash).slice(0, 12)}) ${r.state}`
+      + `${r.model ? ` · ${r.model}` : ''}${r.instruction ? ` · ${r.instruction}` : ''} · ${Number(r.cost_usd).toFixed(4)} USD${r.note ? ` · ${r.note}` : ''}\n  ${goldenScores(r).split('\n').join('\n  ')}`).join('\n');
+  }
+  if (data?.go === false) return `${data.kind} set "${data.set}": ${data.calls} calls, ${data.cost_label} (today left: ${Number(data.left_today_usd).toFixed(4)} USD) — add --go to run`;
+  if (data?.state === 'running') return `golden run #${data.run} started: ${data.calls} calls, ${data.cost_label} — see "memex golden history"`;
+  return `golden run #${data.id} ${data.state}: ${goldenScores(data)}`;
+}
+
 export function format(op: string, data: any): string {
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
     if (!Array.isArray(data) || !data.length) return '(nothing)';
@@ -231,6 +274,7 @@ export function format(op: string, data: any): string {
     return proposalsText(data);
   }
   if (op === 'agent') return formatAgents(data);
+  if (op === 'golden') return formatGolden(data);
   if (op === 'repairpages') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
