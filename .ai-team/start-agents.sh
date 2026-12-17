@@ -47,9 +47,9 @@ Without options: this help, the roster with account usage, Kitty availability an
 
 Opens one Kitty tab per role, each in its own .ai-team/<role>/ starting directory. The account of every role is
 set in ONE file, .ai-team/roster (role · account · tab title · description); its order is the start order.
-A ROLE is a role (w1) or its bus name (#mx/w1).
+A ROLE is a role (w1) or its bus name (#mmx/w1).
 
-All sessions use --tag memex-team and AGENT_BUS_NAME=#mx/<role>, get AB_ACCOUNT and ", account <account>" in
+All sessions use --tag memex-team and AGENT_BUS_NAME=#mmx/<role>, get AB_ACCOUNT and ", account <account>" in
 their description, and receive KITTY_LISTEN_ON so CTO can read tab status lines. With --run, an unavailable
 socket starts a detached Kitty with remote control, then the team starts inside it. Live names are never taken
 over: --run opens tabs only for missing roles. Each new session is told to read its role and its HANDOFF.md.
@@ -60,7 +60,7 @@ over: --run opens tabs only for missing roles. Each new session is told to read 
   --as ROLE=ACCOUNT      With --run: start ROLE on ACCOUNT this time only (repeatable), roster unchanged
   --roles                Tell every active team session to read its role again
   --switch ROLE ACCOUNT  Move a role to another account for good:
-                           1. asks #mx/ROLE on the bus to stop at a safe boundary, commit owned work and write
+                           1. asks #mmx/ROLE on the bus to stop at a safe boundary, commit owned work and write
                               .ai-team/ROLE/HANDOFF.md (waits MEMEX_SWITCH_WAIT, default 15m);
                            2. closes its tab, writes ACCOUNT into the roster;
                            3. starts it on ACCOUNT; the new session reads and deletes the handoff.
@@ -78,7 +78,7 @@ over: --run opens tabs only for missing roles. Each new session is told to read 
                          Lifts its own automatic holds once the account is usable again; manual holds stay.
                          With --run, this happens first, then the start skips the held roles.
   --stop [ROLE ...]      Close team windows on the Kitty socket, this session last; windows are found by
-                         AGENT_BUS_NAME (#mx/<role>), other teams are untouched. No ROLE = every role except ceo,
+                         AGENT_BUS_NAME (#mmx/<role>), other teams are untouched. No ROLE = every role except ceo,
                          which closes only when named. `held` = every running role that is on hold.
                          Write HANDOFF.md first where work is in progress.
   --stop-held            Same as --stop held.
@@ -119,10 +119,10 @@ load_roster() {
     done
 }
 
-# A ROLE argument (w1 or #mx/w1) → its role.
+# A ROLE argument (w1 or #mmx/w1) → its role.
 role_of() {
     local s=${1,,}
-    s=${s#\#mx/}
+    s=${s#\#mmx/}; s=${s#\#mx/}
     [[ -n ${account[$s]:-} ]] && { echo "$s"; return 0; }
     return 1
 }
@@ -185,7 +185,8 @@ hold_write() {
 
 # Live team agents (a reader attached); a stopped agent keeps its record and must be relaunched.
 live_agents() { owner ls --tag "$TAG" | jq '[.[] | select((.readers // 0) > 0)]'; }
-is_live() { jq -e --arg n "#mx/$1" 'any(.[]; .name == $n or (.name | startswith($n + "@")))' <<< "$2" >/dev/null; }
+# Sessions started before the rename to mmx still run as #mx/<role>: they count as live and can be stopped.
+is_live() { jq -e --arg r "$1" 'any(.[]; .name | test("^#m?mx/" + $r + "(@[^@]+)?$"))' <<< "$2" >/dev/null; }
 
 # Kitty window ids of team agents whose AGENT_BUS_NAME matches the role regex; the caller's own window last.
 # Matches launcher identity, never mutable tab titles.
@@ -194,7 +195,7 @@ team_windows() {
     windows=$(kitty "${kitty_args[@]}" ls) || return 69
     jq -r --arg self "${KITTY_WINDOW_ID:-}" --arg re "$re" '
         [.[].tabs[].windows[]
-         | select((.env.AGENT_BUS_NAME // "") | test("^#mx/(" + $re + ")(@[^@]+)?$"))]
+         | select((.env.AGENT_BUS_NAME // "") | test("^#m?mx/(" + $re + ")(@[^@]+)?$"))]
         | sort_by(if (.id | tostring) == $self then 1 else 0 end)
         | .[] | "\(.id) \(.env.AGENT_BUS_NAME)"' <<< "$windows"
 }
@@ -296,7 +297,7 @@ show_roster() {
                 [[ $hu == - ]] && hu=held || hu="held → $hu"
                 [[ $state == live ]] && state="live, $hu: --stop-held" || state="stopped, $hu"
             fi
-            printf '#mx/%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$role" "$acct" "$h" "$hm" "$w" "$wm" "$state"
+            printf '#mmx/%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$role" "$acct" "$h" "$hm" "$w" "$wm" "$state"
         done
     } | table 'AGENT,ACCOUNT,5H,LEFT,WEEK,LEFT,STATE' '3,4,5,6'
 }
@@ -430,17 +431,17 @@ if [[ -n $hold_role ]]; then
         date -d "${hold_until/T/ }" +%s >/dev/null 2>&1 || die 64 "--hold: bad date '$hold_until'"
         (( $(until_epoch "$hold_until") > $(date +%s) )) || die 64 "--hold: $hold_until is already past"
     fi
-    [[ -n ${account[$key]:-} ]] && what="#mx/$key" || what="account $key"
+    [[ -n ${account[$key]:-} ]] && what="#mmx/$key" || what="account $key"
     hold_write "$key" "$(printf '%s\t%s\t%s\t%s' "$key" "$hold_until" "${hold_reason:--}" "$(date +%FT%R)")"
     [[ $hold_until == - ]] && echo "Held $what until --unhold (${hold_reason:-no reason})." \
         || echo "Held $what until $hold_until (${hold_reason:-no reason})."
-    covered=$(hold_roles "$key" | sed 's|^|#mx/|' | paste -sd' ' -)
+    covered=$(hold_roles "$key" | sed 's|^|#mmx/|' | paste -sd' ' -)
     [[ -z ${ACCOUNT[$key]:-} ]] || echo "Roles on $key now: ${covered:-none}."
     live=$(command -v agent-bus >/dev/null 2>&1 && live_agents || echo '[]')
     running=()
     while read -r r; do [[ -n $r ]] && is_live "$r" "$live" && running+=("$r"); done < <(hold_roles "$key")
     if (( ${#running[@]} && soft )); then
-        echo "Soft hold: still running $(printf '#mx/%s ' "${running[@]}")— --stop-held closes them."
+        echo "Soft hold: still running $(printf '#mmx/%s ' "${running[@]}")— --stop-held closes them."
     elif (( ${#running[@]} )); then
         need kitty
         [[ -n $kitty_socket ]] || die 69 "running: ${running[*]}; stop them with --stop-held (no Kitty socket here)"
@@ -453,7 +454,7 @@ if [[ -n $unhold_role ]]; then
     key=$(role_of "$unhold_role" || echo "$unhold_role")
     [[ -n ${account[$key]:-} || -n ${ACCOUNT[$key]:-} ]] \
         || die 64 "--unhold: '$unhold_role' is neither a roster role nor an account"
-    [[ -n ${account[$key]:-} ]] && what="#mx/$key" || what="account $key"
+    [[ -n ${account[$key]:-} ]] && what="#mmx/$key" || what="account $key"
     [[ -n $(hold_key "$key") ]] || { echo "$what is not held."; exit 0; }
     hold_write "$key"
     echo "Released $what; the next --run starts its roles (unless held otherwise)."
@@ -508,8 +509,8 @@ if [[ -n $switch_role ]]; then
     role=$(role_of "$switch_role") || die 64 "--switch: no role '$switch_role' in the roster"
     to=$switch_to; from=${account[$role]}
     [[ -n ${ACCOUNT[$to]:-} ]] || die 64 "--switch: unknown account '$to' (known: ${!ACCOUNT[*]})"
-    [[ $from != "$to" ]] || { echo "#mx/$role already runs on $to."; exit 0; }
-    [[ -z ${FIXED_ACCOUNT[$from]:-} ]] || die 64 "--switch: #mx/$role is tied to account $from (API-only); hold it instead"
+    [[ $from != "$to" ]] || { echo "#mmx/$role already runs on $to."; exit 0; }
+    [[ -z ${FIXED_ACCOUNT[$from]:-} ]] || die 64 "--switch: #mmx/$role is tied to account $from (API-only); hold it instead"
     [[ -z ${FIXED_ACCOUNT[$to]:-} ]] || die 64 "--switch: account $to belongs to its own role only"
     [[ -d $team_dir/$role ]] || die 69 "missing role directory .ai-team/$role"
     handoff=$team_dir/$role/HANDOFF.md
@@ -518,26 +519,26 @@ if [[ -n $switch_role ]]; then
         [[ -n $kitty_socket ]] && kitty "${kitty_args[@]}" ls >/dev/null 2>&1 \
             || die 69 '--switch of a running agent needs a working Kitty socket (KITTY_LISTEN_ON or --to)'
         ids=$(team_windows "$role") || exit 69
-        [[ -n $ids ]] || die 69 "#mx/$role is live but has no window on $kitty_socket; nothing changed."
+        [[ -n $ids ]] || die 69 "#mmx/$role is live but has no window on $kitty_socket; nothing changed."
         while read -r id name; do
             [[ $id != "${KITTY_WINDOW_ID:-}" ]] || die 64 "refusing to switch this script's own session ($name); run it from another tab"
         done <<< "$ids"
         if (( dry_run )); then
-            echo "dry-run: ask #mx/$role for $handoff (topic account-switch-$role), close windows $(cut -d' ' -f1 <<< "$ids" | paste -sd' ' -), roster $from → $to, start on $to"
+            echo "dry-run: ask #mmx/$role for $handoff (topic account-switch-$role), close windows $(cut -d' ' -f1 <<< "$ids" | paste -sd' ' -), roster $from → $to, start on $to"
             exit 0
         fi
         before=$([[ -f $handoff ]] && stat -c %Y "$handoff" || echo 0)
-        printf 'Asking #mx/%s for a handoff (%s → %s), waiting up to %s…\n' "$role" "$from" "$to" "$switch_wait"
-        ask="Account switch by Parf: #mx/$role moves from $from to $to. Your session ends and restarts on $to with \
+        printf 'Asking #mmx/%s for a handoff (%s → %s), waiting up to %s…\n' "$role" "$from" "$to" "$switch_wait"
+        ask="Account switch by Parf: #mmx/$role moves from $from to $to. Your session ends and restarts on $to with \
 NO memory of this conversation. Now: start nothing new; stop at a safe boundary; commit owned work; write $handoff \
 per common.md \"Task lifecycle and handoff\" (task and plan link, owner, checkout and branch, last commit, uncommitted \
 owned changes, checks and results, what is left, blocker, next step, open bus threads with their topic/tag, no \
 secrets). Then reply exactly: HANDOFF-READY $handoff. The script closes your tab itself."
-        answer=$(owner call --wait="$switch_wait" --topic="account-switch-$role" --body "#mx/$role" "$ask" 2>&1) \
-            || die 75 "#mx/$role did not answer (${answer:0:300}); nothing changed. Retry, or write $handoff yourself and rerun."
-        [[ $answer == *HANDOFF-READY* ]] || die 75 "#mx/$role answered without HANDOFF-READY: ${answer:0:300}; nothing changed."
+        answer=$(owner call --wait="$switch_wait" --topic="account-switch-$role" --body "#mmx/$role" "$ask" 2>&1) \
+            || die 75 "#mmx/$role did not answer (${answer:0:300}); nothing changed. Retry, or write $handoff yourself and rerun."
+        [[ $answer == *HANDOFF-READY* ]] || die 75 "#mmx/$role answered without HANDOFF-READY: ${answer:0:300}; nothing changed."
         [[ -s $handoff ]] && (( $(stat -c %Y "$handoff") > before )) \
-            || die 75 "#mx/$role claims ready but $handoff is missing or not updated; nothing changed."
+            || die 75 "#mmx/$role claims ready but $handoff is missing or not updated; nothing changed."
         echo "Handoff written: $handoff ($(wc -l < "$handoff") lines)."
         while read -r id name; do
             printf 'Closing %s (window %s)\n' "$name" "$id"
@@ -547,15 +548,15 @@ secrets). Then reply exactly: HANDOFF-READY $handoff. The script closes your tab
             is_live "$role" "$(live_agents)" || break
             sleep 1
         done
-        ! is_live "$role" "$(live_agents)" || die 75 "#mx/$role still has a reader after its tab closed; roster unchanged."
+        ! is_live "$role" "$(live_agents)" || die 75 "#mmx/$role still has a reader after its tab closed; roster unchanged."
     else
-        echo "#mx/$role is not running: only its roster row changes."
+        echo "#mmx/$role is not running: only its roster row changes."
     fi
-    if (( dry_run )); then echo "dry-run: roster #mx/$role $from → $to"; exit 0; fi
+    if (( dry_run )); then echo "dry-run: roster #mmx/$role $from → $to"; exit 0; fi
     sed -i -E "s/^(${role}[[:space:]]+)${from}([[:space:]])/\1${to}\2/" "$roster_file"
     grep -Eq "^${role}[[:space:]]+${to}[[:space:]]" "$roster_file" \
         || die 70 "roster row for $role was not updated; fix $roster_file by hand"
-    echo "Roster: #mx/$role $from → $to."
+    echo "Roster: #mmx/$role $from → $to."
     [[ -n $ids ]] || exit 0
     account[$role]=$to
     switch_only=$role
@@ -593,7 +594,7 @@ if [[ -n $switch_only ]]; then
 elif ((${#run_roles[@]})); then
     for s in "${run_roles[@]}"; do
         r=$(role_of "$s") || die 64 "--run: no role '$s' in the roster (${roles[*]})"
-        [[ " ${targets[*]} " == *" $r "* ]] || targets+=("$r")    # w1 and #mx/w1 are one role
+        [[ " ${targets[*]} " == *" $r "* ]] || targets+=("$r")    # w1 and #mmx/w1 are one role
     done
 else
     targets=("${roles[@]}")
@@ -607,7 +608,7 @@ printf 'Team roles: %d active, %d missing.\n' "$(( ${#targets[@]} - missing ))" 
 status=0
 if (( roles_flag )); then
     active=()
-    for r in "${targets[@]}"; do is_live "$r" "$agents" && active+=("$r:#mx/$r"); done
+    for r in "${targets[@]}"; do is_live "$r" "$agents" && active+=("$r:#mmx/$r"); done
     if ((${#active[@]} == 0)); then
         echo 'No active team session to tell.'
     else
@@ -624,7 +625,7 @@ for r in "${targets[@]}"; do
     if [[ -n $hold && -z $switch_only ]]; then
         IFS=$'\t' read -r hu hwhy <<< "$hold"
         [[ $hu == - ]] && hu='--unhold'
-        printf 'Skipping #mx/%s: held until %s (%s)\n' "$r" "$hu" "$hwhy"
+        printf 'Skipping #mmx/%s: held until %s (%s)\n' "$r" "$hu" "$hwhy"
         continue
     fi
     start+=("$r")
@@ -660,7 +661,7 @@ if (( ! kitty_ready )); then
 fi
 
 launch_agent() {
-    local role=$1 acct=${account[$1]} t=${title[$1]} name="#mx/$1" launcher_path
+    local role=$1 acct=${account[$1]} t=${title[$1]} name="#mmx/$1" launcher_path
     local -a launcher
     read -r -a launcher <<< "${ACCOUNT[$acct]}"
     launcher_path=$(command -v "${launcher[0]}")
