@@ -23,6 +23,8 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
+import { ideaChips, ideasDirectoryView, ideaDetailView } from './ideas.js';
+import type { IdeaOps, IdeaPeriod } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
@@ -467,14 +469,24 @@ export class WebUi {
       const paramScope = parseScope(url.searchParams.get('since'));
       const cookieScope = parseScope(cookie(req, 'mx_scope'));
       const scope: TimeScope = paramScope ?? cookieScope ?? DEFAULT_WEB_SCOPE;
-      const scopeCookie = paramScope ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      // Do not save ideasOnly periods (2y/5y) into the user's normal feed scope cookie
+      const scopeCookie = paramScope && !scopeInfo(paramScope).ideasOnly ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
       const paramView = parseView(url.searchParams.get('view'));
       const cookieView = parseView(cookie(req, 'mx_view'));
       const view: FeedView = paramView ?? cookieView ?? 'cards';
       const viewCookie = paramView ? `mx_view=${paramView}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
-      const setCookies = [scopeCookie, viewCookie].filter((c): c is string => Boolean(c));
+      const paramIdeasTop = parseScope(url.searchParams.get('ideas_top'));
+      const ideasTopPeriod: IdeaPeriod = (paramIdeasTop ?? parseScope(cookie(req, 'mx_ideas_top')) ?? 'all') as IdeaPeriod;
+      const ideasTopCookie = paramIdeasTop ? `mx_ideas_top=${paramIdeasTop}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      const paramIdeasNew = parseScope(url.searchParams.get('ideas_new'));
+      const ideasNewPeriod: IdeaPeriod = (paramIdeasNew ?? parseScope(cookie(req, 'mx_ideas_new')) ?? '3m') as IdeaPeriod;
+      const ideasNewCookie = paramIdeasNew ? `mx_ideas_new=${paramIdeasNew}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      const setCookies = [scopeCookie, viewCookie, ideasTopCookie, ideasNewCookie].filter((c): c is string => Boolean(c));
       const filterArgs: Record<string, unknown> = {};
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
+      const ideaParam = url.searchParams.get('idea');
+      const activeIdeaId = ideaParam && /^\d+$/.test(ideaParam) ? Number(ideaParam) : null;
+      if (activeIdeaId !== null) filterArgs.idea = activeIdeaId;
       if (scope !== 'all') filterArgs.since = scope;
       const activeTags = normTags(url.searchParams.getAll('tag'));
       if (activeTags.length) filterArgs.tag = activeTags;
@@ -482,12 +494,27 @@ export class WebUi {
       const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
       if (q) args.q = q;
       const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}) };
-      const [r, fac, srcsRes, stRes] = await Promise.all([
+      const { since: _s, ...ideaBaseFilters } = facetArgs;
+      const [r, fac, srcsRes, stRes, ideasTopRes, ideasNewRes] = await Promise.all([
         call(q ? 'search' : 'feed', args),
         call('facets', facetArgs),
         isAdmin ? call('sources') : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
         isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? call('ideas', { ...ideaBaseFilters, since: ideasTopPeriod, sort: 'count', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        isAdmin ? call('ideas', { ...ideaBaseFilters, made_since: ideasNewPeriod, sort: 'newest', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
+      const ideasTopData = ideasTopRes.ok ? (ideasTopRes.data as IdeaOps['ideas']['answer']) : null;
+      const ideasNewData = ideasNewRes.ok ? (ideasNewRes.data as IdeaOps['ideas']['answer']) : null;
+      let activeIdea: { id: number; name: string } | null = null;
+      if (activeIdeaId !== null) {
+        const found = ideasTopData?.ideas.find(i => i.id === activeIdeaId) ?? ideasNewData?.ideas.find(i => i.id === activeIdeaId);
+        if (found) activeIdea = { id: found.id, name: found.name };
+        else if (isAdmin) {
+          const gr = await call('idea', { action: 'get', id: activeIdeaId, limit: 1 });
+          if (gr.ok && (gr.data as any)?.idea) activeIdea = { id: (gr.data as any).idea.id, name: (gr.data as any).idea.name };
+        }
+        if (!activeIdea) activeIdea = { id: activeIdeaId, name: `#${activeIdeaId}` };
+      }
       const recatPerItemUsd = stRes.ok && typeof (stRes.data as any)?.recat_per_item_usd === 'number'
         ? (stRes.data as any).recat_per_item_usd as number
         : undefined;
@@ -526,14 +553,14 @@ export class WebUi {
         if (!bar && !mr) return '';
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
-      const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+      const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || activeIdeaId !== null || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
       const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-expand" data-mmx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
       const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
-        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed }) +
+        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId }) +
         expandBtn +
         `<div class="mmx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd) +
+        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         pagerWrap(bottomPager, 'bottom') +
@@ -556,6 +583,34 @@ export class WebUi {
       const hasNext = (pageNum - 1) * pageSize + d.tags.length < d.total;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/tags', { page: pageNum, pageSize, count: d.tags.length, hasNext, total: d.total }, pos);
       return P('Tags', tagsView(url, d, { sort, prefix, pager, relativeDate }), 200, '/tags', true);
+    }
+    if (path === '/ideas') {
+      const period: IdeaPeriod = (parseScope(url.searchParams.get('since')) ?? 'all') as IdeaPeriod;
+      const sortParam = url.searchParams.get('sort') ?? 'count';
+      const sort: 'count' | 'name' | 'newest' = sortParam === 'name' || sortParam === 'newest' ? sortParam : 'count';
+      const state: 'final' | 'archived' = url.searchParams.get('state') === 'archived' ? 'archived' : 'final';
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const pageSize = 50;
+      const r = await call('ideas', { since: period, sort, state, limit: pageSize, offset: (pageNum - 1) * pageSize });
+      if (!r.ok) return err(r);
+      const data = r.data as IdeaOps['ideas']['answer'];
+      const hasNext = (pageNum - 1) * pageSize + data.ideas.length < data.total;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
+      return P('IDEAs', ideasDirectoryView(url, data, { period, sort, state, pager, relativeDate }), 200, '/ideas', true);
+    }
+    const ideaMatch = path.match(/^\/ideas\/(\d+)$/);
+    if (ideaMatch) {
+      const id = Number(ideaMatch[1]);
+      const period: IdeaPeriod = (parseScope(url.searchParams.get('since')) ?? 'all') as IdeaPeriod;
+      const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
+      const pageSize = 50;
+      const r = await call('idea', { action: 'get', id, since: period, limit: pageSize, offset: (pageNum - 1) * pageSize });
+      if (!r.ok) return err(r);
+      const data = r.data as IdeaOps['get']['answer'];
+      const totalDocs = data.idea.count;
+      const hasNext = (pageNum - 1) * pageSize + data.documents.length < totalDocs;
+      const pager = (pos: 'top' | 'bottom') => paginationBar(url, `/ideas/${id}`, { page: pageNum, pageSize, count: data.documents.length, hasNext, total: totalDocs }, pos);
+      return P(data.idea.name, ideaDetailView(url, data, { period, pager, relativeDate, kindIcon }), 200, '/ideas', false);
     }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
@@ -906,7 +961,17 @@ function facetPanel(
   url: URL,
   basePath: string,
   facets: Facets,
-  opts: { isAdmin: boolean; sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>; closedSections: Set<string>; panelCollapsed?: boolean },
+  opts: {
+    isAdmin: boolean;
+    sourceStatus: Map<string, { state: 'paused' | 'error' | 'disabled'; tip: string }>;
+    closedSections: Set<string>;
+    panelCollapsed?: boolean;
+    ideasTop?: IdeaOps['ideas']['answer'] | null;
+    ideasNew?: IdeaOps['ideas']['answer'] | null;
+    ideasTopPeriod?: IdeaPeriod;
+    ideasNewPeriod?: IdeaPeriod;
+    activeIdeaId?: number | null;
+  },
 ): string {
   const renderSection = (
     secKey: string,
@@ -955,7 +1020,7 @@ function facetPanel(
   const activeTags = normTags(url.searchParams.getAll('tag'));
   const activeTagSet = new Set(activeTags);
   const moreParam = new Set((url.searchParams.get('more_tags') ?? '').split(',').filter(Boolean));
-  const moreToggleHref = (key: 'top' | 'new', currentlyExpanded: boolean) => {
+  const moreToggleHref = (key: 'top' | 'new' | 'itop' | 'inew', currentlyExpanded: boolean) => {
     const q = new URLSearchParams(url.searchParams);
     q.delete('page');
     const next = new Set(moreParam);
@@ -985,11 +1050,56 @@ function facetPanel(
     return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span>${esc(title)} · <span class="mmx-tip" data-tip="${esc(pInfo.tip)}" aria-label="${esc(pInfo.tip)}">${esc(pInfo.label)}</span></span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
   };
 
+  const renderIdeaSection = (
+    secKey: 'topIdeas' | 'newIdeas',
+    paramToken: 'itop' | 'inew',
+    title: string,
+    periodParam: 'ideas_top' | 'ideas_new',
+    activePeriod: IdeaPeriod,
+    clickSince: IdeaPeriod,
+    data: IdeaOps['ideas']['answer'] | null | undefined,
+    footerLink = '',
+  ) => {
+    if (!data?.any_ideas) return '';
+    const openAttr = opts.closedSections.has(secKey) ? '' : ' open';
+    const expanded = opts.closedSections.has(`more:${secKey}`) || moreParam.has(paramToken);
+    const items = data.ideas;
+    const extraCount = Math.max(0, items.length - 10);
+    const pInfo = scopeInfo(activePeriod as TimeScope);
+    const periodMenu = `<details class="mmx-more-menu mmx-panel-period"><summary aria-label="${esc(title)} period: ${esc(pInfo.tip)}">${esc(pInfo.label)} ▾</summary><div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+      TIME_SCOPES.map(s => {
+        const q = new URLSearchParams(url.searchParams);
+        q.set(periodParam, s.key);
+        q.delete('page');
+        const on = s.key === activePeriod;
+        return `<a href="${esc(`${basePath}?${q.toString()}`)}" class="dropdown-item d-flex align-items-center justify-content-between${on ? ' active' : ''}"${on ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`;
+      }).join('') +
+      `</div></details>`;
+    const rows = items.length ? items.slice(0, 50).map((it, idx) => {
+      const active = opts.activeIdeaId === it.id;
+      const hiddenCls = idx >= 10 && !expanded ? ' class="d-none"' : '';
+      const extraAttr = idx >= 10 ? ` data-mmx-more-item="${secKey}"` : '';
+      const q = new URLSearchParams(url.searchParams);
+      q.delete('page');
+      if (active) q.delete('idea');
+      else { q.set('idea', String(it.id)); q.set('since', clickSince); }
+      const href = q.toString() ? `${basePath}?${q.toString()}` : basePath;
+      return `<li${hiddenCls}${extraAttr}><a href="${esc(href)}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mmx-facet-label d-inline-flex align-items-center gap-1">${icon('bulb')}<span>${esc(it.name)}</span></span><span class="mmx-facet-count">${it.count}</span></a></li>`;
+    }).join('') : `<li class="text-secondary small px-2 py-1">None in this period.</li>`;
+    const moreLink = extraCount > 0
+      ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mmx-facet-link text-secondary small" data-mmx-more="${secKey}" data-mmx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
+      : '';
+    return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span class="d-inline-flex align-items-center">${esc(title)}${periodMenu}</span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
+  };
+
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
   const routeItems = facets.routes.map(b => ({ value: b.name, label: routeLabel(b.name), count: b.count }));
   const allTagsFooter = `<li><a href="/tags" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all tags">All tags →</a></li>`;
+  const allIdeasFooter = `<li><a href="/ideas" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all IDEAs">All ideas →</a></li>`;
 
   const body = renderSection('category', 'Category', 'category', catItems) +
+    renderIdeaSection('topIdeas', 'itop', 'Top ideas', 'ideas_top', opts.ideasTopPeriod ?? 'all', opts.ideasTopPeriod ?? 'all', opts.ideasTop, allIdeasFooter) +
+    renderIdeaSection('newIdeas', 'inew', 'New ideas', 'ideas_new', opts.ideasNewPeriod ?? '3m', 'all', opts.ideasNew) +
     renderTagSection('topTags', 'top', 'Top tags', '3m', facets.topTags ?? [], allTagsFooter) +
     renderTagSection('newTags', 'new', 'New tags', '2w', facets.newTags ?? []) +
     renderSection('source', 'Source', 'source', srcItems) +
@@ -1036,6 +1146,7 @@ function filterBar(
   view: FeedView = 'cards',
   form?: () => string,
   recatPerItemUsd?: number,
+  activeIdea: { id: number; name: string } | null = null,
 ): string {
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
@@ -1044,11 +1155,13 @@ function filterBar(
   const isStarred = starredParam === 'true';
   const isArchived = archivedParam === 'true';
   const activeTags = normTags(url.searchParams.getAll('tag'));
-  const hasFilters = Boolean(q || activeTags.length || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
+  const hasFilters = Boolean(q || activeTags.length || activeIdea || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
 
   const primaryScopes = TIME_SCOPES.filter(s => s.primary);
   const moreScopes = TIME_SCOPES.filter(s => !s.primary && !s.ideasOnly);
-  const activeMore = moreScopes.find(s => s.key === scope) ?? null;
+  const scopeMeta = scopeInfo(scope);
+  // Show 2y/5y as active when opened from an IDEA, even though the feed's own menu leaves them out
+  const activeMore = moreScopes.find(s => s.key === scope) ?? (scopeMeta.ideasOnly ? scopeMeta : null);
   const scopeButtons = primaryScopes.map(s => {
     const active = scope === s.key;
     const cls = active ? 'btn-primary' : 'btn-outline-secondary';
@@ -1085,13 +1198,16 @@ function filterBar(
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
     `</div></details>`;
-  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', 'view', ...(isAdmin ? ['archived'] : [])];
+  const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', 'view', 'idea', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
     return val ? `<input type=hidden name=${k} value="${esc(val)}">` : '';
   }).join('') +
     activeTags.map(t => `<input type=hidden name=tag value="${esc(t)}">`).join('') +
     (url.searchParams.get('order') ? `<input type=hidden name=order value="${esc(url.searchParams.get('order')!)}">` : '');
+  const activeIdeaChip = activeIdea
+    ? `<a href="${esc(toggleHref(url, action, 'idea', null))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove IDEA ${esc(activeIdea.name)}" title="Remove IDEA filter">${icon('bulb')}${esc(activeIdea.name)} ${icon('x')}</a>`
+    : '';
   const activeTagChips = activeTags.map(t =>
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
@@ -1130,7 +1246,7 @@ function filterBar(
   return `<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mmx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeTagChips}
+    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeIdeaChip}${activeTagChips}
     ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
     ${viewSwitch}${reviewMenu}
   </div></div>`;
@@ -1360,6 +1476,7 @@ function hits(
             ${researchBadge}
             ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
+            ${ideaChips(h.ideas, { max: 3, itemHref: `/item/${h.id}` })}
             ${shownTags}${moreTags}
           </div>
         </div>
@@ -1403,6 +1520,9 @@ function hits(
       if (primaryCat) {
         const catHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'category', primaryCat);
         metaParts.push(`<a href="${esc(catHref)}" class="text-reset text-decoration-none">${esc(primaryCat)}</a>`);
+      }
+      if (Array.isArray(h.ideas) && h.ideas.length) {
+        metaParts.push(ideaChips(h.ideas, { max: 2, itemHref: `/item/${h.id}` }));
       }
       if (tags.length) {
         metaParts.push(tags.map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="text-reset text-decoration-none">#${esc(t)}</a>`).join(' '));
@@ -1631,6 +1751,7 @@ function itemView(
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
+    ${ideaChips(it.ideas, { linkToIdeaPage: true })}
     <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
     ${itemUrlHtml}

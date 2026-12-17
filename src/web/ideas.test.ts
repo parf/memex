@@ -1,0 +1,185 @@
+// M36 web read-only UI tests (panel Top/New ideas, 2y/5y feed scope, /ideas, /ideas/:id, IDEA chips)
+// against made-up IdeaOps answers (no live API or database needed for IDEA ops yet).
+import { test, expect } from 'bun:test';
+import { gateway, type Relay } from './gateway';
+import { WebUi } from './ui';
+import { ideaChips } from './ideas';
+import type { IdeaBrief, IdeaOps } from '../core/ideas-api';
+
+const ADMIN_TOK = `mmx_${'a'.repeat(8)}_${'b'.repeat(32)}`;
+
+function mkBrief(over: Partial<IdeaBrief> & { id: number; name: string }): IdeaBrief {
+  return {
+    other_names: [], meaning: null, state: 'final', parent: null, children: [], joined: [], merged_into: null,
+    count: 2, first_added: '2025-01-10T00:00:00Z', last_added: '2026-12-01T00:00:00Z', decided_at: '2026-11-15T00:00:00Z',
+    ...over,
+  };
+}
+
+function makeTestApp(opts: { anyIdeas?: boolean; topIdeas?: IdeaBrief[]; newIdeas?: IdeaBrief[] } = {}) {
+  const anyIdeas = opts.anyIdeas ?? true;
+  const topIdeas = opts.topIdeas ?? [
+    mkBrief({ id: 1, name: 'persistent agent memory', meaning: 'Memory that survives across agent sessions.', count: 8, other_names: ['durable agent memory'] }),
+    mkBrief({ id: 2, name: 'hybrid search', count: 5, parent: { id: 1, name: 'persistent agent memory' } }),
+  ];
+  const newIdeas = opts.newIdeas ?? [
+    mkBrief({ id: 3, name: 'compiled truth', count: 3, decided_at: '2026-12-10T00:00:00Z' }),
+  ];
+  const joinedIdea = mkBrief({ id: 9, name: 'old agent memory', merged_into: { id: 1, name: 'persistent agent memory' } });
+
+  const relay: Relay = async (_hash, _surface, op, args) => {
+    if (op === 'help') return { ok: true, data: { operations: ['feed', 'search', 'get', 'ideas', 'idea', 'status', 'sources', 'facets'], you: { name: 'owner', role: 'admin', sees_private: true, may_research: true } } };
+    if (op === 'facets') return { ok: true, data: { sources: [], categories: [{ name: 'ai', count: 2 }], uncategorized: 0, kinds: [], routes: [], topTags: [{ name: 'memory', count: 2 }], newTags: [], total: 2 } };
+    if (op === 'sources') return { ok: true, data: { sources: [] } };
+    if (op === 'status') return { ok: true, data: { items: 2, jobs: {}, daily_limit_usd: 1, spent_today_usd: 0, left_usd: 1, confirm_count: 0, idea_suggestions: 3 } };
+    if (op === 'feed' || op === 'search') {
+      return {
+        ok: true,
+        data: [
+          {
+            id: 101, kind: 'note', title: 'Agent memory patterns', source: 'note', created_at: '2026-12-01T10:00:00Z',
+            snippet: 'Notes on durable memory.', summary: 'Summary of durable memory.', tags: ['memory'],
+            ideas: [
+              { id: 1, name: 'persistent agent memory' },
+              { id: 2, name: 'hybrid search' },
+              { id: 3, name: 'compiled truth' },
+              { id: 4, name: 'fourth idea' },
+            ],
+          },
+          { id: 102, kind: 'page', title: 'Plain page without ideas', source: 'link', created_at: '2026-11-20T10:00:00Z', snippet: 'No ideas here.', tags: [] },
+        ],
+      };
+    }
+    if (op === 'get') {
+      return {
+        ok: true,
+        data: {
+          id: 101, kind: 'note', title: 'Agent memory patterns', body: 'Full text of durable memory.', source: 'note', route: 'content',
+          created_at: '2026-12-01T10:00:00Z', read: false, starred: false, votes: { up: 0, down: 0, mine: null },
+          extra: { enrich: { summarize: { title: 'Agent memory patterns', summary: 'Summary.', tags: ['memory'] } } },
+          ideas: [{ id: 1, name: 'persistent agent memory' }, { id: 3, name: 'compiled truth' }],
+        },
+      };
+    }
+    if (op === 'related' || op === 'duplicates' || op === 'runs') return { ok: true, data: [] };
+    if (op === 'categories') return { ok: true, data: { categories: { ai: 'AI' } } };
+    if (op === 'groups') return { ok: true, data: { groups: [], all: [] } };
+    if (op === 'ideas') {
+      const isNew = Boolean(args.made_since);
+      const list = !anyIdeas ? [] : isNew ? newIdeas : topIdeas;
+      const ans: IdeaOps['ideas']['answer'] = { period: (args.since ?? args.made_since ?? 'all') as any, ideas: list, total: list.length, any_ideas: anyIdeas };
+      return { ok: true, data: ans };
+    }
+    if (op === 'idea' && args.action === 'get') {
+      const id = Number(args.id);
+      if (id === 9) return { ok: true, data: { idea: joinedIdea, documents: [] } };
+      const ans: IdeaOps['get']['answer'] = {
+        idea: topIdeas[0],
+        documents: [
+          { item: 101, title: 'Agent memory patterns', kind: 'note', created_at: '2026-12-01T10:00:00Z', quote: 'Memory that survives across sessions.', via: null, how: 'person' },
+          { item: 102, title: 'Child doc', kind: 'page', created_at: '2026-11-15T10:00:00Z', quote: null, quote_changed: true, via: { id: 2, name: 'hybrid search', kind: 'child' }, how: 'name' },
+          { item: 103, title: null, kind: 'note', created_at: '2026-11-10T10:00:00Z', quote: null, via: { id: 9, name: 'old agent memory', kind: 'joined' }, how: 'vector' },
+        ],
+      };
+      return { ok: true, data: ans };
+    }
+    return { ok: false, error: 'not-found', message: `unknown ${op}` };
+  };
+
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const signIn = async () => {
+    const r = await req('/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: ADMIN_TOK }) });
+    return r.headers.get('set-cookie')!.split(';')[0];
+  };
+  return { req, signIn };
+}
+
+test('M36 web: panel Top/New ideas, cookies, hidden when no IDEAs, and 2y/5y active feed period with way back', async () => {
+  const { req, signIn } = makeTestApp();
+  const sid = await signIn();
+
+  // 1. Feed shows Top ideas (All) and New ideas (3M), IDEA chips (max 3 + "+1"), and no noise on item without ideas
+  const feedRes = await req('/', { headers: { cookie: sid } });
+  expect(feedRes.status).toBe(200);
+  const html = await feedRes.text();
+  expect(html).toContain('data-mmx-sec="topIdeas"');
+  expect(html).toContain('data-mmx-sec="newIdeas"');
+  expect(html).toContain('persistent agent memory');
+  expect(html).toContain('compiled truth');
+  expect(html).toContain('All ideas →');
+  // Feed card 101 has 4 ideas -> shows 3 chips + "+1"
+  expect(html).toContain('class="mmx-idea-chip"');
+  expect(html).toContain('>+1</a>');
+
+  // 2. Period changes persist in cookies mx_ideas_top / mx_ideas_new
+  const pRes = await req('/?ideas_top=2y&ideas_new=1y', { headers: { cookie: sid } });
+  const sc = pRes.headers.get('set-cookie') ?? '';
+  expect(sc).toContain('mx_ideas_top=2y');
+  expect(sc).toContain('mx_ideas_new=1y');
+
+  // 3. Feed opened at 2y or 5y shows active 2Y/5Y dropdown button, leaves 2y/5y out of feed menu, and does NOT write mx_scope=2y
+  const y2Res = await req('/?idea=1&since=2y', { headers: { cookie: sid } });
+  const y2Html = await y2Res.text();
+  expect(y2Html).toContain('2Y ▾');
+  expect(y2Html).toContain('Remove IDEA persistent agent memory');
+  expect(y2Res.headers.get('set-cookie') ?? '').not.toContain('mx_scope=2y');
+  // Feed menu dropdown itself does not offer 2y or 5y
+  const scopeSection = y2Html.split('data-mmx-scope-switch')[1].split('role="search"')[0];
+  expect(scopeSection).not.toContain('since=2y');
+  expect(scopeSection).not.toContain('since=5y');
+
+  // 4. When any_ideas is false -> neither IDEA section is rendered in panel
+  const emptyApp = makeTestApp({ anyIdeas: false });
+  const sidEmpty = await emptyApp.signIn();
+  const emptyHtml = await (await emptyApp.req('/', { headers: { cookie: sidEmpty } })).text();
+  expect(emptyHtml).not.toContain('data-mmx-sec="topIdeas"');
+  expect(emptyHtml).not.toContain('data-mmx-sec="newIdeas"');
+
+  // 5. When any_ideas is true but period has 0 rows -> section stays with period switch + "None in this period."
+  const zeroPeriodApp = makeTestApp({ anyIdeas: true, topIdeas: [], newIdeas: [] });
+  const sidZero = await zeroPeriodApp.signIn();
+  const zeroHtml = await (await zeroPeriodApp.req('/', { headers: { cookie: sidZero } })).text();
+  expect(zeroHtml).toContain('data-mmx-sec="topIdeas"');
+  expect(zeroHtml).toContain('None in this period.');
+});
+
+test('M36 web: /ideas directory, /ideas/:id detail (quotes, quote_changed, held, child vs joined remove), joined page, and item chips', async () => {
+  const { req, signIn } = makeTestApp();
+  const sid = await signIn();
+
+  // 1. /ideas directory
+  const dirHtml = await (await req('/ideas', { headers: { cookie: sid } })).text();
+  expect(dirHtml).toContain('First added');
+  expect(dirHtml).toContain('Last added');
+  expect(dirHtml).toContain('persistent agent memory');
+  expect(dirHtml).toContain('Memory that survives across agent sessions.');
+  expect(dirHtml).toContain('href="/ideas/1"');
+
+  // 2. /ideas/1 detail page
+  const detHtml = await (await req('/ideas/1', { headers: { cookie: sid } })).text();
+  expect(detHtml).toContain('Memory that survives across sessions.');
+  expect(detHtml).toContain('Quote no longer matches current text.');
+  expect(detHtml).toContain('(held item)');
+  expect(detHtml).toContain('Remove from hybrid search'); // child via
+  expect(detHtml).toContain('View in feed →');
+
+  // 3. /ideas/9 joined IDEA page -> shows only "Joined into" and "Undo join"
+  const joinedHtml = await (await req('/ideas/9', { headers: { cookie: sid } })).text();
+  expect(joinedHtml).toContain('Joined into <a href="/ideas/1"');
+  expect(joinedHtml).toContain('Undo join');
+  expect(joinedHtml).not.toContain('View in feed →');
+
+  // 4. Item page shows IDEA chips linking to /ideas/:id
+  const itemHtml = await (await req('/item/101', { headers: { cookie: sid } })).text();
+  expect(itemHtml).toContain('href="/ideas/1"');
+  expect(itemHtml).toContain('href="/ideas/3"');
+
+  // 5. ideaChips returns empty string when empty
+  expect(ideaChips([])).toBe('');
+  expect(ideaChips(undefined)).toBe('');
+});
