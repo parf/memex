@@ -97,6 +97,7 @@ test('docs/README.md links exist, no internal M/D/H IDs in docs/*.md, and Help p
     'categories.md',
     'cli.md',
     'feed.md',
+    'ideas.md',
     'items.md',
     'shortcuts.md',
     'tags.md',
