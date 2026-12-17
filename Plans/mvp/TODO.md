@@ -280,12 +280,17 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
 - [ ] M37 memex suggests IDEAs by itself <a id="M37"></a>
   After №M36. parf, 2026-12-16: IDEAs are "auto created by analyzing docs"; of the list from the last trial: "i like what i see now". Method and trials: [future/Idea.md](future/Idea.md).
   - **First run** over the existing items, with an estimate before it: 1 to 3 narrow topics for each document, joined into one list, close topics nested, then every document checked against the list. The trial cost about $0.15 for 133 pages.
+  - **Duplicates pass:** parf, 2026-12-16: after the list is made, compare, "identify dups and squash them". It runs after the first run, before each batch of suggestions is shown, and over the whole list from time to time.
+    - Code picks the candidate pairs: alike names (other names included), close vectors, many common documents. The model sees only those pairs and answers: same, part of, different.
+    - **Same:** squashed into one. The better name stays, the others become other names, documents and quotes are joined. **Part of:** nested. **Different:** remembered, so the pair is not asked about again until one of them changes.
+    - Suggestions are squashed without asking. If both are final, or one was made by hand, the owner is asked with a checkbox. A squash can be undone.
+    - A new suggestion that equals a final IDEA adds its documents there, and one that equals a rejected IDEA is dropped.
   - **New item:** checked against the accepted IDEAs. What fits nothing is kept as a seed, not shown.
   - **Suggested when:** two independent documents share it, or one of the owner's own notes has it. The owner's notes are known by their place (source or folder, a setting), never by the model's opinion.
   - **Review:** №M36's checkbox list, narrow topics first; then what sets a document apart and exact terms. Accept, rename, join, nest, reject; a rejection is remembered for other wordings too.
   - Not suggested: categories under another name, product names, principles and slogans.
   - Sources with external models off, held and untrusted items take no part, as for every model call.
-  - Done when: on a fresh run parf accepts at least half of the suggestions; no suggestion shows a private item to someone else; a second run brings back nothing he rejected.
+  - Done when: on a fresh run parf accepts at least half of the suggestions; no suggestion shows a private item to someone else; a second run brings back nothing he rejected and makes no duplicate of what is there; two IDEAs planted with different names for one topic become one.
 
 ## Folders and asking the owner
 
