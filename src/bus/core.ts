@@ -9,7 +9,7 @@ import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contr
 import { noteConnector } from '../connectors/note.js';
 import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
 import { mailConnector } from '../connectors/mail.js';
-import { ensureMailSubscriptions } from '../connectors/mail-subscription.js';
+import { ensureMailSubscriptions, clearAllMailSubErrors } from '../connectors/mail-subscription.js';
 import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
 import { chatConnector } from '../connectors/chat.js';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker.js';
@@ -58,6 +58,8 @@ export class Core {
   readonly budget: Budget;
   readonly io: ConnectorIO;
   private limitUsd: number;
+  private mailSubTask: Promise<void> | null = null;
+  private closing = false;
   /** Bus names compared by identity: bare and local-qualified spellings are one name (M27). */
   readonly names: LocalNames;
   private readonly executors: { has(name: string): boolean };
@@ -140,12 +142,25 @@ export class Core {
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
     if (this.s.mailManageSubscription) {
+      this.reconcileMailSubscriptions();
+    } else {
+      await clearAllMailSubErrors(this.store);
+    }
+  }
+
+  /** Run mail subscription reconciliation in the background (non-blocking, single-flight). */
+  reconcileMailSubscriptions(): Promise<void> {
+    if (this.mailSubTask) return this.mailSubTask;
+    this.mailSubTask = (async () => {
       try {
-        await ensureMailSubscriptions(this.store, this.s.mailIn, this.io, this.s.localRealm, this.log);
+        await ensureMailSubscriptions(this.store, this.s.mailIn, this.io, this.s.localRealm, this.log, () => this.closing);
       } catch (e) {
         this.log(`mail subscriptions: ${(e as Error).message.slice(0, 160)}`);
+      } finally {
+        this.mailSubTask = null;
       }
-    }
+    })();
+    return this.mailSubTask;
   }
 
   /** The query vector for search, made by the enrich executor; null means keyword search only. */
@@ -487,5 +502,10 @@ export class Core {
     catch (e) { this.log(`alert not sent: ${(e as Error).message.slice(0, 120)}`); }
   }
 
-  async close(): Promise<void> { this.worker.stop(); await this.store.close(); }
+  async close(): Promise<void> {
+    this.closing = true;
+    this.worker.stop();
+    if (this.mailSubTask) await this.mailSubTask.catch(() => {});
+    await this.store.close();
+  }
 }
