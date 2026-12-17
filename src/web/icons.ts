@@ -38,7 +38,8 @@ export type IconName =
   | 'check'
   | 'help'
   | 'layout-grid'
-  | 'list';
+  | 'list'
+  | 'bulb';
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down', 'archive']);
 
@@ -78,6 +79,7 @@ export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
   { name: 'help', filled: false },
   { name: 'layout-grid', filled: false },
   { name: 'list', filled: false },
+  { name: 'bulb', filled: false },
 ];
 
 const iconKey = (name: IconName, filled: boolean) => `${filled ? 'filled' : 'outline'}/${name}`;
