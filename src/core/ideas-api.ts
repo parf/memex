@@ -19,7 +19,8 @@
 // `idea suggestions`. A wider IDEA counts its own documents and those of its children (and of IDEAs joined into
 // either), each document once. A period counts by the arrival date (items.created_at), with the feed's code.
 // `ideas` takes the feed's filters (category, tag, source, kind, q …): a count equals the feed's total for
-// `idea=<id>` with the same arguments.
+// `idea=<id>` with the same arguments. With `q` the counts use words only, as the tag counts do (facets), while
+// the search also uses vectors: there a count may differ from the list.
 //
 // Join (CTO): `from` gets merged_into = `into`; its rows stay its own and are read through it (recursively).
 // - A pair written on `into` wins over the joined IDEA's pair for the same item while joined (remove = a
@@ -51,6 +52,7 @@ export interface IdeaBrief {
   parent: { id: number; name: string } | null;
   children: { id: number; name: string }[];
   joined: { id: number; name: string }[];   // IDEAs joined into this one (undo restores them)
+  merged_into: { id: number; name: string } | null;   // set on a joined IDEA: its page offers the undo, no edits
   count: number;                    // visible accepted documents in the period, own + children + joined, each once
   first_added: string | null;       // over the same documents, in the period
   last_added: string | null;
@@ -61,7 +63,9 @@ export interface IdeaDocument {
   item: number; title: string | null; kind: string; created_at: string;   // title null for a held item
   quote: string | null;
   quote_changed?: true;             // a quote was kept, but the item's text no longer has it
-  via: { id: number; name: string } | null;   // when the pair belongs to a child or a joined IDEA
+  /** when the pair belongs to a child or a joined IDEA. Removing it: through a joined IDEA, remove it on the
+   *  IDEA you look at (its rejected row wins while joined); through a child, remove it on the child. */
+  via: { id: number; name: string; kind: 'child' | 'joined' } | null;
   how: FoundBy;
 }
 
@@ -83,7 +87,9 @@ export interface IdeaOps {
      *  The feed's filters (category, tag, source, kind, q, …) narrow every count as they narrow the feed. */
     args: { since?: IdeaPeriod; made_since?: IdeaPeriod; sort?: 'count' | 'name' | 'newest'; state?: 'final' | 'archived'; limit?: number; offset?: number;
       category?: string; tag?: string | string[]; source?: string; kind?: string; q?: string };
-    answer: { period: IdeaPeriod; ideas: IdeaBrief[]; total: number };
+    /** any_ideas: the owner has a final IDEA at all, whatever the period and filters (the panel hides its
+     *  sections only when false) */
+    answer: { period: IdeaPeriod; ideas: IdeaBrief[]; total: number; any_ideas: boolean };
   };
 
   // op `idea`, by action. `id` is an IDEA id; a joined IDEA answers its own get, but changes are refused
@@ -96,6 +102,8 @@ export interface IdeaOps {
      *  naming it ("already an IDEA: <id> <name>"). */
     answer: { idea: IdeaBrief; documents_with_name: number; suggested: number };
   };
+  /** idea.count is exactly the number of documents over all pages for the same `since` (held items included
+   *  when the caller may see them) */
   get: { args: { action: 'get'; id: number; since?: IdeaPeriod; limit?: number; offset?: number }; answer: { idea: IdeaBrief; documents: IdeaDocument[] } };
   rename: { args: { action: 'rename'; id: number; name: string; keep_old?: boolean }; answer: IdeaBrief };  // keep_old: the old name becomes another name
   add_name: { args: { action: 'add-name'; id: number; name: string }; answer: IdeaBrief };
@@ -124,5 +132,8 @@ export interface IdeaOps {
 /** The feed, search and facets filter: `idea: <id>`, over all dates unless `since` is given; combines with
  *  category, tag and q as tags do. Another owner's id or a wrong one: not-found, the same answer; refused for
  *  anyone not a person. `get` of an item lists its accepted final IDEAs as `ideas: {id, name}[]`, apart from its
- *  tags, for a person only (no field otherwise). */
+ *  tags, for a person only (no field otherwise). Feed and search hits carry `ideas: {id, name}[]` too, read with
+ *  one query per page of hits; only for a person, and no field when the item has none.
+ *  `status` has `idea_suggestions: number` for a person only (not a bus agent with an admin row); it is not part
+ *  of confirm_count. */
 export interface IdeaFilter { idea?: number }
