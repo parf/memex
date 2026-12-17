@@ -178,6 +178,9 @@ export function cliRequest(argv: string[]): CliRequest {
     }
     if (typeof flags.quote === 'string') a.quote = flags.quote;
     if (typeof flags.meaning === 'string') a.meaning = flags.meaning;
+  } else {
+    if (flags.quote !== undefined) throw new Error('--quote is for idea');
+    if (flags.meaning !== undefined) throw new Error('--meaning is for idea');
   }
   if (cmd.op === 'ideas') {
     if (typeof flags.since === 'string') {
@@ -191,6 +194,10 @@ export function cliRequest(argv: string[]): CliRequest {
     }
     if (flags.archived) a.state = 'archived';
     if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
+  } else {
+    if (flags.since !== undefined) throw new Error('--since is for ideas');
+    if (flags.sort !== undefined) throw new Error('--sort is for ideas');
+    if (flags.archived) throw new Error('--archived is for ideas');
   }
   if (cmd.op === 'source' && flags.confirm) a.confirm = true;
   if (cmd.op === 'golden' && a.action === 'run') {
@@ -410,14 +417,18 @@ function fmtAddedDates(first: string | null | undefined, last: string | null | u
 function formatIdeas(data: any): string {
   const list = Array.isArray(data?.ideas) ? data.ideas : [];
   if (!list.length) return data?.any_ideas ? '(no IDEAs in this period)' : '(no IDEAs yet)';
-  return list.map((x: any) => {
+  const lines = list.map((x: any) => {
     const count = Number(x.count ?? 0);
     const unit = count === 1 ? 'item' : 'items';
     const dates = fmtAddedDates(x.first_added, x.last_added);
     const parent = x.parent?.name ? ` [in ${x.parent.name}]` : '';
     const meaning = x.meaning ? ` — ${one(x.meaning)}` : '';
     return `#${x.id}  ${x.name}${parent}  (${count} ${unit}${dates})${meaning}`;
-  }).join('\n');
+  });
+  if (typeof data?.total === 'number' && data.total > list.length) {
+    lines.push(`${list.length} of ${data.total}; --limit for more`);
+  }
+  return lines.join('\n');
 }
 
 function formatIdea(data: any): string {

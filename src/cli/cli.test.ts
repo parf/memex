@@ -404,13 +404,20 @@ test('M36: mmx idea and mmx ideas commands, formatting, and 2y/5y periods', () =
   expect(() => cliRequest(['ideas', '--since', '10y'])).toThrow('--since is');
   expect(() => cliRequest(['ideas', '--sort', 'random'])).toThrow('--sort is');
 
+  // Refuse IDEA-only flags on other commands
+  expect(() => cliRequest(['add', 'x', '--meaning', 'y'])).toThrow('--meaning is for idea');
+  expect(() => cliRequest(['add', 'x', '--quote', 'q'])).toThrow('--quote is for idea');
+  expect(() => cliRequest(['search', 'x', '--since', '2w'])).toThrow('--since is for ideas');
+  expect(() => cliRequest(['search', 'x', '--sort', 'newest'])).toThrow('--sort is for ideas');
+  expect(() => cliRequest(['search', 'x', '--archived'])).toThrow('--archived is for ideas');
+
   // Formatting
   expect(format('ideas', { period: 'all', ideas: [], total: 0, any_ideas: false })).toBe('(no IDEAs yet)');
   expect(format('ideas', { period: '1w', ideas: [], total: 0, any_ideas: true })).toBe('(no IDEAs in this period)');
   expect(format('ideas', {
-    period: 'all', total: 1, any_ideas: true,
+    period: 'all', total: 46, any_ideas: true,
     ideas: [{ id: 3, name: 'persistent agent memory', meaning: 'Cross-session memory.', count: 4, first_added: '2025-02-01T00:00:00Z', last_added: '2026-12-01T00:00:00Z', parent: null }],
-  })).toBe('#3  persistent agent memory  (4 items, added 2025-02-01..2026-12-01) — Cross-session memory.');
+  })).toBe('#3  persistent agent memory  (4 items, added 2025-02-01..2026-12-01) — Cross-session memory.\n1 of 46; --limit for more');
   expect(format('idea', { idea: { id: 7, name: 'compiled truth' }, documents_with_name: 0, suggested: 0 }))
     .toBe('IDEA #7 "compiled truth" · 0 documents contain this name');
   expect(format('idea', { idea: { id: 8, name: 'hybrid search' }, documents_with_name: 3, suggested: 5 }))
