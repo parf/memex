@@ -466,11 +466,13 @@ export class WebUi {
       const order = q
         ? (orderParam === 'newest' || orderParam === 'important' ? orderParam : 'relevant')
         : (orderParam === 'important' ? 'important' : 'newest');
+      const ideaParam = url.searchParams.get('idea');
+      const activeIdeaId = ideaParam && /^\d+$/.test(ideaParam) ? Number(ideaParam) : null;
       const paramScope = parseScope(url.searchParams.get('since'));
       const cookieScope = parseScope(cookie(req, 'mx_scope'));
       const scope: TimeScope = paramScope ?? cookieScope ?? DEFAULT_WEB_SCOPE;
-      // Do not save ideasOnly periods (2y/5y) into the user's normal feed scope cookie
-      const scopeCookie = paramScope && !scopeInfo(paramScope).ideasOnly ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
+      // Do not overwrite mx_scope while filtering by an idea or using an ideasOnly period (2y/5y)
+      const scopeCookie = paramScope && activeIdeaId === null && !scopeInfo(paramScope).ideasOnly ? `mx_scope=${paramScope}; Path=/; Max-Age=31536000; SameSite=Lax` : undefined;
       const paramView = parseView(url.searchParams.get('view'));
       const cookieView = parseView(cookie(req, 'mx_view'));
       const view: FeedView = paramView ?? cookieView ?? 'cards';
@@ -484,8 +486,6 @@ export class WebUi {
       const setCookies = [scopeCookie, viewCookie, ideasTopCookie, ideasNewCookie].filter((c): c is string => Boolean(c));
       const filterArgs: Record<string, unknown> = {};
       for (const k of ['source', 'category', 'kind', 'read', 'starred', 'route']) { const x = url.searchParams.get(k); if (x) filterArgs[k] = x; }
-      const ideaParam = url.searchParams.get('idea');
-      const activeIdeaId = ideaParam && /^\d+$/.test(ideaParam) ? Number(ideaParam) : null;
       if (activeIdeaId !== null) filterArgs.idea = activeIdeaId;
       if (scope !== 'all') filterArgs.since = scope;
       const activeTags = normTags(url.searchParams.getAll('tag'));
@@ -596,7 +596,7 @@ export class WebUi {
       const data = r.data as IdeaOps['ideas']['answer'];
       const hasNext = (pageNum - 1) * pageSize + data.ideas.length < data.total;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
-      return P('IDEAs', ideasDirectoryView(url, data, { period, sort, state, pager, relativeDate }), 200, '/ideas', true);
+      return P('Ideas', ideasDirectoryView(url, data, { period, sort, state, pager, pageSize }), 200, '/ideas', true);
     }
     const ideaMatch = path.match(/^\/ideas\/(\d+)$/);
     if (ideaMatch) {
@@ -610,7 +610,7 @@ export class WebUi {
       const totalDocs = data.idea.count;
       const hasNext = (pageNum - 1) * pageSize + data.documents.length < totalDocs;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, `/ideas/${id}`, { page: pageNum, pageSize, count: data.documents.length, hasNext, total: totalDocs }, pos);
-      return P(data.idea.name, ideaDetailView(url, data, { period, pager, relativeDate, kindIcon }), 200, '/ideas', false);
+      return P(data.idea.name, ideaDetailView(url, data, { period, pager, pageSize, kindIcon }), 200, '/ideas', false);
     }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
@@ -1081,7 +1081,7 @@ function facetPanel(
       const extraAttr = idx >= 10 ? ` data-mmx-more-item="${secKey}"` : '';
       const q = new URLSearchParams(url.searchParams);
       q.delete('page');
-      if (active) q.delete('idea');
+      if (active) { q.delete('idea'); q.delete('since'); }
       else { q.set('idea', String(it.id)); q.set('since', clickSince); }
       const href = q.toString() ? `${basePath}?${q.toString()}` : basePath;
       return `<li${hiddenCls}${extraAttr}><a href="${esc(href)}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mmx-facet-label d-inline-flex align-items-center gap-1">${icon('bulb')}<span>${esc(it.name)}</span></span><span class="mmx-facet-count">${it.count}</span></a></li>`;
@@ -1089,13 +1089,14 @@ function facetPanel(
     const moreLink = extraCount > 0
       ? `<li><a href="${esc(moreToggleHref(paramToken, expanded))}" class="mmx-facet-link text-secondary small" data-mmx-more="${secKey}" data-mmx-more-count="${extraCount}">${expanded ? 'Show less' : `Show more (${extraCount})`}</a></li>`
       : '';
-    return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span class="d-inline-flex align-items-center">${esc(title)}${periodMenu}</span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>`;
+    // Period menu is a sibling of <details>, never nested inside <summary>, so opening it never folds the section
+    return `<div class="mmx-facet-sec-wrap"><details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary><span>${esc(title)}</span>${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}${moreLink}${footerLink}</ul></details>${periodMenu}</div>`;
   };
 
   const kindItems = facets.kinds.map(b => ({ value: b.name, label: b.name, count: b.count, prefixHtml: kindIcon(b.name) }));
   const routeItems = facets.routes.map(b => ({ value: b.name, label: routeLabel(b.name), count: b.count }));
   const allTagsFooter = `<li><a href="/tags" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all tags">All tags →</a></li>`;
-  const allIdeasFooter = `<li><a href="/ideas" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all IDEAs">All ideas →</a></li>`;
+  const allIdeasFooter = `<li><a href="/ideas" class="mmx-facet-link text-secondary small mmx-tip" data-tip="Browse all ideas">All ideas →</a></li>`;
 
   const body = renderSection('category', 'Category', 'category', catItems) +
     renderIdeaSection('topIdeas', 'itop', 'Top ideas', 'ideas_top', opts.ideasTopPeriod ?? 'all', opts.ideasTopPeriod ?? 'all', opts.ideasTop, allIdeasFooter) +
@@ -1205,14 +1206,23 @@ function filterBar(
   }).join('') +
     activeTags.map(t => `<input type=hidden name=tag value="${esc(t)}">`).join('') +
     (url.searchParams.get('order') ? `<input type=hidden name=order value="${esc(url.searchParams.get('order')!)}">` : '');
+  const removeIdeaHref = (() => {
+    const q = new URLSearchParams(url.searchParams);
+    q.delete('page');
+    q.delete('idea');
+    q.delete('since');
+    const s = q.toString();
+    return s ? `${action}?${s}` : action;
+  })();
   const activeIdeaChip = activeIdea
-    ? `<a href="${esc(toggleHref(url, action, 'idea', null))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove IDEA ${esc(activeIdea.name)}" title="Remove IDEA filter">${icon('bulb')}${esc(activeIdea.name)} ${icon('x')}</a>`
+    ? `<a href="${esc(removeIdeaHref)}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove idea ${esc(activeIdea.name)}" title="Remove idea filter">${icon('bulb')}${esc(activeIdea.name)} ${icon('x')}</a>`
     : '';
   const activeTagChips = activeTags.map(t =>
     `<a href="${esc(tagHref(url, action, t, 'remove'))}" class="btn btn-sm btn-primary memex-icon-btn" aria-label="Remove tag ${esc(t)}" title="Remove tag #${esc(t)}">#${esc(t)} ${icon('x')}</a>`,
   ).join('');
   const clearParams = new URLSearchParams();
-  for (const k of ['since', 'order', 'view'] as const) {
+  // When clearing an idea filter, also drop since so the feed returns to the remembered mx_scope period
+  for (const k of (activeIdea ? ['order', 'view'] : ['since', 'order', 'view']) as readonly string[]) {
     const v = url.searchParams.get(k);
     if (v) clearParams.set(k, v);
   }

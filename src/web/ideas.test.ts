@@ -122,11 +122,30 @@ test('M36 web: panel Top/New ideas, cookies, hidden when no IDEAs, and 2y/5y act
   expect(sc).toContain('mx_ideas_top=2y');
   expect(sc).toContain('mx_ideas_new=1y');
 
-  // 3. Feed opened at 2y or 5y shows active 2Y/5Y dropdown button, leaves 2y/5y out of feed menu, and does NOT write mx_scope=2y
+  // 3. Feed opened at 2y/all with idea=<id> shows active 2Y dropdown button, leaves 2y/5y out of feed menu,
+  //    does NOT overwrite mx_scope cookie, and removing the idea (chip, panel toggle, or Clear) drops since too
+  const allIdeaRes = await req('/?idea=1&since=all', { headers: { cookie: `${sid}; mx_scope=2w` } });
+  expect(allIdeaRes.headers.get('set-cookie') ?? '').not.toContain('mx_scope=');
+  const allIdeaHtml = await allIdeaRes.text();
+  expect(allIdeaHtml).toContain('aria-label="Remove idea persistent agent memory"');
+  // Chip href drops both idea and since
+  const chipHref = allIdeaHtml.match(/href="([^"]+)"[^>]*aria-label="Remove idea persistent agent memory"/)![1];
+  expect(chipHref).not.toContain('idea=');
+  expect(chipHref).not.toContain('since=');
+  // Second click on active idea in panel drops both idea and since
+  const panelActiveHref = allIdeaHtml.match(/href="([^"]+)" class="mmx-facet-link active" aria-current="true"><span class="mmx-facet-label d-inline-flex align-items-center gap-1"><svg[^>]*>[\s\S]*?<\/svg><span>persistent agent memory<\/span>/)![1];
+  expect(panelActiveHref).not.toContain('idea=');
+  expect(panelActiveHref).not.toContain('since=');
+  // Clear button also drops since when an idea is active
+  expect(allIdeaHtml).toContain('href="/" class="btn btn-outline-secondary btn-sm memex-icon-btn"');
+
+  // Period menu is NOT nested inside <summary>
+  expect(allIdeaHtml).not.toMatch(/<summary>[^<]*<span[^>]*>[^<]*<details class="mmx-more-menu mmx-panel-period"/);
+  expect(allIdeaHtml).toContain('</details><details class="mmx-more-menu mmx-panel-period">');
+
   const y2Res = await req('/?idea=1&since=2y', { headers: { cookie: sid } });
   const y2Html = await y2Res.text();
   expect(y2Html).toContain('2Y ▾');
-  expect(y2Html).toContain('Remove IDEA persistent agent memory');
   expect(y2Res.headers.get('set-cookie') ?? '').not.toContain('mx_scope=2y');
   // Feed menu dropdown itself does not offer 2y or 5y
   const scopeSection = y2Html.split('data-mmx-scope-switch')[1].split('role="search"')[0];
@@ -152,10 +171,14 @@ test('M36 web: /ideas directory, /ideas/:id detail (quotes, quote_changed, held,
   const { req, signIn } = makeTestApp();
   const sid = await signIn();
 
-  // 1. /ideas directory
+  // 1. /ideas directory: "All time ▾", single count, no redundant pager on 1 page, single date form, "Ideas" wording
   const dirHtml = await (await req('/ideas', { headers: { cookie: sid } })).text();
+  expect(dirHtml).toContain('All time ▾');
   expect(dirHtml).toContain('First added');
   expect(dirHtml).toContain('Last added');
+  expect(dirHtml).toContain('2 ideas');
+  expect(dirHtml).not.toContain('1–2 of 2');
+  expect(dirHtml).not.toContain('IDEAs');
   expect(dirHtml).toContain('persistent agent memory');
   expect(dirHtml).toContain('Memory that survives across agent sessions.');
   expect(dirHtml).toContain('href="/ideas/1"');

@@ -680,35 +680,34 @@ header.navbar .mmx-tip[data-tip]::after,
 .hb.p90 { --p: 90%; }
 .hb.p95 { --p: 95%; }
 .hb.p100 { --p: 100%; }
-/* M36: IDEA chips (distinct from #tag pills by bulb icon and bordered square shape, not colour alone) */
+/* M36: idea chips (distinct from #tag pills by bulb icon and outline shape; same height as tags, no fill) */
 .mmx-idea-chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  padding: 0.1rem 0.42rem;
-  font-size: 0.75rem;
+  gap: 0.2rem;
+  padding: 0.125rem 0.375rem;
+  font-size: 0.6875rem;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.25;
   border-radius: 3px;
-  border: 1px solid var(--tblr-primary-border-subtle, rgba(32, 107, 196, 0.35));
-  background: var(--tblr-primary-lt, rgba(32, 107, 196, 0.08));
-  color: var(--tblr-body-color);
+  border: 1px solid var(--tblr-border-color);
+  background: transparent;
+  color: var(--tblr-secondary);
   text-decoration: none;
   max-width: 100%;
 }
 .mmx-idea-chip:hover {
-  border-color: var(--tblr-primary);
+  border-color: var(--tblr-body-color);
+  color: var(--tblr-body-color);
   text-decoration: none;
 }
 .mmx-idea-chip svg {
   width: 0.85em;
   height: 0.85em;
   flex: none;
-  color: var(--tblr-primary);
 }
 .mmx-idea-more {
   border-style: dashed;
-  color: var(--tblr-secondary);
 }
 .mmx-idea-quote {
   border-left: 3px solid var(--tblr-border-color);
@@ -716,11 +715,23 @@ header.navbar .mmx-tip[data-tip]::after,
   color: var(--tblr-secondary);
   font-size: 0.875rem;
 }
+.mmx-facet-sec-wrap {
+  position: relative;
+  border-top: 1px solid var(--tblr-border-color);
+  padding: 0.75rem 0;
+}
+.mmx-facet-sec-wrap > .mmx-facet-sec {
+  border-top: 0;
+  padding: 0;
+}
+.mmx-panel .mmx-facet-sec-wrap > .mmx-facet-sec > summary {
+  padding-right: 0.5rem;
+}
 .mmx-panel-period {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.15rem;
-  margin-left: 0.25rem;
+  position: absolute;
+  top: 0.92rem;
+  right: 1.85rem;
+  z-index: 2;
 }
 .mmx-panel-period summary {
   list-style: none;
@@ -728,14 +739,18 @@ header.navbar .mmx-tip[data-tip]::after,
   padding: 0 0.3rem;
   border-radius: 3px;
   font-size: 0.7rem;
+  line-height: 1.4;
   color: var(--tblr-secondary);
   border: 1px solid var(--tblr-border-color);
+  background: var(--tblr-card-bg, var(--tblr-bg-surface));
 }
 .mmx-panel-period summary::-webkit-details-marker { display: none; }
 .mmx-panel-period summary:hover { color: var(--tblr-body-color); border-color: var(--tblr-primary); }
 [data-bs-theme="dark"] .mmx-idea-chip {
-  border-color: rgba(110, 168, 254, 0.4);
-  background: rgba(110, 168, 254, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+[data-bs-theme="dark"] .mmx-idea-chip:hover {
+  border-color: rgba(255, 255, 255, 0.45);
 }
 `;
 

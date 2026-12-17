@@ -1,5 +1,5 @@
-// M36 (web): IDEA chips, /ideas directory page, and /ideas/:id detail page.
-// Zero inline styles or scripts (strict CSP). Distinct from tags by bulb icon and bordered square shape.
+// M36 (web): idea chips, /ideas directory page, and /ideas/:id detail page.
+// Zero inline styles or scripts (strict CSP). Distinct from tags by bulb icon and outline shape (no fill).
 import { esc } from './rss.js';
 import { icon } from './icons.js';
 import { TIME_SCOPES, scopeInfo, type TimeScope } from '../core/scope.js';
@@ -8,7 +8,7 @@ import type { IdeaBrief, IdeaDocument, IdeaOps, IdeaPeriod } from '../core/ideas
 export interface IdeaChipItem { id: number; name: string }
 
 /**
- * Render IDEA chips (visibly distinct from #tag pills via bulb icon + bordered shape, not colour alone).
+ * Render idea chips (visibly distinct from #tag pills via bulb icon + outline shape, same height as tags).
  * Renders nothing when empty. Feed cards pass max=3 + itemHref for "+N".
  */
 export function ideaChips(
@@ -41,20 +41,21 @@ function withParams(url: URL, basePath: string, updates: Record<string, string |
 
 function periodDropdown(url: URL, basePath: string, param: string, active: IdeaPeriod, defaultPeriod: IdeaPeriod, ariaLabel: string): string {
   const info = scopeInfo(active as TimeScope);
+  const btnLabel = active === 'all' ? 'All time' : info.label;
   const items = TIME_SCOPES.map(s => {
     const on = s.key === active;
     const href = withParams(url, basePath, { [param]: s.key === defaultPeriod ? null : s.key });
-    return `<a href="${esc(href)}" class="dropdown-item d-flex align-items-center justify-content-between${on ? ' active' : ''}"${on ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`;
+    return `<a href="${esc(href)}" class="dropdown-item d-flex align-items-center justify-content-between${on ? ' active' : ''}"${on ? ' aria-current="true"' : ''}><span>${esc(s.key === 'all' ? 'All time' : s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`;
   }).join('');
   return `<details class="mmx-more-menu d-inline-block">` +
-    `<summary class="btn btn-sm ${active !== defaultPeriod ? 'btn-primary' : 'btn-outline-secondary'} d-inline-flex align-items-center gap-1" aria-label="${esc(ariaLabel)}">${esc(info.label)} ▾</summary>` +
+    `<summary class="btn btn-sm ${active !== defaultPeriod ? 'btn-primary' : 'btn-outline-secondary'} d-inline-flex align-items-center gap-1" aria-label="${esc(ariaLabel)}">${esc(btnLabel)} ▾</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">${items}</div></details>`;
 }
 
-function addedDateCell(iso: string | null, relativeDate: (s: string) => string): string {
+function addedDateCell(iso: string | null): string {
   if (!iso) return '<span class="text-secondary">—</span>';
   const day = String(iso).slice(0, 10);
-  return `<time datetime="${esc(iso)}" title="${esc(iso)}">${esc(day)} <span class="text-secondary">(${esc(relativeDate(iso))})</span></time>`;
+  return `<time datetime="${esc(iso)}" title="${esc(iso)}">${esc(day)}</time>`;
 }
 
 export interface IdeasDirectoryOpts {
@@ -62,10 +63,10 @@ export interface IdeasDirectoryOpts {
   sort: 'count' | 'name' | 'newest';
   state: 'final' | 'archived';
   pager: (pos: 'top' | 'bottom') => string;
-  relativeDate: (iso: string) => string;
+  pageSize: number;
 }
 
-/** `/ideas` directory page: every final (or archived) IDEA with sentence, count, first & last added dates. */
+/** `/ideas` directory page: every final (or archived) idea with sentence, count, first & last added dates. */
 export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o: IdeasDirectoryOpts): string {
   const sortBtns = (['count', 'name', 'newest'] as const).map(s => {
     const label = s === 'count' ? 'Count' : s === 'name' ? 'Name' : 'Newest';
@@ -74,30 +75,31 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     return `<a href="${esc(href)}" class="btn ${active ? 'btn-primary' : 'btn-outline-secondary'}"${active ? ' aria-current="true"' : ''}>${label}</a>`;
   }).join('');
 
-  const periodCtrl = periodDropdown(url, '/ideas', 'since', o.period, 'all', 'Period for IDEA counts');
+  const periodCtrl = periodDropdown(url, '/ideas', 'since', o.period, 'all', 'Period for idea counts');
   const archHref = withParams(url, '/ideas', { state: o.state === 'archived' ? null : 'archived' });
   const archBtn = `<a href="${esc(archHref)}" class="btn btn-sm ${o.state === 'archived' ? 'btn-primary' : 'btn-outline-secondary'}"${o.state === 'archived' ? ' aria-current="true"' : ''}>Archived</a>`;
   const hasFilter = o.period !== 'all' || o.sort !== 'count' || o.state === 'archived';
 
   const topBar = `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <div class="btn-group btn-group-sm" role="group" aria-label="Sort IDEAs">${sortBtns}</div>
+      <div class="btn-group btn-group-sm" role="group" aria-label="Sort ideas">${sortBtns}</div>
       ${periodCtrl}
       ${archBtn}
       ${hasFilter ? `<a href="/ideas" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Reset</a>` : ''}
     </div>
-    <span class="text-secondary small">${data.total} ${data.total === 1 ? 'IDEA' : 'IDEAs'}</span>
+    <span class="text-secondary small">${data.total} ${data.total === 1 ? 'idea' : 'ideas'}</span>
   </div></div></div>`;
 
-  const topPager = o.pager('top');
-  const bottomPager = o.pager('bottom');
+  const multiPage = data.total > o.pageSize;
+  const topPager = multiPage ? o.pager('top') : '';
+  const bottomPager = multiPage ? o.pager('bottom') : '';
 
   if (!data.ideas.length) {
     const msg = o.state === 'archived'
-      ? 'No archived IDEAs.'
+      ? 'No archived ideas.'
       : o.period !== 'all' && data.any_ideas
-        ? `No IDEAs with items added in ${esc(scopeInfo(o.period as TimeScope).phrase)}.`
-        : 'No IDEAs yet.';
+        ? `No ideas with items added in ${esc(scopeInfo(o.period as TimeScope).phrase)}.`
+        : 'No ideas yet.';
     const back = o.period !== 'all' && data.any_ideas
       ? `<a href="/ideas" class="btn btn-primary btn-sm">Show all time</a>`
       : `<a href="/" class="btn btn-outline-secondary btn-sm">Back to Feed</a>`;
@@ -108,16 +110,21 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     const feedHref = `/?idea=${x.id}&since=${encodeURIComponent(o.period)}`;
     const parentTag = x.parent ? ` <a href="/ideas/${x.parent.id}" class="badge bg-secondary-lt text-secondary text-decoration-none ms-1">in ${esc(x.parent.name)}</a>` : '';
     const meaning = x.meaning ? `<div class="text-secondary small mt-1">${esc(x.meaning)}</div>` : '';
+    const d1 = x.first_added ? String(x.first_added).slice(0, 10) : null;
+    const d2 = x.last_added ? String(x.last_added).slice(0, 10) : null;
+    const mobileDates = d1 || d2
+      ? `<div class="d-md-none text-secondary small mt-1">added ${esc(d1 ?? d2!)}${d1 && d2 && d1 !== d2 ? `..${esc(d2)}` : ''}</div>`
+      : '';
     return `<tr>
-      <td><div class="d-flex align-items-center flex-wrap gap-1"><a href="/ideas/${x.id}" class="fw-medium text-reset d-inline-flex align-items-center gap-1">${icon('bulb')}<span>${esc(x.name)}</span></a>${parentTag}</div>${meaning}</td>
-      <td><a href="${esc(feedHref)}" class="badge bg-secondary-lt text-reset text-decoration-none">${x.count}</a></td>
-      <td class="small text-nowrap">${addedDateCell(x.first_added, o.relativeDate)}</td>
-      <td class="small text-nowrap">${addedDateCell(x.last_added, o.relativeDate)}</td>
+      <td><div class="d-flex align-items-center flex-wrap gap-1"><a href="/ideas/${x.id}" class="fw-medium text-reset d-inline-flex align-items-center gap-1">${icon('bulb')}<span>${esc(x.name)}</span></a>${parentTag}</div>${meaning}${mobileDates}</td>
+      <td class="text-end text-md-start"><a href="${esc(feedHref)}" class="badge bg-secondary-lt text-reset text-decoration-none">${x.count}</a></td>
+      <td class="d-none d-md-table-cell small text-nowrap">${addedDateCell(x.first_added)}</td>
+      <td class="d-none d-md-table-cell small text-nowrap">${addedDateCell(x.last_added)}</td>
     </tr>`;
   }).join('');
 
   return `${topBar}${topPager}<div class="card"><div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>IDEA</th><th>Items</th><th>First added</th><th>Last added</th></tr></thead>
+    <thead><tr><th>Idea</th><th class="text-end text-md-start">Items</th><th class="d-none d-md-table-cell">First added</th><th class="d-none d-md-table-cell">Last added</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div></div>${bottomPager}`;
 }
@@ -125,17 +132,17 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
 export interface IdeaDetailOpts {
   period: IdeaPeriod;
   pager: (pos: 'top' | 'bottom') => string;
-  relativeDate: (iso: string) => string;
+  pageSize: number;
   kindIcon: (kind: string) => string;
 }
 
-/** `/ideas/:id` detail page: documents with quotes; for a joined IDEA, only "Joined into" and Undo join. */
+/** `/ideas/:id` detail page: documents with quotes; for a joined idea, only "Joined into" and Undo join. */
 export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: IdeaDetailOpts): string {
   const { idea, documents } = data;
 
-  // Joined IDEA: show only "Joined into <name>" and "Undo join", no edit forms
+  // Joined idea: show only "Joined into <name>" and "Undo join", no edit forms
   if (idea.merged_into) {
-    return `<div class="mb-3"><a href="/ideas" class="text-secondary small text-decoration-none">← All IDEAs</a></div>
+    return `<div class="mb-3"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>
     <div class="card"><div class="card-body">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
         <div>
@@ -166,7 +173,7 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
     ? ` · added ${idea.first_added ? esc(String(idea.first_added).slice(0, 10)) : ''}${idea.last_added && String(idea.last_added).slice(0, 10) !== String(idea.first_added ?? '').slice(0, 10) ? `..${esc(String(idea.last_added).slice(0, 10))}` : ''}`
     : '';
 
-  const header = `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All IDEAs</a></div>
+  const header = `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>
   <div class="card mb-3"><div class="card-body">
     <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-2">
       <div>
@@ -184,8 +191,9 @@ export function ideaDetailView(url: URL, data: IdeaOps['get']['answer'], o: Idea
     ${meaningHtml}${otherNamesHtml}${childrenHtml}${joinedHtml}
   </div></div>`;
 
-  const topPager = o.pager('top');
-  const bottomPager = o.pager('bottom');
+  const multiPage = idea.count > o.pageSize;
+  const topPager = multiPage ? o.pager('top') : '';
+  const bottomPager = multiPage ? o.pager('bottom') : '';
 
   if (!documents.length) {
     const emptyMsg = o.period !== 'all'
