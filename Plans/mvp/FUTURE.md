@@ -40,6 +40,7 @@ Same file names as the MVP subsystem pages; each MVP page's "Not in MVP" section
 
 ## Not tied to one subsystem
 
+- <a id="gen-17"></a>**gen-17** 🔑 parf's key idea for the future (2026-12-16): "concept of "IDEA" - super set of document matching idea". [Idea.md](future/Idea.md).
 - <a id="gen-14"></a>**gen-14** Ideas to borrow from memex-lab/memex, an AI journal with the same name (agent's suggestions, 2026-12-16): [ideas-memex-lab.md](future/ideas-memex-lab.md).
 - <a id="gen-15"></a>**gen-15** Ideas to borrow from the LLM wiki pattern (Karpathy, OpenKnowledge) (agent's suggestions, 2026-12-16): [ideas-llm-wiki.md](future/ideas-llm-wiki.md).
 - <a id="gen-16"></a>**gen-16** Ideas to borrow from GBrain, parf's "co-inspiration", with the timeline worked out and one order for all three lists (agent's suggestions, 2026-12-16): [ideas-gbrain.md](future/ideas-gbrain.md).

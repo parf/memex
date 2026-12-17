@@ -125,6 +125,8 @@ Follow recorded links ("works at", "part of", "replaces") as a third list next t
 
 ## One order for all three lists
 
+parf's own key idea, the [IDEA](Idea.md), stands above this list: steps 3 to 5 are also its building blocks.
+
 1. Clean page text ([wiki-1](ideas-llm-wiki.md#wiki-1), [lab-12](ideas-memex-lab.md#lab-12)) and source labels ([gb-4](#gb-4)).
 2. The timeline of an item ([gb-1](#gb-1), step 1).
 3. Written answers with sources and dates, measured ([lab-1](ideas-memex-lab.md#lab-1), [lab-2](ideas-memex-lab.md#lab-2), [gb-2](#gb-2)).
