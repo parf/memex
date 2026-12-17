@@ -542,3 +542,57 @@ test('only the core sends to the executor: an idea_call from any other agent is 
   expect(await handleExecutorMessage('enrich', '#memex', doors, { from: '#someone/else', body, message_id: 'q' }, 'e')).toBe('error: only #memex sends jobs here');
   expect(called).toBe(false);
 });
+
+test('offered again: an answer made with another model, another instruction version or before the document changed is asked again, in both steps; the rest is not paid again (W2)', async () => {
+  const { IDEA_TOPICS, IDEA_CHECK } = await import('../models/instructions');
+  const held = async (x: any, run: number, step: string) => (await x.store.db.query(`select item_id::int i from jobs where estimate_id=$1 and step=$2 and state='held' order by item_id`, [run, step])).rows.map((r: any) => r.i);
+  const asked = (x: any, purpose: string) => x.log.filter((l: any) => l.purpose === purpose).length;
+  for (const step of ['idea-topics', 'idea-check'] as const) {
+    for (const change of ['model', 'instruction', 'edit'] as const) {
+      const x = await setup();
+      const ids = [await x.doc('A', 'hybrid search one'), await x.doc('B', 'hybrid search two'), await x.doc('C', 'hybrid search three')];
+      const run = await start(x);
+      let d = x.deps();
+      if (step === 'idea-check') { await runInline(d); await advance(d); expect((await x.store.ideaRuns.get(run))!.phase).toBe('checking'); }
+      await runInline(d);
+      await x.store.ideaRuns.stop(run, 'stopped', 'owner');
+      const I = step === 'idea-topics' ? IDEA_TOPICS : IDEA_CHECK;
+      const v = I.version;
+      let s2 = S;
+      if (change === 'model') s2 = { ...S, topicModel: 'other-small' };
+      if (change === 'instruction') (I as any).version = v + 1;
+      if (change === 'edit') await x.store.db.query(`update items set body = body || ' edited' where id=$1`, [ids[2]]);
+      try {
+        x.log.length = 0;
+        const st: any = await suggest(x.store, s2, owner);
+        const want = change === 'edit' ? [ids[2]] : ids;
+        expect(await held(x, run, step)).toEqual(want);
+        await x.store.ideaRuns.go(run, 'owner');
+        d = { ...x.deps(), settings: s2 };
+        await runInline(d);
+        expect(asked(x, step)).toBe(want.length);                       // the untouched documents are not paid again
+        expect(st.cost_usd).toBeGreaterThan(0);
+      } finally { (I as any).version = v; }
+    }
+  }
+});
+
+test('a going run: a document edited after its step-3 answer keeps it, but a quote it no longer shows is not stored', async () => {
+  const x = await setup();
+  const a = await x.doc('A', 'hybrid search one');
+  await x.doc('B', 'hybrid search two');
+  const run = await start(x);
+  const d = x.deps({ 'idea-check': t => {
+    const n = Number(/^(\d+)\. hybrid search/m.exec(t)![1]);
+    return JSON.stringify({ topics: [{ n, quote: t.includes('search one') ? 'hybrid search one' : 'hybrid search two' }] });
+  } });
+  await runInline(d); await advance(d);                                // topics, then the list
+  await runInline(d);                                                   // step 3 answered
+  expect((await x.store.ideaRuns.get(run))!.phase).toBe('checking');
+  await x.store.db.query(`update items set body = 'hybrid search changed' where id=$1`, [a]);
+  await x.drive(d);
+  expect((await x.store.ideaRuns.get(run))!.phase).toBe('done');
+  const [p] = await x.store.ideaRuns.proposals('owner');
+  expect(p.docs.find(q => q.item === a)).toMatchObject({ quote: null });
+  expect(p.docs.find(q => q.item !== a)!.quote).toBe('hybrid search two');
+});

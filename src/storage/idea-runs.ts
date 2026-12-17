@@ -148,7 +148,8 @@ export class IdeaRuns {
         estimate_id = $1, attempts = case when jobs.state = 'running' then jobs.attempts else 0 end, run_after = now(),
         error = null, wait_reason = null, updated_at = now(),
         result = case when jobs.state = 'running' then jsonb_build_object('rerun', true) else null end
-      where not (jobs.estimate_id is not distinct from $1 and jobs.state = 'done' and jobs.result ? 'key')`, [run, items, step]);
+      where not (jobs.estimate_id is not distinct from $1 and jobs.state = 'done'
+        and coalesce(jobs.result->>'key' = $4 || (select md5(i.title || E'\n' || i.body) from items i where i.id = jobs.item_id), false))`, [run, items, step, key]);
   }
 
   /**
@@ -228,9 +229,15 @@ export class IdeaRuns {
   }
 
   /** The valid answers of a step for the run, by item. */
-  async answers(run: number, step: IdeaJobStep): Promise<Map<number, any>> {
-    const r = await this.db.query<{ item: number; result: any }>(`select item_id::int item, result from jobs
-      where estimate_id=$1 and step=$2 and state='done' and result ? 'key'`, [run, step]);
+  /**
+   * The answers valid for `key` (instruction, model, and for step 3 the list). sameText: also for the document's
+   * text as it is now (an offer again asks the rest anew); without it, a going run keeps an answer made before an
+   * edit (its quotes are checked against the text again before they are stored).
+   */
+  async answers(run: number, step: IdeaJobStep, key: string, sameText = true): Promise<Map<number, any>> {
+    const r = await this.db.query<{ item: number; result: any }>(`select j.item_id::int item, j.result from jobs j join items i on i.id = j.item_id
+      where j.estimate_id=$1 and j.step=$2 and j.state='done' and case when $4
+        then j.result->>'key' = $3 || md5(i.title || E'\n' || i.body) else left(j.result->>'key', length($3)) = $3 end`, [run, step, key, sameText]);
     return new Map(r.rows.map(x => [x.item, x.result]));
   }
 
