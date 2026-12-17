@@ -23,8 +23,8 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
-import { ideaChips, ideasDirectoryView, ideaDetailView } from './ideas.js';
-import type { IdeaOps, IdeaPeriod } from '../core/ideas-api.js';
+import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard } from './ideas.js';
+import type { IdeaBrief, IdeaOps, IdeaPeriod } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
@@ -35,7 +35,8 @@ import { Sessions, SESSION_DAYS } from './sessions.js';
 type Notice =
   | { kind: 'archived'; id: number; title: string }
   | { kind: 'unarchived'; id: number; title: string }
-  | { kind: 'deleted'; title: string };
+  | { kind: 'deleted'; title: string }
+  | { kind: 'info'; text: string };
 
 const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -449,6 +450,101 @@ export class WebUi {
         if (args.action === 'test') return P('Source test', `<div class="card mb-3"><div class="card-body"><pre class="memex-pre mb-0">${esc(JSON.stringify(r.data, null, 2))}</pre></div></div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, 200, '/sources');
         return redirect('/sources');
       }
+      const itemIdeaPost = path.match(/^\/item\/(\d+)\/idea$/);
+      if (itemIdeaPost) {
+        const itemId = Number(itemIdeaPost[1]);
+        const existingRaw = (v('existing_id') ?? '').trim();
+        const name = (v('name') ?? '').trim();
+        const quote = (v('quote') ?? '').trim() || undefined;
+        const meaning = (v('meaning') ?? '').trim() || undefined;
+        let r: ApiResult;
+        if (existingRaw && /^\d+$/.test(existingRaw)) {
+          r = await call('idea', { action: 'add-item', id: Number(existingRaw), item: itemId, ...(quote ? { quote } : {}) });
+        } else if (name) {
+          r = await call('idea', { action: 'create', name, item: itemId, ...(quote ? { quote } : {}), ...(meaning ? { meaning } : {}) });
+        } else {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Enter an idea name or choose an existing idea.' });
+          return redirect(`/item/${itemId}`);
+        }
+        if (!r.ok) {
+          this.notices.set(noticeKey, { kind: 'info', text: r.message || 'Could not save idea.' });
+          return redirect(`/item/${itemId}`);
+        }
+        const d = r.data as any;
+        if (d?.documents_with_name !== undefined) {
+          const sug = Number(d.suggested ?? 0);
+          const extra = sug > 0 ? ` · ${sug} suggestion${sug === 1 ? '' : 's'} in Proposals` : (d.documents_with_name === 0 ? ' · 0 documents contain this name' : '');
+          this.notices.set(noticeKey, { kind: 'info', text: `Idea saved${extra}.` });
+        } else {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Added to idea.' });
+        }
+        return redirect(`/item/${itemId}`);
+      }
+      if (path === '/ideas/suggestions') {
+        const action = v('action') === 'reject' ? 'reject' : 'accept';
+        const back = safeLocalBack(v('back'), '/confirm');
+        const pairs: { idea: number; item: number }[] = [];
+        for (const raw of fd.getAll('pair').map(String)) {
+          const m = raw.match(/^(\d+):(\d+)$/);
+          if (m) pairs.push({ idea: Number(m[1]), item: Number(m[2]) });
+        }
+        if (!pairs.length) {
+          this.notices.set(noticeKey, { kind: 'info', text: 'No suggestions selected.' });
+          return redirect(back);
+        }
+        const r = await call('idea', { action, pairs });
+        if (!r.ok) return err(r);
+        const d = r.data as any;
+        const n = action === 'accept' ? Number(d.accepted ?? 0) : Number(d.rejected ?? 0);
+        this.notices.set(noticeKey, { kind: 'info', text: `${action === 'accept' ? 'Accepted' : 'Rejected'} ${n} suggestion${n === 1 ? '' : 's'}.` });
+        return redirect(back);
+      }
+      const ideaPost = path.match(/^\/ideas\/(\d+)\/(rename|add-name|remove-name|meaning|nest|join|unjoin|remove-item|archive|unarchive|match)$/);
+      if (ideaPost) {
+        const id = Number(ideaPost[1]);
+        const act = ideaPost[2];
+        const back = safeLocalBack(v('back'), `/ideas/${id}`);
+        let r: ApiResult;
+        if (act === 'rename') {
+          r = await call('idea', { action: 'rename', id, name: (v('name') ?? '').trim(), keep_old: v('keep_old') === 'yes' });
+        } else if (act === 'add-name' || act === 'remove-name') {
+          r = await call('idea', { action: act, id, name: (v('name') ?? '').trim() });
+        } else if (act === 'meaning') {
+          const m = (v('meaning') ?? '').trim();
+          r = await call('idea', { action: 'meaning', id, meaning: m || null });
+        } else if (act === 'nest') {
+          const p = (v('parent') ?? '').trim();
+          r = await call('idea', { action: 'nest', id, parent: p && /^\d+$/.test(p) ? Number(p) : null });
+        } else if (act === 'join') {
+          const into = Number(v('into'));
+          r = await call('idea', { action: 'join', into, from: id });
+          if (r.ok) {
+            this.notices.set(noticeKey, { kind: 'info', text: 'Ideas joined.' });
+            return redirect(`/ideas/${into}`);
+          }
+        } else if (act === 'unjoin') {
+          r = await call('idea', { action: 'unjoin', id });
+        } else if (act === 'remove-item') {
+          r = await call('idea', { action: 'remove-item', id, item: Number(v('item')) });
+        } else if (act === 'match') {
+          r = await call('idea', { action: 'match', id });
+          if (r.ok) {
+            const n = Number((r.data as any)?.suggested ?? 0);
+            this.notices.set(noticeKey, { kind: 'info', text: n > 0 ? `Found ${n} new suggestion${n === 1 ? '' : 's'} — review in Proposals.` : 'No new matching documents found.' });
+            return redirect(back);
+          }
+        } else {
+          r = await call('idea', { action: act, id });
+        }
+        if (!r.ok) {
+          this.notices.set(noticeKey, { kind: 'info', text: r.message || 'Could not update idea.' });
+          return redirect(back);
+        }
+        if (act === 'add-name') {
+          this.notices.set(noticeKey, { kind: 'info', text: 'Other name added. Use "Find documents" to match items with it.' });
+        }
+        return redirect(back);
+      }
       return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
     }
 
@@ -591,12 +687,22 @@ export class WebUi {
       const state: 'final' | 'archived' = url.searchParams.get('state') === 'archived' ? 'archived' : 'final';
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
-      const r = await call('ideas', { since: period, sort, state, limit: pageSize, offset: (pageNum - 1) * pageSize });
+      const [r, stRes] = await Promise.all([
+        call('ideas', { since: period, sort, state, limit: pageSize, offset: (pageNum - 1) * pageSize }),
+        isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+      ]);
       if (!r.ok) return err(r);
       const data = r.data as IdeaOps['ideas']['answer'];
       const hasNext = (pageNum - 1) * pageSize + data.ideas.length < data.total;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
-      return P('Ideas', ideasDirectoryView(url, data, { period, sort, state, pager, pageSize }), 200, '/ideas', true);
+      const suggestionsCount = stRes.ok && typeof (stRes.data as any)?.idea_suggestions === 'number' ? (stRes.data as any).idea_suggestions : 0;
+      return P('Ideas', ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount }), 200, '/ideas', true);
+    }
+    if (path === '/proposals') {
+      const r = await call('idea', { action: 'suggestions', limit: 100 });
+      if (!r.ok) return err(r);
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, '/proposals');
+      return P('Proposals', noticeHtml + ideaSuggestionsCard(r.data as IdeaOps['suggestions']['answer'], form, '/proposals', true), 200, '/proposals', true);
     }
     const ideaMatch = path.match(/^\/ideas\/(\d+)$/);
     if (ideaMatch) {
@@ -604,13 +710,18 @@ export class WebUi {
       const period: IdeaPeriod = (parseScope(url.searchParams.get('since')) ?? 'all') as IdeaPeriod;
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
-      const r = await call('idea', { action: 'get', id, since: period, limit: pageSize, offset: (pageNum - 1) * pageSize });
+      const [r, allRes] = await Promise.all([
+        call('idea', { action: 'get', id, since: period, limit: pageSize, offset: (pageNum - 1) * pageSize }),
+        call('ideas', { state: 'final', limit: 200 }),
+      ]);
       if (!r.ok) return err(r);
       const data = r.data as IdeaOps['get']['answer'];
+      const allIdeas: IdeaBrief[] = allRes.ok ? (allRes.data as IdeaOps['ideas']['answer']).ideas : [];
       const totalDocs = data.idea.count;
       const hasNext = (pageNum - 1) * pageSize + data.documents.length < totalDocs;
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, `/ideas/${id}`, { page: pageNum, pageSize, count: data.documents.length, hasNext, total: totalDocs }, pos);
-      return P(data.idea.name, ideaDetailView(url, data, { period, pager, pageSize, kindIcon }), 200, '/ideas', false);
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, `/ideas/${id}`);
+      return P(data.idea.name, noticeHtml + ideaDetailView(url, data, { period, pager, pageSize, kindIcon, form, allIdeas }), 200, '/ideas', false);
     }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
@@ -658,9 +769,13 @@ export class WebUi {
         citedItems.set(cid, { title: String(d.title || `#${cid}`), excerpt });
       }
       const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
-      const cr = await call('categories');   // the stored list (admin); others see the defaults and the API refuses their change
+      const [cr, gr, ideasRes] = await Promise.all([
+        call('categories'),
+        isAdmin ? call('groups', { item: id }) : Promise.resolve(null),
+        isAdmin ? call('ideas', { state: 'final', limit: 200 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+      ]);
       const catList = Object.keys(cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category);
-      const gr = isAdmin ? await call('groups', { item: id }) : null;
+      const existingIdeas: IdeaBrief[] = ideasRes.ok ? (ideasRes.data as IdeaOps['ideas']['answer']).ideas : [];
       const unsharedCites = Number(url.searchParams.get('unshared_cites') ?? '0');
       const sharedGroup = url.searchParams.get('shared_group') ?? '';
       const shareWarn = unsharedCites > 0 && sharedGroup
@@ -670,7 +785,7 @@ export class WebUi {
       const itemTitle = displayItemTitle(item);
       const backUrl = safeLocalBack(url.searchParams.get('back') ?? refererBack(req, url, `/item/${id}`) ?? this.lastLists.get(noticeKey), '/');
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle), 200, '/', true);
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle, existingIdeas), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -678,19 +793,22 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held, catSug] = await Promise.all([
+      const [st, sug, held, catSug, ideaSug] = await Promise.all([
         getStatus(),
         call('suggestions'),
         call('held'),
         isAdmin ? call('categorysuggest') : Promise.resolve(null),
+        isAdmin ? call('idea', { action: 'suggestions', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
       if (!st.ok) return err(st);
-      return P('To confirm', confirmView(
+      const noticeHtml = renderNotice(this.notices, noticeKey, form, '/confirm');
+      return P('To confirm', noticeHtml + confirmView(
         st.data as any,
         sug.ok ? sug.data as any[] : [],
         held.ok ? held.data as any[] : [],
         form,
         catSug?.ok ? catSug.data as SuggestSummary : null,
+        ideaSug.ok ? ideaSug.data as IdeaOps['suggestions']['answer'] : null,
       ), 200, '/confirm');
     }
     if (path === '/sources') {
@@ -833,6 +951,9 @@ function renderNotice(notices: Map<string, Notice>, key: string, form: () => str
   }
   if (n.kind === 'unarchived') {
     return `<div class="alert alert-success mb-3" role="status">Unarchived: <strong>${esc(n.title)}</strong></div>`;
+  }
+  if (n.kind === 'info') {
+    return `<div class="alert alert-info mb-3" role="status">${esc(n.text)}</div>`;
   }
   return `<div class="alert alert-info mb-3" role="status">Deleted: <strong>${esc(n.title)}</strong></div>`;
 }
@@ -1125,7 +1246,7 @@ function parseView(raw: string | null | undefined): FeedView | null {
   return null;
 }
 
-const REVIEW_FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'read', 'unread', 'starred', 'order'] as const;
+const REVIEW_FILTER_KEYS = ['q', 'category', 'source', 'kind', 'route', 'tag', 'idea', 'read', 'unread', 'starred', 'order'] as const;
 
 function reviewFilterQuery(url: URL): string {
   const out = new URLSearchParams();
@@ -1694,6 +1815,7 @@ function itemView(
   itemGroups: { shared: string[]; all: string[]; warning?: string } | null = null,
   backUrl = '/',
   parentTitle: string | null = null,
+  existingIdeas: readonly IdeaBrief[] = [],
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -1783,6 +1905,7 @@ function itemView(
         ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn', 'Unarchive (e)', 'archive')
         : iconBtn('archive', icon('archive'), 'Archive', backField, 'btn btn-outline-secondary btn-sm btn-icon', 'e', 'archive')) : ''}
       ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
+      ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas) : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
@@ -1795,7 +1918,7 @@ function itemView(
   ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
 }
 
-function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
+function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null, ideaSuggestions: IdeaOps['suggestions']['answer'] | null = null): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
@@ -1812,7 +1935,8 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
     const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn"${catSuggest.selected === 0 && catSuggest.state !== 'ready' ? ' disabled' : ''}>${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
     catCard = `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> item${catSuggest.uncategorized === 1 ? '' : 's'} have no category <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span></div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
   }
-  return card('Research suggestions', s, 'None.') +
+  return ideaSuggestionsCard(ideaSuggestions, form, '/confirm') +
+    card('Research suggestions', s, 'None.') +
     catCard +
     card('Estimates', est, 'None.') +
     card('Parked jobs', parked, 'None.') +

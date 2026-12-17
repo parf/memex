@@ -1,10 +1,16 @@
 // M36 web read-only UI tests (panel Top/New ideas, 2y/5y feed scope, /ideas, /ideas/:id, IDEA chips)
 // against made-up IdeaOps answers (no live API or database needed for IDEA ops yet).
-import { test, expect } from 'bun:test';
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+import { loadSettings } from '../core/config';
+import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 import { ideaChips } from './ideas';
 import type { IdeaBrief, IdeaOps } from '../core/ideas-api';
+
+const db = sharedStore();
+afterAll(() => db.close());
 
 const ADMIN_TOK = `mmx_${'a'.repeat(8)}_${'b'.repeat(32)}`;
 
@@ -205,4 +211,118 @@ test('M36 web: /ideas directory, /ideas/:id detail (quotes, quote_changed, held,
   // 5. ideaChips returns empty string when empty
   expect(ideaChips([])).toBe('');
   expect(ideaChips(undefined)).toBe('');
+});
+
+test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nest/join/unjoin/archive/remove/match), Proposals (nothing ticked), CSRF, and client denial', async () => {
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const nobus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const core = await Core.open(S, nobus, () => {}, await db.open());
+  const relay: Relay = async (token_hash, surface, op, args) => JSON.parse(JSON.stringify(await core.relay(JSON.stringify({ token_hash, surface, op, args }))));
+  const h = gateway({ relay, allowedHosts: ['localhost'], ui: new WebUi(relay).handle });
+  const FORM = { 'content-type': 'application/x-www-form-urlencoded' };
+
+  const adminTok = JSON.parse((await core.command({ from: 'owner', body: 'token issue boss admin', message_id: 't1' }))!).token as string;
+  const clientTok = JSON.parse((await core.command({ from: 'owner', body: 'token issue claude client', message_id: 't2' }))!).token as string;
+  const it1 = JSON.parse((await core.command({ from: 'owner', body: 'add Persistent agent memory keeps state across sessions.', message_id: 'i1' }))!).id as number;
+  const it2 = JSON.parse((await core.command({ from: 'owner', body: 'add Another note mentioning persistent agent memory and durable memory.', message_id: 'i2' }))!).id as number;
+
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const signIn = async (tok: string) => {
+    const r = await req('/login', { method: 'POST', headers: FORM, body: new URLSearchParams({ token: tok }) });
+    const cookie = r.headers.get('set-cookie')!.split(';')[0];
+    const get = async (path: string) => { const x = await req(path, { headers: { cookie } }); return { status: x.status, html: await x.text(), headers: x.headers }; };
+    const formOf = async (path: string) => (await get(path)).html.match(/name=_f value="([0-9a-f]+)"/)![1];
+    const post = async (path: string, fields: Record<string, string | string[]>, fromPath = '/') => {
+      const f = await formOf(fromPath);
+      const body = new URLSearchParams();
+      body.set('_f', f);
+      for (const [k, v] of Object.entries(fields)) {
+        for (const item of Array.isArray(v) ? v : [v]) body.append(k, item);
+      }
+      const x = await req(path, { method: 'POST', headers: { cookie, ...FORM }, body });
+      return { status: x.status, html: await x.text(), headers: x.headers };
+    };
+    return { get, post, cookie };
+  };
+
+  const admin = await signIn(adminTok);
+  const client = await signIn(clientTok);
+
+  // 1. CSRF required on + Idea POST
+  const noCsrf = await req(`/item/${it1}/idea`, { method: 'POST', headers: { cookie: admin.cookie, ...FORM }, body: new URLSearchParams({ name: 'bad' }) });
+  expect(noCsrf.status).toBe(403);
+
+  // 2. + Idea on /item/:id creates idea with quote & meaning, and matching suggests it2 in Proposals (nothing ticked)
+  const rCreate = await admin.post(`/item/${it1}/idea`, {
+    name: 'persistent agent memory',
+    quote: 'keeps state across sessions',
+    meaning: 'Memory across runs.',
+  }, `/item/${it1}`);
+  expect(rCreate.status).toBe(303);
+
+  const itemPage = await admin.get(`/item/${it1}`);
+  expect(itemPage.html).toContain('persistent agent memory');
+  expect(itemPage.html).toContain('+ Idea');
+
+  const ideasPage = await admin.get('/ideas');
+  expect(ideasPage.status).toBe(200);
+  expect(ideasPage.html).toContain('persistent agent memory');
+  expect(ideasPage.html).toContain('Proposals (1)');
+
+  const ideaId = Number(ideasPage.html.match(/href="\/ideas\/(\d+)"/)![1]);
+
+  // Feed Review… menu carries idea=<id> in its filter query
+  const feedWithIdea = await admin.get(`/?idea=${ideaId}&since=all`);
+  expect(feedWithIdea.html).toContain(`value="idea=${ideaId}"`);
+
+  // 3. Proposals review list (/confirm and /proposals): shows suggestion for it2, NOTHING ticked
+  const propsPage = await admin.get('/proposals');
+  expect(propsPage.status).toBe(200);
+  expect(propsPage.html).toContain(`value="${ideaId}:${it2}"`);
+  expect(propsPage.html).not.toMatch(/name=pair[^>]*checked/);
+
+  // Accept suggestion -> it2 is now on /ideas/:id
+  const rAccept = await admin.post('/ideas/suggestions', { action: 'accept', pair: [`${ideaId}:${it2}`], back: '/proposals' }, '/proposals');
+  expect(rAccept.status).toBe(303);
+  const det1 = await admin.get(`/ideas/${ideaId}`);
+  expect(det1.html).toContain('2 documents');
+  expect(det1.html).toContain('keeps state across sessions');
+
+  // 4. Edits on /ideas/:id: rename (keep_old), add-name, match, remove-name, meaning, remove-item, archive/unarchive
+  expect((await admin.post(`/ideas/${ideaId}/rename`, { name: 'agent memory', keep_old: 'yes' }, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('persistent agent memory'); // kept as other name
+
+  expect((await admin.post(`/ideas/${ideaId}/add-name`, { name: 'durable memory' }, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.post(`/ideas/${ideaId}/match`, {}, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.post(`/ideas/${ideaId}/remove-name`, { name: 'durable memory' }, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.post(`/ideas/${ideaId}/meaning`, { meaning: 'Updated meaning.' }, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('Updated meaning.');
+
+  // Create second idea, nest it, then un-nest, join, and unjoin
+  await admin.post(`/item/${it2}/idea`, { name: 'short term cache' }, `/item/${it2}`);
+  const id2 = Number((await admin.get('/ideas')).html.match(/href="\/ideas\/(\d+)"[^>]*>(?:(?!<\/a>)[\s\S])*?<span>short term cache<\/span>/)![1]);
+  expect((await admin.post(`/ideas/${id2}/nest`, { parent: String(ideaId) }, `/ideas/${id2}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${id2}`)).html).toContain(`in <a href="/ideas/${ideaId}">`);
+  expect((await admin.post(`/ideas/${id2}/nest`, { parent: '' }, `/ideas/${id2}`)).status).toBe(303);
+  expect((await admin.post(`/ideas/${id2}/join`, { into: String(ideaId) }, `/ideas/${id2}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${id2}`)).html).toContain(`Joined into <a href="/ideas/${ideaId}"`);
+  expect((await admin.post(`/ideas/${id2}/unjoin`, {}, `/ideas/${id2}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${id2}`)).html).not.toContain('Joined into');
+
+  // Remove document + archive/unarchive
+  expect((await admin.post(`/ideas/${ideaId}/remove-item`, { item: String(it2), back: `/ideas/${ideaId}` }, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('1 document');
+  expect((await admin.post(`/ideas/${ideaId}/archive`, {}, `/ideas/${ideaId}`)).status).toBe(303);
+  expect((await admin.get(`/ideas/${ideaId}`)).html).toContain('Archived');
+  expect((await admin.post(`/ideas/${ideaId}/unarchive`, {}, `/ideas/${ideaId}`)).status).toBe(303);
+
+  // 5. Client session is denied /ideas and /proposals and sees no + Idea
+  expect((await client.get('/ideas')).status).toBe(403);
+  expect((await client.get('/proposals')).status).toBe(403);
+
+  await core.close();
 });

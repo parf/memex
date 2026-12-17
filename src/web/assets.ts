@@ -709,6 +709,9 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-idea-more {
   border-style: dashed;
 }
+.mmx-idea-pop {
+  min-width: 18rem;
+}
 .mmx-idea-quote {
   border-left: 3px solid var(--tblr-border-color);
   padding: 0.25rem 0 0.25rem 0.75rem;
@@ -767,6 +770,17 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   });
 
   // 1b. Close user menu and mobile more-filters menu on Escape or outside click
+  document.addEventListener('mousedown', function (e) {
+    var t = e.target;
+    if (!(t instanceof Element)) return;
+    var trigger = t.closest('[data-mmx-idea-open]');
+    if (!trigger) return;
+    var sel = typeof window.getSelection === 'function' ? String(window.getSelection() || '').trim() : '';
+    if (!sel) return;
+    var wrap = trigger.closest('[data-mmx-idea-add]');
+    var input = wrap && wrap.querySelector('[data-mmx-idea-quote]');
+    if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) input.value = sel.slice(0, 500);
+  });
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
     document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
