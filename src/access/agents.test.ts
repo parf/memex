@@ -187,3 +187,28 @@ test('TRIAGE M2: an add or link of an item the caller cannot see names no id and
   // the admin, who sees everything, is still told which item it is
   expect((await call(admin, 'link', { url: 'https://private.example.org/plan' })).data).toMatchObject({ status: 'unchanged', id: link.id });
 });
+
+test('TRIAGE M2: a capture token (write-only) is told no id and changes no category of an item already there, even a public one; research by URL still records', async () => {
+  const { store, call, admin } = await setup();
+  const note = (await call(admin, 'add', { text: 'a public note about genmaicha' })).data;
+  const link = (await call(admin, 'link', { url: 'https://public.example.org/tea' })).data;
+  await store.db.query(`update items set visibility='public' where id = any($1::bigint[])`, [[note.id, link.id]]);
+  const cap = { name: 'tok-cap', user: 'owner', role: 'capture' as const, seesPrivate: false, mayResearch: false };
+  const catOf = async (id: number) => ((await store.items.internal(id))!.extra as any)?.enrich?.categorize ?? null;
+  const before = [await catOf(note.id), await catOf(link.id)];
+
+  expect((await call(cap, 'add', { text: 'a public note about genmaicha', category: 'ai' })).data).toMatchObject({ status: 'duplicate', id: null });
+  expect((await call(cap, 'link', { url: 'https://public.example.org/tea', category: 'ai' })).data).toMatchObject({ status: 'unchanged', id: null });
+  expect([await catOf(note.id), await catOf(link.id)]).toEqual(before);
+
+  // desktop capture --research on a public link already there: the suggestion is recorded, the id is not given
+  const r = (await call(cap, 'research', { url: 'https://public.example.org/tea' })).data;
+  expect(r).toMatchObject({ status: 'unchanged', id: null, research: 'suggested' });
+  expect(((await store.items.internal(link.id))!.extra as any).research).toMatchObject({ state: 'suggested', by: 'tok-cap' });
+
+  // a new item is its own: id and category, for capture too
+  const fresh = (await call(cap, 'add', { text: 'a new captured note about hojicha', category: 'ai' })).data;
+  expect(fresh).toMatchObject({ status: 'stored' });
+  expect(fresh.id).toBeGreaterThan(0);
+  expect((await catOf(fresh.id))?.category).toBe('ai');
+});
