@@ -8,7 +8,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx <http(s) url>` — research a web page (quote URLs containing `?` or `&` so your shell does not interpret them; `mmx link <url>` still saves a page without research).
 - `mmx r <id|url|topic> [--how <text>]` — short form for `mmx research`.
 - `mmx s <words> [--kind k] [--source s] [--limit n]` — short form for `mmx search`.
-- An unknown single word prints an error with a hint showing the quoted form (`mmx "<topic>"`) and never starts paid research.
+- An unknown command prints an error with a hint (`mmx r <word>` for a single word, or the quoted form `mmx "<topic>"` for several words) and never starts paid research.
 
 ## Adding & research
 
