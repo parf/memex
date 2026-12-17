@@ -3120,3 +3120,18 @@ test('M16 & M8: /feed.xml returns items newest-first; web /add records surface=w
 
   await core.close();
 });
+
+test('TRIAGE M1: the Review… menu on a feed filtered by two tags carries both, and the API takes them', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const html = await (await req('/?tag=alpha&tag=beta', { headers: cookie })).text();
+  expect(html).toContain('name=filter value="tag=alpha&amp;tag=beta"');
+  const tok = /action="\/feed\/review"[^>]*><input type=hidden name=_f value="([^"]+)"/.exec(html)![1];
+  const post = await req('/feed/review', { method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok, op: 'recategorize', filter: 'tag=alpha&tag=beta', limit: '25' }) });
+  expect(post.status).toBe(303);
+  // no item has both tags here: the run is refused as empty, not the filter as unknown
+  expect(post.headers.get('location')).toBe('/config/categories?recat_note=No%20eligible%20items%20to%20re-categorize.');
+  await core.close();
+});
