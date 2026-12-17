@@ -877,14 +877,20 @@ export class Api {
         }
         if (bool(a, 'confirm') !== true) {
           const items = await store.sources.itemCount(name);
+          const held = await store.sources.heldCount(name);
+          const heldNote = held > 0 ? ` ${held} held message${held === 1 ? '' : 's'} will be lost.` : '';
           return {
             name,
             removed: false,
             confirm_required: true,
             items,
-            message: `removing source ${name} deletes its settings and state; ${items} stored item${items === 1 ? '' : 's'} will stay readable. Pass confirm=true to remove.`,
+            ...(held > 0 ? { held_deliveries: held } : {}),
+            message: `removing source ${name} deletes its settings and state; ${items} stored item${items === 1 ? '' : 's'} will stay readable.${heldNote} Pass confirm=true to remove.`,
           };
         }
+        // Pause and stop any background drain before deleting so nothing is stored for the removed source.
+        await store.sources.update(name, { enabled: false });
+        await connectors.stopDrain(name);
         const res = await store.sources.removeWithCleanup(name, p.name);
         return {
           name,

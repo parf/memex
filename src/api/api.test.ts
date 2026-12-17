@@ -913,3 +913,95 @@ test('M4 source remove invariants: preserves group visibility via item_shares, p
 
   await store.close();
 });
+
+test('M6 + M4: source remove reports held-message loss only when > 0, deletes held rows via cascade, and stops an active drain cleanly', async () => {
+  const { store, api, admin } = await setup();
+  await store.sources.ensure({
+    name: 'team', connector: 'chat', settings: { agent: '#telegram/o@t', channel: '-900' },
+    owner: 'owner', visibility: 'private', external_models: false, accepts_research: false, enrichers: null, priority: 0, enabled: false,
+  });
+
+  // 1. With 0 held messages: confirm answer has no held_deliveries field and no held-loss wording
+  const ask0: any = await api.call(admin, 'source', { action: 'remove', name: 'team' });
+  expect(ask0).toMatchObject({ ok: true, data: { name: 'team', removed: false, confirm_required: true, items: 0 } });
+  expect(ask0.data.held_deliveries).toBeUndefined();
+  expect(ask0.data.message).not.toContain('held message');
+
+  // 2. With 2 held messages: confirm answer reports held_deliveries: 2 and loss wording; confirm=true deletes via cascade
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-900', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-900', messageId: busId,
+  });
+  await store.sources.holdDelivery('team', tg(1, 'held one', 'm6-rm-1'));
+  await store.sources.holdDelivery('team', tg(2, 'held two', 'm6-rm-2'));
+  const ask2: any = await api.call(admin, 'source', { action: 'remove', name: 'team' });
+  expect(ask2).toMatchObject({ ok: true, data: { name: 'team', removed: false, confirm_required: true, items: 0, held_deliveries: 2 } });
+  expect(ask2.data.message).toContain('2 held messages will be lost');
+
+  const rm: any = await api.call(admin, 'source', { action: 'remove', name: 'team', confirm: true });
+  expect(rm).toMatchObject({ ok: true, data: { name: 'team', removed: true } });
+  expect(await store.sources.heldCount('team')).toBe(0);
+  expect((await store.db.query<{ n: number }>(`select count(*)::int n from held_deliveries where source='team'`)).rows[0].n).toBe(0);
+
+  await store.close();
+});
+
+test('M6 + M4: removing a chat source while a background drain is in flight stores nothing and leaves no error', async () => {
+  const store = await db.open();
+  let onParseStarted: (() => void) | null = null;
+  let releaseParse: (() => void) | null = null;
+  const { chatConnector } = await import('../connectors/chat');
+  const gatedChat = {
+    ...chatConnector,
+    async parse(src: any, d: any, io: any) {
+      if (d.messageId === 'm6-race-1' && onParseStarted) {
+        onParseStarted();
+        onParseStarted = null;
+        await new Promise<void>(r => { releaseParse = r; });
+      }
+      return chatConnector.parse(src, d, io);
+    },
+  };
+  const connectors = new Connectors(store, [noteConnector, linkConnector, gatedChat]);
+  const access = new Access(store, 'owner');
+  const logs: string[] = [];
+  const api = new Api({
+    store, owner: 'owner', access, connectors, budget: new Budget(store, () => 1),
+    maxOriginalBytes: 1 << 20, log: m => logs.push(m),
+  });
+  const admin = adminPrincipal('owner');
+  await store.sources.ensure({
+    name: 'livechat', connector: 'chat', settings: { agent: '#telegram/o@t', channel: '-901' },
+    owner: 'owner', visibility: 'private', external_models: false, accepts_research: false, enrichers: null, priority: 0, enabled: false,
+  });
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-901', user_name: 'bob', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-901', messageId: busId,
+  });
+  await connectors.deliver('livechat', tg(1, 'in-flight row', 'm6-race-1'), { maxOriginalBytes: 1e6 });
+  await connectors.deliver('livechat', tg(2, 'queued row', 'm6-race-2'), { maxOriginalBytes: 1e6 });
+
+  const parseStarted = new Promise<void>(r => { onParseStarted = r; });
+  const resumed: any = await api.call(admin, 'source', { action: 'resume', name: 'livechat' });
+  expect(resumed).toMatchObject({ ok: true, data: { name: 'livechat', enabled: true, draining: 2 } });
+  await parseStarted;
+
+  // Remove the source while row 1 is in-flight inside parse(); release parse once stopDrain is waiting
+  const origStop = connectors.stopDrain.bind(connectors);
+  connectors.stopDrain = async (name: string) => {
+    const p = origStop(name);
+    releaseParse!();
+    return p;
+  };
+  const rm: any = await api.call(admin, 'source', { action: 'remove', name: 'livechat', confirm: true });
+  expect(rm).toMatchObject({ ok: true, data: { name: 'livechat', removed: true, items: 0 } });
+  await connectors.whenDrained('livechat');
+
+  // Nothing stored for the removed source, no held rows left, no failed_ingest error left behind
+  expect((await store.db.query<{ n: number }>(`select count(*)::int n from items where source='livechat'`)).rows[0].n).toBe(0);
+  expect(await store.sources.heldCount('livechat')).toBe(0);
+  expect((await store.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where source='livechat'`)).rows[0].n).toBe(0);
+  expect(logs).toEqual([]);
+
+  await store.close();
+});

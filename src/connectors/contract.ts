@@ -73,6 +73,7 @@ export class Connectors {
   private readonly byName = new Map<string, Connector>();
   private readonly drains = new Map<string, Promise<DrainResult>>();
   private readonly drainAgain = new Set<string>();
+  private readonly stoppedSources = new Set<string>();
   private stopping = false;
   constructor(private store: Store, list: Connector[]) { for (const c of list) this.byName.set(c.info.name, c); }
 
@@ -126,6 +127,9 @@ export class Connectors {
     let error: string | null = null;
     try {
       const arrivals = await c.parse(src, d, o.io);
+      if (this.stoppedSources.has(src.name) || !(await this.store.sources.get(src.name))) {
+        return { results: [], ok: true, error: null };
+      }
       const policy = policyOf(src);
       // a backlog or first load is stored now; its paid work waits for a confirmed estimate (H24)
       const backlog = d.backlog || (c.info.can.push && await this.store.sources.burst(src.name));
@@ -196,21 +200,34 @@ export class Connectors {
     await Promise.allSettled([...this.drains.values()]);
   }
 
+  /** Stop any active drain for one source (e.g. before removing it) and wait for it to end cleanly. */
+  async stopDrain(sourceName: string): Promise<void> {
+    this.stoppedSources.add(sourceName);
+    this.drainAgain.delete(sourceName);
+    try {
+      const p = this.drains.get(sourceName);
+      if (p) await p.catch(() => {});
+    } finally {
+      this.stoppedSources.delete(sourceName);
+    }
+  }
+
   private async runDrain(sourceName: string, o: DeliverOptions): Promise<DrainResult> {
     const drainOpts: DeliverOptions = { ...o, by: undefined, strict: false };
     let drained = 0;
     let failed = 0;
     let afterId = 0;
+    const halted = () => this.stopping || this.stoppedSources.has(sourceName);
     try {
       for (;;) {
-        if (!this.stopping) {
+        if (!halted()) {
           const src = await this.store.sources.get(sourceName);
           if (src?.enabled) {
             const batch = await this.store.sources.listHeld(sourceName, 100, afterId);
             if (batch.length) {
               let paused = false;
               for (const row of batch) {
-                if (this.stopping) break;
+                if (halted()) break;
                 const cur = await this.store.sources.get(sourceName);
                 if (!cur || !cur.enabled) { paused = true; break; }
                 const res = await this.deliverInternal(cur, {
@@ -221,6 +238,7 @@ export class Connectors {
                   messageId: row.message_id,
                   receivedAt: row.received_at,
                 }, drainOpts);
+                if (this.stoppedSources.has(sourceName)) break;
                 if (res.ok) {
                   await this.store.sources.deleteHeld(row.id);
                   drained++;
@@ -230,14 +248,14 @@ export class Connectors {
                   afterId = row.id;
                 }
               }
-              if (!paused && !this.stopping) continue;
+              if (!paused && !halted()) continue;
             }
           }
         }
         const remaining = await this.store.sources.heldCount(sourceName);
         // Synchronous check right before removing from `this.drains` on every exit (empty or paused):
         // if another look was requested (live arrival or resume during the exit window), loop again.
-        if (!this.stopping && this.drainAgain.delete(sourceName)) {
+        if (!halted() && this.drainAgain.delete(sourceName)) {
           afterId = 0;
           continue;
         }

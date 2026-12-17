@@ -398,6 +398,9 @@ test('M4 source test: every connector runs a real read-only check (or refuses ok
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX\n--delete' }, io)).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: '--all' }, io)).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX --flag' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX extra' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX\tfoo' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: '-INBOX' }, io)).toMatchObject({ ok: false });
   expect(calls).toHaveLength(0);
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'memex' })).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/dead@t', folder: 'memex' }, io)).toMatchObject({ ok: false });
