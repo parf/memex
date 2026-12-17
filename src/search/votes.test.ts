@@ -19,7 +19,8 @@ import { Access } from '../access/access';
 import { Api } from '../api/api';
 import { parseCommand } from '../bus/commands';
 import { cliRequest } from '../cli/cli';
-import { search, feed, similar, scoreGolden, VOTES, hnScore, type Hit } from './search';
+import { search, feed, similar, VOTES, hnScore, type Hit } from './search';
+import { runSearch } from '../core/golden';
 import { adminPrincipal, type Principal } from '../core/model';
 import type { NewItem } from '../storage/items';
 
@@ -60,8 +61,8 @@ test('with no votes and no stars nothing changes; a vote taken back and a star r
   await s.items.setUserState('owner', ids[2], { starred: false });
   expect({ search: shape(await search(s, admin, 'oolong')), newest: shape(await feed(s, admin)), important: shape(await feed(s, admin, { order: 'important' })) }).toEqual(before);
   // the golden score of the M18 test corpus is computed the same way as before
-  const g = await scoreGolden(s, admin, [{ q: 'oolong', expect: ['e'] }], null);
-  expect(g).toMatchObject({ recallAt10: 1, mrr: 1 });
+  const g = await runSearch(s, admin, { name: 't', queries: [{ q: 'oolong', expect: ['e'] }] }, null);
+  expect(g.scores).toMatchObject({ recallAt10: 1, mrr: 1 });
   await s.close();
 });
 

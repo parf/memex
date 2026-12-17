@@ -76,6 +76,13 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
         usage: [{ purpose: 'suggest-categories', model: r.model, cost: r.cost, inputChars: msg.text.length, cut: false, messageId: r.messageId, instruction: instr }] });
     } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
   }
+  // the golden set (H49): the triage call on a made-up item, answered and never stored; a call, not a job
+  if (role === 'triage' && msg.golden_triage && msg.payload && typeof msg.payload.text === 'string' && msg.payload.instruction?.text) {
+    try {
+      const out = await runTriage(doors, msg.payload);
+      return JSON.stringify({ ok: true, result: out.result, usage: out.usage.map(u => ({ ...u, purpose: 'golden-triage' })) });
+    } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
+  }
   const id = jobIdOf(m.topic);
   if (id === null || msg.job !== id) return JSON.stringify({ ok: false, error: 'a job comes on topic job:<id> with the same id in the body' });
   if (!EXECUTOR_STEPS[role].includes(msg.step)) return JSON.stringify({ ok: false, error: `${role} does not run ${String(msg.step).slice(0, 30)}` });

@@ -19,6 +19,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
   confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
+  golden history [items|search] (a golden run starts from the memex command: memex golden items|search <file> [--go]),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -116,6 +117,16 @@ export function parseCommand(body: string): Command {
     }
     case 'limit': need(1, 'limit <usd>'); return { op: 'limit', args: { usd: Number(parts[0]) } };
     case 'backup': return { op: 'backup', args: parts[0] === 'check' ? { check: true } : {} };
+    case 'golden': {
+      // the golden sets (H49): a run reads its set from a file, so only the memex command (which reads it) starts one
+      const usage = 'usage: golden items|search <file> [--go] | golden history [items|search]';
+      if (parts[0] === 'history') {
+        if (parts.length > 2 || (parts[1] && parts[1] !== 'items' && parts[1] !== 'search')) throw new Error(usage);
+        return { op: 'golden', args: { action: 'history', ...(parts[1] ? { kind: parts[1] } : {}) } };
+      }
+      if ((parts[0] !== 'items' && parts[0] !== 'search') || parts.length !== 2) throw new Error(usage);
+      return { op: 'golden', args: { action: 'run', kind: parts[0], file: parts[1] } };
+    }
     case 'pages': {
       const usage = 'usage: pages repair [go] [--item <id>]';
       if (parts[0] !== 'repair') throw new Error(usage);

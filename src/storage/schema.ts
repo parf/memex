@@ -325,6 +325,28 @@ create table if not exists held_deliveries(
   unique(source, message_id)
 );
 create index if not exists held_deliveries_source on held_deliveries(source, id);`,
+  // v14: golden runs (H49; M9.1, M10, M18): every scoring of a golden set, with what made it and what it cost.
+  // A search run keeps positions only, never a query or an expected key (they name the owner's pages).
+  `
+create table if not exists golden_runs(
+  id bigserial primary key,
+  kind text not null,
+  set_name text not null,
+  set_hash text not null,
+  cases int not null,
+  state text not null default 'running',
+  scores jsonb,
+  misses jsonb,
+  model text,
+  instruction text,
+  weights jsonb,
+  cost_usd numeric(12,6) not null default 0,
+  started_by text not null,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  note text
+);
+create index if not exists golden_runs_kind on golden_runs(kind, id);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
