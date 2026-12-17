@@ -213,12 +213,46 @@ export class Sources {
     });
   }
 
-  async listHeld(source: string, limit = 100): Promise<HeldDelivery[]> {
-    const r = await this.db.query<HeldDelivery>(
-      `select id,source,sender,topic,tag,message_id,body,received_at from held_deliveries where source=$1 order by id asc limit $2`,
-      [source, limit],
+  /**
+   * Atomically check if a chat source is paused OR has held deliveries waiting to drain; if so,
+   * append to held_deliveries (bounded, deduped) so live arrivals never overtake older held rows.
+   */
+  async holdIfPausedOrBacklogged(
+    source: string,
+    d: { from: string; topic?: string; tag?: string; messageId: string; body: string },
+    cap = HELD_DELIVERY_CAP,
+  ): Promise<{ outcome: 'deliver' | 'held' | 'duplicate' | 'full' | 'missing'; enabled: boolean }> {
+    return this.db.transaction(async tx => {
+      const sr = await tx.query<{ enabled: boolean; connector: string }>(
+        `select enabled, connector from sources where name=$1`, [source]);
+      if (!sr.rows.length) return { outcome: 'missing', enabled: false };
+      const { enabled, connector } = sr.rows[0];
+      if (connector !== 'chat') return { outcome: 'deliver', enabled };
+      const cnt = Number((await tx.query<{ n: number }>(
+        `select count(*)::int n from held_deliveries where source=$1`, [source])).rows[0]?.n ?? 0);
+      if (enabled && cnt === 0) return { outcome: 'deliver', enabled: true };
+      const dup = await tx.query(
+        `select 1 from held_deliveries where source=$1 and message_id=$2`, [source, d.messageId]);
+      if (dup.rows.length) return { outcome: 'duplicate', enabled };
+      if (cnt >= cap) return { outcome: 'full', enabled };
+      await tx.query(
+        `insert into held_deliveries(source,sender,topic,tag,message_id,body) values($1,$2,$3,$4,$5,$6)`,
+        [source, d.from, d.topic ?? null, d.tag ?? null, d.messageId, d.body],
+      );
+      return { outcome: 'held', enabled };
+    });
+  }
+
+  async listHeld(source: string, limit = 100, afterId = 0): Promise<HeldDelivery[]> {
+    const r = await this.db.query<any>(
+      `select id,source,sender,topic,tag,message_id,body,received_at from held_deliveries where source=$1 and id > $2 order by id asc limit $3`,
+      [source, afterId, limit],
     );
-    return r.rows.map(x => ({ ...x, id: Number(x.id) }));
+    return r.rows.map(x => ({
+      ...x,
+      id: Number(x.id),
+      received_at: x.received_at instanceof Date ? x.received_at.toISOString() : new Date(x.received_at).toISOString(),
+    }));
   }
 
   async deleteHeld(id: number): Promise<void> {

@@ -9,7 +9,11 @@ import { ingest, ingestRemoval, type IngestResult } from '../ingest/ingest.js';
 import { ESTIMATE_USD } from '../models/instructions.js';
 
 /** One message taken from a connector agent's inbox, or one add from a surface. */
-export interface Delivery { body: string; from: string; topic?: string; tag?: string; messageId: string; backlog?: boolean }
+export interface Delivery { body: string; from: string; topic?: string; tag?: string; messageId: string; backlog?: boolean;
+  /** Original arrival time (ISO) when replayed from held_deliveries (M6). */
+  receivedAt?: string }
+
+export interface DrainResult { drained: number; failed: number; remaining: number }
 
 export type Arrival =
   | { kind: 'candidate'; candidate: Candidate }
@@ -65,6 +69,7 @@ export interface DeliverOptions { maxOriginalBytes: number; by?: Principal | nul
 
 export class Connectors {
   private readonly byName = new Map<string, Connector>();
+  private readonly drains = new Map<string, Promise<DrainResult>>();
   constructor(private store: Store, list: Connector[]) { for (const c of list) this.byName.set(c.info.name, c); }
 
   connector(name: string): Connector | undefined { return this.byName.get(name); }
@@ -90,18 +95,28 @@ export class Connectors {
   async deliver(sourceName: string, d: Delivery, o: DeliverOptions): Promise<IngestResult[]> {
     const src = await this.store.sources.get(sourceName);
     if (!src) { await this.store.usage.couldNotIngest(sourceName, null, 'no such source', d.messageId); return []; }
-    if (!src.enabled) {
-      if (src.connector === 'chat') {
-        const res = await this.store.sources.holdDelivery(src.name, d, o.heldCap);
-        if (res === 'full') await this.store.usage.couldNotIngest(src.name, null, 'paused chat buffer full', d.messageId);
+    if (src.connector === 'chat') {
+      const held = await this.store.sources.holdIfPausedOrBacklogged(src.name, d, o.heldCap);
+      if (held.outcome === 'missing') return [];
+      if (held.outcome === 'full') { await this.store.usage.couldNotIngest(src.name, null, 'paused chat buffer full', d.messageId); return []; }
+      if (held.outcome === 'duplicate') return [];
+      if (held.outcome === 'held') {
+        if (held.enabled) void this.startDrain(src.name, { ...o, by: undefined });
         return [];
       }
+    } else if (!src.enabled) {
       await this.store.usage.couldNotIngest(sourceName, null, 'source is paused', d.messageId);
       if (o.strict) throw new Error('source is paused');   // folder: FileScan keeps it and calls again after the resume
       return [];
     }
+    const res = await this.deliverInternal(src, d, o);
+    if (!res.ok && o.strict) throw new Error(res.error ?? 'deliver failed');
+    return res.results;
+  }
+
+  private async deliverInternal(src: SourceRow, d: Delivery, o: DeliverOptions): Promise<{ results: IngestResult[]; ok: boolean; error: string | null }> {
     const c = this.byName.get(src.connector);
-    if (!c) { await this.store.usage.couldNotIngest(sourceName, null, `no connector ${src.connector}`, d.messageId); return []; }
+    if (!c) { await this.store.usage.couldNotIngest(src.name, null, `no connector ${src.connector}`, d.messageId); return { results: [], ok: true, error: null }; }
     const results: IngestResult[] = [];
     const counts: Record<string, number> = {};
     let error: string | null = null;
@@ -113,12 +128,13 @@ export class Connectors {
       const hold = backlog && src.external_models ? await this.store.sources.openEstimate(src.name, 'backlog') : null;
       for (const a of arrivals) {
         if (a.kind === 'skip') { counts.skipped = (counts.skipped ?? 0) + 1; continue; }
-        const joined = a.kind === 'candidate' ? await this.joinChat(src.name, a.candidate, o.mergeMinutes ?? 0) : null;
+        const joined = a.kind === 'candidate' ? await this.joinChat(src.name, a.candidate, o.mergeMinutes ?? 0, d.receivedAt ?? null) : null;
         const r = a.kind === 'removal'
           ? await ingestRemoval(this.store, src.name, a.key)
           : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold });
         if (joined && r.id !== null && r.status === 'updated') {
           await this.store.items.sighting(r.id, src.name, joined.ownKey);   // a resend of this message finds the joined item
+          if (joined.at) await this.store.items.setChatLastAt(r.id, joined.at); // merge window advances to this message's arrival time
           await this.store.jobs.add(r.id, 'triage');                         // the whole thread is judged again
         }
         results.push(r);
@@ -133,52 +149,96 @@ export class Connectors {
       o.log?.(`source ${src.name}: ${error.slice(0, 200)}`);
     }
     await this.store.sources.ran(src.name, counts, error);
-    if (error !== null && o.strict) throw new Error(error);
-    return results;
+    return { results, ok: error === null, error };
   }
 
-  /** Drain deliveries held while a chat source was paused, in arrival order through normal ingest. */
-  async drainHeld(sourceName: string, o: DeliverOptions): Promise<number> {
+  /**
+   * Drain deliveries held while a chat source was paused, in arrival order through normal ingest.
+   * Serialized per source so concurrent resumes or live arrivals cannot race. Only deletes a held
+   * row after a clean ingest outcome; a failing row stays for later retry without blocking rows behind it.
+   */
+  drainHeld(sourceName: string, o: DeliverOptions): Promise<DrainResult> {
+    const existing = this.drains.get(sourceName);
+    if (existing) return existing;
+    const p = this.runDrain(sourceName, o).finally(() => {
+      if (this.drains.get(sourceName) === p) this.drains.delete(sourceName);
+    });
+    this.drains.set(sourceName, p);
+    return p;
+  }
+
+  /** Start a background drain for a chat source; safe to call repeatedly (serialized per source). */
+  startDrain(sourceName: string, o: DeliverOptions, onDone?: (r: DrainResult) => void): Promise<DrainResult> {
+    return this.drainHeld(sourceName, o)
+      .then(r => { if (r.drained > 0) onDone?.(r); return r; })
+      .catch(e => {
+        o.log?.(`drain ${sourceName}: ${(e as Error).message.slice(0, 200)}`);
+        return { drained: 0, failed: 1, remaining: 0 };
+      });
+  }
+
+  /** Await any in-flight drain for a source (useful in tests and graceful shutdown). */
+  async whenDrained(sourceName: string): Promise<DrainResult | null> {
+    const p = this.drains.get(sourceName);
+    return p ? p : null;
+  }
+
+  async waitAllDrains(): Promise<void> {
+    await Promise.allSettled([...this.drains.values()]);
+  }
+
+  private async runDrain(sourceName: string, o: DeliverOptions): Promise<DrainResult> {
+    const drainOpts: DeliverOptions = { ...o, by: undefined, strict: false };
     let drained = 0;
+    let failed = 0;
+    let afterId = 0;
     for (;;) {
       const src = await this.store.sources.get(sourceName);
       if (!src || !src.enabled) break;
-      const batch = await this.store.sources.listHeld(sourceName, 100);
+      const batch = await this.store.sources.listHeld(sourceName, 100, afterId);
       if (!batch.length) break;
       for (const row of batch) {
         const cur = await this.store.sources.get(sourceName);
-        if (!cur || !cur.enabled) return drained;
-        await this.deliver(sourceName, {
+        if (!cur || !cur.enabled) return { drained, failed, remaining: await this.store.sources.heldCount(sourceName) };
+        const res = await this.deliverInternal(cur, {
           body: row.body,
           from: row.sender,
           topic: row.topic ?? undefined,
           tag: row.tag ?? undefined,
           messageId: row.message_id,
-        }, o);
-        await this.store.sources.deleteHeld(row.id);
-        drained++;
+          receivedAt: row.received_at,
+        }, drainOpts);
+        if (res.ok) {
+          await this.store.sources.deleteHeld(row.id);
+          drained++;
+        } else {
+          failed++;
+          afterId = row.id;
+        }
       }
     }
-    return drained;
+    return { drained, failed, remaining: await this.store.sources.heldCount(sourceName) };
   }
 
   /** One catch-up pass of a source: deliver what was missed, then save the position (H58). */
   /**
    * Short chat messages of one author in a row are one item: the new text is added to the last item of
-   * that author in that chat if it changed less than `minutes` ago. A "research:" request stays its own item.
+   * that author in that chat if it arrived less than `minutes` before this message. A "research:" request stays its own item.
    */
-  private async joinChat(source: string, c: Candidate, minutes: number): Promise<{ candidate: Candidate; ownKey: string } | null> {
+  private async joinChat(source: string, c: Candidate, minutes: number, receivedAt: string | null): Promise<{ candidate: Candidate; ownKey: string; at: string | null } | null> {
     const chat = (c.extra as any)?.chat;
     // an explicit "research:" stays apart; a short message (a name, a link) is research only when it
     // does not continue what the same author just wrote
     const short = Boolean((c.extra as any)?.short_request);
     if (minutes <= 0 || c.kind !== 'message' || !chat?.id || (c.researchMarker && !short)) return null;
     if (await this.store.items.findByKey(source, c.sourceKey) !== null) return null;   // a resend: the usual path
-    const last = await this.store.items.lastChatItem(source, String(chat.id), c.author ?? null, minutes);
+    const at = c.sentAt ?? receivedAt ?? null;
+    const last = await this.store.items.lastChatItem(source, String(chat.id), c.author ?? null, minutes, at);
     if (!last || last.body.length + c.text.length > 8000) return null;
     const ids = [...(((c.extra as any).chat.joined as string[]) ?? []), String(chat.message)];
     return {
       ownKey: c.sourceKey,
+      at,
       candidate: { ...c, sourceKey: last.source_key, title: last.title, text: `${last.body}\n${c.text}`, researchMarker: false,
         extra: { ...(c.extra as object), short_request: undefined, chat: { ...chat, joined: ids } } },
     };

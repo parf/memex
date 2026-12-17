@@ -56,6 +56,8 @@ export interface ApiDeps {
   suggestCategories?: (input: string) => Promise<{ text: string; model: string; cost: number }>;
   /** New work was written: the worker should look now. */
   wake?: () => void;
+  /** Chat merge window in minutes for draining paused chat deliveries (M6). */
+  mergeMinutes?: number;
   log?: (m: string) => void;
 }
 
@@ -827,9 +829,17 @@ export class Api {
       case 'pause': await store.sources.update(name, { enabled: false }); return { name, enabled: false };
       case 'resume': {
         await store.sources.update(name, { enabled: true });
-        const drained = await connectors.drainHeld(name, { maxOriginalBytes: this.d.maxOriginalBytes, by: p, log: this.d.log });
-        this.d.wake?.();
-        return { name, enabled: true, ...(drained > 0 ? { drained } : {}) };
+        const held = src.connector === 'chat' ? await store.sources.heldCount(name) : 0;
+        if (held > 0) {
+          void connectors.startDrain(name, {
+            maxOriginalBytes: this.d.maxOriginalBytes,
+            mergeMinutes: this.d.mergeMinutes,
+            log: this.d.log,
+          }, () => this.d.wake?.());
+        } else {
+          this.d.wake?.();
+        }
+        return { name, enabled: true, ...(held > 0 ? { draining: held } : {}) };
       }
       case 'set': {
         const patch: Record<string, unknown> = {};

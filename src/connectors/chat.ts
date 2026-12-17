@@ -35,7 +35,7 @@ export const chatConnector: Connector = {
       kind: 'message', source: 'chat', sourceKey: `${slack ? 'slack' : 'telegram'}:${chatId}:${id}`,
       title: first.length > 120 ? first.slice(0, 117) + '…' : first, text, original: new TextEncoder().encode(d.body),
       author: author || null,
-      sentAt: slack ? new Date(Number(id.split('.')[0]) * 1000).toISOString() : null,
+      sentAt: slack ? new Date(Number(id.split('.')[0]) * 1000).toISOString() : (d.receivedAt ?? null),
       audience: members,
       // a link alone, or just a name or phrase, is a research request; replies stay conversation
       researchMarker: hasResearchMarker(first, text) || short,

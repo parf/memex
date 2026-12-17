@@ -104,7 +104,7 @@ export class Core {
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       io: this.io,
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
-      wake: () => this.worker.wake(), log,
+      wake: () => this.worker.wake(), mergeMinutes: s.mergeMinutes, log,
     });
   }
 
@@ -139,6 +139,14 @@ export class Core {
     }
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
+    // M6: resume draining any enabled chat sources that still have held deliveries from before a restart
+    for (const [name, count] of await this.store.sources.heldCounts()) {
+      if (count <= 0) continue;
+      const src = await this.store.sources.get(name);
+      if (src?.enabled && src.connector === 'chat') {
+        void this.connectors.startDrain(name, { maxOriginalBytes: this.s.maxOriginalBytes, mergeMinutes: this.s.mergeMinutes, log: this.log }, () => this.worker.wake());
+      }
+    }
   }
 
   /** The query vector for search, made by the enrich executor; null means keyword search only. */
@@ -480,5 +488,5 @@ export class Core {
     catch (e) { this.log(`alert not sent: ${(e as Error).message.slice(0, 120)}`); }
   }
 
-  async close(): Promise<void> { this.worker.stop(); await this.store.close(); }
+  async close(): Promise<void> { this.worker.stop(); await this.connectors.waitAllDrains(); await this.store.close(); }
 }

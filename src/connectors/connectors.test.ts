@@ -453,7 +453,7 @@ test('M6 paused chat: holds raw deliveries in arrival order, dedups resends, bou
   // 3. Resume drains in arrival order through normal ingest; resend gives ONE item; held rows deleted
   await s.sources.update('chat', { enabled: true });
   const drained = await cs.drainHeld('chat', o);
-  expect(drained).toBe(3);
+  expect(drained).toEqual({ drained: 3, failed: 0, remaining: 0 });
   expect(await s.sources.heldCount('chat')).toBe(0);
   const items = (await s.db.query<{ id: number; body: string }>(`select id, body from items where source='chat' order by id asc`)).rows;
   expect(items).toHaveLength(2); // msg 1 (deduped) + msg 2
@@ -466,6 +466,98 @@ test('M6 paused chat: holds raw deliveries in arrival order, dedups resends, bou
   await s.sources.update('mail', { enabled: false });
   await cs.deliver('mail', { body: 'x', from: '#imap/a@t', messageId: 'm1' }, OPTS);
   expect((await s.db.query<{ reason: string }>(`select reason from failed_ingest where source='mail'`)).rows[0]?.reason).toBe('source is paused');
+
+  await s.close();
+});
+
+test('M6 drain invariants: no silent loss on failure, arrival-time join & sent_at, live ordering & serialization, backlog burst', async () => {
+  const s = await db.open();
+  let failOnceId: string | null = 'bus-fail';
+  const flakyChat = {
+    ...chatConnector,
+    async parse(src: any, d: any, io: any) {
+      if (failOnceId && d.messageId === failOnceId) {
+        failOnceId = null;
+        throw new Error('transient ingest boom');
+      }
+      return chatConnector.parse(src, d, io);
+    },
+  };
+  const cs = new Connectors(s, [flakyChat]);
+  await cs.ensureSource('chat', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-100' }, { enabled: false, external_models: true });
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-100', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: busId,
+  });
+
+  // 1. Silent loss check: failing row stays in held_deliveries, rows behind it still drain, next pass retries & succeeds
+  await cs.deliver('chat', tg(1, 'msg one', 'bus-ok-1'), OPTS);
+  await cs.deliver('chat', tg(2, 'msg two flaky', 'bus-fail'), OPTS);
+  await cs.deliver('chat', tg(3, 'msg three', 'bus-ok-3'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+
+  const pass1 = await cs.drainHeld('chat', OPTS);
+  expect(pass1).toEqual({ drained: 2, failed: 1, remaining: 1 });
+  const stillHeld = await s.sources.listHeld('chat', 10);
+  expect(stillHeld.map(r => r.message_id)).toEqual(['bus-fail']);
+
+  const pass2 = await cs.drainHeld('chat', OPTS);
+  expect(pass2).toEqual({ drained: 1, failed: 0, remaining: 0 });
+  expect(await s.sources.heldCount('chat')).toBe(0);
+
+  // 2. Arrival-time join & preserved sent_at for Telegram (no own ts)
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(10, 'morning part 1', 'bus-t1'), OPTS);
+  await cs.deliver('chat', tg(11, 'morning part 2', 'bus-t2'), OPTS);
+  await cs.deliver('chat', tg(12, 'afternoon separate', 'bus-t3'), OPTS);
+  const t1 = '2026-05-01T10:00:00.000Z';
+  const t2 = '2026-05-01T10:02:00.000Z';
+  const t3 = '2026-05-01T14:00:00.000Z';
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-t1', t1]);
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-t2', t2]);
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-t3', t3]);
+  await s.sources.update('chat', { enabled: true });
+  await cs.drainHeld('chat', { ...OPTS, mergeMinutes: 5 });
+
+  const joined = (await s.db.query<{ body: string; sent_at: Date | string | null }>(
+    `select body, sent_at from items where source='chat' and source_key in ('telegram:-100:10','telegram:-100:11','telegram:-100:12') order by id asc`,
+  )).rows;
+  expect(joined).toHaveLength(2);
+  expect(joined[0].body).toBe('morning part 1\nmorning part 2');
+  expect(new Date(joined[0].sent_at!).toISOString()).toBe(t1);
+  expect(joined[1].body).toBe('afternoon separate');
+  expect(new Date(joined[1].sent_at!).toISOString()).toBe(t3);
+
+  // 3. Ordering & races: live arrival while held rows exist queues behind them (never overtakes) and concurrent drains serialize
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(20, 'held first', 'bus-o1'), OPTS);
+  await cs.deliver('chat', tg(21, 'held second', 'bus-o2'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+  // Live message arrives BEFORE drain finishes -> must queue behind o1 & o2 and trigger drain
+  await cs.deliver('chat', tg(22, 'live third', 'bus-o3'), OPTS);
+  const [dA, dB] = await Promise.all([cs.drainHeld('chat', OPTS), cs.drainHeld('chat', OPTS)]);
+  expect(dA).toBe(dB); // same serialized promise when concurrent, or cleanly drained
+  await cs.whenDrained('chat');
+  const ordered = (await s.db.query<{ body: string }>(
+    `select body from items where source='chat' and source_key in ('telegram:-100:20','telegram:-100:21','telegram:-100:22') order by id asc`,
+  )).rows.map(r => r.body);
+  expect(ordered).toEqual(['held first', 'held second', 'live third']);
+
+  // 4. Backlog burst (>20 held messages on external_models=true source holds paid work behind an estimate)
+  await cs.ensureSource('chatburst', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-200' }, { enabled: false, external_models: true });
+  for (let i = 1; i <= 25; i++) {
+    await cs.deliver('chatburst', {
+      body: JSON.stringify({ chat: '-200', user_name: `u${i}`, message_id: i, text: `burst message number ${i} with enough text` }),
+      from: '#telegram/o@t', topic: 'telegram', tag: '-200', messageId: `burst-${i}`,
+    }, OPTS);
+  }
+  await s.sources.update('chatburst', { enabled: true });
+  const br = await cs.drainHeld('chatburst', OPTS);
+  expect(br).toEqual({ drained: 25, failed: 0, remaining: 0 });
+  const ests = (await s.sources.estimates('waiting')).filter(e => e.source === 'chatburst');
+  expect(ests.length).toBe(1);
+  const heldJobs = (await s.db.query<{ n: number }>(`select count(*)::int n from jobs where estimate_id=$1 and state='held'`, [ests[0].id])).rows[0].n;
+  expect(heldJobs).toBeGreaterThan(0);
 
   await s.close();
 });

@@ -3178,9 +3178,10 @@ test('M6 paused chat web & status: chat source page shows downtime/pause note; h
   expect(st2.data.sources.find((x: any) => x.name === 'team').held_deliveries).toBe(2);
   expect(JSON.stringify(st2)).not.toContain(secretRaw);
 
-  // 3. Resume via API drains both held messages and clears the held count
+  // 3. Resume via API starts background drain (non-blocking), drains both held messages, and clears the held count
   const res: any = await (await req('/api/source', { method: 'POST', token: admin, body: JSON.stringify({ action: 'resume', name: 'team' }) })).json();
-  expect(res).toMatchObject({ ok: true, data: { name: 'team', enabled: true, drained: 2 } });
+  expect(res).toMatchObject({ ok: true, data: { name: 'team', enabled: true, draining: 2 } });
+  await core.connectors.whenDrained('team');
   const srcAfter = await (await req('/sources', { headers: cookie })).text();
   expect(srcAfter).not.toContain(' held</span>');
 

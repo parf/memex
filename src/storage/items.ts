@@ -266,14 +266,20 @@ export class Items {
     return Number(r.rows[0].n);
   }
 
-  /** The last item of one chat author, for joining short messages into one (merge window in minutes). */
-  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number): Promise<{ id: number; source_key: string; title: string; body: string } | null> {
+  /** The last item of one chat author, for joining short messages into one (merge window in minutes relative to arrival time). */
+  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number, at?: string | null): Promise<{ id: number; source_key: string; title: string; body: string } | null> {
     const r = await this.db.query<any>(`select id, source_key, title, body from items where source = $1 and extra->'chat'->>'id' = $2
       and author is not distinct from $3 and archived_at is null and not held
       and not (research_marker and coalesce((extra->>'short_request')::boolean, false) = false)
-      and updated_at > now() - make_interval(mins => $4)
-      order by updated_at desc limit 1`, [source, chatId, author, minutes]);
+      and coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) >= coalesce($5::timestamptz, now()) - make_interval(mins => $4)
+      and coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) <= coalesce($5::timestamptz, now()) + interval '5 seconds'
+      order by coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) desc, id desc limit 1`, [source, chatId, author, minutes, at ?? null]);
     return r.rows.length ? { ...r.rows[0], id: Number(r.rows[0].id) } : null;
+  }
+
+  /** Record the arrival time of the latest message joined onto a chat item (M6). */
+  async setChatLastAt(id: number, at: string): Promise<void> {
+    await this.db.query(`update items set extra = jsonb_set(extra, '{chat,last_at}', to_jsonb($2::text), true) where id=$1`, [id, at]);
   }
 
   async count(p: Principal, o: ListOptions = {}): Promise<number> {
