@@ -7,7 +7,7 @@ import { noteConnector } from '../connectors/note';
 import { Access } from '../access/access';
 import { Api } from '../api/api';
 import { ingest } from '../ingest/ingest';
-import { phrasePattern, textHas } from './ideas';
+import { phrasePattern, shows } from './ideas';
 import type { Principal } from './model';
 import type { Store } from '../storage/db';
 
@@ -173,7 +173,7 @@ test('the phrase pattern: whole words, any whitespace, regex characters taken li
   expect(re('agent memory').test('agent memoryless')).toBe(false);
   expect(re('c++ tips').test('some c++ tips')).toBe(true);
   expect(re('a.b').test('axb')).toBe(false);
-  expect(textHas('T', 'one  Two\nthree', 'two three')).toBe(true);
+  expect(shows({ kind: 'mail', title: 'T', body: 'one  Two\nthree' }, 'two three')).toBe(true);
 });
 
 // ---- nesting, join, archive ----

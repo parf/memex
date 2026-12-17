@@ -285,9 +285,9 @@ export class Ideas {
     const params: unknown[] = [[head]];
     const w = where(params);
     params.push(limit, offset);
-    return (await this.db.query<{ item: number; title: string; kind: string; created_at: string; body: string; held: boolean; via: number | null; via_kind: 'child' | 'joined' | null; quote: string | null; how: FoundBy }>(
+    return (await this.db.query<{ item: number; title: string; kind: string; source_key: string; created_at: string; body: string; held: boolean; via: number | null; via_kind: 'child' | 'joined' | null; quote: string | null; how: FoundBy }>(
       `with ${membershipCte(`select unnest($1::bigint[])`)}
-       select i.id::int item, i.title, i.kind, i.created_at::text created_at, i.body, i.held, mem.via::int via, mem.via_kind,
+       select i.id::int item, i.title, i.kind, i.source_key, i.created_at::text created_at, i.body, i.held, mem.via::int via, mem.via_kind,
          (select ii.quote from idea_items ii where ii.idea_id = coalesce(mem.via, mem.h) and ii.item_id = i.id) quote,
          coalesce((select ii.how from idea_items ii where ii.idea_id = coalesce(mem.via, mem.h) and ii.item_id = i.id), 'person') how
        from mem join items i on i.id = mem.item_id where ${w}
@@ -324,9 +324,9 @@ export class Ideas {
     const params: unknown[] = [owner, idea];
     const w = filterSql(p, {}, params);
     params.push(limit, offset);
-    const rows = (await this.db.query<{ idea: number; name: string; item: number; title: string; created_at: string; body: string; held: boolean; quote: string | null; how: FoundBy; score: number | null; total: number }>(
+    const rows = (await this.db.query<{ idea: number; name: string; item: number; title: string; kind: string; source_key: string; created_at: string; body: string; held: boolean; quote: string | null; how: FoundBy; score: number | null; total: number }>(
       `with ${this.waitingCte(1, 2)}
-       select d.id::int idea, d.name, i.id::int item, i.title, i.created_at::text created_at, i.body, i.held, sug.quote, sug.how, sug.score, count(*) over ()::int total
+       select d.id::int idea, d.name, i.id::int item, i.title, i.kind, i.source_key, i.created_at::text created_at, i.body, i.held, sug.quote, sug.how, sug.score, count(*) over ()::int total
        from sug join ideas d on d.id = sug.h join items i on i.id = sug.item_id
        where ${w}
        order by sug.score desc nulls last, i.created_at desc, i.id desc limit $${params.length - 1} offset $${params.length}`, params)).rows;
@@ -353,11 +353,11 @@ export class Ideas {
   }
 
   /** Items visible to the caller whose title or text has the pattern (a whole phrase, case aside); not held. */
-  async phraseHits(p: Principal, pattern: string, exclude: number[], limit: number): Promise<{ id: number; title: string; body: string }[]> {
+  async phraseHits(p: Principal, pattern: string, exclude: number[], limit: number): Promise<{ id: number; title: string; body: string; kind: string; source_key: string }[]> {
     const params: unknown[] = [pattern, exclude];
     const w = filterSql(p, {}, params);
     params.push(limit);
-    return (await this.db.query<any>(`select i.id::int id, i.title, i.body from items i
+    return (await this.db.query<any>(`select i.id::int id, i.title, i.body, i.kind, i.source_key from items i
       where (i.title ~* $1 or i.body ~* $1) and not i.held and i.id <> all($2::bigint[]) and ${w}
       order by i.created_at desc, i.id desc limit $${params.length}`, params)).rows;
   }
@@ -370,10 +370,10 @@ export class Ideas {
   }
 
   /** Is the item visible to the caller (the feed's rule, archived and junk aside)? Its title and text when it is. */
-  async visibleItem(p: Principal, id: number): Promise<{ id: number; title: string; body: string; held: boolean } | null> {
+  async visibleItem(p: Principal, id: number): Promise<{ id: number; title: string; body: string; kind: string; source_key: string; held: boolean } | null> {
     const params: unknown[] = [id];
     const w = filterSql(p, { includeArchived: true, includeJunk: true }, params);
-    return (await this.db.query<any>(`select i.id::int id, i.title, i.body, i.held from items i where i.id = $1 and ${w}`, params)).rows[0] ?? null;
+    return (await this.db.query<any>(`select i.id::int id, i.title, i.body, i.kind, i.source_key, i.held from items i where i.id = $1 and ${w}`, params)).rows[0] ?? null;
   }
 
   // ---- M37 ----
