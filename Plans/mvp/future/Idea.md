@@ -13,6 +13,7 @@
 - "более узкая тема(category) которую мы уловили" (a narrower topic, or category, that memex caught)
 - "да - ближе; но не так сильно категорично (может быть больше) но точно меньше категорий (и скорее всего перпендикулярна к ним)" (closer, but less strict: it may be larger, surely smaller than a category, and most likely perpendicular to categories)
 - "what topics make this doc unique"
+- Shown one document with kinds of IDEA to choose from: "D > C, A", then "c & a are ok too; but not as good as D". D = a narrow topic ("memory for AI agents", "personal knowledge base"), C = what sets the document apart ("versioned knowledge histories"), A = an exact term ("compiled truth"). B, a general principle ("the source of truth outlives any tool"), was not chosen.
 - Non-obvious is measured against the world first, not against what parf knows.
 - One document is enough for an IDEA only if it is parf's own note ("only self"). Otherwise a second source is needed.
 
@@ -24,10 +25,18 @@ Everything below is 💬👾 the CEO agent's design from that discussion. parf h
 
 **A topic that memex caught in the documents, narrower than a category and cutting across categories, with a name one can grep.** It answers: what makes this document unique?
 
+Three kinds, in this order:
+
+1. **Narrow topic**, a noun phrase: "persistent agent memory", "coding agent permissions". The main kind, suggested first.
+2. **What sets a document apart** from similar ones: "versioned knowledge histories". Suggested less, listed lower.
+3. **An exact term** from the text: "compiled truth". The same.
+
+A general principle or slogan is not an IDEA.
+
 | | Category | Tag | IDEA |
 | --- | --- | --- | --- |
-| Example | `ai` | `markdown` | `pay setup once`, `fail closed unattended`, `compiled truth` |
-| Width | very wide | wide | one approach or principle, seen in documents about different things |
+| Example | `ai` | `markdown` | `persistent agent memory`, `coding agent permissions` |
+| Width | very wide | wide | a narrow topic, seen in documents about different products |
 | Comes from | a list made in advance | the summary | the text itself |
 | Documents | a large share of all | many | about 2 to 25; it may grow |
 
@@ -90,12 +99,31 @@ Best of the first: isolated work lanes (15 documents), portable source of truth 
 
 **A word search alone is not enough:** of 211 hits, 92 were confirmed when the text was read.
 
-**The way to build it** (💡 CEO): topics from below, for each document, against its neighbours; joined from above into threads; then every document is searched for each thread and the hits are checked. Per-document topics that join nothing stay as seeds.
+parf's answer to this trial was "no not really": the threads were principles, not topics.
+
+**Fourth: narrow topics. Closest so far.** The same 133 pages, $0.14. Each document gets 1 to 3 narrow topics; a stronger model joins them into one list; then every document is checked against the whole list.
+
+| | |
+| --- | --- |
+| Topics in the list | 52 |
+| With two or more documents | 49, the largest has 20 |
+| Pages with at least one | 113 of 133 |
+| In both `ai` and `software` | 19 of 49 |
+
+Examples: coding agent orchestration (20), personal knowledge bases (12), persistent agent memory (8), hybrid search (7), coding agent permissions (5), reliable worker queues (2). Each has other names ("durable agent memory", "cross-session agent memory").
+
+Weak points:
+
+- **Several are nearly the same:** "personal knowledge bases" and "markdown knowledge bases", or the four about agent workspaces.
+- **parf's own notes fall out.** Of the 20 pages with no topic, several are his own ideas, because nothing else is about the same thing. His notes need an IDEA even when they are alone, as he decided.
+- The names are the model's wording, not always words of the text. Search must use the other names too.
+
+**The way to build it** (💡 CEO): as in the fourth trial. A new document is checked against the list; what fits nothing waits as a seed until a second document, or is suggested at once if it is parf's own note. Kinds 2 and 3 come from comparing the document with its neighbours.
 
 ## Next
 
-1. parf marks the 14 threads.
-2. One trial of the joined way, named as a person would search.
+1. parf marks the list of the fourth trial.
+2. Join the near copies and add his own notes.
 3. Then decide on building the automatic part.
 
 ## Later ideas
