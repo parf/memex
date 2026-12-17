@@ -52,6 +52,8 @@ export interface WorkerOptions {
   maxAttempts: number;
   baseDelaySec: number;
   log: (m: string) => void;
+  /** M37: after each pass, not awaited (an IDEAs run's own call may take minutes) */
+  afterTick?: () => Promise<unknown>;
 }
 
 export class Worker {
@@ -96,6 +98,7 @@ export class Worker {
       }
       this.start(job).catch(e => this.o.log(`job ${job.id} ${job.step}: ${(e as Error).message}`)).finally(() => { this.inFlight--; });
     }
+    if (this.o.afterTick) void this.o.afterTick().catch(e => this.o.log(`after pass: ${(e as Error).message.slice(0, 200)}`));
     return started;
   }
 

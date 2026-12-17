@@ -81,6 +81,11 @@ export class IdeaRuns {
     return { ids, own: ownIds, not_eligible };
   }
 
+  /** Is this estimate an IDEAs run? (the generic confirm refuses it) */
+  async isRun(estimate: number): Promise<boolean> {
+    return (await this.db.query(`select 1 from idea_runs where run=$1`, [estimate])).rows.length > 0;
+  }
+
   /** The run a job of the run's steps belongs to. */
   async runOfJob(jobId: number): Promise<number | null> {
     const r = await this.db.query<{ e: number | null }>(`select estimate_id::int e from jobs where id=$1 and step = any($2::text[])`, [jobId, IDEA_JOB_STEPS]);
@@ -310,5 +315,57 @@ export async function purgeFromRuns(tx: Q, itemId: number): Promise<void> {
     await tx.query(`delete from jobs where estimate_id=$1 and step='idea-check'`, [x.run]);
     await tx.query(`update jobs set state='dropped', updated_at=now() where estimate_id=$1 and step='idea-topics' and state in ('held','ready','waiting')`, [x.run]);
     await tx.query(`update estimates set state='stopped' where id=$1 and state in ('waiting','confirmed')`, [x.run]);
+  }
+}
+
+/** One decided suggestion, validated by the core; written by decideAll with the others in one transaction. */
+export interface DecidePlan {
+  id: number; verdict: 'accept' | 'join' | 'reject';
+  name?: string; meaning?: string | null; parent?: number | null; into?: number;
+  accept: number[]; reject: number[];
+}
+
+export class IdeaRunsReview {
+  constructor(private db: PGlite) {}
+
+  /** The items of `ids` the person sees now and that are not held: the others are skipped by decide. */
+  async seen(p: Principal, ids: number[]): Promise<Map<number, { title: string; kind: string; created_at: string; held: boolean; source_key: string; body: string }>> {
+    if (!ids.length) return new Map();
+    const params: unknown[] = [ids];
+    const vis = filterSql(p, { includeJunk: true }, params);
+    const r = await this.db.query<any>(`select i.id::int id, i.title, i.kind, i.created_at::text created_at, i.held, i.source_key, i.body
+      from items i where i.id = any($1::bigint[]) and ${vis}`, params);
+    return new Map(r.rows.map((x: any) => [x.id, x]));
+  }
+
+  async ownOfRuns(runs: number[]): Promise<Set<number>> {
+    if (!runs.length) return new Set();
+    const r = await this.db.query<{ x: number }>(`select unnest(own)::int x from idea_runs where run = any($1::bigint[])`, [runs]);
+    return new Set(r.rows.map(x => x.x));
+  }
+
+  /** Everything at once; a name taken at the last moment (the unique index) refuses the whole call. */
+  async decideAll(owner: string, by: string, plans: DecidePlan[]): Promise<void> {
+    await this.db.transaction(async tx => {
+      for (const d of plans) {
+        if (d.verdict === 'reject') {
+          await tx.query(`update ideas set state='rejected', decided_at=now(), decided_by=$3 where id=$1 and owner=$2 and state='suggested'`, [d.id, owner, by]);
+          await tx.query(`update idea_names set live=false where idea_id=$1`, [d.id]);
+          continue;
+        }
+        if (d.name !== undefined) {
+          await tx.query(`update idea_names set main=false where idea_id=$1`, [d.id]);
+          await tx.query(`insert into idea_names(idea_id,owner,name,norm,main,live) values($1,$2,$3,$4,true,true)
+            on conflict (idea_id, norm) do update set name=excluded.name, main=true`, [d.id, owner, d.name, normIdeaName(d.name)]);
+          await tx.query(`update ideas set name=$2 where id=$1`, [d.id, d.name]);
+        }
+        await tx.query(`update ideas set state='final', decided_at=now(), decided_by=$3,
+            meaning = case when $4 then $5 else meaning end, parent = case when $6 then $7::bigint else parent end, merged_into = $8
+          where id=$1 and owner=$2 and state='suggested'`,
+          [d.id, owner, by, d.meaning !== undefined, d.meaning ?? null, d.parent !== undefined, d.parent ?? null, d.verdict === 'join' ? d.into : null]);
+        for (const [items, state] of [[d.accept, 'accepted'], [d.reject, 'rejected']] as const) if (items.length)
+          await tx.query(`update idea_items set state=$3, decided_at=now(), decided_by=$4 where idea_id=$1 and item_id = any($2::bigint[]) and state='suggested'`, [d.id, items, state, by]);
+      }
+    });
   }
 }

@@ -17,6 +17,7 @@ import {
   type NameRules, type Dropped, type Fit, type Node, type DocInfo, type KnownName, type ListEntry,
 } from './idea-rules.js';
 import type { IdeaRunStatus, IdeaRunBusy, IdeaRunState, IdeaRunPhase } from './ideas-api.js';
+import type { StepSpec } from '../enrichment/worker.js';
 
 export interface IdeaRunSettings {
   topicModel: string;          // steps 1 and 3, the small model
@@ -72,14 +73,17 @@ export async function buildDoc(store: Store, s: IdeaRunSettings, step: IdeaJobSt
 }
 
 /** The checked answer kept in the job row, with its validity key; the raw answer is never kept. */
-export async function applyDoc(store: Store, s: IdeaRunSettings, step: IdeaJobStep, run: RunRow, item: { id: number; kind: string; source_key: string; title: string; body: string }, text: string, skip: number[] = []) {
+export async function applyDoc(store: Store, s: IdeaRunSettings, step: IdeaJobStep, run: RunRow, item: { id: number; kind: string; source_key: string; title: string; body: string }, text: string) {
   const dropped: Dropped = {};
   if (step === 'idea-topics') {
     const topics = checkTopics(text, await nameRules(store, run.owner), dropped);
     return { key: topicsKey(s) + textHash(item), topics, dropped };
   }
-  const list = run.list as StoredList;
-  const topics = checkFit(text, list.nodes.length, item, dropped, new Set(skip));
+  const list = run.list as StoredList | null;
+  if (!list) throw new Error(`run ${run.run}: no list for step 3`);
+  const decided = await store.ideaRuns.decided(run.owner);       // a pair decided meanwhile is not taken either
+  const skip = new Set(list.nodes.flatMap((n, i) => n.idea && decided.has(`${n.idea.id}:${item.id}`) ? [i] : []));
+  const topics = checkFit(text, list.nodes.length, item, dropped, skip);
   return { key: checkKey(s, list.hash) + textHash(item), topics, dropped };
 }
 
@@ -262,7 +266,7 @@ export async function runInline(d: RunDeps): Promise<number> {
       const b = await buildDoc(d.store, d.settings, job.step as IdeaJobStep, cur, item);
       const reply = await d.call({ purpose: b.purpose, model: b.model, instruction: b.instruction, text: b.text, timeoutMs: 120000 });
       for (const u of reply.usage) await d.store.usage.record({ ...u, purpose: job.step, itemId: item.id, jobId: job.id });
-      const kept = await applyDoc(d.store, d.settings, job.step as IdeaJobStep, cur, item, reply.text, (b as { skip?: number[] }).skip);
+      const kept = await applyDoc(d.store, d.settings, job.step as IdeaJobStep, cur, item, reply.text);
       await d.store.jobs.finish(job.id, kept);
     } catch (e) {
       await d.store.jobs.fail(job.id, (e as Error).name === 'InvalidModelOutput' ? 'the answer was not usable' : 'the call failed', 3, 0);
@@ -331,3 +335,26 @@ export async function suggest(store: Store, s: IdeaRunSettings, p: Principal): P
   const run = await store.ideaRuns.create(p, el.ids, el.own, est.calls, est.cost, topicsKey(s));
   return statusOf(store, s, (await store.ideaRuns.get(run))!, { not_eligible: el.not_eligible });
 }
+
+/** The worker's steps 1 and 3 on the enrich executor: built from the run, the answer checked here and kept checked. */
+export function ideaSteps(o: { executor: string; settings: IdeaRunSettings }): StepSpec[] {
+  const runOf = async (store: Store, jobId: number) => { const id = await store.ideaRuns.runOfJob(jobId); return id ? store.ideaRuns.get(id) : null; };
+  return (['idea-topics', 'idea-check'] as const).map(step => ({
+    name: step, paid: true, executor: o.executor, leaseSec: 300,
+    async build(ctx) {
+      const run = await runOf(ctx.store, ctx.job.id);
+      if (!run || run.state !== 'confirmed') return { skip: 'the IDEAs run is not going' };
+      const b = await buildDoc(ctx.store, o.settings, step, run, ctx.item);
+      return { model: b.model, instruction: b.instruction, text: b.text, cut: b.cut };
+    },
+    async apply(ctx, result) {
+      const run = await runOf(ctx.store, ctx.job.id);
+      if (!run) throw new Error('the IDEAs run is gone');
+      return applyDoc(ctx.store, o.settings, step, run, ctx.item, String(result?.text ?? ''));
+    },
+  }));
+}
+
+/** The settings of a run from the core's settings. */
+export const runSettings = (s: { ideaTopicModel: string; ideaJoinModel: string; ideaRunMaxDocs: number; maxModelChars: number; ideaOwnNotes: string[]; ideaExclude: string[]; ideaJoinTimeoutMs: number }): IdeaRunSettings =>
+  ({ topicModel: s.ideaTopicModel, joinModel: s.ideaJoinModel, maxDocs: s.ideaRunMaxDocs, maxModelChars: s.maxModelChars, ownPlaces: s.ideaOwnNotes, exclude: s.ideaExclude, joinTimeoutMs: s.ideaJoinTimeoutMs });

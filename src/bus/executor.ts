@@ -19,7 +19,7 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 /** The steps each executor runs. */
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize', 'categorize_pack'],
-  enrich: ['enrich'],
+  enrich: ['enrich', 'idea-topics', 'idea-check'],
   research: ['research', 'fetch', 'refetch'],
 };
 
@@ -76,6 +76,11 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
         usage: [{ purpose: 'suggest-categories', model: r.model, cost: r.cost, inputChars: msg.text.length, cut: false, messageId: r.messageId, instruction: instr }] });
     } catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
   }
+  // M37: a run's own call (joining, pairs): the answer as text; the core checks it
+  if (role === 'enrich' && msg.idea_call && typeof msg.text === 'string' && msg.instruction?.text && typeof msg.purpose === 'string') {
+    try { return JSON.stringify({ ok: true, ...(await ideaChat(doors, msg.purpose, msg)) }); }
+    catch (e) { return JSON.stringify({ ok: false, error: short(e) }); }
+  }
   // the golden set (H49): the triage call on a made-up item, answered and never stored; a call, not a job
   if (role === 'triage' && msg.golden_triage && msg.payload && typeof msg.payload.text === 'string' && msg.payload.instruction?.text) {
     try {
@@ -102,8 +107,18 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
     case 'fetch': case 'refetch': return runFetch(d, p);
     case 'research': return runResearch(d, p);
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
+    case 'idea-topics': case 'idea-check': { const r = await ideaChat(d, step, p); return { result: { text: r.text }, usage: r.usage }; }
   }
   throw new Error(`no step ${step}`);
+}
+
+/** M37: one chat call with an IDEAs instruction; the text goes back as it is, the core checks every answer. */
+async function ideaChat(d: Doors, purpose: string, p: any): Promise<{ text: string; model: string; usage: unknown[] }> {
+  if (typeof p?.text !== 'string' || !p.instruction?.text) throw new Error('an IDEAs call needs a text and an instruction');
+  const model = typeof p.model === 'string' && p.model ? p.model : 'default';
+  const r = await d.chat(model, String(p.instruction.text), p.text);
+  const instr = `${p.instruction.name ?? purpose}@${p.instruction.version ?? 1}`;
+  return { text: r.text, model: r.model, usage: [{ purpose, model: r.model, cost: r.cost, inputChars: p.text.length, cut: Boolean(p.cut), messageId: r.messageId, instruction: instr }] };
 }
 
 const short = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);

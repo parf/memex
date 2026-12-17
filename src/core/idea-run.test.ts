@@ -315,3 +315,35 @@ test('an answer that is not usable: the document\'s job fails without the answer
   expect(r.error).toBe('step joining: the answer was not usable');
   expect((await x.store.ideaRuns.proposals('owner')).length).toBe(0);
 });
+
+test('through the worker and the enrich executor: the same run, each answer checked in the core, the raw answer never kept', async () => {
+  const { Worker, jobIdOf } = await import('../enrichment/worker');
+  const { Budget } = await import('../models/budget');
+  const { handleExecutorMessage } = await import('../bus/executor');
+  const { ideaSteps } = await import('./idea-run');
+  const x = await setup();
+  const a = await x.doc('A', 'hybrid search one');
+  await x.doc('B', 'hybrid search two');
+  const run = await start(x);
+  // the executor's chat answers as the made-up model would, from the system text (the instruction) and the input
+  const model = fake(x.log);
+  const purposeOf = (system: string) => system.startsWith('Name 1 to 3') ? 'idea-topics' : system.startsWith('Which TOPICS') ? 'idea-check' : system.startsWith('One person') ? 'idea-join' : 'idea-pairs';
+  const doors: any = { chat: async (m: string, system: string, user: string) => { const r = await model({ purpose: purposeOf(system), model: m, instruction: { name: 'x', version: 1, text: system }, text: user, timeoutMs: 1 }); return { text: r.text, citations: [], cost: 0.0001, model: m, messageId: 'm1' }; } };
+  const exec = (topic: string | undefined, body: string) => handleExecutorMessage('enrich', '#memex', doors, { from: '#memex', body, topic, message_id: 'q' }, 'e');
+  let w: InstanceType<typeof Worker>;
+  const transport = { async send(_to: string, topic: string, body: string) { const ans = await exec(topic, body); setTimeout(() => void w.onResult(jobIdOf(topic)!, ans!), 0); return { ok: true }; } };
+  const call: ModelCall = async o => {
+    const d = JSON.parse((await exec(undefined, JSON.stringify({ idea_call: true, purpose: o.purpose, model: o.model, instruction: o.instruction, text: o.text })))!);
+    if (!d.ok) throw new Error(d.error);
+    return { text: d.text, model: d.model, usage: d.usage };
+  };
+  w = new Worker(x.store, new Budget(x.store, () => 5), transport, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, ideaSteps({ executor: '#memex/enrich', settings: S }));
+  for (let i = 0; i < 30; i++) { await w.tick(); await Bun.sleep(15); await advance({ store: x.store, call, settings: S, limitUsd: () => 5 }); }
+  expect((await x.store.ideaRuns.get(run))!.phase).toBe('done');
+  expect((await x.store.ideaRuns.proposals('owner')).map(p => p.name)).toEqual(['hybrid search']);
+  const kept = (await x.store.db.query<{ result: any }>(`select result from jobs where item_id=$1 and step='idea-topics'`, [a])).rows[0].result;
+  expect(kept).toMatchObject({ topics: ['hybrid search'], key: expect.stringContaining('idea-topics@1|small|') });
+  expect('text' in kept).toBe(false);
+  const purposes = (await x.store.db.query<{ purpose: string; n: number }>(`select purpose, count(*)::int n from usage group by 1 order by 1`)).rows;
+  expect(purposes).toEqual([{ purpose: 'idea-check', n: 2 }, { purpose: 'idea-join', n: 1 }, { purpose: 'idea-topics', n: 2 }]);
+});
