@@ -56,11 +56,16 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const admin = p.role === 'admin';
   const base = { items: await store.items.count(p, { includeArchived: false, includeJunk: true }), jobs: await store.jobs.counts(), ...(await budget.state()) };
   if (!admin) return base;
+  const [heldCounts, stuckCounts] = await Promise.all([store.sources.heldCounts(), store.sources.heldStuckCounts()]);
   const sources = await Promise.all((await store.sources.list()).map(async s => {
     const subErr = s.connector === 'mail' ? await getMailSubError(store, s.name) : null;
+    const heldN = heldCounts.get(s.name) ?? 0;
+    const stuckN = stuckCounts.get(s.name) ?? 0;
     return {
       name: s.name, connector: s.connector, enabled: s.enabled, external_models: s.external_models, accepts_research: s.accepts_research,
       last_run: s.last_run, last_error: s.last_error, counts: s.counts,
+      ...(heldN > 0 ? { held_deliveries: heldN } : {}),
+      ...(stuckN > 0 ? { held_stuck: stuckN } : {}),
       ...(subErr ? { subscription_error: subErr } : {}),
     };
   }));

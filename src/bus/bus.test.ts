@@ -8,6 +8,7 @@ import { Core, isBusy, type CoreBus } from './core';
 import { handleExecutorMessage, type Doors, type InMessage } from './executor';
 import { parseCommand } from './commands';
 import { FOLDER_OK } from '../connectors/folder';
+import { adminPrincipal } from '../core/model';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', workers: 4 }) });
 const db = sharedStore();
@@ -568,4 +569,50 @@ test('M3 & M24: canary never leaks to logs or bus sends; rescan schedule costs z
   const props = JSON.parse((await core.command(msg('parf', 'proposals')))!);
   expect(props.map((x: any) => x.id)).toContain(prop);
   await core.close();
+});
+
+test('M6: resume does not grant admin rights to drained chat messages; restart drains remaining held rows on startup', async () => {
+  const sharedDb = await db.open();
+  const f1 = fakeBus();
+  const core1 = await Core.open(S, f1.bus, () => {}, sharedDb);
+  f1.setCore(core1);
+
+  // 1. Source with accepts_research=false: admin resuming must NOT stamp ingest.by=admin or queue research
+  await core1.connectors.ensureSource('team', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-500' }, {
+    enabled: false, external_models: true, accepts_research: false,
+  });
+  await core1.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '-500', user_name: 'bob', message_id: 1, text: 'research: secret topic' }), {
+    topic: 'telegram', tag: '-500', message_id: 'm6-r1',
+  }));
+  expect(await core1.store.sources.heldCount('team')).toBe(1);
+
+  const admin = adminPrincipal('owner');
+  const resumed: any = await core1.api.call(admin, 'source', { action: 'resume', name: 'team' });
+  expect(resumed).toMatchObject({ ok: true, data: { name: 'team', enabled: true, draining: 1 } });
+  await core1.connectors.whenDrained('team');
+
+  const it = (await core1.store.db.query<{ id: number; extra: any }>(`select id, extra from items where source='team' order by id asc`)).rows[0];
+  expect(it).toBeDefined();
+  expect(it.extra?.ingest?.by).toBeNull();
+  expect(it.extra?.research?.state).toBe('not-allowed');
+  const rJobs = (await core1.store.db.query<{ n: number }>(`select count(*)::int n from jobs where item_id=$1 and step='research'`, [it.id])).rows[0].n;
+  expect(rJobs).toBe(0);
+
+  // 2. Restart halfway: held rows on an already-enabled chat source are drained automatically on Core.open()
+  await core1.store.sources.holdDelivery('team', {
+    from: '#telegram/o@t', topic: 'telegram', tag: '-500', messageId: 'm6-restart-1',
+    body: JSON.stringify({ chat: '-500', user_name: 'bob', message_id: 2, text: 'survived restart' }),
+  });
+  expect(await core1.store.sources.heldCount('team')).toBe(1);
+  core1.worker.stop(); // simulate restart without closing sharedDb
+
+  const f2 = fakeBus();
+  const core2 = await Core.open(S, f2.bus, () => {}, sharedDb);
+  f2.setCore(core2);
+  await core2.connectors.whenDrained('team');
+  expect(await core2.store.sources.heldCount('team')).toBe(0);
+  const after = (await core2.store.db.query<{ body: string }>(`select body from items where source='team' and source_key='telegram:-500:2'`)).rows;
+  expect(after.map(r => r.body)).toEqual(['survived restart']);
+
+  await core2.close();
 });

@@ -3158,3 +3158,48 @@ test('TRIAGE M2: adding on the web what is already there and not the reader\'s t
   expect(fresh.headers.get('location')).toMatch(/^\/item\/\d+$/);
   await core.close();
 });
+
+test('M6 paused chat web & status: chat source page shows downtime/pause note; held count shown ONLY when > 0; raw held text never exposed', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  await core.connectors.ensureSource('team', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-100' }, { enabled: false });
+
+  // 1. With 0 held messages: NO "held" noise on /sources, /sources/team, or status; chat note IS shown on /sources/team
+  const src0 = await (await req('/sources', { headers: cookie })).text();
+  expect(src0).not.toContain(' held</span>');
+  const edit0 = await (await req('/sources/team', { headers: cookie })).text();
+  expect(edit0).toContain('Edits and removals are not forwarded; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.');
+  expect(edit0).not.toContain(' held</span>');
+  const st0: any = await (await req('/api/status', { method: 'POST', token: admin })).json();
+  expect(st0.data.sources.find((x: any) => x.name === 'team').held_deliveries).toBeUndefined();
+
+  // 2. Deliver 2 messages while paused -> "2 held" appears on /sources, /sources/team, and status; raw text NEVER shown
+  const secretRaw = 'ULTRA_SECRET_PAUSED_CHAT_TEXT';
+  await core.connectors.deliver('team', { body: JSON.stringify({ chat: '-100', user_name: 'bob', message_id: 10, text: secretRaw }), from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'h1' }, { maxOriginalBytes: 1e6 });
+  await core.connectors.deliver('team', { body: JSON.stringify({ chat: '-100', user_name: 'bob', message_id: 11, text: 'second held msg' }), from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: 'h2' }, { maxOriginalBytes: 1e6 });
+
+  const src2 = await (await req('/sources', { headers: cookie })).text();
+  expect(src2).toContain('2 held</span>');
+  expect(src2).not.toContain(secretRaw);
+  const edit2 = await (await req('/sources/team', { headers: cookie })).text();
+  expect(edit2).toContain('2 held</span>');
+  expect(edit2).not.toContain(secretRaw);
+  const st2: any = await (await req('/api/status', { method: 'POST', token: admin })).json();
+  expect(st2.data.sources.find((x: any) => x.name === 'team').held_deliveries).toBe(2);
+  expect(JSON.stringify(st2)).not.toContain(secretRaw);
+
+  // 3. Resume via API starts background drain (non-blocking), drains both held messages, and clears the held count
+  const res: any = await (await req('/api/source', { method: 'POST', token: admin, body: JSON.stringify({ action: 'resume', name: 'team' }) })).json();
+  expect(res).toMatchObject({ ok: true, data: { name: 'team', enabled: true, draining: 2 } });
+  await core.connectors.whenDrained('team');
+  const srcAfter = await (await req('/sources', { headers: cookie })).text();
+  expect(srcAfter).not.toContain(' held</span>');
+
+  await core.close();
+});

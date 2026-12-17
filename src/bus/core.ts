@@ -108,7 +108,7 @@ export class Core {
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),
       io: this.io,
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
-      wake: () => this.worker.wake(), log,
+      wake: () => this.worker.wake(), mergeMinutes: s.mergeMinutes, log,
     });
   }
 
@@ -153,6 +153,15 @@ export class Core {
       }
     } else if (await this.store.getMeta(BACKUP_ERROR_META_KEY)) {
       await this.store.setMeta(BACKUP_ERROR_META_KEY, '');
+    }
+    // M6: resume draining any enabled chat sources that still have held deliveries from before a restart
+    for (const [name, count] of await this.store.sources.heldCounts()) {
+      if (count <= 0) continue;
+      const src = await this.store.sources.get(name);
+      if (src?.enabled && src.connector === 'chat') {
+        await this.store.sources.retryStuckHeld(name);
+        void this.connectors.startDrain(name, { maxOriginalBytes: this.s.maxOriginalBytes, mergeMinutes: this.s.mergeMinutes, wake: () => this.worker.wake(), log: this.log });
+      }
     }
     if (this.s.mailManageSubscription) {
       this.reconcileMailSubscriptions();
@@ -312,7 +321,7 @@ export class Core {
     try {
       // FileScan is told ok only once every arrival is stored; a failure is answered as one, and it calls again (H29)
       rs = await this.connectors.deliver(src, d, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log,
-        mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, strict: kind === 'folder' });
+        mergeMinutes: kind === 'chat' ? this.s.mergeMinutes : 0, wake: () => this.worker.wake(), strict: kind === 'folder' });
     } catch (e) {
       const why = String((e as Error).message);
       return why === 'source is paused' ? 'error: source is paused' : `error: not stored: ${scanText(why.slice(0, 160)).masked}`;
@@ -518,6 +527,7 @@ export class Core {
   async close(): Promise<void> {
     this.closing = true;
     this.worker.stop();
+    await this.connectors.stopDrains();
     if (this.mailSubTask) await this.mailSubTask.catch(() => {});
     await this.store.close();
   }

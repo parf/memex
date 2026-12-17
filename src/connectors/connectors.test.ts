@@ -398,6 +398,9 @@ test('M4 source test: every connector runs a real read-only check (or refuses ok
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX\n--delete' }, io)).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: '--all' }, io)).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX --flag' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX extra' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'INBOX\tfoo' }, io)).toMatchObject({ ok: false });
+  expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: '-INBOX' }, io)).toMatchObject({ ok: false });
   expect(calls).toHaveLength(0);
   expect(await mailConnector.test!({ imap_agent: '#imap/a@t', folder: 'memex' })).toMatchObject({ ok: false });
   expect(await mailConnector.test!({ imap_agent: '#imap/dead@t', folder: 'memex' }, io)).toMatchObject({ ok: false });
@@ -421,4 +424,298 @@ test('M4 source test: every connector runs a real read-only check (or refuses ok
   // Built-ins (note, link): nothing upstream to check -> never report ok:true
   expect(await noteConnector.test!({}, io)).toMatchObject({ ok: false });
   expect(await linkConnector.test!({}, io)).toMatchObject({ ok: false });
+});
+
+test('M6 paused chat: holds raw deliveries in arrival order, dedups resends, bounds buffer with visible loss, drains on resume, never logs raw body, cascades on remove', async () => {
+  const { s, cs } = await withSources();
+  await s.sources.update('chat', { settings: { agent: '#telegram/o@t', channel: '-100', short_research: false }, enabled: false });
+  const logs: string[] = [];
+  const rawSecret = 'RAW_PAUSED_CHAT_SECRET_999';
+  const tg = (id: number, text: string, msgId = `bus-${id}`): Delivery => ({
+    body: JSON.stringify({ chat: '-100', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: msgId,
+  });
+  const o = { ...OPTS, heldCap: 3, log: (m: string) => logs.push(m) };
+
+  // 1. Messages while paused are held (not dropped to failed_ingest), duplicate bus messageId ignored
+  await cs.deliver('chat', tg(1, `first ${rawSecret}`), o);
+  await cs.deliver('chat', tg(1, `first ${rawSecret}`), o); // duplicate messageId
+  await cs.deliver('chat', tg(2, 'second message'), o);
+  await cs.deliver('chat', tg(1, `first ${rawSecret}`, 'bus-1-resend'), o); // resend with new bus messageId
+  expect(await s.sources.heldCount('chat')).toBe(3);
+  expect((await s.db.query<{ n: number }>(`select count(*)::int n from failed_ingest where source='chat'`)).rows[0].n).toBe(0);
+
+  // 2. Past the bound (heldCap=3): loss recorded visibly in failed_ingest, raw body never logged
+  await cs.deliver('chat', tg(3, 'overflow message'), o);
+  expect(await s.sources.heldCount('chat')).toBe(3);
+  const overflow = (await s.db.query<{ reason: string }>(`select reason from failed_ingest where source='chat'`)).rows;
+  expect(overflow).toHaveLength(1);
+  expect(overflow[0].reason).toContain('buffer full');
+  expect(logs.join('\n')).not.toContain(rawSecret);
+
+  // 3. Resume drains in arrival order through normal ingest; resend gives ONE item; held rows deleted
+  await s.sources.update('chat', { enabled: true });
+  const drained = await cs.drainHeld('chat', o);
+  expect(drained).toEqual({ drained: 3, failed: 0, remaining: 0 });
+  expect(await s.sources.heldCount('chat')).toBe(0);
+  const items = (await s.db.query<{ id: number; body: string }>(`select id, body from items where source='chat' order by id asc`)).rows;
+  expect(items).toHaveLength(2); // msg 1 (deduped) + msg 2
+  expect(items[0].body).toContain('first');
+  expect(items[1].body).toContain('second message');
+
+  // 4. Folder (strict) still throws on pause and mail still records 'source is paused'
+  await s.sources.update('folder', { enabled: false });
+  await expect(cs.deliver('folder', { body: '{}', from: '#filescan/f@t', messageId: 'f1' }, { ...OPTS, strict: true })).rejects.toThrow('source is paused');
+  await s.sources.update('mail', { enabled: false });
+  await cs.deliver('mail', { body: 'x', from: '#imap/a@t', messageId: 'm1' }, OPTS);
+  expect((await s.db.query<{ reason: string }>(`select reason from failed_ingest where source='mail'`)).rows[0]?.reason).toBe('source is paused');
+
+  await s.close();
+});
+
+test('M6 drain invariants: no silent loss on failure, arrival-time join & sent_at, live ordering & serialization, backlog burst', async () => {
+  const s = await db.open();
+  let failOnceId: string | null = 'bus-fail';
+  const flakyChat = {
+    ...chatConnector,
+    async parse(src: any, d: any, io: any) {
+      if (failOnceId && d.messageId === failOnceId) {
+        failOnceId = null;
+        throw new Error('transient ingest boom');
+      }
+      return chatConnector.parse(src, d, io);
+    },
+  };
+  const cs = new Connectors(s, [flakyChat]);
+  await cs.ensureSource('chat', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-100' }, { enabled: false, external_models: true });
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-100', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-100', messageId: busId,
+  });
+
+  // 1. Silent loss check: failing row stays in held_deliveries, rows behind it still drain, next pass retries & succeeds
+  await cs.deliver('chat', tg(1, 'msg one', 'bus-ok-1'), OPTS);
+  await cs.deliver('chat', tg(2, 'msg two flaky', 'bus-fail'), OPTS);
+  await cs.deliver('chat', tg(3, 'msg three', 'bus-ok-3'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+
+  const pass1 = await cs.drainHeld('chat', OPTS);
+  expect(pass1).toEqual({ drained: 2, failed: 1, remaining: 1 });
+  const stillHeld = await s.sources.listHeld('chat', 10);
+  expect(stillHeld.map(r => r.message_id)).toEqual(['bus-fail']);
+
+  const pass2 = await cs.drainHeld('chat', OPTS);
+  expect(pass2).toEqual({ drained: 1, failed: 0, remaining: 0 });
+  expect(await s.sources.heldCount('chat')).toBe(0);
+
+  // 2. Arrival-time join & preserved sent_at for Telegram (no own ts)
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(10, 'morning part 1', 'bus-t1'), OPTS);
+  await cs.deliver('chat', tg(11, 'morning part 2', 'bus-t2'), OPTS);
+  await cs.deliver('chat', tg(12, 'afternoon separate', 'bus-t3'), OPTS);
+  const t1 = '2026-05-01T10:00:00.000Z';
+  const t2 = '2026-05-01T10:02:00.000Z';
+  const t3 = '2026-05-01T14:00:00.000Z';
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-t1', t1]);
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-t2', t2]);
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-t3', t3]);
+  await s.sources.update('chat', { enabled: true });
+  await cs.drainHeld('chat', { ...OPTS, mergeMinutes: 5 });
+
+  const joined = (await s.db.query<{ body: string; sent_at: Date | string | null }>(
+    `select body, sent_at from items where source='chat' and source_key in ('telegram:-100:10','telegram:-100:11','telegram:-100:12') order by id asc`,
+  )).rows;
+  expect(joined).toHaveLength(2);
+  expect(joined[0].body).toBe('morning part 1\nmorning part 2');
+  expect(new Date(joined[0].sent_at!).toISOString()).toBe(t1);
+  expect(joined[1].body).toBe('afternoon separate');
+  expect(new Date(joined[1].sent_at!).toISOString()).toBe(t3);
+
+  // 3. Ordering & races: live arrival while held rows exist queues behind them (never overtakes) and concurrent drains serialize
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(20, 'held first', 'bus-o1'), OPTS);
+  await cs.deliver('chat', tg(21, 'held second', 'bus-o2'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+  // Live message arrives BEFORE drain finishes -> must queue behind o1 & o2 and trigger drain
+  await cs.deliver('chat', tg(22, 'live third', 'bus-o3'), OPTS);
+  const [dA, dB] = await Promise.all([cs.drainHeld('chat', OPTS), cs.drainHeld('chat', OPTS)]);
+  expect(dA).toBe(dB); // same serialized promise when concurrent, or cleanly drained
+  await cs.whenDrained('chat');
+  const ordered = (await s.db.query<{ body: string }>(
+    `select body from items where source='chat' and source_key in ('telegram:-100:20','telegram:-100:21','telegram:-100:22') order by id asc`,
+  )).rows.map(r => r.body);
+  expect(ordered).toEqual(['held first', 'held second', 'live third']);
+
+  // 4. Backlog burst (>20 held messages on external_models=true source holds paid work behind an estimate)
+  await cs.ensureSource('chatburst', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-200' }, { enabled: false, external_models: true });
+  for (let i = 1; i <= 25; i++) {
+    await cs.deliver('chatburst', {
+      body: JSON.stringify({ chat: '-200', user_name: `u${i}`, message_id: i, text: `burst message number ${i} with enough text` }),
+      from: '#telegram/o@t', topic: 'telegram', tag: '-200', messageId: `burst-${i}`,
+    }, OPTS);
+  }
+  await s.sources.update('chatburst', { enabled: true });
+  const br = await cs.drainHeld('chatburst', OPTS);
+  expect(br).toEqual({ drained: 25, failed: 0, remaining: 0 });
+  const ests = (await s.sources.estimates('waiting')).filter(e => e.source === 'chatburst');
+  expect(ests.length).toBe(1);
+  const heldJobs = (await s.db.query<{ n: number }>(`select count(*)::int n from jobs where estimate_id=$1 and state='held'`, [ests[0].id])).rows[0].n;
+  expect(heldJobs).toBeGreaterThan(0);
+
+  await s.close();
+});
+
+test('M6 round-2 fixes: no stranded message at drain exit, poison row set aside after max attempts, wake on live drain, stopDrains on close, live join advances last_at', async () => {
+  const s = await db.open();
+  let poisonIds = new Set<string>(['bus-poison']);
+  let parseCalls = 0;
+  let onFirstRowStarted: (() => void) | null = null;
+  let releaseFirstRow: (() => void) | null = null;
+  const controlledChat = {
+    ...chatConnector,
+    async parse(src: any, d: any, io: any) {
+      parseCalls++;
+      if (poisonIds.has(d.messageId)) throw new Error('permanent poison failure');
+      if (d.messageId === 'bus-slow-1' && onFirstRowStarted) {
+        onFirstRowStarted();
+        onFirstRowStarted = null;
+        await new Promise<void>(r => { releaseFirstRow = r; });
+      }
+      return chatConnector.parse(src, d, io);
+    },
+  };
+  const cs = new Connectors(s, [controlledChat]);
+  await cs.ensureSource('chat', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-300' }, { enabled: false });
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-300', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-300', messageId: busId,
+  });
+
+  // 1. Poison row: fails 3 times -> marked stuck, no longer blocks live messages or retries itself;
+  //    retryStuckHeld (resume/restart) gives it 1 more try
+  await cs.deliver('chat', tg(1, 'poison msg', 'bus-poison'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+  for (let i = 0; i < 3; i++) await cs.drainHeld('chat', OPTS);
+  const stuckMap = await s.sources.heldStuckCounts();
+  expect(stuckMap.get('chat')).toBe(1);
+
+  // Live message now delivers directly without queueing behind or retrying the stuck row!
+  const callsBeforeLive = parseCalls;
+  const liveRes = await cs.deliver('chat', tg(2, 'live after poison', 'bus-live-after-poison'), OPTS);
+  expect(liveRes).toHaveLength(1);
+  expect(liveRes[0].status).toBe('stored');
+  expect(parseCalls).toBe(callsBeforeLive + 1); // only the live msg was parsed, NOT the stuck poison row
+
+  // Resume / restart retries stuck row once more: if cured, it drains; if still broken, goes right back to stuck
+  await s.sources.retryStuckHeld('chat');
+  await cs.drainHeld('chat', OPTS);
+  expect((await s.sources.heldStuckCounts()).get('chat')).toBe(1); // still broken -> stuck after 1 more try
+  poisonIds.clear();
+  await s.sources.retryStuckHeld('chat');
+  const cured = await cs.drainHeld('chat', OPTS);
+  expect(cured).toEqual({ drained: 1, failed: 0, remaining: 0 });
+  expect((await s.sources.heldStuckCounts()).get('chat')).toBeUndefined();
+
+  // 2. Stranded message window + wake on live delivery through drain:
+  //    Hook heldCount so a live message arrives right after listHeld returns empty, before drain exits.
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(10, 'before window', 'bus-w1'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+  let woke = 0;
+  let injected = false;
+  const origHeldCount = s.sources.heldCount.bind(s.sources);
+  s.sources.heldCount = async (src: string) => {
+    const n = await origHeldCount(src);
+    if (!injected && src === 'chat' && n === 0) {
+      injected = true;
+      // Simulate a live message held right in the exit window while drain is still in the map
+      await s.sources.holdDelivery('chat', tg(11, 'arrived in exit window', 'bus-w2'));
+      void cs.startDrain('chat', { ...OPTS, wake: () => { woke++; } });
+    }
+    return n;
+  };
+  await cs.drainHeld('chat', { ...OPTS, wake: () => { woke++; } });
+  s.sources.heldCount = origHeldCount;
+  expect(await s.sources.heldCount('chat')).toBe(0); // bus-w2 was NOT stranded!
+  const w2 = (await s.db.query<{ body: string }>(`select body from items where source='chat' and source_key='telegram:-300:11'`)).rows;
+  expect(w2.map(r => r.body)).toEqual(['arrived in exit window']);
+  expect(woke).toBeGreaterThan(0);
+
+  // 3. Live Telegram message joining a drained item advances last_at so a follow-up still joins
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(20, 'drained base', 'bus-j1'), OPTS);
+  const fourMinAgo = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+  await s.db.query(`update held_deliveries set received_at=$2 where message_id=$1`, ['bus-j1', fourMinAgo]);
+  await s.sources.update('chat', { enabled: true });
+  await cs.drainHeld('chat', { ...OPTS, mergeMinutes: 5 });
+  // Live Telegram msg (no own timestamp) joins drained base (which is 4 min old) -> must advance last_at to now()
+  const [j2] = await cs.deliver('chat', tg(21, 'live join 1', 'bus-j2'), { ...OPTS, mergeMinutes: 5 });
+  expect(j2.status).toBe('updated');
+  const joinedRow = (await s.db.query<{ last_at: string | null }>(`select extra->'chat'->>'last_at' last_at from items where id=$1`, [j2.id])).rows[0];
+  expect(joinedRow.last_at).not.toBeNull();
+  expect(new Date(joinedRow.last_at!).getTime()).toBeGreaterThan(new Date(fourMinAgo).getTime() + 60_000);
+
+  // 4. stopDrains stops after the current in-flight row instead of draining all remaining rows
+  await s.sources.update('chat', { enabled: false });
+  await cs.deliver('chat', tg(30, 'slow row 1', 'bus-slow-1'), OPTS);
+  await cs.deliver('chat', tg(31, 'row 2 should stay held', 'bus-slow-2'), OPTS);
+  await cs.deliver('chat', tg(32, 'row 3 should stay held', 'bus-slow-3'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+  const started = new Promise<void>(r => { onFirstRowStarted = r; });
+  const drainP = cs.drainHeld('chat', OPTS);
+  await started;
+  const stopP = cs.stopDrains();
+  releaseFirstRow!();
+  await Promise.all([drainP, stopP]);
+  expect(await s.sources.heldCount('chat')).toBe(2); // stopped after row 1; rows 2 & 3 stay held for next start
+
+  await s.close();
+});
+
+test('M6 pause-then-resume during drain exit window still stores all rows', async () => {
+  const s = await db.open();
+  const cs = new Connectors(s, [chatConnector]);
+  await cs.ensureSource('chat', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-400' }, { enabled: false });
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-400', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-400', messageId: busId,
+  });
+
+  await cs.deliver('chat', tg(1, 'row one', 'bus-pr-1'), OPTS);
+  await cs.deliver('chat', tg(2, 'row two', 'bus-pr-2'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+
+  // Pause right after row 1 is deleted, then resume inside the paused-exit `heldCount` window
+  // while the drain is still in `this.drains`.
+  let pausedOnce = false;
+  let resumedInWindow = false;
+  const origDelete = s.sources.deleteHeld.bind(s.sources);
+  s.sources.deleteHeld = async (id: number) => {
+    await origDelete(id);
+    if (!pausedOnce) {
+      pausedOnce = true;
+      await s.sources.update('chat', { enabled: false });
+    }
+  };
+  const origHeldCount = s.sources.heldCount.bind(s.sources);
+  s.sources.heldCount = async (src: string) => {
+    const n = await origHeldCount(src);
+    if (pausedOnce && !resumedInWindow && src === 'chat' && n > 0) {
+      resumedInWindow = true;
+      await s.sources.update('chat', { enabled: true });
+      void cs.startDrain('chat', OPTS);
+    }
+    return n;
+  };
+
+  await cs.drainHeld('chat', OPTS);
+  s.sources.deleteHeld = origDelete;
+  s.sources.heldCount = origHeldCount;
+
+  expect(resumedInWindow).toBe(true);
+  expect(await s.sources.heldCount('chat')).toBe(0);
+  const bodies = (await s.db.query<{ body: string }>(`select body from items where source='chat' order by id asc`)).rows.map(r => r.body);
+  expect(bodies).toEqual(['row one', 'row two']);
+
+  await s.close();
 });

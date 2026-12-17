@@ -57,6 +57,8 @@ export interface ApiDeps {
   suggestCategories?: (input: string) => Promise<{ text: string; model: string; cost: number }>;
   /** New work was written: the worker should look now. */
   wake?: () => void;
+  /** Chat merge window in minutes for draining paused chat deliveries (M6). */
+  mergeMinutes?: number;
   log?: (m: string) => void;
 }
 
@@ -386,7 +388,13 @@ export class Api {
       // ---- sources ----
       case 'sources': {
         const kinds = this.d.connectors.all();
-        return { sources: await store.sources.list(), connectors: kinds.map(c => ({ name: c.name, help: c.help, settings: c.settings, can: c.can })) };
+        const [held, stuck] = await Promise.all([store.sources.heldCounts(), store.sources.heldStuckCounts()]);
+        const sources = (await store.sources.list()).map(s => {
+          const n = held.get(s.name) ?? 0;
+          const st = stuck.get(s.name) ?? 0;
+          return { ...s, ...(n > 0 ? { held_deliveries: n } : {}), ...(st > 0 ? { held_stuck: st } : {}) };
+        });
+        return { sources, connectors: kinds.map(c => ({ name: c.name, help: c.help, settings: c.settings, can: c.can })) };
       }
       case 'source': return this.source(p, a);
 
@@ -839,7 +847,22 @@ export class Api {
     if (!src) throw new Bad('not-found', `no source ${name}`);
     switch (action) {
       case 'pause': await store.sources.update(name, { enabled: false }); return { name, enabled: false };
-      case 'resume': await store.sources.update(name, { enabled: true }); this.d.wake?.(); return { name, enabled: true };
+      case 'resume': {
+        await store.sources.update(name, { enabled: true });
+        if (src.connector === 'chat') await store.sources.retryStuckHeld(name);
+        const held = src.connector === 'chat' ? await store.sources.heldCount(name) : 0;
+        if (held > 0) {
+          void connectors.startDrain(name, {
+            maxOriginalBytes: this.d.maxOriginalBytes,
+            mergeMinutes: this.d.mergeMinutes,
+            wake: this.d.wake,
+            log: this.d.log,
+          });
+        } else {
+          this.d.wake?.();
+        }
+        return { name, enabled: true, ...(held > 0 ? { draining: held } : {}) };
+      }
       case 'set': {
         const patch: Record<string, unknown> = {};
         if (a.settings !== undefined || explicitTitle !== undefined) {
@@ -873,14 +896,20 @@ export class Api {
         }
         if (bool(a, 'confirm') !== true) {
           const items = await store.sources.itemCount(name);
+          const held = await store.sources.heldCount(name);
+          const heldNote = held > 0 ? ` ${held} held message${held === 1 ? '' : 's'} will be lost.` : '';
           return {
             name,
             removed: false,
             confirm_required: true,
             items,
-            message: `removing source ${name} deletes its settings and state; ${items} stored item${items === 1 ? '' : 's'} will stay readable. Pass confirm=true to remove.`,
+            ...(held > 0 ? { held_deliveries: held } : {}),
+            message: `removing source ${name} deletes its settings and state; ${items} stored item${items === 1 ? '' : 's'} will stay readable.${heldNote} Pass confirm=true to remove.`,
           };
         }
+        // Pause and stop any background drain before deleting so nothing is stored for the removed source.
+        await store.sources.update(name, { enabled: false });
+        await connectors.stopDrain(name);
         const res = await store.sources.removeWithCleanup(name, p.name);
         return {
           name,

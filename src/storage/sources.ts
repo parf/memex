@@ -2,6 +2,23 @@
 // and estimates that hold paid work until the admin confirms (H24).
 import type { PGlite } from '@electric-sql/pglite';
 
+export const HELD_DELIVERY_CAP = 500;
+export const HELD_MAX_ATTEMPTS = 3;
+
+export interface HeldDelivery {
+  id: number;
+  source: string;
+  sender: string;
+  topic: string | null;
+  tag: string | null;
+  message_id: string;
+  body: string;
+  received_at: string;
+  attempts: number;
+  last_error: string | null;
+  stuck: boolean;
+}
+
 export interface SourceRow {
   name: string; connector: string; settings: Record<string, unknown>; owner: string; visibility: string;
   external_models: boolean; accepts_research: boolean; enrichers: string[] | null; priority: number; enabled: boolean;
@@ -177,5 +194,119 @@ export class Sources {
       const r = await tx.query(`update jobs set state=$2, run_after=now(), updated_at=now() where estimate_id=$1 and state='held'`, [id, confirm ? 'ready' : 'dropped']);
       return r.affectedRows ?? 0;
     });
+  }
+
+  // ---- held deliveries for paused chat sources (M6) ----
+
+  /** Store a raw delivery while a chat source is paused; bounded per source. Never logs body. */
+  async holdDelivery(
+    source: string,
+    d: { from: string; topic?: string; tag?: string; messageId: string; body: string },
+    cap = HELD_DELIVERY_CAP,
+  ): Promise<'held' | 'duplicate' | 'full'> {
+    return this.db.transaction(async tx => {
+      const dup = await tx.query(`select 1 from held_deliveries where source=$1 and message_id=$2`, [source, d.messageId]);
+      if (dup.rows.length) return 'duplicate';
+      const cnt = Number((await tx.query<{ n: number }>(`select count(*)::int n from held_deliveries where source=$1`, [source])).rows[0]?.n ?? 0);
+      if (cnt >= cap) return 'full';
+      await tx.query(
+        `insert into held_deliveries(source,sender,topic,tag,message_id,body) values($1,$2,$3,$4,$5,$6)`,
+        [source, d.from, d.topic ?? null, d.tag ?? null, d.messageId, d.body],
+      );
+      return 'held';
+    });
+  }
+
+  /**
+   * Atomically check if a chat source is paused OR has pending (non-stuck) held deliveries waiting
+   * to drain; if so, append to held_deliveries (bounded, deduped) so live arrivals never overtake
+   * older pending held rows. Rows set aside as stuck do not block live deliveries.
+   */
+  async holdIfPausedOrBacklogged(
+    source: string,
+    d: { from: string; topic?: string; tag?: string; messageId: string; body: string },
+    cap = HELD_DELIVERY_CAP,
+  ): Promise<{ outcome: 'deliver' | 'held' | 'duplicate' | 'full' | 'missing'; enabled: boolean }> {
+    return this.db.transaction(async tx => {
+      const sr = await tx.query<{ enabled: boolean; connector: string }>(
+        `select enabled, connector from sources where name=$1`, [source]);
+      if (!sr.rows.length) return { outcome: 'missing', enabled: false };
+      const { enabled, connector } = sr.rows[0];
+      if (connector !== 'chat') return { outcome: 'deliver', enabled };
+      const counts = (await tx.query<{ total: number; pending: number }>(
+        `select count(*)::int total, count(*) filter (where not stuck)::int pending from held_deliveries where source=$1`,
+        [source],
+      )).rows[0];
+      const total = Number(counts?.total ?? 0);
+      const pending = Number(counts?.pending ?? 0);
+      if (enabled && pending === 0) return { outcome: 'deliver', enabled: true };
+      const dup = await tx.query(
+        `select 1 from held_deliveries where source=$1 and message_id=$2`, [source, d.messageId]);
+      if (dup.rows.length) return { outcome: 'duplicate', enabled };
+      if (total >= cap) return { outcome: 'full', enabled };
+      await tx.query(
+        `insert into held_deliveries(source,sender,topic,tag,message_id,body) values($1,$2,$3,$4,$5,$6)`,
+        [source, d.from, d.topic ?? null, d.tag ?? null, d.messageId, d.body],
+      );
+      return { outcome: 'held', enabled };
+    });
+  }
+
+  async listHeld(source: string, limit = 100, afterId = 0): Promise<HeldDelivery[]> {
+    const r = await this.db.query<any>(
+      `select id,source,sender,topic,tag,message_id,body,received_at,attempts,last_error,stuck
+       from held_deliveries where source=$1 and not stuck and id > $2 order by id asc limit $3`,
+      [source, afterId, limit],
+    );
+    return r.rows.map(x => ({
+      ...x,
+      id: Number(x.id),
+      attempts: Number(x.attempts ?? 0),
+      stuck: Boolean(x.stuck),
+      received_at: x.received_at instanceof Date ? x.received_at.toISOString() : new Date(x.received_at).toISOString(),
+    }));
+  }
+
+  /** Record a failed drain attempt; once attempts reach maxAttempts, mark the row stuck so it stops blocking live messages. */
+  async markHeldFailed(id: number, error: string, maxAttempts = HELD_MAX_ATTEMPTS): Promise<{ attempts: number; stuck: boolean }> {
+    const r = await this.db.query<{ attempts: number; stuck: boolean }>(
+      `update held_deliveries
+         set attempts = attempts + 1,
+             last_error = $2,
+             stuck = (attempts + 1 >= $3)
+       where id=$1
+       returning attempts, stuck`,
+      [id, error.slice(0, 200), maxAttempts],
+    );
+    const row = r.rows[0];
+    return { attempts: Number(row?.attempts ?? 0), stuck: Boolean(row?.stuck) };
+  }
+
+  /** Give stuck rows for a source one more try (called on resume or startup). */
+  async retryStuckHeld(source: string, maxAttempts = HELD_MAX_ATTEMPTS): Promise<number> {
+    const r = await this.db.query(
+      `update held_deliveries set stuck=false, attempts=greatest(0, $2 - 1) where source=$1 and stuck`,
+      [source, maxAttempts],
+    );
+    return r.affectedRows ?? 0;
+  }
+
+  async deleteHeld(id: number): Promise<void> {
+    await this.db.query(`delete from held_deliveries where id=$1`, [id]);
+  }
+
+  async heldCount(source: string): Promise<number> {
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from held_deliveries where source=$1`, [source]);
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  async heldCounts(): Promise<Map<string, number>> {
+    const r = await this.db.query<{ source: string; n: number }>(`select source, count(*)::int n from held_deliveries group by source`);
+    return new Map(r.rows.map(x => [x.source, Number(x.n)]));
+  }
+
+  async heldStuckCounts(): Promise<Map<string, number>> {
+    const r = await this.db.query<{ source: string; n: number }>(`select source, count(*)::int n from held_deliveries where stuck group by source`);
+    return new Map(r.rows.map(x => [x.source, Number(x.n)]));
   }
 }

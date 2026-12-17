@@ -10,7 +10,7 @@ interface TelegramMsg { chat: string; chat_name?: string; user?: number | string
 
 export const chatConnector: Connector = {
   info: {
-    name: 'chat', help: 'Messages of one Slack channel or Telegram chat, forwarded into #memex/chat.in. Edits and removals are not forwarded upstream.',
+    name: 'chat', help: 'Messages of one Slack channel or Telegram chat, forwarded into #memex/chat.in. Edits and removals are not forwarded upstream; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.',
     settings: { agent: '#slack or #telegram/<owner>', channel: 'channel or chat id', members: 'who is in the chat (recorded, H57)', short_research: 'a message that is only a link or a short name/phrase starts research (default true)' },
     secrets: [], can: { push: true, catchUp: false, editsRemovals: false },
     defaults: { externalModels: false, acceptsResearch: true, visibility: 'private' }, stateVersion: 1,
@@ -35,7 +35,7 @@ export const chatConnector: Connector = {
       kind: 'message', source: 'chat', sourceKey: `${slack ? 'slack' : 'telegram'}:${chatId}:${id}`,
       title: first.length > 120 ? first.slice(0, 117) + '…' : first, text, original: new TextEncoder().encode(d.body),
       author: author || null,
-      sentAt: slack ? new Date(Number(id.split('.')[0]) * 1000).toISOString() : null,
+      sentAt: slack ? new Date(Number(id.split('.')[0]) * 1000).toISOString() : (d.receivedAt ?? null),
       audience: members,
       // a link alone, or just a name or phrase, is a research request; replies stay conversation
       researchMarker: hasResearchMarker(first, text) || short,
