@@ -11,6 +11,8 @@
 - "add ideas to our web interface - same idea as with tags = BUT allow unlimited timeframe"
 - "identify unique(somewhat) concepts so i can grep it; for sure i do not need general concepts - we have categories for this. idea - is much more precise"
 - "более узкая тема(category) которую мы уловили" (a narrower topic, or category, that memex caught)
+- "да - ближе; но не так сильно категорично (может быть больше) но точно меньше категорий (и скорее всего перпендикулярна к ним)" (closer, but less strict: it may be larger, surely smaller than a category, and most likely perpendicular to categories)
+- "what topics make this doc unique"
 - Non-obvious is measured against the world first, not against what parf knows.
 - One document is enough for an IDEA only if it is parf's own note ("only self"). Otherwise a second source is needed.
 
@@ -20,14 +22,14 @@ Everything below is 💬👾 the CEO agent's design from that discussion. parf h
 
 ## What it is
 
-**A narrow topic that memex caught in the documents, with a precise name one can grep.**
+**A topic that memex caught in the documents, narrower than a category and cutting across categories, with a name one can grep.** It answers: what makes this document unique?
 
 | | Category | Tag | IDEA |
 | --- | --- | --- | --- |
-| Example | `ai` | `markdown` | `compiled truth`, `permission intersection` |
-| Width | very wide | wide | one particular mechanism, method or principle |
+| Example | `ai` | `markdown` | `pay setup once`, `fail closed unattended`, `compiled truth` |
+| Width | very wide | wide | one approach or principle, seen in documents about different things |
 | Comes from | a list made in advance | the summary | the text itself |
-| Documents | a large share of all | many | a few |
+| Documents | a large share of all | many | about 2 to 25; it may grow |
 
 It holds:
 
@@ -74,10 +76,26 @@ What it taught:
 - **The model cannot tell whose idea it is.** It marked two concepts of another project as parf's own. Use the place of the document (his notes) and not the model's opinion.
 - **Some are known terms of a field** (BM25F, Elm Architecture). They are precise and can be grepped, but not new. Whether they count is idea-q7.
 
+**Third: the middle level, two ways.** The same pages without three index pages (133).
+
+| | From above | From below |
+| --- | --- | --- |
+| How | a stronger model joins all found concepts into 25 topics; a word search finds documents; a small model checks each hit | each document is compared with its 6 most similar ones: what sets it apart? Then equal topics are joined |
+| Result | 14 topics with 3 to 15 documents, 10 of them in both `ai` and `software` | 356 topics, 27 shared by 2 to 4 documents, 10 in both categories |
+| Good | real threads across products | names as a person would search: "durable pubsub", "weighted sampling" |
+| Bad | some names read like slogans | joins little; some topics are only features |
+| Cost | $0.06 | $0.12 |
+
+Best of the first: isolated work lanes (15 documents), portable source of truth (10), fuse complementary rankings (9), scope follows identity (5), fail closed unattended (4), pay setup once (4: PHP JIT, prompt caching, local models).
+
+**A word search alone is not enough:** of 211 hits, 92 were confirmed when the text was read.
+
+**The way to build it** (💡 CEO): topics from below, for each document, against its neighbours; joined from above into threads; then every document is searched for each thread and the hits are checked. Per-document topics that join nothing stay as seeds.
+
 ## Next
 
-1. parf marks the 46.
-2. Join the different names of one concept, and look for each name in all documents.
+1. parf marks the 14 threads.
+2. One trial of the joined way, named as a person would search.
 3. Then decide on building the automatic part.
 
 ## Later ideas
