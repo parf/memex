@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="246" viewBox="0 0 900 246" role="img" aria-labelledby="title desc">
+  <title id="title">Why did we move the launch to Friday?</title>
+  <desc id="desc">An email says the parts arrive Thursday. A chat confirms a Friday launch so the team can test the parts first.</desc>
+  <rect width="900" height="246" rx="18" fill="#eff4f7"/>
+  <g fill="#fff" stroke="#cadce6" stroke-width="1.5">
+    <rect x="20" y="19" width="406" height="92" rx="12"/>
+    <rect x="20" y="135" width="406" height="92" rx="12"/>
+  </g>
+  <path d="M426 65h25q12 0 12 12v92q0 12-12 12h-25m37-58h33m-9-9 9 9-9 9" stroke="#438278" stroke-width="3" fill="none" stroke-linejoin="round"/>
+  <rect x="512" y="19" width="368" height="208" rx="12" fill="#133d40"/>
+  <g font-family="Arial, Liberation Sans, sans-serif">
+    <g font-size="16" font-weight="bold" letter-spacing="1.5">
+      <text x="41" y="53" fill="#295d93">1  ·  SUPPLIER EMAIL</text>
+      <text x="41" y="169" fill="#295d93">2  ·  TEAM CHAT</text>
+      <text x="537" y="56" fill="#8cead5">ASSISTANT’S ANSWER</text>
+    </g>
+    <g font-size="21" fill="#112938">
+      <text x="41" y="86">“The parts will arrive on Thursday.”</text>
+      <text x="41" y="202">“Let’s test first and launch Friday.”</text>
+    </g>
+    <g font-size="22" fill="#fff">
+      <text x="537" y="95">The team moved the launch</text>
+      <text x="537" y="125">to Friday to test the parts</text>
+      <text x="537" y="155">after Thursday’s delivery.</text>
+    </g>
+    <text x="537" y="199" fill="#8cead5" font-weight="bold" font-size="18">Sources  [1] Email   [2] Chat</text>
+  </g>
+</svg>

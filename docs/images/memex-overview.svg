@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="174" viewBox="0 0 900 174" role="img" aria-labelledby="title desc">
+  <title id="title">How Memex helps your assistant answer questions</title>
+  <desc id="desc">Memex connects related messages and notes so your assistant can answer with links to the originals.</desc>
+  <rect width="900" height="174" rx="18" fill="#112938"/>
+  <g fill="none" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+    <path stroke="#88aab8" d="M259 58h68m-8-8 8 8-8 8m254-8h68m-8-8 8 8-8 8"/>
+    <g stroke="#9dd4ff" transform="translate(150 55)">
+      <rect x="-40" y="-14" width="49" height="34" rx="5"/>
+      <path d="m-38-11 22 17 22-17"/>
+      <path fill="#112938" d="M6-27h30q6 0 6 6v20q0 6-6 6H22L11 15V5H6q-6 0-6-6v-20q0-6 6-6Z"/>
+      <path d="M11-15h20M11-7h12"/>
+    </g>
+    <g stroke="#84e8d1" transform="translate(450 54)">
+      <path d="m-24-11 19 8m10 6 21 11M-21 18l16-14M5-4l14-15"/>
+      <circle cx="-31" cy="-14" r="7"/><circle cx="24" cy="-24" r="7"/>
+      <circle cx="-26" cy="22" r="6"/><circle cx="32" cy="17" r="7"/>
+      <circle r="9" fill="#84e8d1"/>
+    </g>
+    <g stroke="#ffce86" transform="translate(750 54)">
+      <path d="M-23-24h46q7 0 7 7v26q0 7-7 7H-4l-15 12V16h-4q-7 0-7-7v-26q0-7 7-7Z"/>
+      <path d="m-11-5 8 8 15-16"/>
+    </g>
+  </g>
+  <g font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle">
+    <g font-weight="bold" font-size="23" fill="#fff">
+      <text x="150" y="112">Your work</text>
+      <text x="450" y="112">Memex</text>
+      <text x="750" y="112">Your AI assistant</text>
+    </g>
+    <g font-size="19" fill="#d4e4ec">
+      <text x="150" y="141">Emails, chats and notes</text>
+      <text x="450" y="141">Connects related ideas</text>
+      <text x="750" y="141">Answers with sources</text>
+    </g>
+  </g>
+</svg>
