@@ -191,3 +191,16 @@ test('privacy: topics, quotes and names of a run show in no trace, runs, status,
   expect((await x.fail(busAdmin, 'idea', { action: 'proposals' })).error).toBe('denied');
   expect((await x.fail(busAdmin, 'idea', { action: 'suggest-status', run })).error).toBe('denied');
 });
+
+test('rejecting or joining a proposed parent: its undecided children follow, the page shows and saves them', async () => {
+  const x = await setup();
+  const ins = async (name: string, parent: number | null) => (await x.store.db.query<{ id: number }>(`insert into ideas(owner,name,state,origin,made_by,why,parent) values('owner',$1,'suggested','model','owner','sources',$2) returning id::int id`, [name, parent])).rows[0].id;
+  const wide = await ins('wide one', null), narrow = await ins('narrow one', wide);
+  await x.call(owner, 'idea', { action: 'decide', ideas: [{ id: wide, verdict: 'reject' }] });
+  expect((await x.call(owner, 'idea', { action: 'proposals' })).proposals.find((p: any) => p.id === narrow).parent).toBeNull();
+  expect((await x.call(owner, 'idea', { action: 'decide', ideas: [{ id: narrow, verdict: 'accept' }] })).accepted[0].parent).toBeNull();
+  const top = (await x.call(owner, 'idea', { action: 'create', name: 'top final' })).idea.id;
+  const w2 = await ins('wide two', null), n2 = await ins('narrow two', w2);
+  await x.call(owner, 'idea', { action: 'decide', ideas: [{ id: w2, verdict: 'join', into: top }] });
+  expect((await x.call(owner, 'idea', { action: 'proposals' })).proposals.find((p: any) => p.id === n2).parent).toMatchObject({ id: top, state: 'final' });
+});

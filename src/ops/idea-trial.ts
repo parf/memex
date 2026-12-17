@@ -15,6 +15,7 @@ export interface TrialOptions {
   settings: IdeaRunSettings;
   limitUsd: number;           // the trial's daily limit
   parallel: number;           // per-document calls at once
+  items?: number[];           // only these items (the trial's page set); the rest counted as not in the list
   out?: string;               // the result as JSON (status and proposals with titles)
   save?: string;              // the database after the run, as a dump (to look at it in a web of its own)
   log?: (m: string) => void;
@@ -26,7 +27,7 @@ export async function ideaTrial(o: TrialOptions, call: ModelCall) {
   const store = await Store.trialFromDump(new Blob([readFileSync(o.backup)]));
   try {
     const p: Principal = { name: o.person, user: o.owner, role: 'admin', seesPrivate: true, mayResearch: true };
-    const first: any = await suggest(store, o.settings, p);
+    const first: any = await suggest(store, o.settings, p, o.items ? { only: o.items } : {});
     log(`counted: ${first.state}, ${first.items} documents${first.cost_label ? `, ${first.cost_label}` : ''}`);
     if (!o.go || first.state !== 'waiting') return { status: first, proposals: null };
     await store.ideaRuns.go(first.run, p.name);

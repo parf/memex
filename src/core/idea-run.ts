@@ -45,7 +45,8 @@ interface StoredList { hash: string; nodes: { names: string[]; meaning: string; 
 
 async function nameRules(store: Store, owner: string): Promise<NameRules> {
   const cats = await loadCategories(store);
-  return { categories: new Set(Object.keys(cats).map(c => c.toLowerCase())), tags: new Set(await store.ideaRuns.tagNames(owner)) };
+  void owner;
+  return { categories: new Set(Object.keys(cats).map(c => c.toLowerCase())) };
 }
 
 const add = (a: Dropped, b: Dropped) => { for (const [k, v] of Object.entries(b)) a[k] = (a[k] ?? 0) + v; return a; };
@@ -121,7 +122,8 @@ async function ownCall(d: RunDeps, run: RunRow, purpose: 'idea-join' | 'idea-pai
 async function join(d: RunDeps, run: RunRow): Promise<Outcome> {
   const { store, settings: s } = d;
   const answers = await store.ideaRuns.answers(run.run, 'idea-topics');
-  const docs = await store.ideaRuns.docs(run.principal, run.items);
+  // only documents still visible and allowed: one held or switched off since step 1 sends neither topics nor title
+  const docs = (await store.ideaRuns.docs(run.principal, run.items)).filter(x => x.allowed);
   const own = new Set(run.own);
   const lines = docs.flatMap(x => ((answers.get(x.id)?.topics ?? []) as string[]).map(t => ({ topic: t, title: x.title, own: own.has(x.id) })));
   const known = await store.ideaRuns.known(run.owner);
@@ -130,6 +132,7 @@ async function join(d: RunDeps, run: RunRow): Promise<Outcome> {
     await store.ideaRuns.storeSuggestions(run, { proposals: [], add: [] }, { dropped: {} }, await store.ideaRuns.spent((await store.ideaRuns.get(run.run))!));
     return 'done';
   }
+  // the run as the call goes out: what comes back is written only if it is still so (a purge or an end meanwhile)
   const text = joinText(lines, out.map(k => ({ name: k.name, others: k.others, rejected: k.state === 'rejected' })), docs.length);
   const t0 = Date.now();
   const reply = await ownCall(d, run, 'idea-join', IDEA_JOIN, text);
@@ -149,9 +152,10 @@ async function join(d: RunDeps, run: RunRow): Promise<Outcome> {
     ...out.filter(k => k.state !== 'rejected').map(k => ({ names: [k.name, ...k.others].map(normIdeaName), meaning: k.meaning ?? '', idea: { id: k.id, state: k.state as 'final' | 'suggested' } })),
   ];
   const list: StoredList = { hash: md5(JSON.stringify(nodes)), nodes, dropped };
-  await store.ideaRuns.setPhase(run.run, 'checking', { list, join_call: { input_chars: text.length, output_chars: reply.text.length, seconds } });
-  await store.ideaRuns.holdChecks(run.run, docs.map(x => x.id), checkKey(s, list.hash));
-  return 'done';
+  const kept = await store.ideaRuns.storeList(run.run, run.items, list, { input_chars: text.length, output_chars: reply.text.length, seconds },
+    docs.map(x => x.id), checkKey(s, list.hash));
+  if (!kept) d.log?.(`ideas run ${run.run}: the run changed during the joining call; its answer is not kept`);
+  return kept ? 'done' : 'stopped';
 }
 
 /** Steps 4 and 5: code picks the close pairs, one call judges them; then every suggestion in one transaction. */
@@ -194,16 +198,21 @@ async function finish(d: RunDeps, run: RunRow): Promise<Outcome> {
       try { verdicts = [...checkVerdicts(reply.text, pairs, nodes, dropped)]; }
       catch (e) { if (!(e instanceof InvalidModelOutput)) throw e; dropped['pairs answer not usable'] = 1; }
     }
-    await store.ideaRuns.setPhase(run.run, 'storing', { pairs: { pairs, verdicts } });
+    if (!(await store.ideaRuns.storePairs(run.run, run.items, { pairs, verdicts }))) {
+      d.log?.(`ideas run ${run.run}: the run changed during the pairs call; its answer is not kept`);
+      return 'stopped';
+    }
   }
   const decided = await store.ideaRuns.decided(run.owner);
   const own = new Set(run.own);
   const info = new Map<number, DocInfo>(docs.map(x => [x.id, { item: x.id, group: x.group, own: own.has(x.id) }]));
-  const a = assemble(nodes, fits, info, pairs, new Map(verdicts), decided, dropped);
+  const notTop = new Set<number>();
+  for (const k of known) if (k.state === 'final') { const r = await store.ideas.get(run.owner, k.id); if (r?.parent) notTop.add(k.id); }
+  const a = assemble(nodes, fits, info, pairs, new Map(verdicts), decided, dropped, notTop);
   for (const x of extra) if (!decided.has(`${x.idea}:${x.item}`)) a.add.push(x);
   const fresh = await store.ideaRuns.get(run.run);
   const spent = await store.ideaRuns.spent(fresh!);
-  await store.ideaRuns.storeSuggestions(run, a, { dropped: a.dropped }, spent);
+  if (!(await store.ideaRuns.storeSuggestions(run, a, { dropped: a.dropped }, spent))) return 'stopped';
   return 'done';
 }
 
@@ -222,8 +231,11 @@ export async function advance(d: RunDeps): Promise<IdeaRunPhase | 'done' | null>
       const r = (await d.store.ideaRuns.jobCounts(run.run)).filter(x => x.step === step);
       if (r.some(x => ['held', 'ready', 'running', 'waiting'].includes(x.state))) return true;
       const failed = r.filter(x => x.state === 'failed').reduce((a, x) => a + Number(x.n), 0);
-      // a document that could not be answered: the step stops here, it is not joined on partial input
-      if (failed) { await d.store.ideaRuns.stop(run.run, 'failed', 'memex', `step ${run.phase}: ${failed} document(s) could not be answered`); return true; }
+      // a document that could not be answered is left out (counted in `failed`); only many of them stop the step
+      if (failed >= 3 && failed > run.items.length * 0.1) {
+        await d.store.ideaRuns.stop(run.run, 'failed', 'memex', `step ${run.phase}: ${failed} of ${run.items.length} documents could not be answered`);
+        return true;
+      }
       return false;
     };
     if (run.phase === 'topics') {
@@ -330,7 +342,7 @@ const empty = (s: IdeaRunSettings, state: 'nothing' | 'too-many', items: number,
  * `suggest`: the run going on, the owner's run that stopped before its end offered again for what is left, or a
  * new one counted and held (nothing sent). Another person's going run: busy, no numbers.
  */
-export async function suggest(store: Store, s: IdeaRunSettings, p: Principal): Promise<IdeaRunStatus | IdeaRunBusy> {
+export async function suggest(store: Store, s: IdeaRunSettings, p: Principal, o: { only?: number[] } = {}): Promise<IdeaRunStatus | IdeaRunBusy> {
   const going = await store.ideaRuns.going();
   if (going && going.owner !== p.user) return { run: null, state: 'busy', note: 'another person\'s IDEAs run is going: try later' };
   if (going) return statusOf(store, s, going);
@@ -355,6 +367,13 @@ export async function suggest(store: Store, s: IdeaRunSettings, p: Principal): P
     return statusOf(store, s, (await store.ideaRuns.get(open.run))!, { resumes: true });
   }
   const el = await store.ideaRuns.eligible(p, exclude, ownPlaces);
+  if (o.only) {                                                      // a trial on a given set of items (the script's --items)
+    const keep = new Set(o.only);
+    const out = el.ids.filter(x => !keep.has(x)).length;
+    if (out) el.not_eligible['not in the given list'] = out;
+    el.ids = el.ids.filter(x => keep.has(x));
+    el.own = el.own.filter(x => keep.has(x));
+  }
   if (!el.ids.length) return empty(s, 'nothing', 0, el.not_eligible, 0);
   if (el.ids.length > s.maxDocs) return empty(s, 'too-many', el.ids.length, el.not_eligible, el.own.length,
     `IDEAs from ${el.ids.length} documents need more than one joining call, which memex cannot do yet: at most ${s.maxDocs} documents take part (setting idea_run_max_docs). Nothing was started or spent.`);
