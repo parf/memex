@@ -3,8 +3,7 @@
 Memex gives your AI assistant a memory of your work. Ask a question in your own words
 and get an answer you can check against the original emails, chats and notes.
 
-> **Still in development.** Memex hasn’t been released yet. For now, you use it through
-> an AI assistant only.
+> **Still in development.** Memex hasn’t been released yet.
 
 ![Memex connects related emails, chats and notes so your AI assistant can answer with sources.](docs/images/memex-overview.svg)
 
