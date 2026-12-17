@@ -34,6 +34,7 @@ The left panel narrows the feed by:
 
 - **Category** (including **Uncategorized**)
 - **Top tags** and **New tags** (with **All tags →** linking to `/tags`)
+- **Top ideas** and **New ideas**, once you have ideas (with **All ideas →** linking to `/ideas`); see [Ideas](ideas.md#ideas-in-the-feed)
 - **Source** — shows a colored status dot next to any source that is paused, disabled, or reporting an error (hover for details)
 - **Kind** (`Note`, `Web page`, `Email`, `Message`, `File`, `Report`)
 - **Route** (`Content`, `Task`, `Unclear`, `Junk`, `Ignore`)
@@ -44,7 +45,7 @@ Each section can be collapsed or expanded, and your open/closed sections are rem
 
 - **Starred** (star icon) — shows only starred items.
 - **Archived** (archive icon, admins only) — includes archived items in the feed. On narrow screens, both toggles live in the `⋯` menu with text labels.
-- **Clear** — appears only when a real filter or search query is active (category, tag, source, kind, route, unread, starred, archived, or search text). Changing time scope, order, or view does not trigger `Clear`, and clicking `Clear` keeps your current time scope, order, and view.
+- **Clear** — appears only when a real filter or search query is active (category, tag, idea, source, kind, route, unread, starred, archived, or search text). Changing time scope, order, or view does not trigger `Clear`, and clicking `Clear` keeps your current time scope, order, and view. After an idea filter, `Clear` returns to your usual period, because clicking an idea had opened the Feed at that idea's period.
 
 ## Read and unread items
 
