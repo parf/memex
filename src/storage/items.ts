@@ -10,6 +10,10 @@ import { demotedSql } from './votes.js';
 
 type Q = PGlite | Transaction;
 
+/** SQL (alias i): a page item whose text shows the old fetch damage: escaped Markdown, tag fragments, or one long line. */
+export const BROKEN_PAGE_SQL = `(i.kind = 'page' and (i.body ~ '\\\\[*_#]' or i.body ~* '</(a|p|div|span|li|ul|h[1-6])[[:space:]<]'
+  or (length(i.body) > 1500 and strpos(i.body, E'\\n') = 0) or i.body ~ '[^#\\n] #{2,6} [[:alnum:]*]'))`;
+
 /**
  * The categories a research-made item takes from its request: category, list and scores, never the
  * person's mark (a pick on the request is the request's), noted with where they came from.
@@ -476,6 +480,59 @@ export class Items {
     return r.rows[0]?.bytes ?? null;
   }
 
+  /** The meta of the item's newest original (an empty object when none). */
+  async latestOriginalMeta(itemId: number): Promise<any> {
+    const r = await this.db.query<{ meta: any }>(`select meta from originals where item_id=$1 order by id desc limit 1`, [itemId]);
+    return r.rows[0]?.meta ?? {};
+  }
+
+  /** Mark the item's newest original as seen by the page repair `mark` (meta only). */
+  async markLatestOriginalRepaired(itemId: number, mark: string): Promise<void> {
+    await this.db.query(`update originals set meta = coalesce(meta, '{}'::jsonb) || jsonb_build_object('repaired', $2::text)
+      where id = (select id from originals where item_id = $1 order by id desc limit 1)`, [itemId, mark]);
+  }
+
+  /**
+   * Pages the repair fetches again (not archived, an http(s) address): one page by id, or every page that shows
+   * the old fetch damage and was not fetched again by `mark` already; with whether a refetch is already queued.
+   */
+  async pagesToRepair(mark: string, one?: number): Promise<{ id: number; source: string; queued: boolean }[]> {
+    return (await this.db.query<{ id: number; source: string; queued: boolean }>(
+      `select i.id, i.source, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'refetch' and j.state in ('ready','running')) queued
+       from items i where i.archived_at is null and coalesce(i.url, '') ~ '^https?://' and ${one === undefined ? `${BROKEN_PAGE_SQL}
+         -- fetched again once already by this converter: a page may hold a literal \\* of its own; no second round
+         and not exists (select 1 from originals o where o.item_id = i.id and o.meta->>'repaired' = $1)` : `i.kind = 'page' and i.id = $1`}
+       order by i.id`, [one === undefined ? mark : one])).rows;
+  }
+
+  // ---- counts for status (Ops.md); no visibility filter: admin and backup checks only ----
+
+  /** Every item row, archived and hidden included. */
+  async total(): Promise<number> {
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n;
+  }
+
+  /** Not-archived items of one source. */
+  async liveCountOfSource(source: string): Promise<number> {
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from items where source = $1 and archived_at is null`, [source])).rows[0].n;
+  }
+
+  /** Not-archived items held by the secret scan. */
+  async heldCount(): Promise<number> {
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from items where held and archived_at is null`)).rows[0].n;
+  }
+
+  /** Not-archived items whose research is only suggested. */
+  async suggestedResearchCount(): Promise<number> {
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from items where extra->'research'->>'state' = 'suggested' and archived_at is null`)).rows[0].n;
+  }
+
+  /** Items that arrived in the last 7 days, by day and source, newest day first. */
+  async arrivalsLastWeek(): Promise<{ day: string; source: string; items: number }[]> {
+    return (await this.db.query<{ day: string; source: string; items: number }>(`select created_at::date::text as day, source, count(*)::int as items
+      from items where created_at > now() - interval '7 days' group by 1,2 order by 1 desc, 2`)).rows;
+  }
+
   // ---- changes ----
 
   async setRoute(id: number, route: string, detail: unknown, byPerson = false): Promise<boolean> {
@@ -511,6 +568,14 @@ export class Items {
            updated_at=now() where id=$1`, [id, JSON.stringify(val)]);
       return (r.affectedRows ?? 0) > 0;
     });
+  }
+
+  /** Store a model's categorize record unless a person's pick is there (the write is guarded); whether it was stored. */
+  async setCategorizeUnlessPerson(id: number, val: unknown): Promise<boolean> {
+    const w = await this.db.query(
+      `update items set extra = jsonb_set(jsonb_set(coalesce(extra, '{}'::jsonb), '{enrich}', coalesce(extra->'enrich', '{}'::jsonb), true), '{enrich,categorize}', $2::jsonb, true), updated_at=now()
+       where id=$1 and (extra #> '{enrich,categorize,by_person}') is null`, [id, JSON.stringify(val)]);
+    return Boolean(w.affectedRows);
   }
 
   /**

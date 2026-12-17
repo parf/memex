@@ -2,7 +2,6 @@
 // DEFAULT_LABELS.category when unset. Edited as YAML with strict validation and impact preview.
 import { DEFAULT_LABELS } from '../models/instructions.js';
 import type { Store } from '../storage/db.js';
-import { visibleSql } from '../storage/items.js';
 import type { Principal } from './model.js';
 
 export type CategoryMap = Record<string, string>;
@@ -169,17 +168,10 @@ export interface CategoryPreview {
  */
 export async function previewCategoryImpact(store: Store, p: Principal, next: CategoryMap): Promise<CategoryPreview> {
   const cur = await loadCategories(store);
-  const params: unknown[] = [];
-  const vis = visibleSql(p, params, 'i');
-  const r = await store.db.query<{ id: number; cat: string }>(
-    `select i.id, e->>'category' as cat
-     from items i, jsonb_array_elements(case when jsonb_typeof(i.extra #> '{enrich,categorize,list}') = 'array' then i.extra #> '{enrich,categorize,list}' else '[]'::jsonb end) e
-     where ${vis} and i.archived_at is null and coalesce(e->>'category', '') <> ''`,
-    params,
-  );
+  const rows = await store.categories.listedEntries(p);
   const by_category: Record<string, number> = {};
   const items = new Set<number>();
-  for (const row of r.rows) {
+  for (const row of rows) {
     if (row.cat in next) continue;
     by_category[row.cat] = (by_category[row.cat] ?? 0) + 1;
     items.add(Number(row.id));

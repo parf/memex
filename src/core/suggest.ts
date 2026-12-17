@@ -4,7 +4,6 @@
 // itself. Design: /var/tmp/mx-w1/m31-design.md §7.
 import { createHash } from 'node:crypto';
 import type { Store } from '../storage/db.js';
-import { ELIGIBLE_SQL, UNCATEGORIZED_SQL, LOW_SQL } from './recategorize.js';
 import { loadCategories, formatCategoriesYaml, parseCategoriesYaml } from './categories.js';
 import { SUGGEST_CATEGORIES, id as instrId } from '../models/instructions.js';
 import { firstSentence } from '../models/guard.js';
@@ -26,11 +25,9 @@ export interface SuggestSelection {
 
 /** Every stored category's count as the main (first) category of an item, and its share of all items. */
 export async function categoryStats(store: Store, categories: Record<string, string>): Promise<CategoryStat[]> {
-  const r = await store.db.query<{ name: string; n: number; total: number }>(
-    `select i.extra #> '{enrich,categorize,list}' -> 0 ->> 'category' name, count(*)::int n, sum(count(*)) over ()::int total
-     from items i where i.archived_at is null group by 1`);
-  const total = Number(r.rows[0]?.total ?? 0);
-  const by = new Map(r.rows.filter(x => x.name).map(x => [x.name, Number(x.n)]));
+  const rows = await store.categories.mainCategoryCounts();
+  const total = Number(rows[0]?.total ?? 0);
+  const by = new Map(rows.filter(x => x.name).map(x => [x.name, Number(x.n)]));
   return Object.keys(categories).map(name => {
     const count = by.get(name) ?? 0;
     return { name, count, share: total ? Number((count / total).toFixed(3)) : 0 };
@@ -50,20 +47,7 @@ export async function selectForSuggest(store: Store, o: { ids?: number[]; mode?:
   const categories = await loadCategories(store);
   const stats = await categoryStats(store, categories);
   const big = stats.filter(s => s.share > SPLIT_SHARE).map(s => s.name);
-  const params: unknown[] = [];
-  let where: string, order: string;
-  if (o.ids) { params.push(o.ids); where = `i.id = any($1::bigint[])`; order = `array_position($1::bigint[], i.id)`; }
-  else if (mode === 'expand') { params.push(big); where = `(i.extra #> '{enrich,categorize,list}' -> 0 ->> 'category') = any($1::text[])`; order = 'i.id desc'; }
-  else { where = `(${UNCATEGORIZED_SQL} or ${LOW_SQL})`; order = 'i.id desc'; }
-  const counts = (await store.db.query<{ u: number; l: number; s: number }>(
-    `select count(*) filter (where ${UNCATEGORIZED_SQL})::int u, count(*) filter (where ${LOW_SQL})::int l,
-            count(*) filter (where coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> '')::int s, count(*)::int n
-     from items i left join sources s on s.name = i.source where ${ELIGIBLE_SQL} and ${where}`, params)).rows[0] as any;
-  const rows = (await store.db.query<{ id: number; t: string | null; s: string; c: string | null }>(
-    `select i.id, i.extra #>> '{enrich,summarize,title}' t, i.extra #>> '{enrich,summarize,summary}' s, i.extra #> '{enrich,categorize,list}' -> 0 ->> 'category' c
-     from items i left join sources s on s.name = i.source
-     where ${ELIGIBLE_SQL} and ${where} and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''
-     order by ${order} limit ${SUGGEST_LIMIT}`, params)).rows;
+  const { counts, rows } = await store.categories.suggestSelection(o.ids ? { ids: o.ids } : mode === 'expand' ? { mainIn: big } : {}, SUGGEST_LIMIT);
   const ids = rows.map(r => Number(r.id));
   const lines = rows.map(r => {
     const title = one(r.t);

@@ -81,7 +81,7 @@ export async function folderWatchStatus(store: Store) {
   for (const src of await store.sources.list()) {
     if (src.connector !== 'folder') continue;
     const w = await lastWatch(store, src.name);
-    const items = (await store.db.query<{ n: number }>(`select count(*)::int n from items where source = $1 and archived_at is null`, [src.name])).rows[0].n;
+    const items = await store.items.liveCountOfSource(src.name);
     const agent = String((src.settings as Record<string, unknown>)?.filescan_agent ?? '');
     out.push({
       source: src.name, agent, checked_at: w?.at ?? null, error: w?.error ?? null, answered_at: w?.answered_at ?? null,
