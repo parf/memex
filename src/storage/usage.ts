@@ -21,7 +21,23 @@ export class Usage {
    * today's spending plus open reservations plus this one must stay within the limit.
    */
   async reserve(jobId: number, itemId: number | null, purpose: string, amount: number, limit: number,
-    ceiling?: { usd: number; since: string }): Promise<boolean | 'capped'> {
+    ceiling?: { usd: number; since: string; purposes?: string[] }): Promise<boolean | 'capped'> {
+    const r = await this.reserveOne(jobId, null, itemId, purpose, amount, limit, ceiling);
+    return typeof r === 'number' ? true : r;
+  }
+
+  /** M37: a run's own call (no job, no item); the reservation's id, to settle it when the call is back. */
+  async reserveForRun(run: number, purpose: string, amount: number, limit: number,
+    ceiling: { usd: number; since: string; purposes?: string[] }): Promise<number | false | 'capped'> {
+    return this.reserveOne(null, run, null, purpose, amount, limit, ceiling);
+  }
+
+  async settleReservation(id: number): Promise<void> {
+    await this.db.query(`update reservations set settled_at=now() where id=$1 and settled_at is null`, [id]);
+  }
+
+  private async reserveOne(jobId: number | null, run: number | null, itemId: number | null, purpose: string, amount: number, limit: number,
+    ceiling?: { usd: number; since: string; purposes?: string[] }): Promise<number | false | 'capped'> {
     return this.db.transaction(async tx => {
       await tx.query(`lock table reservations in exclusive mode`);
       const r = await tx.query<{ s: number; o: number }>(
@@ -29,15 +45,18 @@ export class Usage {
                 (select coalesce(sum(amount_usd),0) from reservations where settled_at is null and at::date = now()::date)::float8 o`);
       const { s, o } = r.rows[0];
       if (Number(s) + Number(o) + amount > limit + 1e-12) return false;
-      // M31: a run's ceiling (its confirmed cost), checked under the same lock, so calls in flight cannot overshoot it
+      // M31: a run's ceiling (its confirmed cost), checked under the same lock, so calls in flight cannot overshoot it;
+      // M37: a run of several steps counts the purposes of all of them
       if (ceiling) {
         const c = await tx.query<{ s: number; o: number }>(
-          `select (select coalesce(sum(cost_usd),0) from usage where purpose=$1 and at >= $2)::float8 s,
-                  (select coalesce(sum(amount_usd),0) from reservations where purpose=$1 and settled_at is null and at >= $2)::float8 o`, [purpose, ceiling.since]);
+          `select (select coalesce(sum(cost_usd),0) from usage where purpose = any($1::text[]) and at >= $2)::float8 s,
+                  (select coalesce(sum(amount_usd),0) from reservations where purpose = any($1::text[]) and settled_at is null and at >= $2)::float8 o`,
+          [ceiling.purposes ?? [purpose], ceiling.since]);
         if (Number(c.rows[0].s) + Number(c.rows[0].o) + amount > ceiling.usd + 1e-9) return 'capped';
       }
-      await tx.query(`insert into reservations(job_id,item_id,purpose,amount_usd) values($1,$2,$3,$4)`, [jobId, itemId, purpose, amount]);
-      return true;
+      const ins = await tx.query<{ id: number }>(`insert into reservations(job_id,run,item_id,purpose,amount_usd) values($1,$2,$3,$4,$5) returning id::int id`,
+        [jobId, run, itemId, purpose, amount]);
+      return ins.rows[0].id;
     });
   }
 
@@ -48,8 +67,11 @@ export class Usage {
 
   /** Reservations of jobs that are no longer running (a crash, a lost result) are released. */
   async settleOrphans(): Promise<number> {
+    // a run's own call (M37: joining, pairs) has no job: it is released when settled, or by this sweep once
+    // far older than its longest call (a core restart in the middle of one)
     const r = await this.db.query(`update reservations r set settled_at=now() where settled_at is null
-      and not exists (select 1 from jobs j where j.id=r.job_id and j.state='running')`);
+      and ((r.job_id is not null and not exists (select 1 from jobs j where j.id=r.job_id and j.state='running'))
+        or (r.job_id is null and r.at < now() - interval '20 minutes'))`);
     return r.affectedRows ?? 0;
   }
 

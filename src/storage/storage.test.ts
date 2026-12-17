@@ -268,15 +268,40 @@ test('IDEA migration v14 -> v15 adds the IDEA tables to a real v14 database; gol
   expect((await old.query(`select to_regclass('ideas') r`)).rows).toEqual([{ r: null }]);
   await old.close();
 
-  expect(SCHEMA_VERSION).toBe(15);
+  expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(15);
   expect(MIGRATIONS[14]).toContain('create table if not exists ideas');
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(15);
+  expect(await s.schemaVersion()).toBe(SCHEMA_VERSION);
   const run = await s.golden.start({ kind: 'items', setName: 's', setHash: 'h', cases: 1, model: 'm', instruction: 'triage@2', weights: null, by: 'owner' });
   expect(await s.golden.running()).toBe(run);
   const item = Number((await s.db.query<{ id: number }>(`select id from items where source_key='k1'`)).rows[0].id);
   const idea = await s.ideas.create({ owner: 'owner', name: 'kept topic', state: 'final', origin: 'person', by: 'owner' });
   await s.ideas.setPair({ idea, item, state: 'accepted', how: 'person', origin: 'person', by: 'owner' });
   expect((await s.ideas.acceptedItems(idea)).map(x => x.item)).toEqual([item]);
+  await s.close();
+});
+
+test('M37 migration v15 -> v16 on a real v15 database: idea_runs, ideas.run and why, a run\'s reservation without a job; M36 IDEAs and reservations kept', async () => {
+  const { vector } = await import('@electric-sql/pglite-pgvector');
+  const d = tmp();
+  const old = await PGlite.create(join(d, 'pg'), { extensions: { vector } });
+  for (let v = 0; v < 15; v++) {
+    await old.exec(MIGRATIONS[v]);
+    await old.query(`insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`, [String(v + 1)]);
+  }
+  await old.query(`insert into ideas(owner,name,state,origin,made_by) values('owner','kept topic','final','person','owner')`);
+  await old.query(`insert into reservations(job_id,purpose,amount_usd) values(7,'categorize',0.01)`);
+  expect((await old.query(`select to_regclass('idea_runs') r`)).rows).toEqual([{ r: null }]);
+  await old.close();
+
+  expect(SCHEMA_VERSION).toBe(16);
+  const s = await Store.open(d);
+  expect(await s.schemaVersion()).toBe(16);
+  expect((await s.db.query(`select name, run, why from ideas`)).rows).toEqual([{ name: 'kept topic', run: null, why: null }]);
+  expect((await s.db.query(`select job_id::int j, run from reservations`)).rows).toEqual([{ j: 7, run: null }]);
+  const e = Number((await s.db.query<{ id: number }>(`insert into estimates(source,reason,items,calls,cost_usd) values('ideas','ideas',0,0,0) returning id`)).rows[0].id);
+  const r = await s.usage.reserveForRun(e, 'idea-join', 0.01, 1, { usd: 1, since: new Date(0).toISOString(), purposes: ['idea-join'] });
+  expect(typeof r).toBe('number');
+  await s.usage.settleReservation(r as number);
   await s.close();
 });

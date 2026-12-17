@@ -4,6 +4,7 @@ import type { Store } from '../storage/db.js';
 import type { UsageEntry } from '../storage/usage.js';
 import { ESTIMATE_USD } from './instructions.js';
 import { runCeiling, stopRun } from '../core/recategorize.js';
+import { jobCeiling } from '../core/idea-run.js';
 
 export class Budget {
   constructor(private store: Store, private limitUsd: () => number, private estimates: Record<string, number> = ESTIMATE_USD) {}
@@ -15,6 +16,13 @@ export class Budget {
    * 'capped': the job's re-categorize run reached its confirmed cost; the run stops (M31).
    */
   async reserve(jobId: number, itemId: number | null, step: string): Promise<boolean | 'capped'> {
+    if (step === 'idea-topics' || step === 'idea-check') {
+      const c = await jobCeiling(this.store, jobId, step);          // M37: the run's ceiling over all its steps
+      if (c === 'capped') return 'capped';
+      const r = await this.store.usage.reserve(jobId, itemId, step, c.amount, this.limitUsd(), c.ceiling);
+      if (r === 'capped') await this.store.ideaRuns.stop(c.run, 'capped', 'memex');
+      return r;
+    }
     const run = step === 'categorize' ? await runCeiling(this.store, jobId) : null;
     if (run && run.state !== 'confirmed') return 'capped';          // stopped or capped while this job was leased
     const amount = run ? run.perItem : this.estimate(step);
