@@ -5,6 +5,18 @@ import { requeue, WAITING_ESTIMATE } from './items.js';
 
 export interface Job { id: number; item_id: number; step: string; attempts: number }
 
+/**
+ * M37: the answers of an IDEAs run (topics, quotes, names) are the run owner's alone, shown only through
+ * `idea proposals`. Wherever a job appears (trace, runs, status, history) such a job shows only how many.
+ */
+export const PRIVATE_RESULT = new Set(['idea-topics', 'idea-check']);
+export function shownResult(step: string, result: any): unknown {
+  if (!PRIVATE_RESULT.has(step)) return result;
+  if (!result || typeof result !== 'object') return null;
+  if ('skipped' in result) return { skipped: true };
+  return { count: Array.isArray(result.topics) ? result.topics.length : 0 };
+}
+
 export class Jobs {
   constructor(private db: PGlite) {}
 
@@ -41,7 +53,8 @@ export class Jobs {
          where id=$1 and state='running' returning item_id, step, attempts`, [id, JSON.stringify(result ?? null)]);
       if (!r.rows.length) return false;
       const j = r.rows[0];
-      await tx.query(`insert into job_history(job_id,item_id,step,state,attempt,result) values($1,$2,$3,'done',$4,$5)`, [id, j.item_id, j.step, j.attempts, JSON.stringify(result ?? null)]);
+      await tx.query(`insert into job_history(job_id,item_id,step,state,attempt,result) values($1,$2,$3,'done',$4,$5)`,
+        [id, j.item_id, j.step, j.attempts, JSON.stringify(PRIVATE_RESULT.has(j.step) ? shownResult(j.step, result) : result ?? null)]);
       return true;
     });
   }
@@ -122,7 +135,7 @@ export class Jobs {
 
   async ofItem(itemId: number): Promise<{ id: number; step: string; state: string; attempts: number; error: string | null; wait_reason: string | null; result: unknown; updated_at: string }[]> {
     const r = await this.db.query<any>(`select id,step,state,attempts,error,wait_reason,result,updated_at from jobs where item_id=$1 order by id`, [itemId]);
-    return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
+    return r.rows.map((x: any) => ({ ...x, id: Number(x.id), result: shownResult(x.step, x.result) }));
   }
 
   async history(itemId: number): Promise<{ job_id: number; step: string; state: string; attempt: number; error: string | null; at: string }[]> {

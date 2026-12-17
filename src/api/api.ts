@@ -2,6 +2,8 @@
 // `call(principal, op, args, surface)`; the API checks the principal's role and scope, runs the
 // operation through the subsystems, and writes an audit line for admin and research operations.
 // Error answers are short and never carry item content.
+import { suggest as suggestIdeas, statusOf as ideaRunStatus, type IdeaRunSettings } from '../core/idea-run.js';
+import { proposals as ideaProposals, decide as decideIdeas } from '../core/idea-review.js';
 import { REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
@@ -55,6 +57,8 @@ export interface ApiDeps {
   recategorizeConfirmAboveUsd?: number;
   /** M31: items per bulk categorize call; the estimate uses the packed cost when over 1 */
   recategorizePack?: number;
+  /** M37: the settings of an IDEAs run; absent where runs are not offered */
+  ideaRun?: IdeaRunSettings;
   /** M31: one chat call for category proposals, through the enrich executor; records its usage. */
   suggestCategories?: (input: string) => Promise<{ text: string; model: string; cost: number }>;
   /** The golden set's triage calls (H49): the core's triage executor; absent on surfaces without it. */
@@ -143,8 +147,9 @@ function auditDetail(op: string, a: Record<string, unknown>): Record<string, unk
   // M36: an IDEA's id and the action, never its name, meaning or quote
   if (op === 'idea') {
     const d: Record<string, unknown> = {};
-    for (const k of ['action', 'id', 'item', 'into', 'from', 'parent']) if (typeof a[k] === 'number' || (typeof a[k] === 'string' && /^[\w-]{1,20}$/.test(a[k] as string))) d[k] = a[k];
+    for (const k of ['action', 'id', 'item', 'into', 'from', 'parent', 'run']) if (typeof a[k] === 'number' || (typeof a[k] === 'string' && /^[\w-]{1,20}$/.test(a[k] as string))) d[k] = a[k];
     if (Array.isArray(a.pairs)) d.pairs = a.pairs.length;
+    if (Array.isArray(a.ideas)) d.ideas = a.ideas.length;              // M37 decide: how many, never names
     return d;
   }
   const keep = ['id', 'name', 'action', 'route', 'category', 'yes', 'usd', 'role', 'connector', 'estimate', 'job', 'item', 'group', 'principal', 'source', 'sees_private', 'may_research', 'external_models', 'accepts_research', 'check'];
@@ -178,7 +183,7 @@ export class Api {
     }
     try {
       const data = await this.run(p, op, args ?? {}, surface);
-      const ideaRead = op === 'idea' && ['get', 'suggestions'].includes(String(args?.action ?? ''));
+      const ideaRead = op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? ''));
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -431,6 +436,7 @@ export class Api {
         const yes = bool(a, 'yes');
         if (a.estimate !== undefined) {
           if (yes === undefined) throw new Bad('bad-request', 'give yes=true or yes=false');
+          if (await store.ideaRuns.isRun(num(a, 'estimate')!)) throw new Bad('bad-request', 'an IDEAs run starts or stops only through idea suggest-go or suggest-stop, by its person');
           const n = await store.sources.decide(num(a, 'estimate')!, yes, p.name);
           if (yes && n) this.d.wake?.();
           return { estimate: a.estimate, jobs: n, state: yes ? 'confirmed' : 'declined' };
@@ -1108,12 +1114,54 @@ export class Api {
         }
         case 'accept': return await s.decide(p, a.pairs, 'accepted');
         case 'reject': return await s.decide(p, a.pairs, 'rejected');
-        default: throw new Bad('bad-request', 'action is create, get, rename, add-name, remove-name, meaning, nest, join, unjoin, add-item, remove-item, archive, unarchive, match, suggestions, accept or reject');
+        // ---- M37: memex suggests IDEAs ----
+        case 'suggest': case 'suggest-go': case 'suggest-status': case 'suggest-stop': return await this.ideaRunOp(p, action, a);
+        case 'proposals': {
+          const limit = num(a, 'limit', false) ?? 50, offset = num(a, 'offset', false) ?? 0;
+          if (limit < 1 || limit > 500 || offset < 0) throw new Bad('bad-request', 'limit is 1 to 500, offset 0 or more');
+          return await ideaProposals(this.d.store, p, limit, offset);
+        }
+        case 'decide': {
+          const r = await decideIdeas(this.d.store, p, a.ideas);
+          return { accepted: await Promise.all(r.accepted.map(id => s.brief(p, id))), joined: await Promise.all(r.joined.map(id => s.brief(p, id))), rejected: r.rejected, skipped: r.skipped };
+        }
+        default: throw new Bad('bad-request', 'action is create, get, rename, add-name, remove-name, meaning, nest, join, unjoin, add-item, remove-item, archive, unarchive, match, suggestions, accept, reject, suggest, suggest-go, suggest-status, suggest-stop, proposals or decide');
       }
     } catch (e) {
       if (e instanceof IdeaRefused) throw new Bad(e.code, e.message);
       throw e;
     }
+  }
+
+  /** M37: an IDEAs run. Another person's run: `suggest` says only that one is going, the rest answer not-found. */
+  private async ideaRunOp(p: Principal, action: string, a: Record<string, unknown>) {
+    const { store } = this.d;
+    const settings = this.d.ideaRun;
+    if (!settings) throw new Bad('failed', 'IDEAs runs are not available on this surface');
+    if (action === 'suggest') return serially(() => suggestIdeas(store, settings, p));
+    const mine = async (id: number | undefined) => {
+      const r = id !== undefined ? await store.ideaRuns.get(id) : null;
+      if (!r || r.owner !== p.user) throw new Bad('not-found', `no IDEAs run ${id ?? ''}`.trim());
+      return r;
+    };
+    if (action === 'suggest-status') {
+      const id = num(a, 'run', false);
+      if (id !== undefined) return ideaRunStatus(store, settings, await mine(id));
+      const going = await store.ideaRuns.going();
+      const r = going && going.owner === p.user ? going : await store.ideaRuns.latest(p.user);
+      if (!r) throw new Bad('not-found', 'no IDEAs run');
+      return ideaRunStatus(store, settings, r);
+    }
+    const r = await mine(num(a, 'run')!);
+    if (action === 'suggest-go') {
+      if (r.state !== 'waiting') throw new Bad('bad-request', `IDEAs run ${r.run} is ${r.phase === 'done' ? 'done' : r.state}: count again with suggest`);
+      if (!(await store.ideaRuns.go(r.run, p.name))) throw new Bad('bad-request', `IDEAs run ${r.run} is not waiting`);
+      this.d.wake?.();
+    } else if (!(await store.ideaRuns.stop(r.run, 'stopped', p.name)) && !(await store.ideaRuns.end(r.run, p.name))) {
+      // stop on a run that already stopped before its end ends it for good: the next suggest counts afresh
+      throw new Bad('bad-request', `IDEAs run ${r.run} is ${r.phase === 'done' ? 'done' : 'ended'}: nothing to stop`);
+    }
+    return ideaRunStatus(store, settings, (await store.ideaRuns.get(r.run))!);
   }
 
   private async agentOp(p: Principal, a: Record<string, unknown>) {

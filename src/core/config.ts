@@ -51,6 +51,13 @@ export interface Settings {
   askChat: string;         // the chat it asks in
   askButtons: boolean;    // questions carry Telegram buttons (the chat agent must support them)
   askPerDay: number;       // at most this many questions a day (asked in one round an hour)
+  // M37: memex suggests IDEAs
+  ideaTopicModel: string;  // steps 1 and 3 (one call a document); the text model by default
+  ideaJoinModel: string;   // steps 2 and 4 (one call each), the stronger model
+  ideaRunMaxDocs: number;  // the most documents one joining call takes; a run above it is refused
+  ideaOwnNotes: string[];  // places of the owner's own notes: "source" or "source:folder/" (empty here; set live)
+  ideaExclude: string[];   // places that take no part (empty here; set live)
+  ideaJoinTimeoutMs: number;
 }
 
 const ROLES: Record<string, InstanceRole> = {
@@ -98,6 +105,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   }
   const num = (k: string, d: number) => { const v = Number(cfg[k]); return cfg[k] !== undefined && cfg[k] !== '' && Number.isFinite(v) ? v : d; };
   const str = (k: string, d: string) => (typeof cfg[k] === 'string' ? (cfg[k] as string) : d);
+  const list = (k: string): string[] => (Array.isArray(cfg[k]) ? (cfg[k] as unknown[]).map(String) : typeof cfg[k] === 'string' ? (cfg[k] as string).split(',') : [])
+    .map(x => x.trim()).filter(Boolean);
   const work = env.AGENT_BUS_WORK ?? env.MEMEX_DATA ?? '';
   return {
     name, realm, localRealm: realmOf(name), role,
@@ -135,5 +144,11 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     askChat: str('ask_chat', ''),
     askButtons: cfg.ask_buttons === true || cfg.ask_buttons === 'yes',
     askPerDay: num('ask_per_day', 10),
+    ideaTopicModel: str('idea_topic_model', str('text_model', 'openai/gpt-6-luna')),
+    ideaJoinModel: str('idea_join_model', 'openai/gpt-6.2-sol'),
+    ideaRunMaxDocs: Math.max(1, Math.trunc(num('idea_run_max_docs', 400))),
+    ideaOwnNotes: list('idea_own_notes'),
+    ideaExclude: list('idea_exclude'),
+    ideaJoinTimeoutMs: Math.max(30, num('idea_join_timeout_sec', 600)) * 1000,
   };
 }

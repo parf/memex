@@ -173,7 +173,9 @@ export interface IdeaOps {
   /** the given run, else the active one, else the newest; not-found when there is none */
   suggest_status: { args: { action: 'suggest-status'; run?: number }; answer: IdeaRunStatus };
   /** Held and ready per-document calls are dropped, a call in flight finishes and is kept; the answers paid for
-   *  stay, so `suggest` later offers the rest. Nothing is stored as an IDEA before the last step. */
+   *  stay, so `suggest` later offers the rest. Nothing is stored as an IDEA before the last step. Stop on a run
+   *  that already stopped (or was capped or failed) ends it for good: `suggest` then counts afresh (its valid
+   *  answers are still taken over without a call). Only a waiting or going run makes another person's `busy`. */
   suggest_stop: { args: { action: 'suggest-stop'; run: number }; answer: IdeaRunStatus };
 
   /** The suggested IDEAs waiting for review (all runs), narrow topics first: children under their proposed parent. */
@@ -234,7 +236,7 @@ export interface IdeaRunStatus {
   dropped?: Record<string, number>;       // done: what code removed, by reason (category, product tag, too long, rejected name, unknown number, …)
   error?: string;                         // failed: which step and why, ids only
   join_call?: { input_chars: number; output_chars: number; seconds: number };   // measured, after the joining call
-  reason?: string; confirm?: string;      // waiting: why it waits (as re-categorize) and the command for the go
+  reason?: string; confirm?: string;      // waiting: the command for the go; too-many: why (reason) nothing was opened
   created_at: string | null; decided_at: string | null; finished_at: string | null;
 }
 

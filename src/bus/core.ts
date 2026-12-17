@@ -31,6 +31,7 @@ import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
 import { LocalNames } from './names.js';
 import { categorizeStep } from '../core/recategorize.js';
+import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from '../core/idea-run.js';
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 
@@ -97,10 +98,13 @@ export class Core {
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
+      ...ideaSteps({ executor: s.enrich, settings: runSettings(s) }),
     ];
+    const ideaDeps = () => ({ store, call: this.ideaCall, settings: runSettings(s), limitUsd: () => this.limitUsd, log });
     this.worker = new Worker(store, this.budget, transport, {
       concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel * s.recategorizePack, triage: 2 },   // running jobs: parallel calls of up to pack items
       log: m => { log(m); if (/^job \d+ \S+ parked:/.test(m)) void this.alert('job-parked', m.split(':')[0]); },
+      afterTick: () => advanceIdeas(ideaDeps()),                 // M37: a going IDEAs run moves on between passes
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
@@ -110,6 +114,7 @@ export class Core {
       io: this.io,
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), mergeMinutes: s.mergeMinutes, log,
+      ideaRun: runSettings(s),
     });
   }
 
@@ -242,6 +247,18 @@ export class Core {
     for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
     if (!d.ok) throw new Error(String(d.error ?? 'suggest failed'));
     return { text: String(d.text ?? ''), model: String(d.model ?? this.s.textModel), cost };
+  };
+
+  /** M37: a run's own call (joining, pairs) on the enrich executor; the core checks the answer, records the cost. */
+  readonly ideaCall: ModelCall = async o => {
+    const r = await this.bus.call(this.s.enrich, JSON.stringify({ idea_call: true, purpose: o.purpose, model: o.model, instruction: o.instruction, text: o.text, timeout_ms: Math.max(10000, o.timeoutMs - 15000) }), o.timeoutMs);
+    const d = JSON.parse(r.body);
+    const usage = (d.usage ?? []).map((u: any) => ({ ...u, messageId: u.messageId ?? r.messageId }));
+    if (!d.ok) {
+      for (const u of usage) await this.store.usage.record({ ...u, itemId: null });   // a failed call may still have cost
+      throw new Error('the IDEAs call failed');
+    }
+    return { text: String(d.text ?? ''), model: String(d.model ?? o.model), usage };
   };
 
   /** The golden set's triage call (H49): one made-up item through the triage executor; nothing stored, its cost recorded. */
