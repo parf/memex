@@ -668,3 +668,51 @@ test('M6 round-2 fixes: no stranded message at drain exit, poison row set aside 
 
   await s.close();
 });
+
+test('M6 pause-then-resume during drain exit window still stores all rows', async () => {
+  const s = await db.open();
+  const cs = new Connectors(s, [chatConnector]);
+  await cs.ensureSource('chat', 'chat', 'owner', { agent: '#telegram/o@t', channel: '-400' }, { enabled: false });
+  const tg = (id: number, text: string, busId: string) => ({
+    body: JSON.stringify({ chat: '-400', user_name: 'alice', message_id: id, text }),
+    from: '#telegram/o@t', topic: 'telegram', tag: '-400', messageId: busId,
+  });
+
+  await cs.deliver('chat', tg(1, 'row one', 'bus-pr-1'), OPTS);
+  await cs.deliver('chat', tg(2, 'row two', 'bus-pr-2'), OPTS);
+  await s.sources.update('chat', { enabled: true });
+
+  // Pause right after row 1 is deleted, then resume inside the paused-exit `heldCount` window
+  // while the drain is still in `this.drains`.
+  let pausedOnce = false;
+  let resumedInWindow = false;
+  const origDelete = s.sources.deleteHeld.bind(s.sources);
+  s.sources.deleteHeld = async (id: number) => {
+    await origDelete(id);
+    if (!pausedOnce) {
+      pausedOnce = true;
+      await s.sources.update('chat', { enabled: false });
+    }
+  };
+  const origHeldCount = s.sources.heldCount.bind(s.sources);
+  s.sources.heldCount = async (src: string) => {
+    const n = await origHeldCount(src);
+    if (pausedOnce && !resumedInWindow && src === 'chat' && n > 0) {
+      resumedInWindow = true;
+      await s.sources.update('chat', { enabled: true });
+      void cs.startDrain('chat', OPTS);
+    }
+    return n;
+  };
+
+  await cs.drainHeld('chat', OPTS);
+  s.sources.deleteHeld = origDelete;
+  s.sources.heldCount = origHeldCount;
+
+  expect(resumedInWindow).toBe(true);
+  expect(await s.sources.heldCount('chat')).toBe(0);
+  const bodies = (await s.db.query<{ body: string }>(`select body from items where source='chat' order by id asc`)).rows.map(r => r.body);
+  expect(bodies).toEqual(['row one', 'row two']);
+
+  await s.close();
+});

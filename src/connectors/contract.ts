@@ -203,45 +203,48 @@ export class Connectors {
     let afterId = 0;
     try {
       for (;;) {
-        if (this.stopping) break;
-        const src = await this.store.sources.get(sourceName);
-        if (!src || !src.enabled) break;
-        const batch = await this.store.sources.listHeld(sourceName, 100, afterId);
-        if (!batch.length) {
-          const remaining = await this.store.sources.heldCount(sourceName);
-          // Synchronous check right before removing from `this.drains` so no arrival in the exit window can be stranded.
-          if (!this.stopping && this.drainAgain.delete(sourceName)) continue;
-          this.drains.delete(sourceName);
-          if (drained > 0) o.wake?.();
-          return { drained, failed, remaining };
-        }
-        for (const row of batch) {
-          if (this.stopping) break;
-          const cur = await this.store.sources.get(sourceName);
-          if (!cur || !cur.enabled) break;
-          const res = await this.deliverInternal(cur, {
-            body: row.body,
-            from: row.sender,
-            topic: row.topic ?? undefined,
-            tag: row.tag ?? undefined,
-            messageId: row.message_id,
-            receivedAt: row.received_at,
-          }, drainOpts);
-          if (res.ok) {
-            await this.store.sources.deleteHeld(row.id);
-            drained++;
-          } else {
-            await this.store.sources.markHeldFailed(row.id, res.error ?? 'deliver failed');
-            failed++;
-            afterId = row.id;
+        if (!this.stopping) {
+          const src = await this.store.sources.get(sourceName);
+          if (src?.enabled) {
+            const batch = await this.store.sources.listHeld(sourceName, 100, afterId);
+            if (batch.length) {
+              let paused = false;
+              for (const row of batch) {
+                if (this.stopping) break;
+                const cur = await this.store.sources.get(sourceName);
+                if (!cur || !cur.enabled) { paused = true; break; }
+                const res = await this.deliverInternal(cur, {
+                  body: row.body,
+                  from: row.sender,
+                  topic: row.topic ?? undefined,
+                  tag: row.tag ?? undefined,
+                  messageId: row.message_id,
+                  receivedAt: row.received_at,
+                }, drainOpts);
+                if (res.ok) {
+                  await this.store.sources.deleteHeld(row.id);
+                  drained++;
+                } else {
+                  await this.store.sources.markHeldFailed(row.id, res.error ?? 'deliver failed');
+                  failed++;
+                  afterId = row.id;
+                }
+              }
+              if (!paused && !this.stopping) continue;
+            }
           }
         }
+        const remaining = await this.store.sources.heldCount(sourceName);
+        // Synchronous check right before removing from `this.drains` on every exit (empty or paused):
+        // if another look was requested (live arrival or resume during the exit window), loop again.
+        if (!this.stopping && this.drainAgain.delete(sourceName)) {
+          afterId = 0;
+          continue;
+        }
+        this.drains.delete(sourceName);
+        if (drained > 0) o.wake?.();
+        return { drained, failed, remaining };
       }
-      const remaining = await this.store.sources.heldCount(sourceName);
-      this.drainAgain.delete(sourceName);
-      this.drains.delete(sourceName);
-      if (drained > 0) o.wake?.();
-      return { drained, failed, remaining };
     } catch (e) {
       this.drainAgain.delete(sourceName);
       this.drains.delete(sourceName);
