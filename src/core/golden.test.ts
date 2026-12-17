@@ -344,3 +344,26 @@ test('the core: a golden answer that is not ok but carries usage is recorded, an
     expect((await store.db.query<any>(`select cost_usd::float c from usage where purpose = 'golden-triage'`)).rows).toEqual([{ c: 0.0012 }]);
   } finally { await core.close(); }
 });
+
+test('two golden starts at the same moment: exactly one starts, and the refused one does not free the running one', async () => {
+  for (const second of ['items', 'search'] as const) {
+    const x = await setup({ embed: true });
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const door = (x.api as any).d.goldenTriage;
+    const call0 = door.call;
+    door.call = async (payload: any) => { await gate; return call0(payload); };
+    const items = { action: 'run', kind: 'items', set: small([it('a', 'content', 'other')]), go: true };
+    const other = second === 'items' ? items : { action: 'run', kind: 'search', set: { name: 'q', queries: [{ q: 'x', expect: ['k'] }] }, go: true };
+    const rs: any[] = await Promise.all([x.api.call(admin, 'golden', items), x.api.call(admin, 'golden', other)]);
+    expect(rs.filter(r => r.ok)).toHaveLength(1);
+    expect(rs.find(r => !r.ok).message).toContain('a golden run is going');
+    const run = rs.find(r => r.ok).data.run;
+    // the running one still holds the flag: a third start is refused too
+    expect(await x.fail(items)).toContain('is going');
+    release();
+    await x.api.goldenRun;
+    const runs = (await x.call({ action: 'history' })).runs;
+    expect(runs.map((r: any) => [r.id, r.state])).toEqual([[run, 'complete']]);
+  }
+});

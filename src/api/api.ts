@@ -972,11 +972,11 @@ export class Api {
     if (items && !door) throw new Bad('failed', 'golden items needs the triage executor: run it through the core');
     if (!bool(a, 'go')) return { go: false, ...base, left_today_usd: (await budget.state()).left_usd };
     if (this.goldenBusy) throw new Bad('bad-request', 'a golden run is going; see golden history');
-    const going = await store.golden.running();
-    if (going) throw new Bad('bad-request', `golden run ${going} is going; see golden history`);
-    this.goldenBusy = true;
+    this.goldenBusy = true;  // taken before any await: two starts at the same moment cannot both pass
     let handedOff = false;   // an items run clears goldenBusy itself when it ends
     try {
+      const going = await store.golden.running();
+      if (going) throw new Bad('bad-request', `golden run ${going} is going; see golden history`);
       if (items) {
         const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: door!.triageModel, instruction: triageInstruction(), weights: null, by: p.name });
         const stop = this.goldenStop = new AbortController();
