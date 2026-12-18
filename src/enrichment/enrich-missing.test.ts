@@ -299,3 +299,98 @@ test('web Sources page: turning external_models off -> on shows skipped count an
 
   await core.close();
 });
+
+test('enrich-missing: re-run finds 0 when cleanSummary stored empty summary, by_person summary, cut=true, or unchanged skip', async () => {
+  const store = await db.open();
+  const sent: { id: string; to: string; topic: string; body: string }[] = [];
+  let seq = 0;
+  const bus: CoreBus = {
+    async send(to, body, o) {
+      const id = `msg-${++seq}`;
+      sent.push({ id, to, topic: o?.topic ?? '', body });
+      return id;
+    },
+    async call() { throw new Error('no call'); },
+    async bigfileGet() { return new Uint8Array(); },
+  };
+  const core = await Core.open(S, bus, () => {}, store);
+
+  await store.sources.ensure({
+    name: 'realty-short', connector: 'folder', settings: {},
+    owner: 'owner', visibility: 'public', external_models: true, accepts_research: false, enrichers: null, priority: 0,
+  });
+
+  // 1. Short item whose model summary repeats the title -> cleanSummary() stores summary: ""
+  const shortItem = await store.items.store({
+    kind: 'file', source: 'realty-short', sourceKey: 'short.md', contentHash: 'h-short',
+    title: 'Lease Addendum 2026', body: 'Lease Addendum 2026',
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    original: { bytes: enc('Lease Addendum 2026'), truncated: false },
+  });
+
+  // 2. Item already enriched with by_person + empty summary + body chunks (enrich.build skips as 'unchanged since the last run')
+  const personItem = await store.items.store({
+    kind: 'note', source: 'realty-short', sourceKey: 'person.md', contentHash: 'h-person',
+    title: 'Personal Tag Only', body: 'Short personal note.',
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    extra: { enrich: { summarize: { title: 'Personal Tag Only', summary: '', tags: ['kept'], by_person: 'owner' } } },
+    original: { bytes: enc('Short personal note.'), truncated: false },
+  });
+  await store.vectors.putChunks(personItem.id, S.embedModel, 'h-person', [{ ord: 0, text: 'Short personal note.', vector: vec(0.2) }]);
+
+  // 3. Item enriched with cut: true and empty summary + body chunks
+  const cutItem = await store.items.store({
+    kind: 'file', source: 'realty-short', sourceKey: 'cut.md', contentHash: 'h-cut',
+    title: 'Huge Spec', body: 'Long text...',
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    extra: { enrich: { summarize: { title: 'Huge Spec', summary: '', tags: ['spec'], model: S.textModel, instruction: 'summarize@3', input_hash: 'h-cut', cut: true } } },
+    original: { bytes: enc('Long text...'), truncated: false },
+  });
+  await store.vectors.putChunks(cutItem.id, S.embedModel, 'h-cut', [{ ord: 0, text: 'Long text...', vector: vec(0.3) }]);
+
+  // Only shortItem is missing enrich initially
+  const dry1: any = await core.api.call(admin, 'enrichmissing', { source: 'realty-short' }, 'cli');
+  expect(dry1.ok).toBe(true);
+  expect(dry1.data.items).toBe(1);
+
+  // Queue shortItem and run enrich with a title-repeating summary so cleanSummary() strips it to ""
+  const run: any = await core.api.call(admin, 'enrichmissing', { source: 'realty-short', yes: true }, 'cli');
+  expect(run.ok).toBe(true);
+  expect(run.data.queued_now).toBe(1);
+
+  const repeatingDoors: Doors = {
+    async chat() {
+      return {
+        text: JSON.stringify({ title: 'Lease Addendum 2026', summary: 'Lease Addendum 2026.', tags: ['lease'] }),
+        citations: [], cost: 0.001, model: S.textModel, messageId: 'm-rep',
+      };
+    },
+    async embed(_model, texts) {
+      return { vectors: texts.map((_, i) => vec(0.1 + i * 0.05)), cost: 0.0001, model: S.embedModel, messageId: 'e-rep' };
+    },
+    async fetch() { throw new Error('no fetch'); },
+    async decide() { throw new Error('no decide'); },
+  };
+  for (let round = 0; round < 6; round++) {
+    await core.worker.tick();
+    const batch = sent.splice(0);
+    for (const m of batch) {
+      const reply = await handleExecutorMessage('enrich', S.core, repeatingDoors, { from: S.core, body: m.body, topic: m.topic, message_id: m.id }, S.embedModel);
+      if (reply) await core.result({ from: m.to, body: reply, topic: m.topic, message_id: 'r-' + m.id });
+    }
+  }
+
+  // Confirm cleanSummary stored summary: "" alongside body vectors
+  const afterShort = await store.items.internal(shortItem.id);
+  expect((afterShort?.extra as any)?.enrich?.summarize?.summary).toBe('');
+  expect((afterShort?.extra as any)?.enrich?.summarize?.title).toBe('Lease Addendum 2026');
+  expect((await store.vectors.chunkInfo(shortItem.id, 'body')).length).toBeGreaterThan(0);
+
+  // Re-run dry-run finds 0 items!
+  const dry2: any = await core.api.call(admin, 'enrichmissing', { source: 'realty-short' }, 'cli');
+  expect(dry2.ok).toBe(true);
+  expect(dry2.data.items).toBe(0);
+  expect(dry2.data.queued).toBe(0);
+
+  await core.close();
+});
