@@ -45,7 +45,81 @@ type Notice =
   | { kind: 'info-html'; html: string }
   | { kind: 'error-html'; html: string };
 
-const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const CSP = "default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const WEBMCP_OPS = new Set(['search', 'get', 'add', 'link', 'research', 'rewrite', 'ask']);
+const WEBMCP_PAID = new Set(['research', 'rewrite', 'ask']);
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+}
+function webmcpArgs(op: string, raw: Record<string, unknown>): Record<string, unknown> {
+  switch (op) {
+    case 'search': return { q: String(raw.q ?? raw.query ?? ''), limit: Math.min(Math.max(1, Number(raw.limit) || 5), 20) };
+    case 'get': return { id: Number(raw.id) };
+    case 'add': return { text: String(raw.text ?? ''), ...(raw.title ? { title: String(raw.title) } : {}), research: false, deep: false };
+    case 'link': return { url: String(raw.url ?? ''), research: false, deep: false, ...(raw.note ? { note: String(raw.note) } : {}) };
+    case 'research': return { id: Number(raw.id), deep: !!raw.deep };
+    case 'rewrite': return { id: Number(raw.id) };
+    case 'ask': return { question: String(raw.question ?? '') };
+    default: return {};
+  }
+}
+function webmcpPick(d: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (d[k] !== undefined) out[k] = d[k];
+  return out;
+}
+function webmcpOutput(op: string, data: unknown): unknown {
+  if (!data || typeof data !== 'object') return data;
+  if (Array.isArray(data)) {
+    const keys = ['id', 'title', 'snippet', 'url', 'kind', 'category', 'score'];
+    return data.map(h => webmcpPick(h as Record<string, unknown>, keys));
+  }
+  const d = data as Record<string, unknown>;
+  switch (op) {
+    case 'get': return webmcpPick(d, ['id', 'title', 'body', 'url', 'kind', 'category', 'source', 'source_title', 'created_at', 'references']);
+    case 'add': case 'link': return webmcpPick(d, ['id', 'title', 'status']);
+    case 'rewrite': return webmcpPick(d, ['id', 'rewrite_id', 'state', 'job']);
+    case 'research': return webmcpPick(d, ['id', 'status', 'job']);
+    case 'ask': return webmcpPick(d, ['answer', 'sources', 'cost_usd']);
+    default: return d;
+  }
+}
+const WEBMCP_PENDING_TTL_MS = 5 * 60_000;
+const WEBMCP_RESULT_TTL_MS = 10 * 60_000;
+interface WebmcpPending {
+  id: string;
+  sid: string;
+  op: 'research' | 'rewrite' | 'ask';
+  token: string;
+  formToken: string;
+  summary: string;
+  estimate: string;
+  createdAt: number;
+  expiresAt: number;
+  state: 'waiting' | 'confirmed' | 'cancelled' | 'expired';
+  inFlight?: boolean;
+  result?: unknown;
+  error?: { error: string; message: string };
+}
+function webmcpPendingItemHtml(p: WebmcpPending, back: string): string {
+  return `<div class="mmx-webmcp-item" data-webmcp-pending="${esc(p.id)}">` +
+    `<div class="mmx-webmcp-meta">` +
+      `<span class="badge bg-primary-lt text-primary text-uppercase">${esc(p.op)}</span>` +
+      `<span class="fw-medium">${esc(p.summary)}</span>` +
+      `<span class="text-secondary small">${esc(p.estimate)}</span>` +
+    `</div>` +
+    `<form method="post" action="/webmcp/confirm" class="mmx-webmcp-actions">` +
+      hidden(p.formToken) +
+      `<input type="hidden" name="pending" value="${esc(p.id)}">` +
+      `<input type="hidden" name="back" value="${esc(back)}">` +
+      `<button type="submit" name="action" value="confirm" class="btn btn-sm btn-primary">Confirm</button>` +
+      `<button type="submit" name="action" value="cancel" class="btn btn-sm btn-outline-secondary">Cancel</button>` +
+    `</form>` +
+  `</div>`;
+}
+function webmcpBarHtml(items: WebmcpPending[], back: string): string {
+  return `<div id="mmx-webmcp-bar" class="mmx-webmcp-bar" data-back="${esc(back)}" aria-live="polite">${items.map(p => webmcpPendingItemHtml(p, back)).join('')}</div>`;
+}
 
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
@@ -121,7 +195,8 @@ export function memexVersion(): string {
 
 export interface WebUiMeta { version?: string; hostname?: string;
   /** where sessions are kept across restarts (the web agent's work directory); empty: memory only */
-  sessionsFile?: string; log?: (m: string) => void; now?: () => number }
+  sessionsFile?: string; log?: (m: string) => void; now?: () => number;
+  webmcp?: boolean; webmcpTrialToken?: string }
 
 export class WebUi {
   private readonly sessions: Sessions;
@@ -133,12 +208,24 @@ export class WebUi {
   private readonly names: LocalNames;
   private readonly version: string;
   private readonly host: string;
+  private readonly now: () => number;
+  private readonly webmcp: boolean;
+  private readonly webmcpTrialToken: string;
+  private readonly webmcpHead: string;
+  private readonly confirmTokens = new Map<string, { sid: string; op: string; args: Record<string, unknown>; ts: number }>();
+  private readonly webmcpPending = new Map<string, WebmcpPending>();
   /** `localRealm`: the bus realm memex runs in, for telling local names from another realm's (M27). */
   constructor(private relay: Relay, private secureCookie = false, localRealm = '', meta: WebUiMeta = {}) {
     this.names = new LocalNames(localRealm);
     this.version = meta.version ?? memexVersion();
     this.host = meta.hostname ?? osHostname();
-    this.sessions = new Sessions(meta.sessionsFile ?? '', meta.now ?? Date.now, meta.log ?? (() => {}));
+    this.now = meta.now ?? Date.now;
+    this.sessions = new Sessions(meta.sessionsFile ?? '', this.now, meta.log ?? (() => {}));
+    this.webmcp = meta.webmcp ?? false;
+    this.webmcpTrialToken = meta.webmcpTrialToken ?? '';
+    this.webmcpHead = this.webmcp
+      ? `<script src="${assetUrl('webmcp.js')}" defer></script>${this.webmcpTrialToken ? `<meta http-equiv="origin-trial" content="${esc(this.webmcpTrialToken)}">` : ''}`
+      : '';
   }
 
   readonly handle = async (req: Request, url: URL): Promise<Response | null> => {
@@ -157,7 +244,11 @@ export class WebUi {
     if (path === '/login') return req.method === 'POST' ? this.login(req, theme) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host, theme });
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
-    if (!s) return redirect('/login');
+    if (!s) {
+      if (path === '/webmcp' || path === '/webmcp/pending') return jsonResponse(401, { ok: false, error: 'denied', message: 'not authenticated' });
+      if (path === '/webmcp/confirm' && (req.headers.get('accept') ?? '').includes('application/json')) return jsonResponse(401, { ok: false, error: 'denied', message: 'not authenticated' });
+      return redirect('/login');
+    }
     const noticeKey = sha256(sid!);
     // the relay checks the token on every request: a refused (revoked) token ends its sessions
     const call = async (op: string, args: Record<string, unknown> = {}) => {
@@ -202,16 +293,34 @@ export class WebUi {
         wide,
         theme,
         back: currentBack,
+        webmcpHead: this.webmcpHead,
+        webmcpBar: this.webmcp ? webmcpBarHtml(this.listPendingForSession(sid!), currentBack) : '',
         ...extraOpts,
       });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
 
+    // M49: session-authenticated JSON API for WebMCP tools and pending-confirm bar
+    if (req.method === 'GET' && path === '/webmcp/pending') {
+      return this.handleWebMCPPending(sid!);
+    }
+    if (req.method === 'POST' && path === '/webmcp') {
+      return this.handleWebMCP(req, sid!, call, form);
+    }
+
     if (req.method === 'POST') {
       const fd = await req.formData().catch(() => null);
       const f = String(fd?.get('_f') ?? '');
-      if (!fd || !s.forms.delete(f)) return P('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403, '', true);
+      if (!fd || !s.forms.delete(f)) {
+        if (path === '/webmcp/confirm' && (req.headers.get('accept') ?? '').includes('application/json')) {
+          return jsonResponse(403, { ok: false, error: 'denied', message: 'invalid or expired form token' });
+        }
+        return P('Expired', `<div class="alert alert-warning" role="alert">This form was already used or has expired. <a href="${esc(path)}" class="alert-link">Back</a></div>`, 403, '', true);
+      }
       const v = (k: string) => { const x = fd.get(k); return x === null ? undefined : String(x); };
-      if (path === '/logout') { this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
+      if (path === '/logout') { this.clearWebmcpPending(sid!); this.sessions.delete(sid!); return redirect('/login', 'mx_s=; Path=/; Max-Age=0'); }
+      if (path === '/webmcp/confirm') {
+        return this.handleWebMCPConfirm(req, sid!, v, call, noticeKey);
+      }
       if (path === '/theme') {
         const next = v('theme');
         if (next !== 'auto' && next !== 'light' && next !== 'dark') {
@@ -1412,6 +1521,241 @@ export class WebUi {
     }
     return null;
   };
+
+  private mintConfirmToken(sid: string, op: string, args: Record<string, unknown>): string {
+    const tok = randomBytes(16).toString('hex');
+    this.confirmTokens.set(tok, { sid, op, args, ts: this.now() });
+    if (this.confirmTokens.size > 500) { const it = this.confirmTokens.keys().next(); if (!it.done) this.confirmTokens.delete(it.value); }
+    return tok;
+  }
+
+  private redeemConfirmToken(tok: string, sid: string): { op: string; args: Record<string, unknown> } | null {
+    const c = this.confirmTokens.get(tok);
+    if (!c) return null;
+    if (c.sid !== sid) return null;
+    if (this.now() - c.ts > WEBMCP_PENDING_TTL_MS) { this.confirmTokens.delete(tok); return null; }
+    this.confirmTokens.delete(tok);
+    return { op: c.op, args: c.args };
+  }
+
+  private sweepWebmcpPending(): void {
+    const now = this.now();
+    for (const [id, entry] of this.webmcpPending) {
+      if (entry.state === 'waiting' && !entry.inFlight && now > entry.expiresAt) {
+        entry.state = 'expired';
+        this.confirmTokens.delete(entry.token);
+      }
+      if (entry.state !== 'waiting' && !entry.inFlight && now - entry.createdAt > WEBMCP_RESULT_TTL_MS) {
+        this.webmcpPending.delete(id);
+      }
+    }
+  }
+
+  private createWebmcpPending(
+    sid: string,
+    op: 'research' | 'rewrite' | 'ask',
+    goArgs: Record<string, unknown>,
+    summary: string,
+    estimate: string,
+    formToken: string,
+  ): WebmcpPending {
+    this.sweepWebmcpPending();
+    const now = this.now();
+    const token = this.mintConfirmToken(sid, op, goArgs);
+    const id = randomBytes(16).toString('hex');
+    const entry: WebmcpPending = {
+      id,
+      sid,
+      op,
+      token,
+      formToken,
+      summary,
+      estimate,
+      createdAt: now,
+      expiresAt: now + WEBMCP_PENDING_TTL_MS,
+      state: 'waiting',
+    };
+    this.webmcpPending.set(id, entry);
+    if (this.webmcpPending.size > 500) {
+      const it = this.webmcpPending.keys().next();
+      if (!it.done) {
+        const oldest = this.webmcpPending.get(it.value);
+        if (oldest) this.confirmTokens.delete(oldest.token);
+        this.webmcpPending.delete(it.value);
+      }
+    }
+    return entry;
+  }
+
+  private listPendingForSession(sid: string): WebmcpPending[] {
+    this.sweepWebmcpPending();
+    const out: WebmcpPending[] = [];
+    for (const entry of this.webmcpPending.values()) {
+      if (entry.sid === sid && entry.state === 'waiting' && !entry.inFlight) out.push(entry);
+    }
+    return out;
+  }
+
+  private clearWebmcpPending(sid: string): void {
+    for (const [id, entry] of this.webmcpPending) {
+      if (entry.sid === sid) {
+        this.confirmTokens.delete(entry.token);
+        this.webmcpPending.delete(id);
+      }
+    }
+  }
+
+  private handleWebMCPPending(sid: string): Response {
+    if (!this.webmcp) return jsonResponse(403, { ok: false, error: 'disabled', message: 'WebMCP is off' });
+    const now = this.now();
+    const items = this.listPendingForSession(sid).map(p => ({
+      id: p.id,
+      op: p.op,
+      summary: p.summary,
+      estimate: p.estimate,
+      expires_in_s: Math.max(0, Math.ceil((p.expiresAt - now) / 1000)),
+      _f: p.formToken,
+    }));
+    return jsonResponse(200, { ok: true, pending: items });
+  }
+
+  private async handleWebMCPConfirm(
+    req: Request,
+    sid: string,
+    v: (k: string) => string | undefined,
+    call: (op: string, args?: Record<string, unknown>) => Promise<ApiResult>,
+    noticeKey: string,
+  ): Promise<Response> {
+    const wantsJson = (req.headers.get('accept') ?? '').includes('application/json');
+    const back = safeLocalBack(v('back'), '/');
+    const reply = (status: number, body: Record<string, unknown>, notice?: Notice) => {
+      if (wantsJson) return jsonResponse(status, body);
+      if (notice) this.notices.set(noticeKey, notice);
+      return redirect(back);
+    };
+    if (!this.webmcp) return reply(403, { ok: false, error: 'disabled', message: 'WebMCP is off' }, { kind: 'error-html', html: 'WebMCP is off.' });
+    const pendingId = (v('pending') ?? '').trim();
+    const action = v('action') === 'cancel' ? 'cancel' : 'confirm';
+    this.sweepWebmcpPending();
+    const entry = pendingId ? this.webmcpPending.get(pendingId) : undefined;
+    if (!entry || entry.sid !== sid) {
+      return reply(404, { ok: false, error: 'not-found', message: 'pending confirmation not found' }, { kind: 'error-html', html: 'Pending confirmation not found.' });
+    }
+    if (entry.inFlight) {
+      return reply(409, { ok: false, error: 'conflict', state: 'waiting', message: 'confirmation already in progress' }, { kind: 'info', text: 'Confirmation is already running.' });
+    }
+    if (entry.state === 'expired') {
+      return reply(410, { ok: false, error: 'expired', state: 'expired', message: 'confirmation expired' }, { kind: 'error-html', html: 'That confirmation expired.' });
+    }
+    if (entry.state !== 'waiting') {
+      return reply(409, { ok: false, error: 'conflict', state: entry.state, message: `already ${entry.state}` }, { kind: 'info', text: `Already ${entry.state}.` });
+    }
+    if (action === 'cancel') {
+      entry.state = 'cancelled';
+      this.confirmTokens.delete(entry.token);
+      return reply(200, { ok: true, state: 'cancelled', pending: entry.id }, { kind: 'info', text: `Cancelled ${entry.op}.` });
+    }
+    const c = this.redeemConfirmToken(entry.token, sid);
+    if (!c) {
+      entry.state = 'expired';
+      return reply(403, { ok: false, error: 'denied', state: 'expired', message: 'invalid or expired confirmation' }, { kind: 'error-html', html: 'Confirmation expired or already used.' });
+    }
+    entry.inFlight = true;
+    try {
+      const goArgs = c.op === 'rewrite' ? { ...c.args, action: 'go' } : c.args;
+      const r = await call(c.op, goArgs);
+      entry.state = 'confirmed';
+      if (!r.ok) {
+        entry.error = { error: r.error, message: r.message };
+        return reply(200, { ok: false, state: 'confirmed', pending: entry.id, error: r.error, message: r.message }, { kind: 'error-html', html: esc(`${entry.op} failed: ${r.message}`) });
+      }
+      entry.result = webmcpOutput(c.op, r.data);
+      return reply(200, { ok: true, state: 'confirmed', pending: entry.id, data: entry.result }, { kind: 'info', text: `Confirmed ${entry.op}.` });
+    } finally {
+      entry.inFlight = false;
+    }
+  }
+
+  private async handleWebMCP(
+    req: Request,
+    sid: string,
+    call: (op: string, args?: Record<string, unknown>) => Promise<ApiResult>,
+    form: () => string,
+  ): Promise<Response> {
+    if (!this.webmcp) return jsonResponse(403, { ok: false, error: 'disabled', message: 'WebMCP is off' });
+    const ct = req.headers.get('content-type');
+    if (!ct || !ct.includes('application/json')) return jsonResponse(400, { ok: false, error: 'bad-request', message: 'content-type must be application/json' });
+    const origin = req.headers.get('origin');
+    const fetchSite = req.headers.get('sec-fetch-site');
+    if (fetchSite && fetchSite !== 'same-origin') return jsonResponse(403, { ok: false, error: 'denied', message: 'cross-origin request refused' });
+    if (origin) {
+      const u = URL.parse(origin);
+      const reqHost = req.headers.get('host');
+      if (u && reqHost && u.host !== reqHost) return jsonResponse(403, { ok: false, error: 'denied', message: 'origin mismatch' });
+    }
+    let body: Record<string, unknown>;
+    try { body = await req.json(); } catch { return jsonResponse(400, { ok: false, error: 'bad-request', message: 'body is not JSON' }); }
+    const raw = (body.args && typeof body.args === 'object' ? body.args : {}) as Record<string, unknown>;
+    // M49: paid tools cannot be confirmed by the agent — only by a click in the page
+    if (body.confirm !== undefined || raw.confirm !== undefined) {
+      return jsonResponse(403, { ok: false, error: 'denied', message: 'paid actions must be confirmed in the page' });
+    }
+    // Read-only status poll for a pending confirmation; never confirms
+    const pendingId = typeof body.pending === 'string' ? body.pending.trim()
+      : (typeof raw.pending === 'string' ? raw.pending.trim() : '');
+    if (pendingId) {
+      this.sweepWebmcpPending();
+      const entry = this.webmcpPending.get(pendingId);
+      const opFilter = typeof body.op === 'string' ? body.op : '';
+      if (!entry || entry.sid !== sid || (opFilter && opFilter !== 'status' && opFilter !== entry.op)) {
+        return jsonResponse(404, { ok: false, error: 'not-found', message: 'unknown pending id' });
+      }
+      if (entry.inFlight || entry.state === 'waiting') {
+        return jsonResponse(200, { ok: true, state: 'waiting', pending: entry.id });
+      }
+      if (entry.state === 'cancelled' || entry.state === 'expired') {
+        return jsonResponse(200, { ok: true, state: entry.state, pending: entry.id });
+      }
+      if (entry.error) {
+        return jsonResponse(200, { ok: false, state: 'confirmed', pending: entry.id, error: entry.error.error, message: entry.error.message });
+      }
+      return jsonResponse(200, { ok: true, state: 'confirmed', pending: entry.id, data: entry.result });
+    }
+    const op = String(body.op ?? '');
+    if (!WEBMCP_OPS.has(op)) return jsonResponse(400, { ok: false, error: 'bad-request', message: `unknown op: ${op}` });
+    if (WEBMCP_PAID.has(op) && (raw.action === 'go' || raw.pending_id !== undefined)) {
+      return jsonResponse(403, { ok: false, error: 'denied', message: 'paid actions must be confirmed in the page' });
+    }
+    const args = webmcpArgs(op, raw);
+    if (WEBMCP_PAID.has(op)) {
+      if (op === 'rewrite') {
+        const r = await call('rewrite', { id: args.id, action: 'estimate' });
+        if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+        const d = r.data as Record<string, unknown>;
+        if (!d.eligible) return jsonResponse(200, { ok: true, state: 'ineligible', reason: d.reason, id: d.id });
+        const estUsd = Number(d.cost_usd ?? 0);
+        const p = this.createWebmcpPending(sid, 'rewrite', { id: args.id }, `Item #${d.id ?? args.id}`, `est. $${estUsd.toFixed(4)}`, form());
+        return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, estimate_usd: d.cost_usd, id: d.id });
+      }
+      if (op === 'ask') {
+        const r = await call('ask', { question: args.question });
+        if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : r.error === 'denied' ? 403 : 400, { ok: false, error: r.error, message: r.message });
+        const d = r.data as Record<string, unknown>;
+        const q = String(args.question ?? '').trim();
+        const summary = q.length > 100 ? `${q.slice(0, 99)}…` : q;
+        const left = Number(d.budget_left_usd ?? 0);
+        const est = `${d.items_found} item${Number(d.items_found) === 1 ? '' : 's'} · $${left.toFixed(2)} budget left`;
+        const p = this.createWebmcpPending(sid, 'ask', { action: 'go', pending_id: d.pending_id }, summary, est, form());
+        return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, items_found: d.items_found, budget_left_usd: d.budget_left_usd });
+      }
+      const deep = !!args.deep;
+      const p = this.createWebmcpPending(sid, 'research', { id: args.id, deep }, `Item #${args.id}`, deep ? 'Deep research · uses AI budget' : 'Research · uses AI budget', form());
+      return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, op, id: args.id, deep });
+    }
+    const r = await call(op, args);
+    if (!r.ok) return jsonResponse(r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+    return jsonResponse(200, { ok: true, data: webmcpOutput(op, r.data) });
+  }
 
   private async login(req: Request, theme: ResolvedTheme = { pref: 'auto' }): Promise<Response> {
     const fd = await req.formData().catch(() => null);
@@ -3055,9 +3399,9 @@ function resolveTheme(req: Request): ResolvedTheme {
   return { pref: 'auto' };
 }
 
-function head(title: string, theme: ResolvedTheme = { pref: 'auto' }): string {
+function head(title: string, theme: ResolvedTheme = { pref: 'auto' }, extraHead = ''): string {
   const bsAttr = theme.resolved ? ` data-bs-theme="${theme.resolved}"` : '';
-  return `<!doctype html><html lang="en" data-mmx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
+  return `<!doctype html><html lang="en" data-mmx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script>${extraHead}</head>`;
 }
 
 function htmlResponse(html: string, status = 200, setCookie?: string | string[]): Response {
@@ -3186,7 +3530,7 @@ const SHORTCUTS_MODAL = `<div class="modal modal-blur fade" id="memex-shortcuts-
 
 function page(
   title: string, body: string, status = 200, active = '', who: Who | null = null, form?: () => string,
-  opts: { showHeader?: boolean; confirmCount?: number | null; ideaProposalsCount?: number; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; theme?: ResolvedTheme; back?: string; setCookie?: string | string[] } = {},
+  opts: { showHeader?: boolean; confirmCount?: number | null; ideaProposalsCount?: number; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; theme?: ResolvedTheme; back?: string; setCookie?: string | string[]; webmcpHead?: string; webmcpBar?: string } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
   const showConfirm = who?.role === 'admin' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0;
@@ -3212,7 +3556,7 @@ function page(
     : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mmx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const theme = opts.theme ?? { pref: 'auto' };
-  const html = `${head(title, theme)}<body${opts.wide ? ' class="mmx-wide"' : ''}><div class="page">
+  const html = `${head(title, theme, opts.webmcpHead ?? '')}<body${opts.wide ? ' class="mmx-wide"' : ''}><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="${ctr}" data-mmx-container>
         <div class="d-flex align-items-center">
@@ -3224,6 +3568,7 @@ function page(
       </div>
     </header>
     <div class="page-wrapper">
+      ${opts.webmcpBar ? `<div class="${ctr} d-print-none" data-mmx-container>${opts.webmcpBar}</div>` : ''}
       ${header}
       <div class="page-body"><div class="${ctr}" data-mmx-container>${body}</div></div>
       ${memexDocsUrl() ? `<footer class="footer footer-transparent d-print-none py-3"><div class="${ctr} text-center text-secondary small" data-mmx-container><a href="${esc(memexDocsUrl()!)}" target="_blank" rel="noopener noreferrer" class="text-secondary d-inline-flex align-items-center gap-1"><span>Documentation</span>${icon('external-link')}</a></div></footer>` : ''}
