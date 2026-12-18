@@ -25,7 +25,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
-  source pause|resume|sync|reset <name>   source set <name> [--title <text>] [--external-models ..] [--settings ..]
+  source pause|resume|sync|reset <name>   source set <name> [--title <text>] [--external-models ..] [--settings ..] [--category a[,b]] [--category-mode fixed|add] [--category-rule prefix=a,b]
   source remove <name> [--confirm]        remove a source (stored items stay readable)
   suggestions | confirm estimate <id> yes|no | confirm job <id> retry|drop
   junk | unclear | proposals             folders: Junk (purged after 30 days), Unclear (decide), Proposals
@@ -68,7 +68,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights']);
+const VALUE_FLAGS = new Set(['explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
 const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -144,6 +144,19 @@ export function cliRequest(argv: string[]): CliRequest {
     if (typeof flags.visibility === 'string') a.visibility = flags.visibility;
     if (typeof flags.priority === 'string') a.priority = Number(flags.priority);
     if (typeof flags.title === 'string') a.title = flags.title;
+    if (typeof flags.category === 'string') a.categories = flags.category.split(',').map((s: string) => s.trim()).filter(Boolean);
+    if (typeof flags['category-mode'] === 'string') {
+      if (flags['category-mode'] !== 'fixed' && flags['category-mode'] !== 'add') throw new Error('--category-mode must be fixed or add');
+      a.category_mode = flags['category-mode'];
+    }
+    if (typeof flags['category-rule'] === 'string') {
+      const eq = flags['category-rule'].indexOf('=');
+      if (eq < 1) throw new Error('--category-rule needs prefix=cat[,cat] or prefix= to remove');
+      const prefix = flags['category-rule'].slice(0, eq);
+      const cats = flags['category-rule'].slice(eq + 1).split(',').map((s: string) => s.trim()).filter(Boolean);
+      a.category_rules = { ...(a.category_rules ?? {}), [prefix]: cats.length ? cats : [] };
+    }
+    if (typeof flags.yes === 'boolean' && flags.yes) a.yes = true;
     // the add-a-source flow asks both questions explicitly (H34)
     if (a.action === 'add' && (em === undefined || ar === undefined)) throw new Error('source add needs --external-models yes|no and --accepts-research yes|no');
   }
@@ -196,6 +209,8 @@ export function cliRequest(argv: string[]): CliRequest {
   const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
+  } else if (cmd.op === 'source' && a.action === 'set' && (a.categories || a.category_rules)) {
+    // source set --category/--category-rule ... --yes applies categories to stored items
   } else if (flags.yes) throw new Error('--yes is for the admin passes');
   if (cmd.op === 'idea' && a.action === 'create') {
     if (typeof flags.item === 'string') {

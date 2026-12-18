@@ -459,6 +459,86 @@ export class WebUi {
         const d = r.data as any;
         return P('Categories', categoriesView(yaml, form, { preview: d.preview, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
       }
+      const srcCats = path.match(/^\/sources\/([^/]+)\/categories$/);
+      if (srcCats) {
+        let name: string;
+        try { name = decodeURIComponent(srcCats[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
+        const normCat = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '-');
+        const clearAll = v('clear_categories') === '1';
+        const confirmYes = v('yes') === 'true';
+        const catSet = new Set<string>();
+        const descriptions: Record<string, string> = {};
+        if (!clearAll) {
+          for (const raw of fd.getAll('categories').map(String)) {
+            for (const part of raw.split(',')) {
+              const id = normCat(part);
+              if (id) catSet.add(id);
+            }
+          }
+          const addRaw = v('add_category') ?? '';
+          for (const part of addRaw.split(',')) {
+            const id = normCat(part);
+            if (id) catSet.add(id);
+          }
+          const newId = normCat(v('new_category_id') ?? '');
+          const newDesc = (v('new_category_desc') ?? '').trim();
+          if (newId) {
+            catSet.add(newId);
+            if (newDesc) descriptions[newId] = newDesc;
+          }
+          const descIds = fd.getAll('cat_desc_id').map(String);
+          const descVals = fd.getAll('cat_desc_val').map(String);
+          for (let i = 0; i < descIds.length; i++) {
+            const id = normCat(descIds[i]);
+            const desc = (descVals[i] ?? '').trim();
+            if (id && desc) descriptions[id] = desc;
+          }
+        }
+        const categories = [...catSet];
+        const modeRaw = (v('category_mode') ?? '').trim();
+        const category_mode = modeRaw === 'add' ? 'add' : 'fixed';
+        const rules: Record<string, string[]> = {};
+        if (!clearAll) {
+          const prefixes = fd.getAll('rule_prefix').map(String);
+          const ruleCats = fd.getAll('rule_categories').map(String);
+          for (let i = 0; i < prefixes.length; i++) {
+            const pref = prefixes[i].trim();
+            const list = (ruleCats[i] ?? '').split(',').map(normCat).filter(Boolean);
+            if (pref && list.length) rules[pref] = [...new Set(list)];
+          }
+        }
+        const hasRules = Object.keys(rules).length > 0;
+        const hasSetting = categories.length > 0 || hasRules;
+        const args: Record<string, unknown> = {
+          action: 'set',
+          name,
+          ...(categories.length || clearAll || !hasRules ? { categories } : {}),
+          ...(hasSetting ? { category_mode, category_rules: rules, replace_rules: true } : {}),
+          ...(Object.keys(descriptions).length ? { category_descriptions: descriptions } : {}),
+          ...(confirmYes ? { yes: true } : {}),
+        };
+        const r = await call('source', args);
+        if (!r.ok) return err(r);
+        const d = r.data as any;
+        if (!hasSetting) return redirect(`/sources/${encodeURIComponent(name)}?cats_cleared=1`);
+        if (d?.applied === true) return redirect(`/sources/${encodeURIComponent(name)}?cats_applied=${Number(d.items ?? 0)}`);
+        // Dry-run: re-render source edit page with "applies to N items" + Confirm (= --yes)
+        const [srcsRes, gr, cr] = await Promise.all([call('sources'), call('groups', { source: name }), call('categories')]);
+        if (!srcsRes.ok) return err(srcsRes);
+        const src = ((srcsRes.data as any).sources ?? []).find((x: any) => x.name === name) ?? d;
+        const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
+        const knownCats: Record<string, string> = cr.ok && (cr.data as any)?.categories ? (cr.data as any).categories : {};
+        return P(
+          `Edit source: ${src.name}`,
+          sourceEditView(src, form, srcGroups, {
+            knownCats,
+            dryRun: { items: Number(d?.items ?? 0), categories, mode: category_mode, rules },
+          }),
+          200,
+          '/sources',
+          true,
+        );
+      }
       const srcShare = path.match(/^\/sources\/([^/]+)\/share$/);
       if (srcShare) {
         let name: string;
@@ -1255,12 +1335,16 @@ export class WebUi {
     if (smGet) {
       let name: string;
       try { name = decodeURIComponent(smGet[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
-      const [r, gr] = await Promise.all([call('sources'), call('groups', { source: name })]);
+      const [r, gr, cr] = await Promise.all([call('sources'), call('groups', { source: name }), call('categories')]);
       if (!r.ok) return err(r);
       const src = ((r.data as any).sources ?? []).find((x: any) => x.name === name);
       if (!src) return P('Not found', `<div class="alert alert-warning" role="alert">No source <strong>${esc(name)}</strong>. <a href="/sources" class="alert-link">Back to sources</a></div>`, 404, '/sources');
       const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
-      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups), 200, '/sources', true);
+      const knownCats: Record<string, string> = cr.ok && (cr.data as any)?.categories ? (cr.data as any).categories : {};
+      const appliedParam = url.searchParams.get('cats_applied');
+      const appliedCount = appliedParam !== null && /^\d+$/.test(appliedParam) ? Number(appliedParam) : null;
+      const cleared = url.searchParams.get('cats_cleared') === '1';
+      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups, { knownCats, appliedCount, cleared }), 200, '/sources', true);
     }
     if (path === '/config/categories/suggest') {
       if (!isAdmin) return err({ ok: false, error: 'denied', message: `categoryproposals is not allowed for ${s.who?.role ?? 'user'}` });
@@ -2037,9 +2121,14 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
  * M30: one chip per category of an item, with a Harvey ball for its weight (classes from memex.css; the
  * page allows no inline style). A person's choice is the full ball, "chosen by a person".
  */
-export function catChips(list: readonly CatEntry[]): string {
+export function catChips(list: readonly CatEntry[], sourceName?: string): string {
   return list.map(c => {
     const p = Math.min(100, Math.max(30, Math.round(c.weight * 20) * 5));
+    if (c.by === 'source' && !c.by_person) {
+      const tip = sourceName ? `set by the source ${sourceName}` : 'set by the source';
+      const aria = `${c.category}, ${tip}`;
+      return `<span class="badge bg-secondary-lt cat mmx-cat-by-source mmx-tip" tabindex="0" title="${esc(tip)}" data-tip="${esc(tip)}" aria-label="${esc(aria)}"><span class="hb p100" aria-hidden="true"></span>${esc(c.category)}<span class="mmx-cat-src-mark">by source</span></span>`;
+    }
     const label = c.by_person ? `${c.category}, chosen by a person` : `${c.category}, ${Math.round(c.weight * 100)}% confidence`;
     return `<span class="badge bg-secondary-lt cat mmx-tip" tabindex="0" data-tip="${esc(label)}" aria-label="${esc(label)}"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
   }).join(' ');
@@ -2131,8 +2220,8 @@ function feedCards(
     const tags: string[] = Array.isArray(h.tags) ? h.tags : [];
     const shownTags = tags.slice(0, 2).map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('');
     const moreTags = tags.length > 2 ? `<span class="badge bg-secondary-lt">+${tags.length - 2}</span>` : '';
-    const catsHtml = catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : []);
     const srcName = String(h.source ?? '');
+    const catsHtml = catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : [], srcName || undefined);
     const sourceLabel = srcName ? displaySourceTitle(srcName, h.source_title) : '';
     const fullTs = String(h.created_at ?? '');
     const relDate = fullTs ? relativeDate(fullTs) : '';
@@ -2200,7 +2289,9 @@ function feedCards(
       const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', srcName) : `/?source=${encodeURIComponent(srcName)}`;
       const fullTs = String(h.created_at ?? '');
       const relDate = fullTs ? relativeDate(fullTs) : '';
-      const primaryCat: string = (Array.isArray(h.categories) && h.categories[0]?.category) || h.category || '';
+      const primaryCatEntry = Array.isArray(h.categories) ? h.categories[0] : null;
+      const primaryCat: string = primaryCatEntry?.category || h.category || '';
+      const primaryCatBySource = Boolean(primaryCatEntry?.by === 'source' && !primaryCatEntry?.by_person);
       const tags: string[] = Array.isArray(h.tags) ? h.tags.slice(0, 2) : [];
       const researchBadge = researchStatusBadge(h.research_status);
       const metaParts: string[] = [
@@ -2210,7 +2301,10 @@ function feedCards(
       ];
       if (primaryCat) {
         const catHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'category', primaryCat);
-        metaParts.push(`<a href="${esc(catHref)}" class="text-reset text-decoration-none">${esc(primaryCat)}</a>`);
+        const bySrcMark = primaryCatBySource
+          ? ` <span class="mmx-cat-src-mark" title="${esc(srcName ? `set by the source ${srcName}` : 'set by the source')}">by source</span>`
+          : '';
+        metaParts.push(`<a href="${esc(catHref)}" class="text-reset text-decoration-none">${esc(primaryCat)}</a>${bySrcMark}`);
       }
       if (Array.isArray(h.ideas) && h.ideas.length) {
         metaParts.push(ideaChips(h.ideas, { max: 2, itemHref: `/item/${h.id}` }));
@@ -2618,7 +2712,7 @@ function itemView(
   const rwHintHtml = rewriteHint(it.id, String(it.body ?? ''), rwEst, Boolean(rwMeta), Boolean(rewriteCtx?.formOpen));
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
-    ${catChips(listOf(e.enrich?.categorize))}
+    ${catChips(listOf(e.enrich?.categorize), String(it.source ?? '') || undefined)}
     ${ideaChips(it.ideas, { linkToIdeaPage: true })}
     <span>from <strong>${esc(displaySourceTitle(it.source, it.source_title))}</strong>${it.author ? ' by ' + esc(it.author) : ''}</span>
     <span>· ${esc(String(it.created_at).slice(0, 16))}</span>
@@ -2761,16 +2855,128 @@ function categoriesView(
   </form></div></div>`;
 }
 
-function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[]; all: string[] } | null = null): string {
+interface SourceCatEditCtx {
+  knownCats?: Record<string, string>;
+  dryRun?: { items: number; categories: string[]; mode: 'fixed' | 'add'; rules: Record<string, string[]> } | null;
+  appliedCount?: number | null;
+  cleared?: boolean;
+}
+
+function sourceEditView(
+  s: any,
+  form: () => string,
+  srcGroups: { shared: string[]; all: string[] } | null = null,
+  catCtx: SourceCatEditCtx = {},
+): string {
   const action = `/sources/${encodeURIComponent(s.name)}`;
+  const catsAction = `/sources/${encodeURIComponent(s.name)}/categories`;
   const title = typeof s.settings?.title === 'string' ? s.settings.title : '';
-  const { title: _title, ...otherSettings } = (s.settings ?? {}) as Record<string, unknown>;
+  const {
+    title: _title,
+    categories: rawCats,
+    category_mode: rawCatMode,
+    category_rules: rawCatRules,
+    ...otherSettings
+  } = (s.settings ?? {}) as Record<string, unknown>;
+  const curCats: string[] = Array.isArray(rawCats) ? rawCats.filter((x): x is string => typeof x === 'string' && Boolean(x)) : [];
+  const curMode: 'fixed' | 'add' = rawCatMode === 'add' ? 'add' : 'fixed';
+  const curRules: [string, string[]][] = rawCatRules && typeof rawCatRules === 'object' && !Array.isArray(rawCatRules)
+    ? Object.entries(rawCatRules as Record<string, unknown>)
+        .filter(([k, v]) => Boolean(k) && Array.isArray(v) && v.length > 0)
+        .map(([k, v]) => [k, (v as unknown[]).map(String).filter(Boolean)])
+    : [];
+  const knownCats = catCtx.knownCats ?? {};
+  const knownListOpts = Object.entries(knownCats)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, desc]) => `<option value="${esc(id)}">${esc(desc && desc !== id ? `${id} — ${desc}` : id)}</option>`)
+    .join('');
   const yesNo = (id: string, name: string, label: string, cur: boolean) =>
     `<div class="col-md-6"><label class="form-label" for="${id}">${label}</label><select id="${id}" name="${name}" class="form-select"><option value="no"${!cur ? ' selected' : ''}>no</option><option value="yes"${cur ? ' selected' : ''}>yes</option></select></div>`;
   const heldBadge = `${s.held_deliveries > 0 ? `<span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? `<span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}`;
   const chatNote = s.connector === 'chat'
     ? '<div class="alert alert-info mb-3" role="note">Edits and removals are not forwarded; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.</div>'
     : '';
+  const dryRunBanner = catCtx.dryRun
+    ? `<div class="alert alert-info mb-3" role="status" data-mmx-source-cats-confirm>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div><strong>Source categories saved.</strong> Applies to <strong>${esc(catCtx.dryRun.items)}</strong> ${catCtx.dryRun.items === 1 ? 'item' : 'items'} (no model calls).</div>
+          <form method=post action="${catsAction}" class="memex-inline">${hidden(form())}
+            ${catCtx.dryRun.categories.map(c => `<input type=hidden name=categories value="${esc(c)}">`).join('')}
+            <input type=hidden name=category_mode value="${esc(catCtx.dryRun.mode)}">
+            ${Object.entries(catCtx.dryRun.rules).map(([p, list]) => `<input type=hidden name=rule_prefix value="${esc(p)}"><input type=hidden name=rule_categories value="${esc(list.join(','))}">`).join('')}
+            <input type=hidden name=yes value="true">
+            <button class="btn btn-primary btn-sm">Confirm</button>
+          </form>
+        </div>
+      </div>`
+    : '';
+  const appliedBanner = typeof catCtx.appliedCount === 'number'
+    ? `<div class="alert alert-success mb-3" role="status" data-mmx-source-cats-applied>Applied source categories to <strong>${esc(catCtx.appliedCount)}</strong> ${catCtx.appliedCount === 1 ? 'item' : 'items'}.</div>`
+    : '';
+  const clearedBanner = catCtx.cleared
+    ? '<div class="alert alert-info mb-3" role="status" data-mmx-source-cats-cleared>Source categories cleared. Items return to normal categorization on their next categorize.</div>'
+    : '';
+  const chipsHtml = curCats.length
+    ? curCats.map(c => `<span class="badge bg-secondary-lt mmx-cat-chip" data-mmx-cat-chip="${esc(c)}"><input type=hidden name=categories value="${esc(c)}"><span>${esc(c)}</span><button type="button" class="mmx-cat-chip-rm" data-mmx-cat-remove aria-label="Remove ${esc(c)}">&times;</button></span>`).join('')
+    : '<span class="text-secondary small" data-mmx-cat-empty>None set (items use model categories).</span>';
+  const rulesSection = s.connector === 'folder'
+    ? `<div class="mb-3" data-mmx-cat-rules>
+        <label class="form-label">Folder prefix rules <span class="text-secondary fw-normal small">(optional)</span></label>
+        <div data-mmx-cat-rules-list>
+          ${curRules.map(([pref, list]) => `<div class="row g-2 align-items-center mb-2 mmx-cat-rule-row" data-mmx-rule-row>
+            <div class="col-sm-5"><input type=text name=rule_prefix class="form-control form-control-sm font-monospace" value="${esc(pref)}" placeholder="prefix/ (e.g. contracts/)"></div>
+            <div class="col-sm-6"><input type=text name=rule_categories class="form-control form-control-sm" value="${esc(list.join(', '))}" placeholder="category ids (comma-separated)"></div>
+            <div class="col-sm-1 text-end"><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon" data-mmx-rule-remove aria-label="Remove rule">&times;</button></div>
+          </div>`).join('')}
+          <div class="row g-2 align-items-center mb-2 mmx-cat-rule-row" data-mmx-rule-row>
+            <div class="col-sm-5"><input type=text name=rule_prefix class="form-control form-control-sm font-monospace" placeholder="prefix/ (e.g. contracts/)"></div>
+            <div class="col-sm-6"><input type=text name=rule_categories class="form-control form-control-sm" placeholder="category ids (comma-separated)"></div>
+            <div class="col-sm-1 text-end"><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon" data-mmx-rule-remove aria-label="Remove rule">&times;</button></div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-mmx-rule-add>+ Add rule</button>
+        <div class="form-hint">Path prefix inside the folder root &rarr; category ids. Longest matching prefix wins.</div>
+      </div>`
+    : '';
+  const catsCard = `<div class="card mb-3" data-mmx-source-categories>
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+      <h3 class="card-title mb-0">Categories</h3>
+      ${curCats.length ? `<span class="badge bg-secondary-lt">${esc(curMode)}</span>` : ''}
+    </div>
+    <div class="card-body">
+      ${dryRunBanner}${appliedBanner}${clearedBanner}
+      <form method=post action="${catsAction}">${hidden(form())}
+        <div class="mb-2">
+          <div class="d-flex flex-wrap align-items-center gap-1 mb-2" data-mmx-cat-chips>${chipsHtml}</div>
+          <div class="input-group input-group-sm">
+            <input type=text name=add_category list="mmx-known-cats" class="form-control" data-mmx-cat-input placeholder="Add category (existing or new id)…">
+            <button type="button" class="btn btn-outline-secondary" data-mmx-cat-add>Add</button>
+          </div>
+          <datalist id="mmx-known-cats">${knownListOpts}</datalist>
+          <details class="mt-2" data-mmx-cat-create>
+            <summary class="small text-secondary">Create new category with description</summary>
+            <div class="row g-2 mt-1">
+              <div class="col-sm-4"><input type=text name=new_category_id class="form-control form-control-sm" data-mmx-cat-create-id placeholder="new id (e.g. real-estate)"></div>
+              <div class="col-sm-6"><input type=text name=new_category_desc class="form-control form-control-sm" data-mmx-cat-create-desc placeholder="Short description (optional)"></div>
+              <div class="col-sm-2"><button type="button" class="btn btn-outline-primary btn-sm w-100" data-mmx-cat-create-btn>Create</button></div>
+            </div>
+          </details>
+        </div>
+        <div class="mb-3 mt-3">
+          <label class="form-label">Mode</label>
+          <div class="d-flex flex-wrap gap-3">
+            <label class="form-check form-check-inline mb-0"><input class="form-check-input" type="radio" name="category_mode" value="fixed"${curMode === 'fixed' ? ' checked' : ''}><span class="form-check-label">Fixed <span class="text-secondary small">(replaces model categories)</span></span></label>
+            <label class="form-check form-check-inline mb-0"><input class="form-check-input" type="radio" name="category_mode" value="add"${curMode === 'add' ? ' checked' : ''}><span class="form-check-label">Add <span class="text-secondary small">(merges with model categories)</span></span></label>
+          </div>
+        </div>
+        ${rulesSection}
+        <div class="btn-list">
+          <button class="btn btn-primary btn-sm">Save categories</button>
+          ${curCats.length || curRules.length ? '<button name="clear_categories" value="1" class="btn btn-outline-secondary btn-sm">Clear</button>' : ''}
+        </div>
+      </form>
+    </div>
+  </div>`;
   const main = `${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
@@ -2788,16 +2994,21 @@ function sourceEditView(s: any, form: () => string, srcGroups: { shared: string[
   const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)
     ? shareCard(`/sources/${encodeURIComponent(s.name)}/share`, srcGroups.shared, srcGroups.all, form)
     : '';
-  return main + shares;
+  return main + catsCard + shares;
 }
 
 function sourcesView(d: any, form: () => string): string {
   const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class="memex-inline">${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button class="btn btn-outline-secondary btn-sm">${label}</button></form>`;
   const rows = (d.sources ?? []).map((s: any) => {
     const title = typeof s.settings?.title === 'string' && s.settings.title ? s.settings.title : '';
+    const srcCats: string[] = Array.isArray(s.settings?.categories) ? s.settings.categories.filter((x: unknown): x is string => typeof x === 'string' && Boolean(x)) : [];
+    const catMode = s.settings?.category_mode === 'add' ? 'add' : 'fixed';
+    const catsLine = srcCats.length
+      ? `<div class="mt-1 d-flex flex-wrap gap-1">${srcCats.map(c => `<span class="badge bg-secondary-lt">${esc(c)}</span>`).join('')}<span class="text-secondary small">${esc(catMode)}</span></div>`
+      : '';
     const label = title
-      ? `<div class="fw-medium"><a href="/sources/${encodeURIComponent(s.name)}" class="text-reset">${esc(title)}</a></div><div class="text-secondary small">${esc(s.name)}</div>`
-      : `<a href="/sources/${encodeURIComponent(s.name)}" class="text-reset fw-medium">${esc(s.name)}</a>`;
+      ? `<div class="fw-medium"><a href="/sources/${encodeURIComponent(s.name)}" class="text-reset">${esc(title)}</a></div><div class="text-secondary small">${esc(s.name)}</div>${catsLine}`
+      : `<a href="/sources/${encodeURIComponent(s.name)}" class="text-reset fw-medium">${esc(s.name)}</a>${catsLine}`;
     return `<tr>
     <td>${label}</td>
     <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>

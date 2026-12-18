@@ -1,11 +1,12 @@
 // AI Research Assistant, core side (Research.md): the triage and research steps of the worker, and how
 // their results are stored. References and the report enter through the generic ingest (D38) as the
 // internal research source, with the request's owner, visibility and trust (H26).
-import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
+import { categoryList, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
 import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH_DECIDE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { loadCategories } from '../core/categories.js';
+import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
 import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
@@ -96,7 +97,21 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       }
       return triagePayload(ctx.item, s, s.labels?.category ?? await loadCategories(ctx.store));
     },
-    async refused(ctx, reason) { await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' }); },
+    async refused(ctx, reason) {
+      await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' });
+      // M48: even when the model is refused, a source with fixed categories sets them
+      const extra = ctx.item.extra as Extra;
+      if (!extra.enrich?.categorize?.by_person) {
+        const src = await ctx.store.sources.get(ctx.item.source);
+        const sc = resolveSourceCategories(src?.settings as any, (extra as any)?.path);
+        if (sc) {
+          const list = sourceCatEntries(sc.categories);
+          const enrich = { ...(extra.enrich ?? {}), categorize: { category: list[0]?.category ?? null, list, scores: null, by: 'source', at: new Date().toISOString() } };
+          await ctx.store.items.mergeExtra(ctx.item.id, { enrich });
+          await ctx.store.items.inheritCategories(ctx.item.id);
+        }
+      }
+    },
     async apply(ctx, r) {
       // a link's route is its connector's ('content'), and its research is the person's ask: triage gives
       // it a category only (no route change, no research suggestion, no second enrich)
@@ -110,9 +125,23 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const extra = ctx.item.extra as Extra;
       const cur = extra.enrich?.categorize;
       if (!cur?.by_person) {
-        const enrich = { ...(extra.enrich ?? {}), categorize: { category, list, scores, ...made, at: new Date().toISOString() } };
+        // M48: a source with fixed categories overrides the model's; add mode merges them
+        const src = await ctx.store.sources.get(ctx.item.source);
+        const sc = resolveSourceCategories(src?.settings as any, (extra as any)?.path);
+        let finalList: CatEntry[] = list;
+        let finalCategory: string | null = category;
+        let finalScores = scores;
+        if (sc) {
+          if (sc.mode === 'fixed') {
+            finalList = sourceCatEntries(sc.categories);
+            finalScores = null;
+          } else {
+            finalList = mergeSourceAndModel(sc.categories, list);
+          }
+          finalCategory = finalList[0]?.category ?? null;
+        }
+        const enrich = { ...(extra.enrich ?? {}), categorize: { category: finalCategory, list: finalList, scores: finalScores, ...made, at: new Date().toISOString(), ...(sc ? { by: 'source' } : {}) } };
         await ctx.store.items.mergeExtra(ctx.item.id, { enrich });
-        // research made before this triage (the run can finish first) takes these categories now
         await ctx.store.items.inheritCategories(ctx.item.id);
       }
       if (categoryOnly) return;
