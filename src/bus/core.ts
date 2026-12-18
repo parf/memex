@@ -816,9 +816,11 @@ export class Core {
         return `Archived — ${link}`;
       }
       case 'undo': {
-        const r = await this.api.call(p, 'unarchive', { id: itemId }, 'bus');
-        if (!r.ok) return `Error: ${r.message}`;
-        return `Restored — ${link}`;
+        const r = await this.api.call(p, 'undo', { id: itemId }, 'bus');
+        if (!r.ok) return r.message;
+        const d = r.data as { kind: string; jobs_dropped?: number };
+        if (d.kind === 'request') return `Undone: research stopped — ${link}`;
+        return `Undone: archived${d.jobs_dropped ? `, ${d.jobs_dropped} queued job(s) dropped` : ''} — ${link}`;
       }
       case 'deep': {
         this.pendingActions.set(chatKey, { kind: 'deep', itemId, expiresAt: Date.now() + 600_000 });

@@ -29,7 +29,7 @@ Reply to a memex message with:
 | `deep` | Start deep research |
 | `again` | Re-run research |
 | `archive` | Archive the item |
-| `undo` | Undo the last action |
+| `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call |
 | `star` | Star the item |
 | `rewrite` | Rewrite the report |
 

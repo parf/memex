@@ -1303,3 +1303,116 @@ test('M45: Telegram reply_to number is converted to string', async () => {
   expect(JSON.parse(replies[0].body).text).toContain('Starred');
   await core.close();
 });
+
+// ---- undo tests (four cases) ----
+
+test('M45: undo saved item within 10 min — archives and drops queued jobs', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-undo1', 'chat', 'owner', { agent: '#telegram/o@t', channel: '930', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'note', source: 'tg-undo1', sourceKey: 'undo-saved-1',
+    contentHash: 'h-undo-1', title: 'Undo me', body: 'body',
+    url: null, original: { bytes: enc.encode('body'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // seed queued jobs: one ready (should be dropped), one running (should be left alone)
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'extract', 'ready')`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'decide', 'ready')`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'enrich', 'running')`, [itemId]);
+  await core.store.chatPosts.record('telegram', '930', 'p200', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '930', user_name: 'parf', message_id: '1400', reply_to: 'p200', text: 'undo' }), { topic: 'telegram', tag: '930' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('Undone: archived');
+  expect(text).toContain('2 queued job(s) dropped');
+  // verify item is archived
+  const it = await core.store.items.internal(itemId);
+  expect(it!.archived_at).not.toBeNull();
+  // verify: ready jobs dropped, running job left alone
+  const jobs = await core.store.db.query<{ step: string; state: string }>(`select step, state from jobs where item_id=$1 order by step`, [itemId]);
+  const byStep = Object.fromEntries(jobs.rows.map(j => [j.step, j.state]));
+  expect(byStep.extract).toBe('dropped');
+  expect(byStep.decide).toBe('dropped');
+  expect(byStep.enrich).toBe('running');
+  await core.close();
+});
+
+test('M45: undo after 10 min — too late', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-undo2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '931', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'note', source: 'tg-undo2', sourceKey: 'undo-late-1',
+    contentHash: 'h-undo-2', title: 'Old item', body: 'body',
+    url: null, original: { bytes: enc.encode('body'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // backdate the item to 11 minutes ago
+  await core.store.db.query(`update items set created_at = now() - interval '11 minutes' where id=$1`, [itemId]);
+  await core.store.chatPosts.record('telegram', '931', 'p201', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '931', user_name: 'parf', message_id: '1401', reply_to: 'p201', text: 'undo' }), { topic: 'telegram', tag: '931' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toBe('Too late to undo; use archive.');
+  await core.close();
+});
+
+test('M45: undo research request pre-send — stops and archives', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-undo3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '932', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'message', source: 'tg-undo3', sourceKey: 'undo-req-1',
+    contentHash: 'h-undo-3', title: 'Research this', body: 'Please research quantum computing',
+    url: null, original: { bytes: enc.encode('research this'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // mark as research request and seed a pre-send research job
+  await core.store.db.query(`update items set research_marker=true, noindex='request', archived_at=now() where id=$1`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'ready')`, [itemId]);
+  await core.store.chatPosts.record('telegram', '932', 'p202', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '932', user_name: 'parf', message_id: '1402', reply_to: 'p202', text: 'undo' }), { topic: 'telegram', tag: '932' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('Undone: research stopped');
+  // verify job dropped and research state dismissed
+  const job = await core.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='research'`, [itemId]);
+  expect(job.rows[0].state).toBe('dropped');
+  const it = await core.store.items.internal(itemId);
+  expect((it!.extra as any)?.research?.state).toBe('dismissed');
+  await core.close();
+});
+
+test('M45: undo research request already running — cannot stop', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-undo4', 'chat', 'owner', { agent: '#telegram/o@t', channel: '933', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'message', source: 'tg-undo4', sourceKey: 'undo-req-2',
+    contentHash: 'h-undo-4', title: 'Research this too', body: 'Please research machine learning',
+    url: null, original: { bytes: enc.encode('research this'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // mark as request with a running research job (already sent a call)
+  await core.store.db.query(`update items set research_marker=true, noindex='request', archived_at=now() where id=$1`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'running')`, [itemId]);
+  await core.store.chatPosts.record('telegram', '933', 'p203', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '933', user_name: 'parf', message_id: '1403', reply_to: 'p203', text: 'undo' }), { topic: 'telegram', tag: '933' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toBe('Research already started; it will report.');
+  // verify job is NOT dropped
+  const job = await core.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='research'`, [itemId]);
+  expect(job.rows[0].state).toBe('running');
+  await core.close();
+});

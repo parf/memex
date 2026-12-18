@@ -197,3 +197,10 @@ test('ask estimate text is caught by isOwnReply', () => {
 test('no items found text is caught by isOwnReply', () => {
   expect(isOwnReply('No items found that can answer this question.')).toBe(true);
 });
+
+test('undo texts are caught by isOwnReply', () => {
+  expect(isOwnReply('Undone: archived, 2 queued job(s) dropped — http://localhost/item/1')).toBe(true);
+  expect(isOwnReply('Undone: research stopped — http://localhost/item/1')).toBe(true);
+  expect(isOwnReply('Too late to undo; use archive.')).toBe(true);
+  expect(isOwnReply('Research already started; it will report.')).toBe(true);
+});
