@@ -1,6 +1,7 @@
 // Storage: research requests (M39). A request is not a document: archived from arrival,
 // never enriched, excluded from feed/search/counts. Its report takes its place.
 import type { PGlite } from '@electric-sql/pglite';
+import { PURE_REQUEST_SQL } from '../core/model.js';
 
 export class Requests {
   constructor(private db: PGlite) {}
@@ -33,15 +34,30 @@ export class Requests {
   }
 
   /**
+   * Active and failed research requests visible to the given principal.
+   * Returns items whose research.state is queued, running, suggested, failed or capped.
+   */
+  async active(owner: string, limit = 50): Promise<{ id: number; title: string; body: string; state: string; reason: string | null; created_at: string }[]> {
+    const r = await this.db.query<any>(
+      `select id, title, body, extra->'research'->>'state' as state,
+              extra->'research'->>'reason' as reason, created_at
+       from items
+       where ${PURE_REQUEST_SQL}
+         and owner = $1
+         and extra->'research'->>'state' in ('queued','running','suggested','failed','capped')
+       order by created_at desc limit $2`,
+      [owner, limit]);
+    return r.rows.map((row: any) => ({ ...row, id: Number(row.id) }));
+  }
+
+  /**
    * Start-up migration: archive every stored research request that isn't archived yet,
    * strip enrichment data (summary, tags, categories), idempotent. Returns the count.
    */
   async archiveStored(batch = 500): Promise<number> {
     let total = 0;
     for (;;) {
-      // Skip joined conversations (extra.chat.joined): a pre-M39 join left research_marker
-      // true on the row even though the item is a conversation, not a request.
-      // Also clear the stale marker on those rows so they behave correctly going forward.
+      // Clear stale markers on joined conversations (pre-M39 join left research_marker true)
       await this.db.query(
         `update items set research_marker=false, extra = extra - 'short_request' - 'research', updated_at=now()
          where research_marker and archived_at is null and extra->'chat' ? 'joined'`);
@@ -50,7 +66,7 @@ export class Requests {
            archived_at = coalesce(archived_at, now()),
            extra = extra #- '{enrich,summarize}' #- '{enrich,categorize}',
            updated_at = now()
-         where research_marker and archived_at is null
+         where ${PURE_REQUEST_SQL} and archived_at is null
          returning id`);
       total += r.rows.length;
       if (r.rows.length < batch) break;

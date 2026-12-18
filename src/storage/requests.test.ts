@@ -57,6 +57,27 @@ test('archiveStored skips joined conversations with stale research_marker', asyn
   await s.close();
 });
 
+test('archiveStored skips researched pages and links (not pure requests)', async () => {
+  const s = await db.open();
+  // a researched page: research_marker=true but kind='page'
+  const page = await s.items.store(request('req-archive-page', 'Some wiki page about orca', {
+    kind: 'page' as any, extra: { research: { state: 'queued', reason: null } },
+  }));
+  // a researched link: research_marker=true, has url
+  const link = await s.items.store(request('req-archive-link', 'research: https://example.org/orca', {
+    kind: 'note', url: 'https://example.org/orca', extra: { research: { state: 'queued', reason: null }, link: { state: 'fetched' } },
+  }));
+  expect((await s.items.internal(page.id))!.research_marker).toBe(true);
+  expect((await s.items.internal(link.id))!.research_marker).toBe(true);
+
+  await s.requests.archiveStored();
+
+  // neither should be archived — they are documents, not pure requests
+  expect((await s.items.internal(page.id))!.archived_at).toBeNull();
+  expect((await s.items.internal(link.id))!.archived_at).toBeNull();
+  await s.close();
+});
+
 test('archiveStored is idempotent', async () => {
   const s = await db.open();
   const req = await s.items.store(request('req-archive-idempotent'));
@@ -161,6 +182,34 @@ test('report takes place of a request via takePlace', async () => {
   expect(state.starred).toBe(true);
   const tally = await s.votes.tally('owner', report.id);
   expect(tally.up).toBeGreaterThanOrEqual(1);
+  await s.close();
+});
+
+test('active lists queued and failed research runs for the owner', async () => {
+  const s = await db.open();
+  // queued request (already exists from earlier tests) — create a new one for isolation
+  const queued = await s.items.store(request('req-active-queued', 'research: whales'));
+  await s.items.archive(queued.id);
+  // failed request
+  const failed = await s.items.store(request('req-active-failed', 'research: bad fish'));
+  await s.items.archive(failed.id);
+  await s.items.mergeExtra(failed.id, { research: { state: 'failed', reason: 'no results' } });
+  // dismissed request (should NOT appear)
+  const dismissed = await s.items.store(request('req-active-dismissed', 'research: ignore me'));
+  await s.items.archive(dismissed.id);
+  await s.items.mergeExtra(dismissed.id, { research: { state: 'dismissed', reason: 'user dismissed' } });
+
+  const runs = await s.requests.active('owner');
+  const ids = runs.map(r => r.id);
+  expect(ids).toContain(queued.id);
+  expect(ids).toContain(failed.id);
+  expect(ids).not.toContain(dismissed.id);
+  // check shape
+  const q = runs.find(r => r.id === queued.id)!;
+  expect(q.state).toBe('queued');
+  const f = runs.find(r => r.id === failed.id)!;
+  expect(f.state).toBe('failed');
+  expect(f.reason).toBe('no results');
   await s.close();
 });
 

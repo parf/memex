@@ -1,7 +1,7 @@
 // Ingest: the one way in (Ingest.md). Model-free and fast: size cap, content hash, secret scan,
 // owner and visibility, duplicate and key checks, then item + original + first jobs in one step.
 import { inheritedCategorize } from '../storage/items.js';
-import type { Candidate, Principal, SourcePolicy } from '../core/model.js';
+import { isPureRequest, type Candidate, type Principal, type SourcePolicy } from '../core/model.js';
 import { contentHash } from '../core/hash.js';
 import { scanText } from '../secrets/scan.js';
 import type { Store } from '../storage/db.js';
@@ -120,6 +120,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     route = 'content';                         // stored and found by keywords only
   }
   for (const step of c.jobs ?? []) jobs.push({ step, priority: src.priority ?? 0 });
+  const pureRequest = !researchMade && isPureRequest({ researchMarker: Boolean(c.researchMarker), kind: c.kind, url: c.url, extra: c.extra });
   if (!researchMade && c.researchMarker) {
     const right = o.by ? o.by.mayResearch : src.acceptsResearch;
     if (!src.acceptsResearch) { research = 'not-allowed'; researchReason = 'this source does not accept research requests'; }
@@ -133,11 +134,12 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
       jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
     }
     else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
-    // M39: a request is not a document — no enrichment, no triage
-    jobs.length = 0;
-    jobs.push({ step: STEP.free, priority: src.priority ?? 0 });
-    if (research === 'queued') jobs.push({ step: STEP.research, priority: 1 });
-    route = null; // no route decision needed — it stays archived
+    if (pureRequest) {
+      const researchJobs = jobs.filter(j => j.step === STEP.research);
+      jobs.length = 0;
+      jobs.push({ step: STEP.free, priority: src.priority ?? 0 }, ...researchJobs);
+      route = null;
+    }
   }
 
   const r = await store.items.store({
@@ -155,7 +157,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   }, jobs);
   if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
   if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, deepCeiling);
-  if (c.researchMarker && !researchMade) await store.items.archive(r.id);
+  if (pureRequest) await store.items.archive(r.id);
   return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}), ...(deepEstimate ? { estimate: deepEstimate } : {}) };
 }
 
