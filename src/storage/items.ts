@@ -724,6 +724,21 @@ export class Items {
     await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(withCatList(patch))]);
   }
 
+  async claimReplySaved(id: number, messageKey: string): Promise<boolean> {
+    const r = await this.db.query<{ id: number }>(
+      `update items set extra = jsonb_set(
+         jsonb_set(extra, array['replies', $2, 'saved'], 'true'),
+         array['replies', $2, 'pending'], 'false'),
+       updated_at = now()
+       where id = $1
+         and extra->'replies'->$2->>'pending' = 'true'
+         and (extra->'replies'->$2->>'saved') is distinct from 'true'
+       returning id`,
+      [id, messageKey]
+    );
+    return r.rows.length > 0;
+  }
+
   /**
    * A key went away upstream (H13). Only that key goes: a sighting is forgotten; an item whose own key
    * went moves to another sighting of it in the same source; an item with no key left is archived and
