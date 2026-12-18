@@ -799,8 +799,11 @@ export class Items {
          and ((s.name is not null and s.external_models = true)
            or (s.name is null and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = true))
          and (
-           coalesce(i.extra #>> '{enrich,summarize,summary}', '') = ''
-           or not exists (select 1 from chunks c where c.item_id = i.id and c.vset = 'body')
+           jsonb_typeof(i.extra #> '{enrich,summarize}') is distinct from 'object'
+           or (
+             not exists (select 1 from chunks c where c.item_id = i.id and c.vset = 'body')
+             and btrim(coalesce(i.title, '') || coalesce(i.body, '')) <> ''
+           )
          )
          ${srcFilter}
        order by i.id`,
