@@ -283,8 +283,8 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
   expect(linkCites.find(c => c.url === 'https://picked.example.org/article')?.picked_from).toBe('https://start.example.org/post');
   expect(linkCites.find(c => c.url === 'https://start.example.org/post')?.picked_from).toBeUndefined();
   expect(linkCites.find(c => c.url === `memex:item/${personal.id}`)?.picked_from).toBeUndefined();
-  expect((rep?.extra as any).instruction).toBe('research-link@1');
-  expect((rep?.extra as any).instructions).toEqual({ pick: 'research-pick@1', write: 'research-link@1' });
+  expect((rep?.extra as any).instruction).toBe('research-link@2');
+  expect((rep?.extra as any).instructions).toEqual({ pick: 'research-pick@1', write: 'research-link@2' });
   // Personal & held items are linked in run.refs, NOT duplicated as new research page items
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
   expect(researchPages.rows).toHaveLength(2);
@@ -342,8 +342,8 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   const rep = await s.items.get(admin, runs[0].report_item!);
   expect(rep?.body).toContain(`memex:item/${ownNote.id}`);
   expect(runs[0].refs.map(x => x.item_id)).toContain(ownNote.id!);
-  expect((rep?.extra as any).instruction).toBe('research-link@1');
-  expect((rep?.extra as any).instructions).toEqual({ search: 'research@2', write: 'research-link@1' });
+  expect((rep?.extra as any).instruction).toBe('research-link@2');
+  expect((rep?.extra as any).instructions).toEqual({ search: 'research@3', write: 'research-link@2' });
   expect(((rep?.extra as any).citations as any[]).every(c => c.picked_from === undefined)).toBe(true);
   // Only the 1 fetched web page is stored as a new research page item
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
