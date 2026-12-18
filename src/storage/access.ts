@@ -177,4 +177,14 @@ export class AccessRepo {
     const r = await this.db.query<any>(`select * from backups order by id desc limit $1`, [limit]);
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id), size: Number(x.size) }));
   }
+
+  async languages(name: string): Promise<string[]> {
+    const r = await this.db.query<{ languages: string[] }>(`select languages from principals where name=$1`, [name]);
+    return r.rows[0]?.languages ?? [];
+  }
+
+  async setLanguages(name: string, languages: string[]): Promise<boolean> {
+    const r = await this.db.query(`update principals set languages=$2, updated_at=now() where name=$1`, [name, languages]);
+    return (r.affectedRows ?? 0) > 0;
+  }
 }

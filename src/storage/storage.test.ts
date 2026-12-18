@@ -294,14 +294,39 @@ test('M37 migration v15 -> v16 on a real v15 database: idea_runs, ideas.run and 
   expect((await old.query(`select to_regclass('idea_runs') r`)).rows).toEqual([{ r: null }]);
   await old.close();
 
-  expect(SCHEMA_VERSION).toBe(16);
+  expect(SCHEMA_VERSION).toBe(17);
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(16);
+  expect(await s.schemaVersion()).toBe(17);
   expect((await s.db.query(`select name, run, why from ideas`)).rows).toEqual([{ name: 'kept topic', run: null, why: null }]);
   expect((await s.db.query(`select job_id::int j, run from reservations`)).rows).toEqual([{ j: 7, run: null }]);
   const e = Number((await s.db.query<{ id: number }>(`insert into estimates(source,reason,items,calls,cost_usd) values('ideas','ideas',0,0,0) returning id`)).rows[0].id);
   const r = await s.usage.reserveForRun(e, 'idea-join', 0.01, 1, { usd: 1, since: new Date(0).toISOString(), purposes: ['idea-join'] });
   expect(typeof r).toBe('number');
   await s.usage.settleReservation(r as number);
+  await s.close();
+});
+
+test('M38 migration v16 -> v17 adds principals.languages; languages getter/setter round-trips', async () => {
+  const { vector } = await import('@electric-sql/pglite-pgvector');
+  const d = tmp();
+  const old = await PGlite.create(join(d, 'pg'), { extensions: { vector } });
+  for (let v = 0; v < 16; v++) {
+    await old.exec(MIGRATIONS[v]);
+    await old.query(`insert into meta(key,value) values('schema',$1) on conflict(key) do update set value=excluded.value`, [String(v + 1)]);
+  }
+  await old.query(`insert into principals(name,user_name,role,sees_private,may_research) values('admin','owner','admin',true,true)`);
+  expect((await old.query(`select column_name from information_schema.columns where table_name='principals' and column_name='languages'`)).rows).toHaveLength(0);
+  await old.close();
+
+  expect(SCHEMA_VERSION).toBe(17);
+  const s = await Store.open(d);
+  expect(await s.schemaVersion()).toBe(17);
+  expect(await s.access.languages('admin')).toEqual([]);
+  expect(await s.access.setLanguages('admin', ['ru', 'en'])).toBe(true);
+  expect(await s.access.languages('admin')).toEqual(['ru', 'en']);
+  expect(await s.access.setLanguages('admin', [])).toBe(true);
+  expect(await s.access.languages('admin')).toEqual([]);
+  expect(await s.access.languages('nonexistent')).toEqual([]);
+  expect(await s.access.setLanguages('nonexistent', ['fr'])).toBe(false);
   await s.close();
 });

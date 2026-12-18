@@ -3,6 +3,7 @@
 // altered address, and never exposes private memex text to any model whose output can cause a fetch
 // (H39, D51).
 import { addressAllowed } from '../connectors/fetchguard.js';
+import { effectiveLanguages } from '../core/languages.js';
 import { canonicalUrl } from '../core/url.js';
 import { cut } from '../models/guard.js';
 import { RESEARCH_PICK } from '../models/instructions.js';
@@ -119,6 +120,7 @@ export interface ResearchPayload {
   instruction: { name: string; version: number; text: string };
   linkInstruction: { name: string; version: number; text: string };
   pickInstruction?: { name: string; version: number; text: string };
+  languages?: string[];  // M38: requester's language list (first = preferred); empty/absent → ["en"]
 }
 
 /**
@@ -257,6 +259,11 @@ export function thinPage(text: string): boolean {
   return t.length < 1500 && /^(loading|please (enable|wait)|sign in|log in|you need to enable javascript|just a moment)/i.test(t);
 }
 
+function langHeader(languages: string[] | undefined): string {
+  const eff = effectiveLanguages(languages ?? []);
+  return `Report language: ${eff[0]}\nReader's languages: ${eff.join(', ')}\n`;
+}
+
 export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
   const usage: UsageOut[] = [];
   const pages: FetchedPage[] = [];
@@ -285,7 +292,7 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
     for (const pr of personalRefs) if (!allRefs.some(r => r.url === pr.url)) allRefs.push(pr);
     const per = Math.floor(p.caps.chars / allRefs.length);
     const material = allRefs.map((r, i) => `[${i + 1}] ${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
-    const c = cut(`Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}`, p.caps.chars + 2000);
+    const c = cut(`${langHeader(p.languages)}Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}`, p.caps.chars + 2000);
     const r = await d.chat(p.textModel, p.linkInstruction.text, c.text);
     usage.push({ purpose: 'research-link', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: writeInstrId });
     return { text: r.text, citations: allRefs.map(x => ({ url: x.url, title: x.title, ...(x.picked_from ? { picked_from: x.picked_from } : {}) })) };
@@ -293,7 +300,7 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
 
   const topic = async (extraNotes: string[] = []) => {
     // Search call gets ONLY the request — never private memex titles or text (H39, D51)
-    const c = cut(`Request: ${p.subject}\n\n${p.body}`.trim(), p.caps.chars);
+    const c = cut(`${langHeader(p.languages)}Request: ${p.subject}\n\n${p.body}`.trim(), p.caps.chars);
     const r = await d.chat(p.searchModel, p.instruction.text, c.text);
     usage.push({ purpose: 'research', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: searchInstrId });
     const cites = r.citations.slice(0, 20);
