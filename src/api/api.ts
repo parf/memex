@@ -11,13 +11,13 @@ import { ROUTES, ROLES, isIndexable, type Role } from '../core/model.js';
 import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
 import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
-import type { ListOptions } from '../storage/items.js';
+import { requeue, type ListOptions } from '../storage/items.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, searchWithReason, feed, similar, related, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
-import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
+import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, sweepWeights, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
@@ -61,6 +61,10 @@ export interface ApiDeps {
   setDailyLimit?: (usd: number) => void;
   /** M31: a re-categorize costing more than this (or more than today's remaining budget) waits for a confirm. */
   recategorizeConfirmAboveUsd?: number;
+  /** M44: the digest's weight in search and similar items (digest_weight); 0 or absent = the body alone. */
+  digestWeight?: number;
+  /** M44: the embedding model digests are made with (the backfill counts the items with none for it). */
+  embedModel?: string;
   /** M31: items per bulk categorize call; the estimate uses the packed cost when over 1 */
   recategorizePack?: number;
   /** M37: the settings of an IDEAs run; absent where runs are not offered */
@@ -232,7 +236,7 @@ export class Api {
     const ids: number[] = [];
     for (let off = 0; ids.length < limit; off += 100) {
       const page = Math.min(100, limit - ids.length);
-      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.embedFor(p))
+      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.embedFor(p), this.weights)
         : await feed(this.d.store, p, { ...o, order: order as 'newest' | 'important', limit: page, offset: off });
       for (const h of hits) if (!ids.includes(h.id)) ids.push(h.id);
       if (hits.length < page) break;
@@ -292,8 +296,8 @@ export class Api {
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
         const includeAll = bool(a, 'all') ?? false;
         const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant', ...(includeAll ? { includeAll: true } : {}) };
-        if (bool(a, 'with_reason')) { const r = await searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p)); return { ...r, hits: await this.withIdeas(p, r.hits) }; }
-        return this.withIdeas(p, await search(store, p, str(a, 'q')!, opts, this.embedFor(p)));
+        if (bool(a, 'with_reason')) { const r = await searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p), this.weights); return { ...r, hits: await this.withIdeas(p, r.hits) }; }
+        return this.withIdeas(p, await search(store, p, str(a, 'q')!, opts, this.embedFor(p), this.weights));
       }
       case 'feed': {
         const order = str(a, 'order', false);
@@ -327,7 +331,7 @@ export class Api {
         try { return { id: it.id, size: bytes.length, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }; }
         catch { return { id: it.id, size: bytes.length, base64: Buffer.from(bytes).toString('base64') }; }
       }
-      case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
+      case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10, this.weights.digestWeight); }
       case 'related': { const it = await this.item(p, a); return this.withIdeas(p, await related(store, p, it.id, num(a, 'k', false) ?? 10)); }
       case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
       case 'facets': {
@@ -868,6 +872,19 @@ export class Api {
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
+      case 'digestbackfill': {
+        // M44, once: the digest for every summarized item that has none; without yes the count and cost only
+        const model = this.d.embedModel ?? '';
+        if (!model) throw new Bad('failed', 'no embedding model is configured');
+        const { ids, queued } = await store.items.digestsMissing(model);
+        const costUsd = Number(((ids.length + queued) * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
+        const base = { model, items: ids.length + queued, queued, cost_usd: costUsd, cost_label: upTo(costUsd) };
+        if (!bool(a, 'yes')) return base;
+        await store.tx(async tx => { for (const id of ids) await requeue(tx, id, 'digest'); });
+        this.d.log?.(`digest-backfill by ${p.name}: ${ids.length} queued`);
+        this.d.wake?.();
+        return { ...base, queued_now: ids.length };
+      }
       case 'extractpass': {
         // M46: one-time pass over stored page documents (skips M42 research references & M43 flagged/replaced items)
         const rows = await store.items.pagesToExtract();
@@ -919,6 +936,9 @@ export class Api {
     this.d.wake?.();
     return { research: 'queued', id: it.id };
   }
+
+  /** M44: the search weights, with the configured digest weight (0 = the body alone). */
+  private get weights() { return weightsWith(this.d.digestWeight ?? 0); }
 
   /**
    * M43: an item back in the index gets its enrich behind an estimate, confirmed at once when small and the caller
@@ -1174,11 +1194,19 @@ export class Api {
         handedOff = true;
         return { go: true, run, state: 'running', ...base, see: 'golden history' };
       }
-      const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null, weights: searchWeights(), by: p.name });
+      // M44: a sweep scores the set at several digest weights, each query embedded once
+      let sweepList: number[] | null = null;
+      if (a.digest_weights !== undefined) { try { sweepList = sweepWeights(a.digest_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
+      const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null,
+        weights: { ...searchWeights(this.weights), ...(sweepList ? { sweep: sweepList } : {}) }, by: p.name });
       const started = (await store.golden.get(run))!.started_at;
       try {
-        const r = await runSearch(store, p, queries!, this.embedFor(p), async () => (await budget.state()).left_usd);
-        await store.golden.progress(run, r.scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
+        const left = async () => (await budget.state()).left_usd;
+        const r = sweepList
+          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList)
+          : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights);
+        const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
+        await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
         await store.golden.setModel(run, r.model);
         await store.golden.finish(run, r.stop ? 'incomplete' : 'complete', r.stop);
       } catch (e) {

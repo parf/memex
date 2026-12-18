@@ -590,7 +590,7 @@ test('the gate: every step that indexes or enriches is marked; research, fetch a
     ...ideaSteps({ executor: '#e', settings: runSettings({ ideaTopicModel: 'm', ideaJoinModel: 'm', ideaRunMaxDocs: 10, maxModelChars: 8000, ideaOwnNotes: [], ideaExclude: [], ideaJoinTimeoutMs: 1000 }) }),
     rewriteStep({ executor: '#e', model: 'm' }), fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), extractStep({ enrichExecutor: '#e', model: 'm' })];
   const marked = Object.fromEntries(steps.map(x => [x.name, Boolean(x.indexes)]));
-  expect(marked).toEqual({ free: false, enrich: true, link: true, triage: true, research: false, decide: true, categorize: true,
+  expect(marked).toEqual({ free: false, enrich: true, link: true, triage: true, research: false, decide: true, digest: true, categorize: true,
     'idea-topics': true, 'idea-check': true, rewrite: true, fetch: false, refetch: false, extract: true });
 });
 

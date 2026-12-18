@@ -50,6 +50,7 @@ export interface Settings {
   mailExternalModels: boolean; // the owner's answer for the mail source (H34), asked once at setup
   mailManageSubscription: boolean; // create/reuse #imap forward subscription at start (off by default)
   unclearBelow: number;    // a triage label less sure than this goes to the Unclear folder
+  digestWeight: number;    // M44: the digest vector's weight in search and related items; 0 = the body alone (as before)
   junkDays: number;        // Junk is purged after this many days
   mergeMinutes: number;    // chat messages of one author closer than this are one item
   askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
@@ -151,6 +152,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     mailExternalModels: cfg.mail_external_models === true || cfg.mail_external_models === 'yes',
     mailManageSubscription: cfg.mail_manage_subscription === true || cfg.mail_manage_subscription === 'yes',
     unclearBelow: num('unclear_below', 0.6),
+    digestWeight: Math.max(0, num('digest_weight', 0)),
     junkDays: num('junk_days', 30),
     mergeMinutes: num('merge_minutes', 5),
     askAgent: str('ask_agent', ''),
