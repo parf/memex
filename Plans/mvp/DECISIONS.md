@@ -244,6 +244,8 @@ Plans/MVP
   parf, 2026-12-18, through CEO: "/app/realty must all go into the category real estate". A source setting `categories` (and path rules for folders) puts every item of the source into the given categories, created if missing; fixed by default, the model's categories not added (CEO); a person's pick still wins. The work: [№M48](TODO.md#M48).
 - 📌 D72 The web page registers memex's actions as WebMCP tools <a id="D72"></a>
   parf, 2026-12-18, through CEO: yes to WebMCP tools in memex's web page (search, ask, show, save, research, rewrite) as thin wrappers over the API in the user's session; paid ones only after their estimate; behind a feature check, since WebMCP is still an origin trial. The work: [№M49](TODO.md#M49).
+- 📌 D73 The item page gets an AI panel: `#ai` answers, history in a `chat` table <a id="D73"></a>
+  parf, 2026-12-18, through CEO: yes to a "work with document" button on the item page. Settles №Q33: the panel calls `#ai` directly with the item as context, no agent session. Settles №Q34: history lives in a `chat` table in memex's database, one thread per item. The work: [№M50](TODO.md#M50).
 
 ## Decided by the Agent Bus team
 
