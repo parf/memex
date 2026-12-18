@@ -75,6 +75,14 @@ export class Usage {
     return r.affectedRows ?? 0;
   }
 
+  /** M38: the mean cost per 1000 input characters of one purpose's calls in the last `days` days, and how many calls. */
+  async perKChars(purpose: string, days = 7): Promise<{ rate: number | null; n: number }> {
+    const r = await this.db.query<{ c: number; ch: number; n: number }>(`select coalesce(sum(cost_usd),0)::float8 c, coalesce(sum(input_chars),0)::float8 ch, count(*)::int n
+      from usage where purpose=$1 and input_chars > 0 and at > now() - make_interval(days=>$2)`, [purpose, days]);
+    const { c, ch, n } = r.rows[0];
+    return { rate: Number(ch) > 0 ? Number(c) / Number(ch) * 1000 : null, n: Number(n) };
+  }
+
   async reservedOpen(): Promise<number> {
     const r = await this.db.query<{ o: number }>(`select coalesce(sum(amount_usd),0)::float8 o from reservations where settled_at is null and at::date = now()::date`);
     return Number(r.rows[0].o);

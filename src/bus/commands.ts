@@ -21,6 +21,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
   golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
   idea <name>, ideas,
+  rewrite <id> [go|undo] (clean Markdown as a new item, the original archived; the owner or an admin; without go: the estimate),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -163,6 +164,12 @@ export function parseCommand(body: string): Command {
       }
       if ((parts[0] !== 'items' && parts[0] !== 'search') || parts.length !== 2) throw new Error(usage);
       return { op: 'golden', args: { action: 'run', kind: parts[0], file: parts[1] } };
+    }
+    case 'rewrite': {
+      // M38: estimate first; go runs it, undo brings the original back (length, lang and how: JSON or the mmx flags)
+      const usage = 'usage: rewrite <id> [go|undo]';
+      if (!/^\d+$/.test(parts[0] ?? '') || parts.length > 2 || (parts[1] && !['go', 'undo', 'estimate'].includes(parts[1]))) throw new Error(usage);
+      return { op: 'rewrite', args: { id: Number(parts[0]), action: parts[1] ?? 'estimate' } };
     }
     case 'pages': {
       const usage = 'usage: pages repair [go] [--item <id>]';

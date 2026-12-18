@@ -17,7 +17,7 @@ export interface FetchedPage {
 export interface ResearchDoors {
   decide(model: string, state: string, questions: Record<string, unknown>): Promise<{ answers: Record<string, { choice: string; probabilities?: Record<string, number>; confidence?: number }>; cost: number; model: string; messageId: string }>;
   /** timeoutMs: the call's own wait (M37: the joining call may take minutes); the chat default otherwise */
-  chat(model: string, system: string, user: string, timeoutMs?: number): Promise<{ text: string; citations: { url: string; title: string }[]; cost: number; model: string; messageId: string }>;
+  chat(model: string, system: string, user: string, timeoutMs?: number, maxTokens?: number): Promise<{ text: string; citations: { url: string; title: string }[]; cost: number; model: string; messageId: string; finish?: string | null; outTokens?: number | null }>;
   fetch(url: string, conditional?: { etag?: string | null; last_modified?: string | null; format?: 'markdown' }): Promise<{ page: FetchedPage; messageId: string }>;
 }
 

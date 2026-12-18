@@ -22,14 +22,18 @@ export async function decide(bus: Bus, ai: string, model: string, state: string,
 }
 
 /** OpenAI-style chat request through #ai; returns text, URL citations and cost. */
-export async function chat(bus: Bus, ai: string, model: string, messages: { role: string; content: string }[], timeoutMs = 180000) {
-  const r = await callAgent(bus, ai, JSON.stringify({ model, messages }), timeoutMs);
+export async function chat(bus: Bus, ai: string, model: string, messages: { role: string; content: string }[], timeoutMs = 180000, maxTokens?: number) {
+  // max_tokens only when asked (M38): every other call keeps the provider's default
+  const r = await callAgent(bus, ai, JSON.stringify({ model, messages, ...(maxTokens ? { max_tokens: maxTokens } : {}) }), timeoutMs);
   const d = JSON.parse(r.body);
   const msg = d.choices?.[0]?.message ?? {};
   const citations: { url: string; title: string }[] = [];
   for (const a of msg.annotations ?? []) if (a?.type === 'url_citation' && a.url_citation?.url) citations.push({ url: a.url_citation.url, title: a.url_citation.title ?? '' });
   for (const u of d.citations ?? []) if (typeof u === 'string' && !citations.some(c => c.url === u)) citations.push({ url: u, title: '' });
-  return { text: String(msg.content ?? ''), citations, cost: Number(d.usage?.cost ?? 0), model: String(d.model ?? model), messageId: r.messageId };
+  // finish: why the answer ended, when #ai passes it on ('length' = cut at the output limit; M38 refuses such a rewrite)
+  const finish = typeof d.choices?.[0]?.finish_reason === 'string' ? String(d.choices[0].finish_reason) : null;
+  const outTokens = Number.isFinite(Number(d.usage?.completion_tokens)) ? Number(d.usage.completion_tokens) : null;
+  return { text: String(msg.content ?? ''), citations, cost: Number(d.usage?.cost ?? 0), model: String(d.model ?? model), messageId: r.messageId, finish, outTokens };
 }
 
 /** Vectors through #ai: the model is always named (M0: no default embedding model on #ai). */

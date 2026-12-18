@@ -19,13 +19,13 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 /** The steps each executor runs. */
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize', 'categorize_pack'],
-  enrich: ['enrich', 'idea-topics', 'idea-check'],
+  enrich: ['enrich', 'idea-topics', 'idea-check', 'rewrite'],
   research: ['research', 'fetch', 'refetch'],
 };
 
 const HELP: Record<ExecutorRole, string> = {
   triage: 'memex triage: decides what a new item is (route and category) with a decision model through #ai. Takes jobs from #memex only.',
-  enrich: 'memex enrich: summaries and vectors for items, and query vectors for search, through #ai. Takes jobs from #memex only.',
+  enrich: 'memex enrich: summaries and vectors for items, query vectors for search, and rewrites of items, through #ai. Takes jobs from #memex only.',
   research: 'memex research: researches a request with a searching model through #ai and reads pages through #fetch. Takes jobs from #memex only.',
 };
 
@@ -95,7 +95,9 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
     const out = await run(msg.step, doors, msg.payload);
     return JSON.stringify({ ok: true, result: out.result, usage: out.usage });
   } catch (e) {
-    return JSON.stringify({ ok: false, error: short(e) });
+    const usage = (e as { usage?: unknown[] })?.usage;
+    const final = (e as { final?: boolean })?.final === true;
+    return JSON.stringify({ ok: false, error: short(e), ...(Array.isArray(usage) && usage.length ? { usage } : {}), ...(final ? { final } : {}) });
   }
 }
 
@@ -108,6 +110,7 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
     case 'research': return runResearch(d, p);
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
     case 'idea-topics': case 'idea-check': { const r = await ideaChat(d, step, p); return { result: { text: r.text }, usage: r.usage }; }
+    case 'rewrite': return runRewrite(d, p);
   }
   throw new Error(`no step ${step}`);
 }
@@ -120,6 +123,43 @@ async function ideaChat(d: Doors, purpose: string, p: any): Promise<{ text: stri
   const r = await d.chat(model, String(p.instruction.text), p.text, wait);
   const instr = `${p.instruction.name ?? purpose}@${p.instruction.version ?? 1}`;
   return { text: r.text, model: r.model, usage: [{ purpose, model: r.model, cost: r.cost, inputChars: p.text.length, cut: Boolean(p.cut), messageId: r.messageId, instruction: instr }] };
+}
+
+/**
+ * M38: one rewrite, all its calls: each part in order, then for a document in parts one call for the Key points over the
+ * rewritten parts. The texts go back as they are with the original's hash; the core puts them together and checks them.
+ */
+/** The reason a cut rewrite shows (estimate.last). */
+export const CUT = 'the answer was cut; try a shorter length';
+
+async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: unknown[] }> {
+  if (!Array.isArray(p?.calls) || !p.calls.length || !p.calls.every((c: any) => typeof c?.text === 'string' && c.instruction?.text)) throw new Error('a rewrite needs its calls');
+  const model = typeof p.model === 'string' && p.model ? p.model : 'default';
+  const wait = Number.isFinite(p.timeout_ms) && p.timeout_ms > 0 ? Math.min(Number(p.timeout_ms), 900000) : undefined;
+  const usage: unknown[] = [];
+  const texts: string[] = [];
+  let used = model;
+  const cap = (n: unknown) => Number.isFinite(n) && Number(n) > 0 ? Math.min(Math.floor(Number(n)), 32000) : undefined;
+  const one = async (purpose: string, instruction: any, text: string, maxTokens?: number) => {
+    const r = await d.chat(model, String(instruction.text), text, wait, maxTokens);
+    used = r.model;
+    usage.push({ purpose, model: r.model, cost: r.cost, inputChars: text.length, cut: false, messageId: r.messageId, instruction: `${instruction.name ?? 'rewrite'}@${instruction.version ?? 1}` });
+    if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty answer'), { usage, final: true });
+    // a part cut at the output limit would drop facts without a trace: the rewrite fails for good (a retry would pay
+    // the same cut again), the original stays. Without a finish reason, an answer at about the cap counts as cut:
+    // its output tokens when #ai reports them, else its characters at 4 per token (a low count of tokens).
+    const tokens = r.outTokens ?? r.text.length / 4;
+    if (r.finish === 'length' || (!r.finish && maxTokens && tokens >= maxTokens * 0.95)) throw Object.assign(new Error(CUT), { usage, final: true });
+    return r.text;
+  };
+  try {
+    for (const c of p.calls) texts.push(await one('rewrite', c.instruction, c.text, cap(c.max_tokens)));
+    const keyPoints = p.key_points?.text ? await one('rewrite-key-points', p.key_points, `<document>\n${texts.join('\n\n')}\n</document>`, cap(p.key_points_tokens)) : null;
+    return { result: { hash: p.hash, texts, key_points: keyPoints, model: used }, usage };
+  } catch (e) {
+    // the calls made before a failure cost money: the error carries them (handleExecutorMessage answers them)
+    throw Object.assign(e as Error, { usage });
+  }
 }
 
 const short = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);
@@ -165,7 +205,7 @@ export const isLinearIssue = (url: string) => /^https:\/\/linear\.app\/[^/]+\/is
 export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'> & Partial<Pick<Settings, 'linear'>>): Doors {
   return {
     decide: (model, state, questions) => decide(bus, s.ai, model, state, questions),
-    chat: (model, system, user, timeoutMs) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs),
+    chat: (model, system, user, timeoutMs, maxTokens) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs, maxTokens),
     embed: (model, input) => embed(bus, s.ai, model, input),
     async fetch(url, cond) {
       if (s.linear && isLinearIssue(url)) {
