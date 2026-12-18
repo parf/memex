@@ -72,11 +72,18 @@ Then confirm the role and current assignment to the sender, and wait if no task 
 `assigned` → `working` → `ready` → `reviewed` → `integrated` → `done`. A WIP commit is never `ready`.
 
 **A new, unrelated task starts in a clean context** (owner rule, 2026-12-17). The coordinator asks for
-the reset together with the order. The worker commits its owned work, replies and restarts clean: `/clear`
-in the tab (Codex: `/new`), or the role is stopped and started; its `.ai-team/<role>/` start files load
-again by themselves. When the bus tool `ab_reset` ships (a fresh session under the same name, directory
-and account), use it instead. **No handoff for this reset:** the old context is exactly what is dropped,
-and the new order carries everything needed. A continuation of the current task never resets.
+the reset before the order. The worker commits its owned work at a safe boundary, confirms it is ready,
+then restarts clean: Claude, Codex and OpenCode workers call the bus tool `ab_reset` (a fresh session under
+the same name, directory, account and tags; its `.ai-team/<role>/` start files load again by themselves).
+AGY has no `ab_reset` and uses its own new-session control. A session started before `ab_reset` shipped
+(2026-12-17) gets the tool only after a restart: at that worker's next unrelated task, run
+`start-agents.sh --stop <role>` and `--run <role>` for it alone; never restart idle workers just for this.
+Without the tool, `/clear` (Codex: `/new`). **No handoff for this reset:** the old context is exactly what
+is dropped, and the new order carries everything needed. A continuation of the current task never resets.
+
+Before sending the order, the coordinator checks the reset: `agent-bus ls` shows the same name and tags with
+one active reader, and the worker confirms its directory, account, start files and a fresh context. A
+returning reader alone proves nothing; if the old conversation came back, reset by hand and check again.
 
 Write your role directory's `HANDOFF.md` only when work stays unfinished and comes back to you: before a
 pause, a restart, an account switch, a usage limit, or a reset that leaves your task open. It holds the
