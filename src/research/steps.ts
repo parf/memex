@@ -4,7 +4,7 @@
 import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, id as instrId } from '../models/instructions.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { loadCategories } from '../core/categories.js';
 import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
@@ -24,6 +24,10 @@ export interface ResearchSettings {
   depths?: Record<Depth, DepthSettings>;
   /** M42: a keyword-found memex item is a source only with this share of the question's words */
   memexMinCoverage?: number;
+  /** M46: cheap model and verification thresholds for extracting fetched public pages in research */
+  extractModel?: string;
+  extractMinLineRatio?: number;
+  extractMinParagraphRatio?: number;
   unclearBelow?: number;   // a label less sure than this goes to Unclear (default 0.6)
   labels?: { route: Record<string, string>; category: Record<string, string> };
 }
@@ -142,6 +146,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(stripDeep(it.body), 4000).text : '', mode, depth, cfg, budgetUsd,
         timeBudgetMs: TIME_BUDGET_MS[depth], links, have, known, languages,
         instructions: { plan: RESEARCH_PLAN, search: RESEARCH_SEARCH, gap: RESEARCH_GAP, write: RESEARCH_WRITE, pick: RESEARCH_PICK },
+        extract: { model: s.extractModel ?? s.textModel, instruction: EXTRACT, minLineRatio: s.extractMinLineRatio ?? 0.95, minParagraphRatio: s.extractMinParagraphRatio ?? 0.5, estimateUsd: ESTIMATE_USD.extract ?? 0.003 },
       };
       return payload;
     },

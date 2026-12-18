@@ -541,6 +541,49 @@ export class Items {
     return r.rows[0]?.bytes ?? null;
   }
 
+  /** The newest original (bytes and meta) of an item, for internal worker steps (M46 extract). */
+  async latestOriginal(itemId: number): Promise<{ bytes: Uint8Array; meta: any } | null> {
+    const r = await this.db.query<{ bytes: Uint8Array; meta: any }>(`select bytes, meta from originals where item_id=$1 order by id desc limit 1`, [itemId]);
+    if (!r.rows.length) return null;
+    return { bytes: r.rows[0].bytes, meta: r.rows[0].meta ?? {} };
+  }
+
+  /** M46: store the extracted Markdown body and extract metadata without touching originals. */
+  async setExtractedBody(id: number, body: string, contentHash: string, extractMeta: Record<string, unknown>): Promise<void> {
+    await this.db.query(
+      `update items set body=$2, content_hash=$3, extra = coalesce(extra, '{}'::jsonb) || jsonb_build_object('extract', $4::jsonb), updated_at=now() where id=$1`,
+      [id, body, contentHash, JSON.stringify(extractMeta)],
+    );
+  }
+
+  /**
+   * M46: stored page documents eligible for the one-time extract pass (not archived, not held,
+   * skips M42 research references, skips M43 flagged/replaced items, skips items already extracted
+   * with the model, and skips sources with external_models off).
+   */
+  async pagesToExtract(): Promise<{ id: number; source: string; queued: boolean }[]> {
+    const r = await this.db.query<{ id: number | string; source: string; queued: boolean }>(
+      `select i.id, i.source,
+         exists (select 1 from jobs j where j.item_id = i.id and j.step = 'extract' and j.state in ('ready','running','waiting')) queued
+       from items i
+       left join sources s on s.name = i.source
+       where i.kind = 'page'
+         and i.archived_at is null
+         and not i.held
+         and i.trust = 'trusted'
+         and i.source <> 'research'
+         and coalesce(i.route, 'content') <> 'ignore'
+         and coalesce(i.extra->>'replaced_kind', '') = ''
+         and coalesce(i.extra->'research'->>'state', '') <> 'deciding'
+         and coalesce((i.extra->>'m43_skip')::boolean, false) = false
+         and coalesce(i.extra->'extract'->>'how', '') <> 'model'
+         and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = true
+         and coalesce(s.external_models, true) = true
+       order by i.id`,
+    );
+    return r.rows.map(x => ({ id: Number(x.id), source: x.source, queued: Boolean(x.queued) }));
+  }
+
   /** The meta of the item's newest original (an empty object when none). */
   async latestOriginalMeta(itemId: number): Promise<any> {
     const r = await this.db.query<{ meta: any }>(`select meta from originals where item_id=$1 order by id desc limit 1`, [itemId]);

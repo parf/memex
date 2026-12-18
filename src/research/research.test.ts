@@ -138,7 +138,7 @@ test('research on a topic: a report with sources, cited pages stored with the re
   expect(runs[0].refs).toEqual([]);
   expect(fetched).not.toContain('https://evil.example.org/steal'); // H39
   expect((await s.db.query(`select id from items where source='research' and kind='page'`)).rows).toHaveLength(0);
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.03, 6);   // plan + one search + the writer (the cap ends the rounds)
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.05, 6);   // plan + one search + 2 extracts + the writer (the cap ends the rounds)
 
   await s.close();
 });
@@ -295,14 +295,14 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
     { url: 'https://start.example.org/post', format: 'markdown' },
     { url: 'https://picked.example.org/article', format: 'markdown' },
   ]);
-  // pick, plan, then the writer: the cap is full, so no search runs (M42)
-  expect(chats.map(c => c.model)).toEqual(['plan', 'plan', 'text']);
+  // extract start, pick, extract picked, plan, then the writer: the cap is full, so no search runs (M42 + M46)
+  expect(chats.map(c => c.model)).toEqual(['text', 'plan', 'text', 'plan', 'text']);
   // only the writer gets personal item text and have text
   for (const c of chats.slice(0, -1)) {
     expect(c.user).not.toContain('SECRET-PERSONAL-TEXT');
     expect(c.user).not.toContain('SECRET-HAVE-TEXT');
   }
-  expect(chats[0].user).toContain('https://picked.example.org/article');
+  expect(chats[1].user).toContain('https://picked.example.org/article');
   const writer = chats[chats.length - 1];
   expect(writer.user).toContain('SECRET-PERSONAL-TEXT');
   expect(writer.user).toContain('SECRET-HAVE-TEXT');
@@ -324,8 +324,8 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
   expect(researchPages.rows).toHaveLength(0);
   expect(runs[0].refs.map(r => r.item_id).sort()).toEqual([personal.id!, held.id!].sort());
-  // Run cost = pick (0.002) + plan (0.005) + write (0.005) + fetch (0) = 0.012
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.012, 6);
+  // Run cost = 2 extracts (0.010) + pick (0.002) + plan (0.005) + write (0.005) + fetch (0) = 0.022
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.022, 6);
   await s.close();
 });
 
@@ -362,16 +362,16 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   };
 
   await run(s, w, t, spy);
-  // plan, one search, the gap check (one reference of two read), the writer
-  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, 'plan', S.textModel]);
-  // plan, search and gap calls: no memex titles or text
+  // plan, one search, extract fetched page, the gap check (one reference of two read), the writer (M42 + M46)
+  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, S.textModel, 'plan', S.textModel]);
+  // plan, search, extract and gap calls: no memex titles or text
   for (const c of chats.slice(0, -1)) {
     expect(c.user).not.toContain('Private Widgets Title');
     expect(c.user).not.toContain('SECRET-OWNER-EXCERPT');
     expect(c.user).not.toContain('SECRET-OTHER-USER-EXCERPT');
   }
   // the writer: owner's personal item text + fetched page, never other user's private item
-  const writer = chats[3];
+  const writer = chats[chats.length - 1];
   expect(writer.user).toContain('SECRET-OWNER-EXCERPT');
   expect(writer.user).toContain(`memex:item/${ownNote.id}`);
   expect(writer.user).not.toContain('SECRET-OTHER-USER-EXCERPT');
@@ -386,8 +386,8 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   // no reference page becomes an item (M42 part 2)
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
   expect(researchPages.rows).toHaveLength(0);
-  // Run cost = plan (0.004) + search (0.003) + gap (0.004) + writer (0.004) = 0.015
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.015, 6);
+  // Run cost = plan (0.004) + search (0.003) + extract (0.004) + gap (0.004) + writer (0.004) = 0.019
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.019, 6);
   await s.close();
 });
 
