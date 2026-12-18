@@ -3,7 +3,7 @@
 // research writer budget & ceiling, and `mmx admin extract-pass`.
 import { test, expect, afterAll } from 'bun:test';
 import { sharedStore, until } from '../test/db';
-import { extractMain, extractStep, extractStep1, verifyExtract, stripChrome } from './extract';
+import { extractMain, extractStep, extractStep1, splitExtractParts, verifyExtract, stripChrome } from './extract';
 import { linkConnector, fetchStep } from './link';
 import { Connectors } from './contract';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
@@ -229,6 +229,93 @@ test('M46 verifyExtract hardening: template-heavy paragraph coverage (40 -> 8 re
   const resPlanted4 = verifyExtract(longDoc, longDoc, planted4, { clearArticle: true });
   expect(resPlanted4.ok).toBe(false);
   expect(resPlanted4.reason).toContain('unmatched line cap');
+  expect(resPlanted4.unmatchedSample).toHaveLength(4);
+  expect(resPlanted4.unmatchedSample[0].length).toBeLessThanOrEqual(120);
+
+  // 4. Cap scales with 2% of lines: 250-line doc allows up to max(3, 5) = 5 unmatched (4 accepted, 6 refused)
+  const doc250Lines = Array.from({ length: 250 }, (_, i) =>
+    `Entry ${i + 1} records observation ${i + 5000} from the laboratory logbook.`,
+  );
+  const doc250 = doc250Lines.join('\n\n');
+  const with4Unmatched = [
+    ...doc250Lines.slice(0, 50), 'Minor synthetic heading one.',
+    ...doc250Lines.slice(50, 100), 'Minor synthetic heading two.',
+    ...doc250Lines.slice(100, 150), 'Minor synthetic heading three.',
+    ...doc250Lines.slice(150, 200), 'Minor synthetic heading four.',
+    ...doc250Lines.slice(200),
+  ].join('\n\n');
+  expect(verifyExtract(doc250, doc250, with4Unmatched, { clearArticle: true }).ok).toBe(true);
+  const with6Unmatched = `${with4Unmatched}\n\nMinor synthetic heading five.\n\nMinor synthetic heading six.`;
+  expect(verifyExtract(doc250, doc250, with6Unmatched, { clearArticle: true }).ok).toBe(false);
+
+  // 5. Block-level order: moving a row inside a single table block stays accepted
+  const tableSrc = [
+    '## Pricing Plan Details',
+    'Basic plan costs $10 per month with 50 GB storage and email support.',
+    'Pro plan costs $25 per month with 200 GB storage and priority support.',
+    'Enterprise plan costs $99 per month with 1 TB storage and dedicated SLA.',
+    '## Billing FAQ',
+    'Invoices are issued on the first day of every calendar month in USD.',
+    '## Cancellation Policy',
+    'You can cancel your subscription at any time from the account settings page.',
+  ].join('\n\n');
+  const tableBlock = [
+    '## Pricing Plan Details',
+    '| Plan | Details |\n| --- | --- |\n| Pro plan | costs $25 per month with 200 GB storage and priority support. |\n| Basic plan | costs $10 per month with 50 GB storage and email support. |\n| Enterprise plan | costs $99 per month with 1 TB storage and dedicated SLA. |',
+    '## Billing FAQ',
+    'Invoices are issued on the first day of every calendar month in USD.',
+    '## Cancellation Policy',
+    'You can cancel your subscription at any time from the account settings page.',
+  ].join('\n\n');
+  const vTable = verifyExtract(tableSrc, tableSrc, tableBlock, { clearArticle: true });
+  expect(vTable.ok).toBe(true);
+  expect(vTable.orderRatio).toBe(1);
+
+  // 6. Normaliser: entities (&amp;, &mdash;), bare URL -> [domain/path](url), escaped markdown, bullets, tables
+  const noisyInput = [
+    'AT&amp;T &mdash; Network Guide',
+    'Read https://docs.example.org/setup/guide for full configuration.',
+    '• Enable \\_fast\\_mode and \\*caching\\* in config.toml.',
+    'Latency\n12 ms',
+    'Throughput\n4500 req/s',
+  ].join('\n\n');
+  const cleanMd = [
+    '# AT&T — Network Guide',
+    'Read [docs.example.org/setup/guide](https://docs.example.org/setup/guide) for full configuration.',
+    '- Enable _fast_mode and *caching* in config.toml.',
+    '| Metric | Value |\n| --- | --- |\n| Latency | 12 ms |\n| Throughput | 4500 req/s |',
+  ].join('\n\n');
+  // Table header "Metric | Value" is 1 synthetic line (within cap); all content lines match cleanly!
+  const vNorm = verifyExtract(noisyInput, noisyInput, cleanMd, { clearArticle: false, minLineRatio: 0.8 });
+  expect(vNorm.ok).toBe(true);
+});
+
+test('M46 long page extracted in parts (split on headings/paragraphs, verified per part, joined)', async () => {
+  const sections = Array.from({ length: 12 }, (_, i) =>
+    `## Section ${i + 1}\n\n` + Array.from({ length: 15 }, (_, j) =>
+      `Paragraph ${i + 1}.${j + 1} documents concrete technical measurement ${i * 100 + j} for distributed storage nodes.`,
+    ).join('\n\n'),
+  );
+  const longMd = sections.join('\n\n');
+  expect(longMd.length).toBeGreaterThan(15_000);
+  const parts = splitExtractParts(longMd);
+  expect(parts.length).toBeGreaterThanOrEqual(2);
+  for (const pt of parts) expect(pt.length).toBeLessThanOrEqual(10_000);
+
+  let calls = 0;
+  const res = await extractMain(longMd, 'https://docs.example.org/long', {
+    contentType: 'text/markdown',
+    callModel: async req => {
+      calls++;
+      // Echo back the part text inside <page>...</page>
+      const inner = req.user.replace(/^<page[^>]*>\n/, '').replace(/\n<\/page>$/, '');
+      return { text: inner, model: 'cheap-model', finish: 'stop' };
+    },
+  });
+  expect(calls).toBe(parts.length);
+  expect(res.how).toBe('model');
+  expect(res.markdown).toContain('Section 1');
+  expect(res.markdown).toContain('Section 12');
 });
 
 test('M46 #fetch main:true vs main:false/absent: busDoors sends main:true+meta:true and Step 1 handles each case', async () => {
@@ -340,12 +427,46 @@ test('M46 end-to-end link pipeline: fetch -> extract -> enrich, raw only in orig
     usage: [{ purpose: 'extract', model: 'cheap-model', cost: 0.002 }],
   }));
   const job2 = (await s.jobs.ofItem(id2)).find(j => j.step === 'extract')!;
-  expect(job2.state).toBe('failed'); // finalError -> parked immediately, no retry!
+  expect(job2.state).toBe('done'); // refusal is NOT a failure: finishes done, no park, no alert, no paid retry
+  expect((await s.jobs.parked()).some(j => j.item_id === id2)).toBe(false);
   const item2 = (await s.items.internal(id2))!;
   expect(item2.body).not.toContain('Martian kittens');
   expect(item2.body).toContain('Maine Coon');
   expect((item2.extra as any).extract.how).toBe('code');
+  expect((item2.extra as any).extract.refused).toContain('grounding');
+  expect((item2.extra as any).extract.unmatched_sample).toEqual(['Invented sentence about Martian kittens.']);
   expect((await s.jobs.ofItem(id2)).map(j => `${j.step}:${j.state}`)).toContain('enrich:ready');
+
+  // 4b. Pre-M46 stored page (old cluttered body) refused on extract-pass -> body replaced with Step 1 (NOT old body!), job finishes done, enrich queued
+  const prePol: SourcePolicy = { name: 'link', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: true };
+  const preHtml = CLUTTERED_ORANGE_CATS_HTML.replace('Orange Cat Breeds and Genetics', 'Orange Cat Breeds (Pre-M46 Pass)');
+  const preId = (await ingest(s, {
+    kind: 'page', source: 'link', sourceKey: 'https://cats.example/pre-m46', title: 'Pre-M46',
+    text: 'Home\nSign In\nAccept all cookies\nTop 10 Dog Toys\nOld cluttered pre-M46 body',
+    url: 'https://cats.example/pre-m46',
+    original: new TextEncoder().encode(preHtml),
+    originalMeta: { content_type: 'text/html' },
+  }, prePol, OPTS)).id!;
+  await s.jobs.add(preId, 'extract');
+  await w.tick(); await until(() => sent.filter(x => x.body.step === 'extract').length >= 3);
+  const ePre = sent.filter(x => x.body.step === 'extract')[2];
+  // Simulate cut output via executor (runExtract returns { cut: true }, not an error)
+  const cutDoors: Doors = {
+    decide: async () => { throw new Error('unused'); },
+    fetch: async () => { throw new Error('unused'); },
+    embed: async () => { throw new Error('unused'); },
+    chat: async () => ({ text: '# Orange Cat Breeds', citations: [], cost: 0.002, model: 'cheap-model', messageId: 'ai-cut', finish: 'length' }),
+  };
+  const cutReply = await handleExecutorMessage('enrich', '#memex@t', cutDoors, { from: '#memex@t', body: JSON.stringify(ePre.body), topic: ePre.topic, message_id: 'ex-cut' }, 'emb');
+  await w.onResult(jobIdOf(ePre.topic)!, cutReply!);
+  const preAfter = (await s.items.internal(preId))!;
+  expect(preAfter.body).toContain('Maine Coon');
+  expect(preAfter.body).not.toContain('Old cluttered pre-M46 body');
+  expect(preAfter.body).not.toContain('Top 10 Dog Toys');
+  expect((preAfter.extra as any).extract).toMatchObject({ how: 'code', refused: 'the extract was cut at the output limit' });
+  expect((await s.jobs.ofItem(preId)).find(j => j.step === 'extract')!.state).toBe('done');
+  expect((await s.jobs.parked()).some(j => j.item_id === preId)).toBe(false);
+  expect((await s.jobs.ofItem(preId)).map(j => `${j.step}:${j.state}`)).toContain('enrich:ready');
 
   // 5. External models off at send time -> extract skipped, Step 1 kept, no model call
   const [added3] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://cats.example/nomodel', surface: 'cli', by: 'owner' }), from: '#c', messageId: 'm3' }, OPTS);
