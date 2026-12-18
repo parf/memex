@@ -193,17 +193,17 @@ test('M46 #fetch main:true vs main:false/absent: busDoors sends main:true+meta:t
     },
   }) as any;
 
-  // Case 1: #fetch returns main: true -> Step 1 takes that text directly (fetch_main: true)
-  const doorsMain = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLEAN_MODEL_EXTRACT, content_type: 'text/html', main: true }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
+  // Case 1: #fetch returns meta.main: true -> Step 1 takes that text directly (fetch_main: true)
+  const doorsMain = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLEAN_MODEL_EXTRACT, content_type: 'text/html', meta: { main: true } }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
   const rMain = await doorsMain.fetch('https://cats.example/orange');
-  expect(sentReqs[0]).toMatchObject({ method: 'get', url: 'https://cats.example/orange', meta: true, main: true });
+  expect(sentReqs[0]).toMatchObject({ method: 'get', url: 'https://cats.example/orange', format: 'markdown', main: true, meta: true });
   expect(rMain.page.main).toBe(true);
   const s1True = await extractStep1(rMain.page.text, rMain.page.final_url, { contentType: rMain.page.content_type, fetchMain: rMain.page.main === true });
   expect(s1True.fetch_main).toBe(true);
   expect(s1True.markdown).toContain('Maine Coon');
 
-  // Case 2: #fetch returns main: false -> runs memex's own pick (fetch_main: false)
-  const doorsFalse = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLUTTERED_MD, content_type: 'text/html', main: false }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
+  // Case 2: #fetch returns meta.main: false -> runs memex's own pick (fetch_main: false)
+  const doorsFalse = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLUTTERED_MD, content_type: 'text/html', meta: { main: false } }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
   const rFalse = await doorsFalse.fetch('https://cats.example/orange');
   expect(rFalse.page.main).toBe(false);
   const s1False = await extractStep1(rFalse.page.text, rFalse.page.final_url, { contentType: rFalse.page.content_type, fetchMain: rFalse.page.main === true });
