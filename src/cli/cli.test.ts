@@ -35,6 +35,8 @@ test('words and options become one command', () => {
   expect(cliRequest(['source', 'remove', 'wiki', '--confirm']).cmd).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki', confirm: true } });
   expect(parseCommand('source remove wiki confirm')).toEqual({ op: 'source', args: { action: 'remove', name: 'wiki', confirm: true } });
   expect(cliRequest(['proposals']).cmd).toEqual({ op: 'folder', args: { name: 'proposals' } });
+  expect(parseCommand('runs')).toEqual({ op: 'research-runs', args: {} });
+  expect(parseCommand('runs 10')).toEqual({ op: 'runs', args: { id: 10 } });
   expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5, with_reason: true } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)
     .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', settings: { root: 'notes' }, external_models: false, accepts_research: true } });
@@ -145,7 +147,7 @@ test('M13 CLI completeness: research asked via CLI, suggestion→confirm without
 
   // Show, status, usage, and held-back item confirm release
   expect((await run('show', String(plain.id))).id).toBe(plain.id);
-  expect((await run('status')).items).toBeGreaterThanOrEqual(4);
+  expect((await run('status')).items).toBeGreaterThanOrEqual(3);
   expect(await run('usage')).toHaveProperty('daily_limit_usd');
   const held = await run('add', 'secret', 'AKIA' + 'ABCDEFGHIJKLMNOP');
   expect(held.held).toBe(true);

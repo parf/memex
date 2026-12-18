@@ -10,7 +10,7 @@ import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
-import type { SourcePolicy } from '../core/model.js';
+import { isPureRequest, type SourcePolicy } from '../core/model.js';
 import type { RealPayload } from './work.js';
 import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
 import { languageOwner } from '../core/languages.js';
@@ -67,8 +67,10 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180,
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
-      // checked again at send time (as enrich and categorize do): the source's switch when it has a row; the
-      // item then goes to content, as when the worker's gate refuses it
+      if (ctx.item.research_marker) return { skip: 'research-marked item is never triaged' };
+      const runs = await ctx.store.runs.ofItem(ctx.item.id);
+      if (runs.length) return { skip: 'item has a research run' };
+      if ((ctx.item.extra as any)?.replaced_by) return { skip: 'item has a report (replaced)' };
       const src = await ctx.store.sources.get(ctx.item.source);
       if (src && !src.external_models) {
         const reason = 'external models are off for its source';
@@ -199,6 +201,11 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
           ...(typeof r.spent_usd === 'number' ? { spent_usd: r.spent_usd } : {}), ...(r.plan ? { plan: r.plan } : {}), instruction: instructions.write, instructions },
       }, policy, { maxOriginalBytes: s.maxOriginalBytes });
       const refs = await storeReferences(ctx.store, run.id, rep.id!, refsOf);
+      if (isPureRequest({ researchMarker: it.research_marker, kind: it.kind, url: it.url ?? undefined, extra: it.extra as Record<string, unknown> })) {
+        const prev = await ctx.store.replacements.of(it.id);
+        if (prev) await ctx.store.replacements.swap(it.id, prev.id, rep.id!);
+        else await ctx.store.replacements.takePlace(it.id, rep.id!, 'report');
+      }
       const state = r.capped ? 'capped' : 'done';
       await ctx.store.runs.finish(run.id, state, rep.id, refs, [...(r.notes ?? []), ...failed.map(f => `failed: ${f.url}`)].join('; ') || undefined);
       await ctx.store.items.mergeExtra(it.id, { research: { ...((it.extra as Extra).research ?? {}), state, run: run.id, report: rep.id, depth, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) } });

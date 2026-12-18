@@ -1,7 +1,7 @@
 // Ingest: the one way in (Ingest.md). Model-free and fast: size cap, content hash, secret scan,
 // owner and visibility, duplicate and key checks, then item + original + first jobs in one step.
 import { inheritedCategorize } from '../storage/items.js';
-import type { Candidate, Principal, SourcePolicy } from '../core/model.js';
+import { isPureRequest, type Candidate, type Principal, type SourcePolicy } from '../core/model.js';
 import { contentHash } from '../core/hash.js';
 import { scanText } from '../secrets/scan.js';
 import type { Store } from '../storage/db.js';
@@ -111,11 +111,16 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   let researchReason: string | undefined;
   let deepEstimate: number | null = null;
   const deepCeiling = o.deepCeilingUsd ?? DEFAULT_DEPTHS.deep.ceilingUsd;
+  const pureRequest = !researchMade && isPureRequest({ researchMarker: Boolean(c.researchMarker), kind: c.kind, url: c.url, extra: c.extra });
   if (c.route) {
     route = c.route;                           // decided by the connector, no model
   } else if (researchMade) {
     route = 'content';                         // H26: no triage, no further research
     jobs.push(...enrichJobs);
+  } else if (c.researchMarker) {
+    // M39: a research-marked item is never triaged; pure requests skip enrichment,
+    // researched pages/links/files get research-suggested and enrich as documents
+    if (!pureRequest) { route = 'research-suggested'; jobs.push(...enrichJobs); }
   } else if (paidAllowed && !held) {
     jobs.push({ step: STEP.triage, priority: src.priority ?? 0, heldBy: hold });
   } else {
@@ -129,12 +134,17 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     else if (held) { research = 'suggested'; researchReason = 'held back by the secret scan'; }
     else if (!right) { research = 'suggested'; researchReason = 'the caller may not start research'; }
     else if (hasDeepMarker(c.title, c.text)) {
-      // M42: a deep run asks first: its job waits behind an estimate of its ceiling until "confirm estimate N yes"
       deepEstimate = await store.sources.openEstimate('research', `deep research: ${c.source}:${c.sourceKey}`.slice(0, 300));   // DEEP_ESTIMATE_SOURCE
       research = 'waiting'; researchReason = `deep research costs up to ${deepCeiling.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
       jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
     }
     else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
+    if (pureRequest) {
+      const researchJobs = jobs.filter(j => j.step === STEP.research);
+      jobs.length = 0;
+      jobs.push({ step: STEP.free, priority: src.priority ?? 0 }, ...researchJobs);
+      route = null;
+    }
   }
 
   const r = await store.items.store({
@@ -152,6 +162,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   }, jobs);
   if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
   if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, deepCeiling);
+  if (pureRequest) await store.items.archive(r.id);
   return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}), ...(deepEstimate ? { estimate: deepEstimate } : {}) };
 }
 

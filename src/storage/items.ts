@@ -179,7 +179,7 @@ export class Items {
       await insertOriginal(tx, id, u.contentHash, u.original);
       await tx.query(`update items set content_hash=$2, title=$3, body=$4, held=coalesce($5, held), patterns_version=coalesce($6, patterns_version),
         extra = (extra || $7::jsonb) - 'removed_upstream',
-        archived_at = case when extra ? 'replaced_by' then archived_at else null end,
+        archived_at = case when extra ? 'replaced_by' or research_marker then archived_at else null end,
         updated_at=now() where id=$1`,
         [id, u.contentHash, u.title, u.body, u.held ?? null, u.patternsVersion ?? null, JSON.stringify(u.extra ?? {})]);
       // M38: a connector update of a replaced original marks its REWRITE stale when the hash changed
@@ -287,6 +287,8 @@ export class Items {
   /** Unclear items not asked about yet, oldest first; and how many were asked today. */
   async toAsk(limit: number): Promise<{ id: number; title: string; source: string; author: string | null }[]> {
     const r = await this.db.query<any>(`select id, title, source, author from items where route = 'unclear' and archived_at is null and not held
+      and not research_marker and not extra ? 'replaced_by'
+      and not exists (select 1 from research_runs rr where rr.item_id = items.id)
       and extra->'ask' is null order by id limit $1`, [limit]);
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
   }
@@ -296,9 +298,10 @@ export class Items {
   }
 
   /** The last item of one chat author, for joining short messages into one (merge window in minutes relative to arrival time). */
-  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number, at?: string | null): Promise<{ id: number; source_key: string; title: string; body: string } | null> {
-    const r = await this.db.query<any>(`select id, source_key, title, body from items where source = $1 and extra->'chat'->>'id' = $2
-      and author is not distinct from $3 and archived_at is null and not held
+  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number, at?: string | null): Promise<{ id: number; source_key: string; title: string; body: string; was_archived?: boolean } | null> {
+    const r = await this.db.query<any>(`select id, source_key, title, body, archived_at is not null as was_archived from items where source = $1 and extra->'chat'->>'id' = $2
+      and author is not distinct from $3 and not held
+      and (archived_at is null or (coalesce((extra->>'short_request')::boolean, false) and not extra ? 'replaced_by'))
       and not (research_marker and coalesce((extra->>'short_request')::boolean, false) = false)
       and coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) >= coalesce($5::timestamptz, now()) - make_interval(mins => $4)
       and coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) <= coalesce($5::timestamptz, now()) + interval '5 seconds'
@@ -818,13 +821,20 @@ export class Items {
       `update items set archived_at=null, updated_at=now(), source_key=coalesce($4, source_key),
          extra = (extra - 'removed_upstream') || jsonb_build_object('restored_upstream', now())
        where id=$1 and content_hash=$2 and archived_at is not null and extra->>'removed_upstream' is not null
-         and not (extra ? 'replaced_by')
+         and not (extra ? 'replaced_by') and not research_marker
          and ($3::text is null or source=$3) returning id`, [id, hash, key?.source ?? null, key?.key ?? null]);
     return r.rows.length > 0;
   }
 
   async archive(id: number): Promise<void> {
     await this.db.query(`update items set archived_at=coalesce(archived_at, now()), updated_at=now() where id=$1`, [id]);
+  }
+
+  /** M39: a short-request item joined by a follow-up becomes a conversation — unarchive, clear the marker, cancel queued research. */
+  async clearResearchMarker(id: number): Promise<void> {
+    const r = await this.db.query(`update items set research_marker=false, archived_at=null, route=coalesce(route, 'content'),
+      extra = extra - 'short_request' - 'research', updated_at=now() where id=$1 and research_marker returning id`, [id]);
+    if (r.rows.length) await this.db.query(`update jobs set state='dropped', updated_at=now() where item_id=$1 and step='research' and state in ('ready','waiting')`, [id]);
   }
 
   /** Restore an archived item; also clears any upstream-removal mark on manual unarchive. */

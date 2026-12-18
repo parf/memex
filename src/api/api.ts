@@ -177,8 +177,12 @@ export class Api {
       return { ok: false, error: 'denied', message: `${op} needs a grant: mmx agent grant '${p.name}' [group:<g>] [--add] [--research]` };
     }
     if (!may(p, op)) {
-      if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
-      return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+      const ownerConfirm = op === 'confirm' && args && typeof args.item === 'number'
+        && (args.action === 'dismiss' || args.action === 'retry');
+      if (!ownerConfirm) {
+        if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
+        return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+      }
     }
     const refused = grantRefusal(p, op, args ?? {});
     if (refused) {
@@ -270,6 +274,7 @@ export class Api {
         if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
         return this.researchItem(p, await this.item(p, a), str(a, 'how', false), bool(a, 'deep') ?? false);
       }
+      case 'research-runs': return store.requests.active(p.user, num(a, 'limit', false) ?? 50);
       case 'held': return (await store.items.heldItems(p, num(a, 'limit', false) ?? 50)).map(it => ({ ...brief(it), scan_hits: (it.extra as any)?.ingest?.scan_hits ?? [] }));
       case 'suggestions': return (await store.items.suggestions(p, num(a, 'limit', false) ?? 50)).map(brief);
       case 'folder': {
@@ -406,7 +411,13 @@ export class Api {
         const route = str(a, 'route')!;
         if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
         await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
-        return { id: it.id, route };
+        const extra = it.extra as Record<string, unknown>;
+        const reportId = typeof extra?.replaced_by === 'number' ? extra.replaced_by : null;
+        const hasRun = (await store.runs.ofItem(it.id)).length > 0;
+        const note = route === 'research-suggested' && (reportId || hasRun)
+          ? `route set; it already has ${reportId ? `a report (#${reportId})` : 'a research run'}; use "research again" to run it again`
+          : undefined;
+        return { id: it.id, route, ...(note ? { note } : {}) };
       }
       case 'category': {
         const it = await this.item(p, a);
@@ -470,10 +481,24 @@ export class Api {
         if (a.item !== undefined) {
           const action = str(a, 'action')!;
           const id = num(a, 'item')!;
-          if (!(await store.items.get(p, id))) throw new Bad('not-found', `no item ${id}`);
+          const it = await store.items.get(p, id);
+          if (!it) throw new Bad('not-found', `no item ${id}`);
           if (action === 'release') { await store.items.setHeld(id, false); return { item: id, held: false }; }
           if (action === 'purge') { await store.items.purge(id); return { item: id, purged: true }; }
-          throw new Bad('bad-request', 'action is release or purge');
+          if (action === 'dismiss' || action === 'retry') {
+            if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss or retry');
+          }
+          if (action === 'dismiss') {
+            if (!await store.requests.dismiss(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
+            return { item: id, research: 'dismissed' };
+          }
+          if (action === 'retry') {
+            if (!await store.requests.retry(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
+            await store.jobs.add(id, 'research', 1);
+            this.d.wake?.();
+            return { item: id, research: 'queued' };
+          }
+          throw new Bad('bad-request', 'action is release, purge, dismiss or retry');
         }
         if (a.suggestion !== undefined) return this.run(p, 'research', { id: a.suggestion, how: a.how }, surface);
         throw new Bad('bad-request', 'give estimate, job, item or suggestion');

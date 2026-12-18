@@ -175,6 +175,8 @@ export class Core {
     if (rb.runs || rb.reports || rb.requests || rb.urls) {
       this.log(`research backfill: ${rb.runs} runs, ${rb.reports} reports, ${rb.requests} requests, ${rb.urls} report urls`);
     }
+    const archived = await this.store.requests.archiveStored();
+    if (archived) this.log(`requests: ${archived} pure requests archived`);
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
     if (this.s.backupDir) {

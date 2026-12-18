@@ -19,7 +19,8 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset|remove> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
-  confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
+  confirm item <id> release|purge|dismiss|retry, confirm suggestion <id>, runs,
+  limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
   golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
   idea <name>, ideas,
@@ -27,7 +28,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
-const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'unarchive', 'purge']);
+const idOps = new Set(['get', 'original', 'similar', 'related', 'trace', 'archive', 'unarchive', 'purge']);
 const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'held', 'principals', 'audit']);
 
 /** agent grant|revoke|migrate (D57): words, quotes around the name allowed, flags --add and --research. */
@@ -87,6 +88,10 @@ export function parseCommand(body: string): Command {
       if (/^\d+$/.test(r)) return { op: 'research', args: { id: Number(r), ...d } };
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };
+    }
+    case 'runs': {
+      if (parts[0] && /^\d+$/.test(parts[0])) return { op: 'runs', args: { id: Number(parts[0]) } };
+      return { op: 'research-runs', args: { ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     }
     case 'search': {
       const all = parts.includes('--all');
