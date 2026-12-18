@@ -3,7 +3,7 @@
 // already filters). No digest without a summary: such an item is found by its body only. Definitions only, no I/O.
 import { createHash } from 'node:crypto';
 
-/** Bump when the digest's text changes shape: every digest is then embedded again. */
+/** Bump when the digest's text changes shape: a digest is then embedded again the next time its job runs. */
 export const DIGEST_FORMAT = 'digest@1';
 /** A digest is one short embedding input. */
 export const DIGEST_MAX_CHARS = 2000;

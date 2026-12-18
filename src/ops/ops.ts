@@ -83,7 +83,8 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const estimates = await store.sources.estimates();
   const held_items = await store.items.heldCount();
   const suggestions = await store.items.suggestedResearchCount();
-  const parked_count = Number((jobs as Record<string, number>).failed ?? parked.length);
+  // the parked count is the whole queue's (the list is global too), whoever reads the counts above
+  const parked_count = Number((await store.jobs.counts()).failed ?? parked.length);
   let backup_error: { at: string; error: string } | null = null;
   const rawBkErr = await store.getMeta(BACKUP_ERROR_META_KEY);
   if (rawBkErr) {

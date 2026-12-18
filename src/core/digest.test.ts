@@ -299,3 +299,31 @@ test('words: admin digest-backfill and golden --digest-weights, from the bus and
     sweep: [{ digest_weight: 0, recallAt10: 0.9, mrr: 0.8 }, { digest_weight: 1.2, recallAt10: 1, mrr: 0.9 }] } }))
     .toContain('digest weight sweep:\n    0     recall@10 0.9, MRR 0.8\n    1.2   recall@10 1, MRR 0.9');
 });
+
+test('when the weight goes live (or back to 0) the core builds related items again, once; at 0 nothing is queued', async () => {
+  const { loadSettings } = await import('./config');
+  const { Core } = await import('../bus/core');
+  const s = await db.open();
+  const t = new Loop();
+  const a = await add(s, 'l1', 'Grandfather and the airship.');
+  const b = await add(s, 'l2', 'The airship gondola at the museum.');
+  await pass(s, worker(s, t, 0), t, isAirship);                                 // backfilled at weight 0
+  const rel = async () => (await s.vectors.related(admin, a.id!)).filter(r => r.how.includes('vector')).map(r => r.id);
+  expect(await rel()).not.toContain(b.id!);
+  const bus = { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() };
+  const open = async (w: number) => {
+    const logs: string[] = [];
+    await Core.open(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', digest_weight: String(w) }) }), bus, m => logs.push(m), s);
+    return logs.filter(l => l.startsWith('digest:'));
+  };
+  const linkReady = async () => (await s.db.query<{ n: number }>(`select count(*)::int n from jobs where step='link' and state='ready'`)).rows[0].n;
+  expect(await open(0)).toEqual([]);                                            // deployed at 0: nothing changes
+  expect(await linkReady()).toBe(0);
+  expect(await open(1.2)).toEqual(['digest: weight 0 -> 1.2; related items of 2 items queued to be built again']);
+  expect(await linkReady()).toBe(2);
+  await pass(s, worker(s, t, 1.2), t);
+  expect(await rel()).toContain(b.id!);                                         // now from the digests
+  expect(await open(1.2)).toEqual([]);                                          // once
+  expect(await open(0)).toEqual(['digest: weight 1.2 -> 0; related items of 2 items queued to be built again']);
+  await s.close();
+});

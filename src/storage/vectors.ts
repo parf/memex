@@ -2,7 +2,7 @@
 // neighbour reads pass the same visibility filter as every item read (H44).
 import type { PGlite } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
-import { filterSql, visibleSql, type ListOptions } from './items.js';
+import { filterSql, visibleSql, requeue, type ListOptions } from './items.js';
 
 export interface Chunk { ord: number; text: string; vector: number[] }
 /** M44 (D66): an item's vector sets. `body`: chunks of title + body; `digest`: one vector of its quintessence. */
@@ -114,6 +114,17 @@ export class Vectors {
     const best = new Map<number, number>();
     for (const n of [...dig, ...body]) best.set(n.id, Math.min(best.get(n.id) ?? 2, n.distance));
     return [...best].map(([id, distance]) => ({ id, distance })).sort((a, b) => a.distance - b.distance || a.id - b.id).slice(0, k);
+  }
+
+  /**
+   * M44: the digest weight changed (set live after the backfill, or back to 0): related items are built again from
+   * the right set. Queues the free link step for every item with a digest; returns how many.
+   */
+  async relinkDigests(q: { query: PGlite['query'] } = this.db): Promise<number> {
+    const r = await q.query<{ id: number }>(`select distinct c.item_id::int id from chunks c join items i on i.id = c.item_id
+      where c.vset = 'digest' and i.archived_at is null and i.noindex is null`);
+    for (const x of r.rows) await requeue(this.db, x.id, 'link');
+    return r.rows.length;
   }
 
   /** M44: the input hash of an item's digest for this model, or null when it has none. */

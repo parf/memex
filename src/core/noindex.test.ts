@@ -68,6 +68,7 @@ async function pass(s: Store, w: Worker, t: Loop, route = 'note', o: { p?: numbe
       if (o.stop?.includes(m.body.step)) { t.sent.push(m); continue; }
       const out = m.body.step === 'triage' ? await runTriage(triageDoors(route, o.p ?? 0.9), m.body.payload)
         : m.body.step === 'decide' ? await runDecide(decideDoors(o.decide ?? '{"as":"document","why":"x"}'), m.body.payload)
+        : m.body.step === 'digest' ? { result: { vector: vec(0.5), embed_model: MODEL, input_hash: m.body.payload.input_hash, text: m.body.payload.digest }, usage: [] }
         : { result: { summary: { title: 'AI title', summary: 'An AI summary.', tags: ['t1'] }, text_model: 'text', embed_model: MODEL, chunks: [{ ord: 0, text: 'chunk', vector: vec(0.5) }] }, usage: [] };
       await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: true, ...out }));
     }

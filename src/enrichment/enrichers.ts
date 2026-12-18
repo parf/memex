@@ -139,7 +139,8 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       return { digest: text, input_hash: hash, embed_model: s.embedModel };
     },
     async apply(ctx, r) {
-      if (r?.skipped || !Array.isArray(r?.vector)) return;
+      if (r?.skipped) return;
+      if (!Array.isArray(r?.vector)) throw new Error('digest: the answer has no vector');
       await ctx.store.vectors.putChunks(ctx.item.id, String(r.embed_model), String(r.input_hash), [{ ord: 0, text: String(r.text ?? ''), vector: checkVector(r.vector) }], 'digest');
       if ((s.digestWeight ?? 0) > 0) await ctx.store.jobs.add(ctx.item.id, 'link');   // related reads the digest only then
     },

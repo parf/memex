@@ -165,6 +165,14 @@ export class Core {
       await this.store.setMeta('tags_normalized', '1');
       this.log(`tags: ${n} items' tags written in one spelling`);
     }
+    // M44: related items read the digest only with a weight above 0; when the weight changes (the CEO sets the
+    // measured one after the backfill, or puts it back to 0) they are built again with it (free, no model call)
+    const linkedWith = Number((await this.store.getMeta('digest_weight_linked')) ?? 0);
+    if (linkedWith !== this.s.digestWeight) {
+      const n = await this.store.vectors.relinkDigests();
+      await this.store.setMeta('digest_weight_linked', String(this.s.digestWeight));
+      this.log(`digest: weight ${linkedWith} -> ${this.s.digestWeight}; related items of ${n} items queued to be built again`);
+    }
     // rank@1 stored an age bonus that never aged out: written again once without it (no model call, updated_at kept)
     const reranked = await this.store.items.rerankStale(importance, RANK_INSTRUCTION);
     if (reranked) this.log(`rank: ${reranked} items' importance written again without the age bonus (${RANK_INSTRUCTION})`);

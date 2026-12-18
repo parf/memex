@@ -391,6 +391,10 @@
       "type": "string",
       "help": "Triage less sure than this (0..1) puts an item in the Unclear folder; default 0.6"
     },
+    "digest_weight": {
+      "type": "string",
+      "help": "How much an item's digest vector (title, summary, tags, accepted IDEAs) counts beside its text in search and related items; 0 = the text alone (default). Set from a measured golden search sweep"
+    },
     "junk_days": {
       "type": "int",
       "help": "Days before Junk (route ignore) is purged, unless starred; default 30"

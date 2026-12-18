@@ -1116,8 +1116,8 @@ async function insertOriginal(q: Q, itemId: number, hash: string, o: NewItem['or
 export async function queueDigest(q: Q, ids: number[]): Promise<number> {
   if (!ids.length) return 0;
   const r = await q.query<{ id: number }>(
-    `select id::int id from items where id = any($1::bigint[]) and noindex is null and coalesce(route, 'content') not in ('ignore','unclear')
-       and coalesce(extra #>> '{enrich,summarize,summary}', '') <> ''`, [ids]);
+    `select id::int id from items i where i.id = any($1::bigint[]) and ${indexableSql('i')} and coalesce(i.route, 'content') not in ('ignore','unclear')
+       and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''`, [ids]);
   for (const x of r.rows) await requeue(q, x.id, 'digest');
   return r.rows.length;
 }
