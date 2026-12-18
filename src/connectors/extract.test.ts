@@ -184,6 +184,53 @@ test('M46 Step 2: valid extract accepted; planted sentence, cut output, or dropp
   expect(vDrop.reason).toContain('dropped too much');
 });
 
+test('M46 verifyExtract hardening: template-heavy paragraph coverage (40 -> 8 refused, 40 -> 40 accepted), order check, and max 3 unmatched lines cap', () => {
+  // 1. Reviewer's attack: 40 template-heavy paragraphs sharing most words, cut to 8 (20%) -> refused; full 40 -> accepted
+  const templateParas = Array.from({ length: 40 }, (_, i) =>
+    `Item ${i + 1} in the annual hardware catalog weighs 5 kg and ships worldwide with a standard warranty.`,
+  );
+  const fullDoc = templateParas.join('\n\n');
+  const cut8 = templateParas.slice(0, 8).join('\n\n');
+  const resCut = verifyExtract(fullDoc, fullDoc, cut8, { clearArticle: true });
+  expect(resCut.ok).toBe(false);
+  expect(resCut.reason).toContain('dropped too much');
+  expect(resCut.keptRatio).toBeLessThan(0.5);
+
+  const resFull = verifyExtract(fullDoc, fullDoc, fullDoc, { clearArticle: true });
+  expect(resFull.ok).toBe(true);
+  expect(resFull.keptRatio).toBe(1);
+
+  // 2. Reordered extract -> refused (longest non-decreasing run < 0.9 of matched lines)
+  const orderedLines = Array.from({ length: 12 }, (_, i) =>
+    `Section ${i + 1}: distinct factual statement number ${i + 100} about storage engines and indexing.`,
+  );
+  const orderedDoc = orderedLines.join('\n\n');
+  const reorderedDoc = [...orderedLines.slice(6), ...orderedLines.slice(0, 6)].join('\n\n');
+  const resReordered = verifyExtract(orderedDoc, orderedDoc, reorderedDoc, { clearArticle: true });
+  expect(resReordered.ok).toBe(false);
+  expect(resReordered.reason).toContain('reordered');
+  expect(resReordered.orderRatio).toBeLessThan(0.9);
+
+  // 3. Long page (100 lines) with 4 planted lines -> 96/100 = 96% >= 95%, yet refused by absolute cap (> 3 unmatched)
+  const longLines = Array.from({ length: 100 }, (_, i) =>
+    `Paragraph ${i + 1} explains benchmark measurement ${i + 1000} recorded on the test cluster.`,
+  );
+  const longDoc = longLines.join('\n\n');
+  const planted4 = [
+    ...longLines.slice(0, 25),
+    'Planted fabricated sentence one about lunar cheese reserves.',
+    ...longLines.slice(25, 50),
+    'Planted fabricated sentence two about subterranean dolphins.',
+    ...longLines.slice(50, 75),
+    'Planted fabricated sentence three about time-traveling toasters.',
+    ...longLines.slice(75),
+    'Planted fabricated sentence four about invisible volcanoes.',
+  ].join('\n\n');
+  const resPlanted4 = verifyExtract(longDoc, longDoc, planted4, { clearArticle: true });
+  expect(resPlanted4.ok).toBe(false);
+  expect(resPlanted4.reason).toContain('unmatched line cap');
+});
+
 test('M46 #fetch main:true vs main:false/absent: busDoors sends main:true+meta:true and Step 1 handles each case', async () => {
   const sentReqs: any[] = [];
   const makeBus = (replyBody: Record<string, unknown>) => ({

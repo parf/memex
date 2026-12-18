@@ -329,34 +329,90 @@ function wordRatio(source: string, kept: string): number {
 const URL_RE = /https?:\/\/[^\s<>()"'\]\[`]+/gi;
 const normUrl = (u: string) => u.replace(/[.,;:!?)\]]+$/, '').replace(/\/+$/, '').toLowerCase();
 
+export const MAX_UNMATCHED_LINES = 3;
+const MIN_ORDER_RATIO = 0.9;
+const MIN_PARAGRAPH_WORDS = 8;
+const MIN_PARAGRAPH_WORD_MATCH = 0.6;
+
+/** Length of the longest non-decreasing subsequence (for checking line order). */
+function longestNonDecreasing(nums: number[]): number {
+  const tails: number[] = [];
+  for (const x of nums) {
+    let lo = 0, hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tails[mid] <= x) lo = mid + 1;
+      else hi = mid;
+    }
+    tails[lo] = x;
+  }
+  return tails.length;
+}
+
+/**
+ * Paragraph coverage of Step 1's article: split into paragraphs (>= 8 words); a paragraph counts as
+ * kept when >= 0.6 of its distinct words appear in the remaining word multiset of the output
+ * (consuming one occurrence per matched word so a short repeated template cannot satisfy all
+ * dropped paragraphs).
+ */
+function paragraphCoverage(step1Markdown: string, modelOutput: string): { kept: number; total: number; ratio: number } {
+  const paras = step1Markdown
+    .replace(/\r\n?/g, '\n')
+    .split(/\n{2,}/)
+    .map(p => wordsOf(p))
+    .filter(ws => ws.length >= MIN_PARAGRAPH_WORDS);
+  if (!paras.length) return { kept: 0, total: 0, ratio: 1 };
+  const rem = new Map<string, number>();
+  for (const w of wordsOf(modelOutput)) rem.set(w, (rem.get(w) ?? 0) + 1);
+  let kept = 0;
+  for (const ws of paras) {
+    const distinct = [...new Set(ws)];
+    const matched = distinct.filter(w => (rem.get(w) ?? 0) > 0);
+    if (matched.length / distinct.length >= MIN_PARAGRAPH_WORD_MATCH) {
+      kept++;
+      for (const w of matched) rem.set(w, rem.get(w)! - 1);
+    }
+  }
+  return { kept, total: paras.length, ratio: Number((kept / paras.length).toFixed(4)) };
+}
+
 export interface VerifyResult {
   ok: boolean;
   reason?: string;
   matchedRatio: number;
   keptRatio: number;
+  orderRatio: number;
 }
 
 /**
  * Code verification of Step 2 model output (M46 / D69):
- * 1. Nearly every non-empty output line (>= minLineRatio, default 0.95) after whitespace and
- *    Markdown normalisation must appear in the input text, and any URL must appear in the input.
- * 2. When Step 1 found a clear article block, the output must keep most of its words (>= 0.50).
+ * 1. Line grounding: >= minLineRatio (default 0.95) of non-empty output lines must appear in the
+ *    input text, with an absolute cap of at most 3 unmatched lines regardless of page length, and
+ *    every URL must appear in the input.
+ * 2. Order: matched output lines' positions in the input must be mostly in order
+ *    (longest non-decreasing subsequence >= 0.9 of matched lines).
+ * 3. Paragraph coverage: when Step 1 has article paragraphs (>= 8 words) and a clear article block,
+ *    at least minParagraphRatio (default 0.5) of paragraphs must be kept (>= 0.6 distinct words).
  */
 export function verifyExtract(
   rawText: string,
   step1Markdown: string,
   modelOutput: string,
-  opts: { minLineRatio?: number; clearArticle?: boolean } = {},
+  opts: { minLineRatio?: number; minParagraphRatio?: number; clearArticle?: boolean } = {},
 ): VerifyResult {
   const minLineRatio = opts.minLineRatio ?? 0.95;
+  const minParagraphRatio = opts.minParagraphRatio ?? 0.5;
   const trimmed = modelOutput.trim();
-  if (!trimmed) return { ok: false, reason: 'empty extract answer', matchedRatio: 0, keptRatio: 0 };
+  if (!trimmed) return { ok: false, reason: 'empty extract answer', matchedRatio: 0, keptRatio: 0, orderRatio: 0 };
 
-  const corpus = `${normForMatch(rawText)} ${normForMatch(step1Markdown)}`;
+  const primaryCorpus = normForMatch(step1Markdown);
+  const rawCorpus = normForMatch(rawText);
   const rawLower = `${rawText}\n${step1Markdown}`.toLowerCase();
 
   let total = 0;
   let matched = 0;
+  let lastPos = 0;
+  const positions: number[] = [];
   let inFence = false;
   for (const rawLine of trimmed.replace(/\r\n?/g, '\n').split('\n')) {
     const l = rawLine.trim();
@@ -370,35 +426,69 @@ export function verifyExtract(
     if (!norm && !urls.length) continue;
 
     total++;
-    const textOk = !norm || corpus.includes(norm);
     const urlsOk = urls.every(u => rawLower.includes(u));
-    if (textOk && urlsOk) matched++;
+    let pos = -1;
+    if (!norm) {
+      pos = lastPos;
+    } else {
+      pos = primaryCorpus.indexOf(norm, lastPos);
+      if (pos === -1) pos = primaryCorpus.indexOf(norm);
+      if (pos === -1) {
+        const rp = rawCorpus.indexOf(norm);
+        if (rp !== -1) pos = rp;
+      }
+    }
+    if (pos !== -1 && urlsOk) {
+      matched++;
+      positions.push(pos);
+      if (pos >= lastPos) lastPos = pos;
+    }
   }
 
-  const matchedRatio = total > 0 ? matched / total : 0;
-  const step1Words = wordsOf(step1Markdown);
-  const outWordSet = new Set(wordsOf(trimmed));
-  const keptCount = step1Words.filter(w => outWordSet.has(w)).length;
-  const keptRatio = step1Words.length > 0 ? Number((keptCount / step1Words.length).toFixed(4)) : 1;
+  const matchedRatio = total > 0 ? Number((matched / total).toFixed(4)) : 0;
+  const unmatched = total - matched;
+  const orderRatio = positions.length >= 3 ? Number((longestNonDecreasing(positions) / positions.length).toFixed(4)) : 1;
+  const para = paragraphCoverage(step1Markdown, trimmed);
+  const keptRatio = para.total > 0 ? para.ratio : wordRatio(step1Markdown, trimmed);
 
-  if (total === 0) return { ok: false, reason: 'extract answer had no content lines', matchedRatio: 0, keptRatio: 0 };
+  if (total === 0) return { ok: false, reason: 'extract answer had no content lines', matchedRatio: 0, keptRatio: 0, orderRatio: 0 };
+  if (unmatched > MAX_UNMATCHED_LINES) {
+    return {
+      ok: false,
+      reason: `extract exceeded unmatched line cap (${unmatched} unmatched lines, max ${MAX_UNMATCHED_LINES})`,
+      matchedRatio,
+      keptRatio,
+      orderRatio,
+    };
+  }
   if (matchedRatio < minLineRatio) {
     return {
       ok: false,
       reason: `extract failed grounding check (${matched}/${total} lines matched, need >= ${Math.round(minLineRatio * 100)}%)`,
-      matchedRatio: Number(matchedRatio.toFixed(4)),
+      matchedRatio,
       keptRatio,
+      orderRatio,
     };
   }
-  if (opts.clearArticle && step1Words.length >= 40 && keptRatio < 0.5) {
+  if (positions.length >= 3 && orderRatio < MIN_ORDER_RATIO) {
     return {
       ok: false,
-      reason: `extract dropped too much of the article (kept ${Math.round(keptRatio * 100)}% of words)`,
-      matchedRatio: Number(matchedRatio.toFixed(4)),
+      reason: `extract reordered content (order ratio ${Math.round(orderRatio * 100)}%, need >= ${Math.round(MIN_ORDER_RATIO * 100)}%)`,
+      matchedRatio,
       keptRatio,
+      orderRatio,
     };
   }
-  return { ok: true, matchedRatio: Number(matchedRatio.toFixed(4)), keptRatio };
+  if (opts.clearArticle && para.total > 0 && para.ratio < minParagraphRatio) {
+    return {
+      ok: false,
+      reason: `extract dropped too much of the article (kept ${para.kept}/${para.total} paragraphs, need >= ${Math.round(minParagraphRatio * 100)}%)`,
+      matchedRatio,
+      keptRatio,
+      orderRatio,
+    };
+  }
+  return { ok: true, matchedRatio, keptRatio, orderRatio };
 }
 
 // ---- Unified extractMain(input, url, opts?) ----
@@ -417,6 +507,7 @@ export interface ExtractOptions {
   fetchMain?: boolean;
   callModel?: ExtractModelCall;
   minLineRatio?: number;
+  minParagraphRatio?: number;
   instruction?: Instruction;
 }
 
@@ -470,6 +561,7 @@ export async function extractMain(input: string, url: string, opts: ExtractOptio
   }
   const v = verifyExtract(s1.rawText, s1.markdown, out.text, {
     minLineRatio: opts.minLineRatio,
+    minParagraphRatio: opts.minParagraphRatio,
     clearArticle: s1.clear_article,
   });
   if (!v.ok) {
@@ -517,10 +609,12 @@ export interface ExtractStepOptions {
   enrichExecutor: string;
   model: string;
   minLineRatio?: number;
+  minParagraphRatio?: number;
 }
 
 export function extractStep(o: ExtractStepOptions): StepSpec {
   const minLineRatio = o.minLineRatio ?? 0.95;
+  const minParagraphRatio = o.minParagraphRatio ?? 0.5;
   return {
     name: 'extract',
     paid: true,
@@ -565,6 +659,7 @@ export function extractStep(o: ExtractStepOptions): StepSpec {
       const s1 = await extractStep1(rawText, url, { contentType, fetchMain });
       const v = verifyExtract(s1.rawText, s1.markdown, String(r?.text ?? ''), {
         minLineRatio,
+        minParagraphRatio,
         clearArticle: s1.clear_article,
       });
       if (!v.ok) {

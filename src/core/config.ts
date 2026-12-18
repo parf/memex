@@ -41,6 +41,7 @@ export interface Settings {
   textModel: string;       // summaries and link reports
   extractModel: string;    // M46: cheap model for extracting main content of fetched pages (D69)
   extractMinLineRatio: number; // M46: fraction of non-empty output lines that must appear in the input (default 0.95)
+  extractMinParagraphRatio: number; // M46: fraction of step 1 article paragraphs that must be kept (default 0.5)
   embedModel: string;      // vectors (H41: every vector is tagged with it)
   backupDir: string;       // where daily backups go (core only); empty = no backups
   backupKeep: number;
@@ -141,6 +142,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     textModel: str('text_model', 'openai/gpt-6-luna'),
     extractModel: str('extract_model', str('text_model', 'openai/gpt-6-luna')),
     extractMinLineRatio: Math.min(1, Math.max(0.5, num('extract_min_line_ratio', 0.95))),
+    extractMinParagraphRatio: Math.min(1, Math.max(0.1, num('extract_min_paragraph_ratio', 0.5))),
     embedModel: str('embed_model', 'openai/text-embedding-3-small'),
     backupDir: str('backup_dir', work ? `${work}/backups` : ''),
     backupKeep: num('backup_keep', 7),

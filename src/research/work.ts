@@ -428,7 +428,7 @@ export interface RealPayload {
   languages?: string[];
   instructions: { plan: Instr; search: Instr; gap: Instr; write: Instr; pick?: Instr };
   /** M46: optional cheap-model extraction for fetched public pages, counted inside budgetUsd & writeReserveUsd */
-  extract?: { model: string; instruction: Instr; minLineRatio?: number; estimateUsd?: number };
+  extract?: { model: string; instruction: Instr; minLineRatio?: number; minParagraphRatio?: number; estimateUsd?: number };
 }
 
 
@@ -479,6 +479,7 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
               contentType: pg.content_type,
               fetchMain: pg.main === true,
               minLineRatio: p.extract.minLineRatio,
+              minParagraphRatio: p.extract.minParagraphRatio,
               instruction: p.extract.instruction,
               callModel: async req => {
                 const cr = await call('extract', p.extract!.model, p.extract!.instruction, req.user, req.maxTokens, 180_000);
