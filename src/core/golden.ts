@@ -211,7 +211,7 @@ export function sweepWeights(v: unknown): number[] {
  * share) and `/ab` (only title and summary hits count); `a:b:d:or` is the same as `a:b:d/or=x`.
  */
 export function sweepKeyword(v: unknown): KeywordWeights[] {
-  const bad = () => new Error('kw_weights: 1 to 12 entries, each 0 or a:b:d (0 to 1 each), with /or=x, /strict, /rrf=x, /ab, /exact, /tail=x, /tie after it, e.g. 0,1:0.4:0.1/exact/tail=0.25,1:0.4:0.1/or=0.25/strict/tie');
+  const bad = () => new Error('kw_weights: 1 to 12 entries, each 0 or a:b:d (0 to 1 each), with /or=x, /strict, /orvec=x, /orcap=x, /rrf=x, /ab, /exact, /tail=x, /tie after it, e.g. 0,1:0.4:0.1/exact/tail=0.25,1:0.4:0.1/or=0.25/strict/orvec=0.5/tie');
   const list = (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(x => String(x).trim()).filter(Boolean);
   if (!list.length || list.length > 12) throw bad();
   const unit = (s: string) => { const n = Number(s); if (s.trim() === '' || !Number.isFinite(n) || n < 0 || n > 1) throw bad(); return n; };
@@ -230,6 +230,7 @@ export function sweepKeyword(v: unknown): KeywordWeights[] {
       else if (name === 'or' && val !== undefined) { const n = unit(val); if (n) k.or = n; else delete k.or; }
       else if (name === 'rrf' && val !== undefined) { const n = unit(val); if (n !== 1) k.rrf = n; }
       else if (name === 'tail' && val !== undefined) { const n = unit(val); if (n !== 1) k.tail = n; }
+      else if ((name === 'orvec' || name === 'orcap') && val !== undefined) { const n = unit(val); if (n) k[name] = n; else delete k[name]; }
       else if ((name === 'exact' || name === 'strict' || name === 'tie') && (val === undefined || val === '1')) k[name] = true;
       else throw bad();
     }
@@ -241,6 +242,7 @@ export function sweepKeyword(v: unknown): KeywordWeights[] {
 export const keywordLabel = (k: KeywordWeights) =>
   (keywordForms(k) ? `${k.a}:${k.b}:${k.d}` : 'old')
   + (keywordForms(k) && k.or ? `/or=${k.or}` : '') + (keywordForms(k) && k.or && k.strict ? '/strict' : '')
+  + (keywordForms(k) && k.or && k.orvec ? `/orvec=${k.orvec}` : '') + (keywordForms(k) && k.or && k.orcap ? `/orcap=${k.orcap}` : '')
   + (k.rrf !== undefined && k.rrf !== 1 ? `/rrf=${k.rrf}` : '') + (keywordForms(k) && k.ab ? '/ab' : '')
   + (keywordForms(k) && k.exact ? '/exact' : '') + (keywordForms(k) && k.exact && k.tail !== undefined && k.tail !== 1 ? `/tail=${k.tail}` : '')
   + (k.tie ? '/tie' : '');

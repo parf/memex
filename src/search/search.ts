@@ -49,7 +49,7 @@ export function hnScore(createdAt: string, tally?: Pick<Tally, 'up' | 'down'>, n
 }
 
 /** M47 tune: why a hit ranks where it does (golden --explain): each half's rank and its RRF share, the stored signals. */
-export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number; ab?: boolean; counted?: boolean; exact?: boolean } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number }
+export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number; ab?: boolean; counted?: boolean; exact?: boolean } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number; capped?: boolean }
 export interface Hit {
   why?: HitWhy;
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; source_title?: string | null; created_at: string;
@@ -153,10 +153,8 @@ export async function searchWithReason(
   const poolLimit = Math.min((offset + limit) * 3, 500);
   // Query archived items too (strictly inside visibleSql) when the viewer may see them so hidden.archived is exact.
   const pool = { ...o, includeArchived: !o.ignoreVotes && canSeeArchived, limit: poolLimit, offset: 0 };
-  const kwW = w.kwWeights ?? store.items.keyword;
-  const kw = await store.items.searchText(p, q, pool, kwW);
-  // M47 tune: the keyword list's RRF share (rrf) and, with ab, only hits in the title, AI title, summary or tags count
-  const kwShare = w.keyword * (Number.isFinite(kwW.rrf) ? Math.min(Math.max(kwW.rrf!, 0), 1) : 1);
+  let kwW = w.kwWeights ?? store.items.keyword;
+  // the vector list first (M47 round 3: how sure the vector's best is decides whether the OR fallback runs)
   let vec: { id: number; distance: number; chunk: string }[] = [];
   let wordsOnly: WordsOnlyReason | undefined;
   if (!embed) {
@@ -170,6 +168,13 @@ export async function searchWithReason(
       wordsOnly = reported ?? 'the model call failed';
     }
   }
+  // M47 round 3, orvec: a confident vector answer (its best at most orvec away) needs no OR fallback beside it
+  const sure = (x: number | undefined) => Number.isFinite(x) && x! > 0 && vec.length > 0 && vec[0].distance <= x!;
+  const orSkipped = (kwW.or ?? 0) > 0 && sure(kwW.orvec);
+  if (orSkipped) kwW = { ...kwW, or: 0 };
+  const kw = await store.items.searchText(p, q, pool, kwW);
+  // M47 tune: the keyword list's RRF share (rrf) and, with ab, only hits in the title, AI title, summary or tags count
+  const kwShare = w.keyword * (Number.isFinite(kwW.rrf) ? Math.min(Math.max(kwW.rrf!, 0), 1) : 1);
   const scores = new Map<number, { score: number; via: string[]; snippet: string; why: HitWhy }>();
   // a hit's rank is its place in the whole keyword list (an uncounted ab hit keeps its place: none moves up into it);
   // the tail (hits the exact words did not find) counts at its share; an OR-fallback hit at the share of words it has
@@ -220,6 +225,14 @@ export async function searchWithReason(
     const hit = toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), o.ignoreVotes ? null : tally, sourceTitles, rJobs.get(id));
     if (o.explain) hit.why = { ...s.why, signals: Math.round((score - s.score) * 1e6) / 1e6 };
     hits.push(hit);
+  }
+  // M47 round 3, orcap: with a confident vector best (at most orcap away), no OR-fallback hit ranks above it
+  if ((kwW.or ?? 0) > 0 && sure(kwW.orcap)) {
+    const top = hits.find(h => h.id === vec[0].id);
+    if (top) for (const h of hits) if (kw.find(r => r.id === h.id)?.share !== undefined && h.score >= top.score) {
+      h.score = Math.round((top.score - 1e-6) * 1e6) / 1e6;
+      if (h.why) h.why.capped = true;
+    }
   }
   if (o.order === 'newest') {
     hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.id - a.id);
