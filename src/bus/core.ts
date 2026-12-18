@@ -36,8 +36,10 @@ import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from 
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
+import { parseChatCommand, needsPrivateChat, needsAuth, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
+import { search as searchItems, feed as feedItems } from '../search/search.js';
 
 function chatFromDelivery(d: Delivery): ChatExtra | null {
   try {
@@ -384,6 +386,11 @@ export class Core {
       return kind === 'folder' ? 'error: no folder source for this sender' : null;
     }
     const d: Delivery = { body: m.body, from: m.from, topic: m.topic, tag: m.tag, messageId: m.message_id };
+    // M45: chat commands intercepted before ingest
+    if (kind === 'chat') {
+      const handled = await this.chatCommand(src, d);
+      if (handled) return null;
+    }
     let rs;
     try {
       // FileScan is told ok only once every arrival is stored; a failure is answered as one, and it calls again (H29)
@@ -419,7 +426,8 @@ export class Core {
     const hasEnrich = row?.external_models ?? false;
     for (const r of rs) {
       if (r.status === 'refused' && r.id === null) {
-        if (mode === 'all') await this.chatReply(src, chat, notSavedText(r.reason ?? 'refused'));
+        const helpUrl = this.s.chatHelpUrl || `${this.s.webUrl}/chat-commands`;
+        if (mode === 'all') await this.chatReply(src, chat, notSavedCommandText(r.reason ?? 'refused', helpUrl));
         continue;
       }
       if (r.id === null) continue;
@@ -521,6 +529,19 @@ export class Core {
       return;
     }
 
+    // M45: triage classified the item as junk → reply with reason + commands URL
+    if (step === 'triage' && item.route === 'ignore') {
+      const mk = messageKey(chat);
+      const rs1 = replies[mk];
+      if (rs1?.pending && !rs1.not_saved && replyCount(rs1) < 2) {
+        const helpUrl = this.s.chatHelpUrl || `${this.s.webUrl}/chat-commands`;
+        await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, not_saved: true } } });
+        const triageLabel = (extra.triage as Record<string, unknown>)?.label ?? 'junk';
+        await this.chatReply(item.source, chat, notSavedCommandText(String(triageLabel), helpUrl));
+      }
+      return;
+    }
+
     // enrich or triage: send pending Saved replies if no more enrichment jobs remain
     if (step !== 'enrich' && step !== 'triage') return;
     const jobs = await this.store.jobs.ofItem(itemId);
@@ -544,6 +565,72 @@ export class Core {
     const body = replyBody(chat, text);
     try { await this.bus.send(agent, body, { topic: 'memex-reply' }); }
     catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
+  }
+
+  // ---- chat commands (M45, D67) ----
+
+  private async chatCommand(src: string, d: Delivery): Promise<boolean> {
+    let m: any;
+    try { m = JSON.parse(d.body); } catch { return false; }
+    const text = String(m.text ?? '').trim();
+    const cmd = parseChatCommand(text);
+    if (!cmd) return false;
+    const chat = chatFromDelivery(d);
+    if (!chat) return false;
+    const row = await this.store.sources.get(src);
+    const { mode, authors } = this.chatSourceSettings(row);
+    if (mode === 'off') return false;
+    const isOwnerChat = mode === 'all';
+    const authorAllowed = authors.length === 0 ? isOwnerChat : authors.includes(chat.author || '');
+    if (!authorAllowed) return false;
+    const helpUrl = this.s.chatHelpUrl || `${this.s.webUrl}/chat-commands`;
+    if (needsPrivateChat(cmd.kind) && !isOwnerChat) {
+      await this.chatReply(src, chat, privateChatText());
+      await this.store.usage.couldNotIngest(src, null, `command:${cmd.kind}:private`, d.messageId);
+      return true;
+    }
+    if (needsAuth(cmd.kind) && !isOwnerChat) {
+      await this.chatReply(src, chat, privateChatText());
+      await this.store.usage.couldNotIngest(src, null, `command:${cmd.kind}:auth`, d.messageId);
+      return true;
+    }
+    const owner = row?.owner ?? this.s.owner;
+    const p = adminPrincipal(owner);
+    let reply: string;
+    switch (cmd.kind) {
+      case 'help':
+        reply = helpText(helpUrl);
+        break;
+      case 'note':
+        return false;
+      case 'status': {
+        const [budget, savedToday, jobCounts] = await Promise.all([
+          this.budget.state(), this.store.items.countToday(p), this.store.jobs.counts(),
+        ]);
+        reply = statusText({ spent: budget.spent_today_usd, limit: budget.daily_limit_usd, left: budget.left_usd, running: jobCounts.running, savedToday });
+        break;
+      }
+      case 'recent': {
+        const n = Math.min(Math.max(1, parseInt(cmd.args, 10) || 10), 20);
+        const hits = await feedItems(this.store, p, { limit: n });
+        reply = recentText(hits.map(h => ({ id: h.id, title: h.title })), this.s.webUrl);
+        break;
+      }
+      case 'search': {
+        if (!cmd.args) { reply = 'Usage: search <query>'; break; }
+        const hits = await searchItems(this.store, p, cmd.args, { limit: 5 }, this.embedQuery);
+        reply = searchResultText(
+          hits.map(h => ({ id: h.id, title: h.title, summary: h.snippet, starred: h.starred ?? false, vote: h.vote === 'up' ? 1 : h.vote === 'down' ? -1 : 0 })),
+          0, hits.length >= 5 ? 999 : hits.length, this.s.webUrl, cmd.args,
+        );
+        break;
+      }
+      default:
+        reply = `Command "${cmd.kind}" is not yet implemented.`;
+    }
+    await this.chatReply(src, chat, reply);
+    await this.store.usage.couldNotIngest(src, null, `command:${cmd.kind}`, d.messageId);
+    return true;
   }
 
   /** Whether a sender is the chat agent memex asks the owner through (either local spelling). */

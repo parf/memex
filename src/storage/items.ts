@@ -326,6 +326,12 @@ export class Items {
     return r.rows[0].n;
   }
 
+  async countToday(p: Principal): Promise<number> {
+    const params: unknown[] = [];
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from items i where ${filterSql(p, {}, params)} and i.created_at >= current_date`, params);
+    return r.rows[0].n;
+  }
+
   /**
    * Visibility-filtered item counts per source, category (+ uncategorized), kind, route, and total.
    * Each facet dimension applies all OTHER active filters plus optional keyword query `q`.
