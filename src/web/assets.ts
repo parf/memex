@@ -1117,6 +1117,12 @@ header.navbar .mmx-tip[data-tip]::after,
   color: var(--tblr-secondary);
   font-size: 0.8125rem;
 }
+.mmx-chat-loading {
+  padding: 0.5rem 0.75rem;
+  color: var(--tblr-secondary);
+  font-size: 0.8125rem;
+  font-style: italic;
+}
 .mmx-chat-related a {
   display: block;
   padding: 0.125rem 0;
@@ -2273,14 +2279,16 @@ const CHAT_PANEL_JS = `(function () {
         cost.textContent = '$' + Number(t.cost_usd).toFixed(4);
         bubble.appendChild(cost);
       }
-      var acts = document.createElement('div');
-      acts.className = 'mmx-chat-turn-actions';
-      var saveBtn = document.createElement('button');
-      saveBtn.className = 'btn btn-sm btn-outline-secondary';
-      saveBtn.textContent = 'Save as note';
-      saveBtn.addEventListener('click', function () { saveTurn(t.id); });
-      acts.appendChild(saveBtn);
-      bubble.appendChild(acts);
+      if (!t.items || !t.items.length) {
+        var acts = document.createElement('div');
+        acts.className = 'mmx-chat-turn-actions';
+        var saveBtn = document.createElement('button');
+        saveBtn.className = 'btn btn-sm btn-outline-secondary';
+        saveBtn.textContent = 'Save as note';
+        saveBtn.addEventListener('click', function () { saveTurn(t.id); });
+        acts.appendChild(saveBtn);
+        bubble.appendChild(acts);
+      }
     }
     div.appendChild(bubble);
     return div;
@@ -2309,12 +2317,23 @@ const CHAT_PANEL_JS = `(function () {
     scrollBottom();
   }
 
+  var loadingEl = null;
   function setLoading(v) {
     loading = v;
     if (sendBtn) sendBtn.disabled = v;
     if (input) input.disabled = v;
     var btns = actionsRow ? actionsRow.querySelectorAll('button') : [];
     for (var i = 0; i < btns.length; i++) btns[i].disabled = v;
+    if (v && !loadingEl && history) {
+      loadingEl = document.createElement('div');
+      loadingEl.className = 'mmx-chat-loading';
+      loadingEl.textContent = 'Thinking…';
+      history.appendChild(loadingEl);
+      scrollBottom();
+    } else if (!v && loadingEl) {
+      loadingEl.remove();
+      loadingEl = null;
+    }
   }
 
   function sendMessage(text, action) {
