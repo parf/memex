@@ -45,7 +45,56 @@ type Notice =
   | { kind: 'info-html'; html: string }
   | { kind: 'error-html'; html: string };
 
-const CSP = "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const CSP = "default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+const WEBMCP_OPS = new Set(['search', 'get', 'add', 'link', 'research', 'rewrite']);
+const WEBMCP_PAID = new Set(['research', 'rewrite']);
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+}
+function webmcpArgs(op: string, raw: Record<string, unknown>): Record<string, unknown> {
+  switch (op) {
+    case 'search': return { q: String(raw.q ?? raw.query ?? ''), limit: Math.min(Math.max(1, Number(raw.limit) || 5), 20) };
+    case 'get': return { id: Number(raw.id) };
+    case 'add': return { text: String(raw.text ?? ''), ...(raw.title ? { title: String(raw.title) } : {}), research: false, deep: false };
+    case 'link': return { url: String(raw.url ?? ''), research: false, deep: false, ...(raw.note ? { note: String(raw.note) } : {}) };
+    case 'research': return { id: Number(raw.id), deep: !!raw.deep };
+    case 'rewrite': return { id: Number(raw.id) };
+    default: return {};
+  }
+}
+function webmcpPick(d: Record<string, unknown>, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (d[k] !== undefined) out[k] = d[k];
+  return out;
+}
+function webmcpOutput(op: string, data: unknown): unknown {
+  if (!data || typeof data !== 'object') return data;
+  if (Array.isArray(data)) {
+    const keys = ['id', 'title', 'snippet', 'url', 'kind', 'category', 'score'];
+    return data.map(h => webmcpPick(h as Record<string, unknown>, keys));
+  }
+  const d = data as Record<string, unknown>;
+  switch (op) {
+    case 'get': return webmcpPick(d, ['id', 'title', 'body', 'url', 'kind', 'category', 'source', 'source_title', 'created_at', 'references']);
+    case 'add': case 'link': return webmcpPick(d, ['id', 'title', 'status']);
+    case 'rewrite': return webmcpPick(d, ['id', 'rewrite_id', 'state', 'job']);
+    case 'research': return webmcpPick(d, ['id', 'status', 'job']);
+    default: return d;
+  }
+}
+const confirmTokens = new Map<string, { sid: string; op: string; args: Record<string, unknown>; ts: number }>();
+function mintConfirmToken(sid: string, op: string, args: Record<string, unknown>): string {
+  const tok = randomBytes(16).toString('hex');
+  confirmTokens.set(tok, { sid, op, args, ts: Date.now() });
+  if (confirmTokens.size > 500) { const it = confirmTokens.keys().next(); if (!it.done) confirmTokens.delete(it.value); }
+  return tok;
+}
+function redeemConfirmToken(tok: string, sid: string): { op: string; args: Record<string, unknown> } | null {
+  const c = confirmTokens.get(tok);
+  if (!c || c.sid !== sid || Date.now() - c.ts > 5 * 60_000) { confirmTokens.delete(tok); return null; }
+  confirmTokens.delete(tok);
+  return { op: c.op, args: c.args };
+}
 
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
@@ -85,6 +134,7 @@ declare const __MEMEX_GIT_SHA__: string | undefined;
 declare const __MEMEX_DOCS_URL__: string | undefined;
 
 let cachedPkg: { version?: string; homepage?: string; repository?: string | { url?: string } } | null | undefined;
+let webmcpHead = '';
 function readPkgMeta() {
   if (cachedPkg !== undefined) return cachedPkg;
   try {
@@ -121,7 +171,8 @@ export function memexVersion(): string {
 
 export interface WebUiMeta { version?: string; hostname?: string;
   /** where sessions are kept across restarts (the web agent's work directory); empty: memory only */
-  sessionsFile?: string; log?: (m: string) => void; now?: () => number }
+  sessionsFile?: string; log?: (m: string) => void; now?: () => number;
+  webmcp?: boolean; webmcpTrialToken?: string }
 
 export class WebUi {
   private readonly sessions: Sessions;
@@ -133,12 +184,19 @@ export class WebUi {
   private readonly names: LocalNames;
   private readonly version: string;
   private readonly host: string;
+  private readonly webmcp: boolean;
+  private readonly webmcpTrialToken: string;
   /** `localRealm`: the bus realm memex runs in, for telling local names from another realm's (M27). */
   constructor(private relay: Relay, private secureCookie = false, localRealm = '', meta: WebUiMeta = {}) {
     this.names = new LocalNames(localRealm);
     this.version = meta.version ?? memexVersion();
     this.host = meta.hostname ?? osHostname();
     this.sessions = new Sessions(meta.sessionsFile ?? '', meta.now ?? Date.now, meta.log ?? (() => {}));
+    this.webmcp = meta.webmcp ?? false;
+    this.webmcpTrialToken = meta.webmcpTrialToken ?? '';
+    webmcpHead = this.webmcp
+      ? `<script src="${assetUrl('webmcp.js')}" defer></script>${this.webmcpTrialToken ? `<meta http-equiv="origin-trial" content="${esc(this.webmcpTrialToken)}">` : ''}`
+      : '';
   }
 
   readonly handle = async (req: Request, url: URL): Promise<Response | null> => {
@@ -157,7 +215,10 @@ export class WebUi {
     if (path === '/login') return req.method === 'POST' ? this.login(req, theme) : authPage('Sign in', loginForm(), 200, { version: this.version, hostname: this.host, theme });
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
-    if (!s) return redirect('/login');
+    if (!s) {
+      if (path === '/webmcp') return jsonResponse(401, { ok: false, error: 'denied', message: 'not authenticated' });
+      return redirect('/login');
+    }
     const noticeKey = sha256(sid!);
     // the relay checks the token on every request: a refused (revoked) token ends its sessions
     const call = async (op: string, args: Record<string, unknown> = {}) => {
@@ -205,6 +266,11 @@ export class WebUi {
         ...extraOpts,
       });
     const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
+
+    // M49: session-authenticated JSON API for WebMCP tools
+    if (req.method === 'POST' && path === '/webmcp') {
+      return this.handleWebMCP(req, sid!, call);
+    }
 
     if (req.method === 'POST') {
       const fd = await req.formData().catch(() => null);
@@ -1328,6 +1394,51 @@ export class WebUi {
     }
     return null;
   };
+
+  private async handleWebMCP(req: Request, sid: string, call: (op: string, args?: Record<string, unknown>) => Promise<ApiResult>): Promise<Response> {
+    if (!this.webmcp) return jsonResponse(403, { ok: false, error: 'disabled', message: 'WebMCP is off' });
+    const ct = req.headers.get('content-type');
+    if (!ct || !ct.includes('application/json')) return jsonResponse(400, { ok: false, error: 'bad-request', message: 'content-type must be application/json' });
+    const origin = req.headers.get('origin');
+    const fetchSite = req.headers.get('sec-fetch-site');
+    if (fetchSite && fetchSite !== 'same-origin') return jsonResponse(403, { ok: false, error: 'denied', message: 'cross-origin request refused' });
+    if (origin) {
+      const u = URL.parse(origin);
+      const reqHost = req.headers.get('host');
+      if (u && reqHost && u.host !== reqHost) return jsonResponse(403, { ok: false, error: 'denied', message: 'origin mismatch' });
+    }
+    let body: Record<string, unknown>;
+    try { body = await req.json(); } catch { return jsonResponse(400, { ok: false, error: 'bad-request', message: 'body is not JSON' }); }
+    const confirmTok = typeof body.confirm === 'string' ? body.confirm : '';
+    if (confirmTok) {
+      const c = redeemConfirmToken(confirmTok, sid);
+      if (!c) return jsonResponse(403, { ok: false, error: 'denied', message: 'invalid or expired confirm token' });
+      const goArgs = c.op === 'rewrite' ? { ...c.args, action: 'go' } : c.args;
+      const r = await call(c.op, goArgs);
+      if (!r.ok) return jsonResponse(400, { ok: false, error: r.error, message: r.message });
+      return jsonResponse(200, { ok: true, data: webmcpOutput(c.op, r.data) });
+    }
+    const op = String(body.op ?? '');
+    if (!WEBMCP_OPS.has(op)) return jsonResponse(400, { ok: false, error: 'bad-request', message: `unknown op: ${op}` });
+    const raw = (body.args && typeof body.args === 'object' ? body.args : {}) as Record<string, unknown>;
+    const args = webmcpArgs(op, raw);
+    if (WEBMCP_PAID.has(op)) {
+      if (op === 'rewrite') {
+        const r = await call('rewrite', { id: args.id, action: 'estimate' });
+        if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+        const d = r.data as Record<string, unknown>;
+        if (!d.eligible) return jsonResponse(200, { ok: true, state: 'ineligible', reason: d.reason, id: d.id });
+        const tok = mintConfirmToken(sid, op, { id: args.id });
+        return jsonResponse(200, { ok: true, state: 'estimate', confirm: tok, estimate_usd: d.cost_usd, id: d.id });
+      }
+      const deep = !!args.deep;
+      const tok = mintConfirmToken(sid, op, { id: args.id, deep });
+      return jsonResponse(200, { ok: true, state: 'confirm-required', confirm: tok, op, id: args.id, deep });
+    }
+    const r = await call(op, args);
+    if (!r.ok) return jsonResponse(r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+    return jsonResponse(200, { ok: true, data: webmcpOutput(op, r.data) });
+  }
 
   private async login(req: Request, theme: ResolvedTheme = { pref: 'auto' }): Promise<Response> {
     const fd = await req.formData().catch(() => null);
@@ -2844,9 +2955,9 @@ function resolveTheme(req: Request): ResolvedTheme {
   return { pref: 'auto' };
 }
 
-function head(title: string, theme: ResolvedTheme = { pref: 'auto' }): string {
+function head(title: string, theme: ResolvedTheme = { pref: 'auto' }, extraHead = ''): string {
   const bsAttr = theme.resolved ? ` data-bs-theme="${theme.resolved}"` : '';
-  return `<!doctype html><html lang="en" data-mmx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script></head>`;
+  return `<!doctype html><html lang="en" data-mmx-theme="${theme.pref}"${bsAttr}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · memex</title><script src="${assetUrl('theme.js')}"></script><link rel="icon" type="image/svg+xml" href="${assetUrl('memex-mark.svg')}"><link rel="apple-touch-icon" sizes="180x180" href="${assetUrl('apple-touch-icon.png')}"><link rel="stylesheet" href="${assetUrl('tabler.min.css')}"><link rel="stylesheet" href="${assetUrl('memex.css')}"><script src="${assetUrl('tabler.min.js')}" defer></script><script src="${assetUrl('memex.js')}" defer></script>${extraHead}</head>`;
 }
 
 function htmlResponse(html: string, status = 200, setCookie?: string | string[]): Response {
@@ -3001,7 +3112,7 @@ function page(
     : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mmx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const theme = opts.theme ?? { pref: 'auto' };
-  const html = `${head(title, theme)}<body${opts.wide ? ' class="mmx-wide"' : ''}><div class="page">
+  const html = `${head(title, theme, webmcpHead)}<body${opts.wide ? ' class="mmx-wide"' : ''}><div class="page">
     <header class="navbar navbar-expand-md d-print-none">
       <div class="${ctr}" data-mmx-container>
         <div class="d-flex align-items-center">

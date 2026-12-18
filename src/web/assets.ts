@@ -1599,6 +1599,134 @@ const THEME_JS = `(function () {
 })();
 `;
 
+const WEBMCP_JS = `(function () {
+  var reg = (document.modelContext && typeof document.modelContext.registerTool === 'function')
+    ? function (t, o) { return document.modelContext.registerTool(t, o); }
+    : (window.toolManager && typeof window.toolManager.registerTool === 'function')
+      ? function (t, o) { return window.toolManager.registerTool(t, o); }
+      : null;
+  if (!reg) return;
+
+  var ac = new AbortController();
+  var signal = ac.signal;
+  window.addEventListener('pagehide', function () { ac.abort(); });
+  var logoutForm = document.querySelector('form[action="/logout"]');
+  if (logoutForm) logoutForm.addEventListener('submit', function () { ac.abort(); });
+
+  function post(body) {
+    return fetch('/webmcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: signal,
+      body: JSON.stringify(body)
+    }).then(function (r) { return r.json(); });
+  }
+  function api(op, args) { return post({ op: op, args: args }); }
+  function confirmOp(token) { return post({ confirm: token }); }
+  function err(r) { return { error: r.message || r.error || 'unknown error' }; }
+
+  var tools = [
+    {
+      name: 'search',
+      naturalLanguageProperties: {
+        description: 'Search the user\\'s knowledge base by keyword or meaning.',
+        inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Search query' }, limit: { type: 'number', description: 'Max results (1-20, default 5)' } }, required: ['query'] },
+        annotations: { readOnlyHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        return api('search', { query: input.query, limit: input.limit }).then(function (r) {
+          if (!r.ok) return err(r);
+          return { results: r.data, total: Array.isArray(r.data) ? r.data.length : 0 };
+        });
+      }
+    },
+    {
+      name: 'show_item',
+      naturalLanguageProperties: {
+        description: 'Get the full details of an item by its numeric ID.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' } }, required: ['id'] },
+        annotations: { readOnlyHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        return api('get', { id: input.id }).then(function (r) {
+          return r.ok ? r.data : err(r);
+        });
+      }
+    },
+    {
+      name: 'save_note',
+      naturalLanguageProperties: {
+        description: 'Save a text note.',
+        inputSchema: { type: 'object', properties: { text: { type: 'string', description: 'Note text' }, title: { type: 'string', description: 'Optional title' } }, required: ['text'] },
+        annotations: { consequentialHint: true }
+      },
+      execute: function (input) {
+        return api('add', { text: input.text, title: input.title }).then(function (r) {
+          return r.ok ? r.data : err(r);
+        });
+      }
+    },
+    {
+      name: 'save_link',
+      naturalLanguageProperties: {
+        description: 'Save a URL. The page will be fetched and stored.',
+        inputSchema: { type: 'object', properties: { url: { type: 'string', description: 'URL to save' }, note: { type: 'string', description: 'Optional note' } }, required: ['url'] },
+        annotations: { consequentialHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        return api('link', { url: input.url, note: input.note }).then(function (r) {
+          return r.ok ? r.data : err(r);
+        });
+      }
+    },
+    {
+      name: 'research',
+      naturalLanguageProperties: {
+        description: 'Start research on an item. Returns a confirm token first; call again with the token to proceed. Paid.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, confirm: { type: 'string', description: 'Confirm token from the first call' }, deep: { type: 'boolean', description: 'Deep research (higher cost)' } }, required: ['id'] },
+        annotations: { consequentialHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        if (input.confirm) return confirmOp(input.confirm).then(function (r) {
+          return r.ok ? { state: 'started', data: r.data } : err(r);
+        });
+        return api('research', { id: input.id, deep: input.deep || false }).then(function (r) {
+          return r.ok ? r : err(r);
+        });
+      }
+    },
+    {
+      name: 'rewrite',
+      naturalLanguageProperties: {
+        description: 'Rewrite an item into clean readable text. Returns a cost estimate and confirm token first; call again with the token to proceed. Paid.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, confirm: { type: 'string', description: 'Confirm token from the estimate step' } }, required: ['id'] },
+        annotations: { consequentialHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        if (input.confirm) return confirmOp(input.confirm).then(function (r) {
+          return r.ok ? { state: 'started', data: r.data } : err(r);
+        });
+        return api('rewrite', { id: input.id }).then(function (r) {
+          return r.ok ? r : err(r);
+        });
+      }
+    }
+  ];
+
+  var opts = { signal: signal };
+  for (var i = 0; i < tools.length; i++) {
+    try { reg(tools[i], opts); } catch (e) {
+      if (e && e.name !== 'NotSupportedError') {
+        var t2 = Object.assign({}, tools[i]);
+        delete t2.naturalLanguageProperties.outputSchema;
+        try { reg(t2, opts); } catch (e2) { /* skip */ }
+      }
+    }
+  }
+})();
+`;
+
 const ASSETS: Record<string, AssetSpec> = {
   'tabler.min.css': {
     contentType: 'text/css; charset=utf-8',
@@ -1627,6 +1755,10 @@ const ASSETS: Record<string, AssetSpec> = {
   'theme.js': {
     contentType: 'application/javascript; charset=utf-8',
     body: () => THEME_JS,
+  },
+  'webmcp.js': {
+    contentType: 'application/javascript; charset=utf-8',
+    body: () => WEBMCP_JS,
   },
 };
 
