@@ -120,8 +120,7 @@ test('M38-D: Rewrite menu visibility by role & eligibility, form, translate note
   expect(formHtml).toContain('<option value="elaborate">Elaborate</option>');
   expect(formHtml).toContain('translate from Russian');
   expect(formHtml).toContain('name="how"');
-  expect(formHtml).toContain('data-mmx-rewrite-estimate');
-  expect(formHtml).toMatch(/up to \d+\.\d+ USD/);
+  expect(formHtml).not.toContain('data-mmx-rewrite-estimate');
 
   // 6. Submit go -> redirects to ?rewriting=1, shows pending banner + poll endpoint returns pending
   (core.store as any).rewrites = { create: async () => 999, replace: async () => 999, undo: async () => clean.id };
@@ -218,7 +217,7 @@ test('M38-D: rewrite item banners (clean, check, stale, links both ways), Undo, 
   expect(staleHtml).toContain('<strong>Check this:</strong> new facts not in the original: <code>number 499</code>, <code>name Acme</code>');
   expect(staleHtml).toContain('data-mmx-rewrite-stale');
   expect(staleHtml).toContain('The original changed.');
-  expect(staleHtml).toMatch(/Run again \(up to \d+\.\d+ USD\)/);
+  expect(staleHtml).toContain('>Run again</button>');
 
   // 5. Undo POST calls store.rewrites.undo and redirects to original
   let undoneId = 0;
@@ -316,31 +315,32 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   const junkItem = await makeItem('imp-junk', { noindex: 'junk' });
   const manualNoindex = await makeItem('imp-noix', { noindex: 'manual' });
 
-  // 1. Eligible item shows Improve row with all 5 short-label buttons + hover tooltips, inline M38 estimate, and Rewrite… menu entry stays
+  // 1. Eligible item shows Improve row: 4 one-click POST buttons + Rewrite textarea popover, NO inline cost/estimate, and Rewrite… menu entry stays
   const html1 = await (await req(`/item/${it1.id}`, { headers: adminCookie })).text();
   expect(html1).toContain('data-mmx-improve-row');
   expect(html1).toContain('Improve:');
-  expect(html1).toContain('data-mmx-improve="very-short"');
+  expect(html1).toContain('<form method=post action="/item/' + it1.id + '/rewrite" class="memex-inline" data-mmx-improve="very-short">');
   expect(html1).toContain('title="Rewrite much shorter"');
-  expect(html1).toContain('>Much smaller</summary>');
+  expect(html1).toContain('>Much smaller</button>');
   expect(html1).toContain('data-mmx-improve="shorter"');
   expect(html1).toContain('title="Rewrite shorter"');
-  expect(html1).toContain('>Smaller</summary>');
+  expect(html1).toContain('>Smaller</button>');
   expect(html1).toContain('data-mmx-improve="elaborate"');
   expect(html1).toContain('title="Expand with more detail"');
-  expect(html1).toContain('>Elaborate</summary>');
+  expect(html1).toContain('>Elaborate</button>');
   expect(html1).toContain('data-mmx-improve="add-toc"');
   expect(html1).toContain('title="Add a table of contents and main ideas at the top"');
-  expect(html1).toContain('>Add ToC</summary>');
+  expect(html1).toContain('>Add ToC</button>');
   expect(html1).toContain('name=preset value="add-toc"');
-  expect(html1).toContain('data-mmx-improve="rewrite"');
+  expect(html1).toContain('<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">');
   expect(html1).toContain('title="Rewrite with your own instructions"');
   expect(html1).toContain('>Rewrite</summary>');
   expect(html1).toContain('name="how"');
-  expect(html1).toContain('data-mmx-improve-est');
+  expect(html1).not.toContain('data-mmx-improve-est');
+  expect(html1).not.toContain('data-mmx-rewrite-estimate');
   expect(html1).toContain('Rewrite…');
 
-  // Nothing ran before clicking Confirm / Run
+  // GET/render never runs a rewrite
   const jobsBefore = (await core.store.db.query<{ cnt: string }>(`select count(*)::text cnt from jobs where step='rewrite'`)).rows[0].cnt;
   expect(Number(jobsBefore)).toBe(0);
 
@@ -357,7 +357,8 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
     const h = await (await req(`/item/${itemId}`, { headers: adminCookie })).text();
     const start = h.indexOf(`data-mmx-improve="${key}"`);
     expect(start).toBeGreaterThan(-1);
-    const slice = h.slice(start, start + 1200);
+    const end = h.indexOf('</form>', start);
+    const slice = h.slice(start, end);
     const tok = slice.match(/name=_f value="([^"]+)"/)![1];
     const length = slice.match(/name=length value="([^"]+)"/)![1];
     const lang = slice.match(/name=lang value="([^"]+)"/)![1];
@@ -422,6 +423,27 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   });
   expect(undoRes.status).toBe(303);
   expect(undoRes.headers.get('location')).toBe(`/item/${it1.id}`);
+
+  // 5. Daily limit exhausted: one-click POST refuses with "the daily limit is reached" and queues nothing
+  const itBudget = await makeItem('imp-budget');
+  await core.store.usage.record({ purpose: 'test', model: 'test-m', cost: 100 });
+  const bHtml = await (await req(`/item/${itBudget.id}`, { headers: adminCookie })).text();
+  const bStart = bHtml.indexOf('data-mmx-improve="shorter"');
+  const bSlice = bHtml.slice(bStart, bStart + 600);
+  const bTok = bSlice.match(/name=_f value="([^"]+)"/)![1];
+  const bRes = await req(`/item/${itBudget.id}/rewrite`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: bTok, length: 'shorter', lang: 'en' }),
+  });
+  expect(bRes.status).toBe(303);
+  const bLoc = bRes.headers.get('location')!;
+  expect(bLoc).toContain('rewrite_err=');
+  const bErrPage = await (await req(bLoc, { headers: adminCookie })).text();
+  expect(bErrPage).toContain('data-mmx-rewrite-err');
+  expect(bErrPage).toContain('the daily limit is reached');
+  const budgetJobs = (await core.store.db.query<{ cnt: string }>(`select count(*)::text cnt from jobs where item_id=$1 and step='rewrite'`, [itBudget.id])).rows[0].cnt;
+  expect(Number(budgetJobs)).toBe(0);
 
   await core.close();
 });

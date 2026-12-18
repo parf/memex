@@ -389,7 +389,8 @@ export class WebUi {
         const r = await call('rewrite', args);
         if (!r.ok) {
           if (r.error === 'denied' || r.error === 'not-found') return err(r);
-          return redirect(`/item/${id}?rewrite=1&rewrite_err=${encodeURIComponent(r.message)}`);
+          const openForm = v('from_form') === '1' ? 'rewrite=1&' : '';
+          return redirect(`/item/${id}?${openForm}rewrite_err=${encodeURIComponent(r.message)}`);
         }
         const d = r.data as any;
         if (d?.state === 'done' && Number(d?.rewrite_id) > 0) return redirect(`/item/${Number(d.rewrite_id)}`);
@@ -3055,6 +3056,9 @@ function itemView(
   const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
   const rwMenuHtml = itemMoreMenu(it.id, rwEst, perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null);
   const improveRowHtml = improveRow(it.id, rwEst, form);
+  const rwErrBannerHtml = rewriteCtx?.error && !rewriteCtx.formOpen
+    ? `<div class="alert alert-danger py-2 mb-3 small" role="alert" data-mmx-rewrite-err>${esc(rewriteCtx.error)}</div>`
+    : '';
   const rwFormHtml = rewriteCtx?.formOpen && rwEst?.eligible
     ? rewriteFormCard(it.id, rwEst, form, {
         length: rwMeta?.length,
@@ -3077,6 +3081,7 @@ function itemView(
     ${(it as { noindex?: string | null }).noindex ? '<span class="badge bg-secondary-lt" title="Not in search, the feed or AI enrichment">not indexed</span>' : ''}
   </div>
   ${improveRowHtml}
+  ${rwErrBannerHtml}
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${replacedByReportHtml}
