@@ -3,6 +3,7 @@
 // operation through the subsystems, and writes an audit line for admin and research operations.
 // Error answers are short and never carry item content.
 import { suggest as suggestIdeas, statusOf as ideaRunStatus, type IdeaRunSettings } from '../core/idea-run.js';
+import { yieldTurn, turns, chunks } from '../core/turn.js';
 import { proposals as ideaProposals, decide as decideIdeas } from '../core/idea-review.js';
 import { REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
@@ -18,7 +19,7 @@ import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
-import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, runExplain, yieldTurn, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, runExplain, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
@@ -965,7 +966,8 @@ export class Api {
         const enrich = Number((ids.length * (ESTIMATE_USD.enrich ?? 0.003)).toFixed(6));
         const base = { items: rows.length, by_source: by, enrich_usd: enrich, cost_label: upTo(enrich) };
         if (!bool(a, 'go')) return { ...base, queued: rows.length - ids.length, ids: rows.slice(0, 50).map(r => Number(r.id)) };
-        for (const id of ids) await store.jobs.add(id, 'refetch');
+        const turn = turns();
+        for (const id of ids) { await store.jobs.add(id, 'refetch'); await turn(); }
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
@@ -995,7 +997,7 @@ export class Api {
         const costUsd = Number((sets * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
         const base = { model, items: ids.length + queued, vectors: sets, queued, cost_usd: costUsd, cost_label: upTo(costUsd) };
         if (!bool(a, 'yes')) return base;
-        await store.tx(async tx => { for (const id of ids) await requeue(tx, id, 'digest'); });
+        for (const part of chunks(ids, 200)) { await store.tx(async tx => { for (const id of part) await requeue(tx, id, 'digest'); }); await yieldTurn(); }
         this.d.log?.(`digest-backfill by ${p.name}: ${ids.length} queued`);
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
@@ -1011,7 +1013,8 @@ export class Api {
         const totalUsd = Number((extractUsd + enrichUsd).toFixed(6));
         const base = { items: rows.length, by_source: by, extract_usd: extractUsd, enrich_usd: enrichUsd, cost_usd: totalUsd, cost_label: upTo(totalUsd) };
         if (!bool(a, 'yes') && !bool(a, 'go')) return { ...base, queued: rows.length - ids.length, ids: rows.slice(0, 50).map(r => Number(r.id)) };
-        for (const id of ids) await store.jobs.add(id, 'extract');
+        const turn = turns();
+        for (const id of ids) { await store.jobs.add(id, 'extract'); await turn(); }
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
@@ -1755,6 +1758,7 @@ export class Api {
     const BATCH = 200;
     const total = await store.items.countSourceCatEligible(source);
     if (!yes) return { items: total, applied: false };
+    const turn = turns();
     let afterId = 0;
     for (;;) {
       const rows = await store.items.sourceCatBatch(source, afterId, BATCH);
@@ -1772,6 +1776,7 @@ export class Api {
         }
         const val = { ...(cur ?? {}), category: list[0]?.category ?? null, list, by: 'source', at: new Date().toISOString() };
         await store.items.setCategorizeUnlessPerson(row.id, val);
+        await turn();
       }
       afterId = rows[rows.length - 1].id;
       if (rows.length < BATCH) break;
@@ -1784,6 +1789,7 @@ export class Api {
     const BATCH = 200;
     const total = await store.items.countSourceCatMarked(source);
     if (!yes) return { items: total, applied: false };
+    const turn = turns();
     let afterId = 0;
     for (;;) {
       const rows = await store.items.sourceCatMarkedBatch(source, afterId, BATCH);
@@ -1795,6 +1801,7 @@ export class Api {
         const val = { ...cur, category: list[0]?.category ?? null, list, at: new Date().toISOString() };
         delete val.by;
         await store.items.setCategorizeUnlessPerson(row.id, val);
+        await turn();
       }
       afterId = rows[rows.length - 1].id;
       if (rows.length < BATCH) break;
