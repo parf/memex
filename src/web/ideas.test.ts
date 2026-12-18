@@ -1,13 +1,16 @@
 // M36 web read-only UI tests (panel Top/New ideas, 2y/5y feed scope, /ideas, /ideas/:id, IDEA chips)
 // against made-up IdeaOps answers (no live API or database needed for IDEA ops yet).
-import { test, expect, afterAll } from 'bun:test';
+import { test, expect, afterAll, spyOn } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { sharedStore } from '../test/db';
 import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { advance, runInline, type ModelCall } from '../core/idea-run';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
-import { ideaChips } from './ideas';
+import { ideaChips, ideaReviewView } from './ideas';
+import { ALL_ICON_NAMES, FILLED_ICONS, buildIconBundle } from './icons';
 import type { IdeaBrief, IdeaOps } from '../core/ideas-api';
 
 const db = sharedStore();
@@ -833,4 +836,101 @@ test('M37 web UI states: failed/capped/stopped with Discard+Continue, too-many r
   const sug = await get('/ideas/suggestions');
   expect(sug.html).toContain('read by the model');
   expect(sug.html).not.toMatch(/name=pair[^>]*checked/);
+});
+
+test('icon bundle includes pencil and every icon used in src/web, and ideaReviewView renders proposals', () => {
+  const bundle = buildIconBundle();
+  expect(bundle['outline/pencil']).toContain('<svg');
+  for (const name of ALL_ICON_NAMES) {
+    expect(bundle[`outline/${name}`]).toContain('<svg');
+    if (FILLED_ICONS.has(name)) expect(bundle[`filled/${name}`]).toContain('<svg');
+  }
+  // Every literal icon('...') call in src/web/*.ts must be bundled so standalone dist/web.js never throws
+  const webDir = import.meta.dir;
+  for (const file of readdirSync(webDir)) {
+    if (!file.endsWith('.ts') || file.endsWith('.test.ts')) continue;
+    const src = readFileSync(join(webDir, file), 'utf8');
+    for (const m of src.matchAll(/\bicon\(\s*'([a-z0-9-]+)'/g)) {
+      expect(bundle[`outline/${m[1]}`], `${file} uses icon('${m[1]}') missing from buildIconBundle()`).toContain('<svg');
+    }
+  }
+
+  // Realistic proposal data shape: top-level, child of suggested, child of final, held item, quote, aliases
+  const html = ideaReviewView(
+    {
+      proposals: [
+        {
+          id: 101,
+          name: 'local indexing',
+          other_names: ['offline index'],
+          meaning: 'Keep search fast without remote calls.',
+          parent: null,
+          documents: [
+            { item: 10, title: 'Indexing notes', kind: 'note', created_at: '2026-12-10T00:00:00Z', quote: 'Local index runs in milliseconds.', own_note: true },
+            { item: 11, title: null, kind: 'mail', created_at: '2026-12-11T00:00:00Z', quote: null, own_note: false },
+          ],
+          why: 'own-note',
+          run: 7,
+          created_at: '2026-12-17T00:00:00Z',
+        },
+        {
+          id: 102,
+          name: 'prefix cache',
+          other_names: [],
+          meaning: '',
+          parent: { id: 101, name: 'local indexing', state: 'suggested' },
+          documents: [
+            { item: 12, title: 'Cache design', kind: 'file', created_at: '2026-12-12T00:00:00Z', quote: null, own_note: false },
+          ],
+          why: 'sources',
+          run: 7,
+          created_at: '2026-12-17T00:00:00Z',
+        },
+        {
+          id: 103,
+          name: 'snapshot restore',
+          other_names: [],
+          meaning: 'Restore backups into memory for checks.',
+          parent: { id: 1, name: 'persistent agent memory', state: 'final' },
+          documents: [],
+          why: 'sources',
+          run: 7,
+          created_at: '2026-12-17T00:00:00Z',
+        },
+      ],
+      total: 3,
+    },
+    [mkBrief({ id: 1, name: 'persistent agent memory' })],
+    () => 'tok123',
+  );
+  expect(html).toContain('icon-tabler-pencil');
+  expect(html).toContain('local indexing');
+  expect(html).toContain('(held item)');
+  expect(html).toContain('in persistent agent memory');
+});
+
+test('gateway catch-all logs method, path, message and stack to stderr while returning generic 500', async () => {
+  const h = gateway({
+    relay: async () => ({ ok: true, data: {} }),
+    allowedHosts: ['localhost'],
+    ui: async () => { throw new Error('boom on review'); },
+  });
+  let logged = '';
+  const spy = spyOn(process.stderr, 'write').mockImplementation(((chunk: string | Uint8Array) => {
+    logged += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    return true;
+  }) as typeof process.stderr.write);
+  try {
+    const res = await h(new Request('http://localhost:7377/ideas/review?page=2', { headers: { host: 'localhost:7377' } }));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body).toEqual({ ok: false, error: 'failed', message: 'request failed' });
+    expect(JSON.stringify(body)).not.toContain('boom on review');
+    expect(logged).toContain('GET');
+    expect(logged).toContain('/ideas/review');
+    expect(logged).toContain('boom on review');
+    expect(logged).toContain('at ');
+  } finally {
+    spy.mockRestore();
+  }
 });

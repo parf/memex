@@ -7,81 +7,51 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-export type IconName =
-  | 'star'
-  | 'thumb-up'
-  | 'thumb-down'
-  | 'eye'
-  | 'eye-off'
-  | 'archive'
-  | 'archive-off'
-  | 'trash'
-  | 'plus'
-  | 'flask'
-  | 'chevron-down'
-  | 'mail'
-  | 'message'
-  | 'file-text'
-  | 'world'
-  | 'note'
-  | 'report'
-  | 'menu-2'
-  | 'layout-sidebar-left-collapse'
-  | 'layout-sidebar-left-expand'
-  | 'search'
-  | 'checks'
-  | 'x'
-  | 'settings'
-  | 'arrows-horizontal'
-  | 'external-link'
-  | 'copy'
-  | 'check'
-  | 'help'
-  | 'layout-grid'
-  | 'list'
-  | 'bulb'
-  | 'pencil';
+export const ALL_ICON_NAMES = [
+  'star',
+  'thumb-up',
+  'thumb-down',
+  'eye',
+  'eye-off',
+  'archive',
+  'archive-off',
+  'trash',
+  'plus',
+  'flask',
+  'chevron-down',
+  'mail',
+  'message',
+  'file-text',
+  'world',
+  'note',
+  'report',
+  'menu-2',
+  'layout-sidebar-left-collapse',
+  'layout-sidebar-left-expand',
+  'search',
+  'checks',
+  'x',
+  'settings',
+  'arrows-horizontal',
+  'external-link',
+  'copy',
+  'check',
+  'help',
+  'layout-grid',
+  'list',
+  'bulb',
+  'pencil',
+] as const;
+
+export type IconName = (typeof ALL_ICON_NAMES)[number];
 
 export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down', 'archive']);
 
-export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = [
-  { name: 'star', filled: false },
-  { name: 'star', filled: true },
-  { name: 'thumb-up', filled: false },
-  { name: 'thumb-up', filled: true },
-  { name: 'thumb-down', filled: false },
-  { name: 'thumb-down', filled: true },
-  { name: 'eye', filled: false },
-  { name: 'eye-off', filled: false },
-  { name: 'archive', filled: false },
-  { name: 'archive', filled: true },
-  { name: 'archive-off', filled: false },
-  { name: 'trash', filled: false },
-  { name: 'plus', filled: false },
-  { name: 'flask', filled: false },
-  { name: 'chevron-down', filled: false },
-  { name: 'mail', filled: false },
-  { name: 'message', filled: false },
-  { name: 'file-text', filled: false },
-  { name: 'world', filled: false },
-  { name: 'note', filled: false },
-  { name: 'report', filled: false },
-  { name: 'menu-2', filled: false },
-  { name: 'layout-sidebar-left-collapse', filled: false },
-  { name: 'layout-sidebar-left-expand', filled: false },
-  { name: 'search', filled: false },
-  { name: 'checks', filled: false },
-  { name: 'x', filled: false },
-  { name: 'settings', filled: false },
-  { name: 'arrows-horizontal', filled: false },
-  { name: 'external-link', filled: false },
-  { name: 'copy', filled: false },
-  { name: 'check', filled: false },
-  { name: 'help', filled: false },
-  { name: 'layout-grid', filled: false },
-  { name: 'list', filled: false },
-  { name: 'bulb', filled: false },
-];
+export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = ALL_ICON_NAMES.flatMap(name =>
+  FILLED_ICONS.has(name)
+    ? [{ name, filled: false }, { name, filled: true }]
+    : [{ name, filled: false }],
+);
 
 const iconKey = (name: IconName, filled: boolean) => `${filled ? 'filled' : 'outline'}/${name}`;
 
