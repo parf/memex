@@ -96,7 +96,8 @@ export async function handleExecutorMessage(role: ExecutorRole, core: string, do
     return JSON.stringify({ ok: true, result: out.result, usage: out.usage });
   } catch (e) {
     const usage = (e as { usage?: unknown[] })?.usage;
-    return JSON.stringify({ ok: false, error: short(e), ...(Array.isArray(usage) && usage.length ? { usage } : {}) });
+    const final = (e as { final?: boolean })?.final === true;
+    return JSON.stringify({ ok: false, error: short(e), ...(Array.isArray(usage) && usage.length ? { usage } : {}), ...(final ? { final } : {}) });
   }
 }
 
@@ -128,6 +129,9 @@ async function ideaChat(d: Doors, purpose: string, p: any): Promise<{ text: stri
  * M38: one rewrite, all its calls: each part in order, then for a document in parts one call for the Key points over the
  * rewritten parts. The texts go back as they are with the original's hash; the core puts them together and checks them.
  */
+/** The reason a cut rewrite shows (estimate.last). */
+export const CUT = 'the answer was cut; try a shorter length';
+
 async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: unknown[] }> {
   if (!Array.isArray(p?.calls) || !p.calls.length || !p.calls.every((c: any) => typeof c?.text === 'string' && c.instruction?.text)) throw new Error('a rewrite needs its calls');
   const model = typeof p.model === 'string' && p.model ? p.model : 'default';
@@ -140,9 +144,12 @@ async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: u
     const r = await d.chat(model, String(instruction.text), text, wait, maxTokens);
     used = r.model;
     usage.push({ purpose, model: r.model, cost: r.cost, inputChars: text.length, cut: false, messageId: r.messageId, instruction: `${instruction.name ?? 'rewrite'}@${instruction.version ?? 1}` });
-    if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty answer'), { usage });
-    // a part cut at the output limit would drop facts without a trace: the rewrite fails, the original stays
-    if (r.finish === 'length') throw Object.assign(new Error('the answer was cut at the model\'s output limit'), { usage });
+    if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty answer'), { usage, final: true });
+    // a part cut at the output limit would drop facts without a trace: the rewrite fails for good (a retry would pay
+    // the same cut again), the original stays. Without a finish reason, an answer at about the cap counts as cut:
+    // its output tokens when #ai reports them, else its characters at 4 per token (a low count of tokens).
+    const tokens = r.outTokens ?? r.text.length / 4;
+    if (r.finish === 'length' || (!r.finish && maxTokens && tokens >= maxTokens * 0.95)) throw Object.assign(new Error(CUT), { usage, final: true });
     return r.text;
   };
   try {

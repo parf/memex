@@ -298,5 +298,7 @@ export function rewriteStep(o: { executor: string; model: string; timeoutMs?: nu
       if (result?.skipped) return { skipped: result.skipped };
       return applyJob(ctx.store, ctx.item, result as RewriteResult, o.model);
     },
+    // a refused answer (no Key points, the original changed, a current rewrite meanwhile) is final: a retry pays again
+    finalError: e => e instanceof RewriteRefused,
   };
 }

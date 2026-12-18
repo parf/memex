@@ -11,7 +11,7 @@ import { adminPrincipal, type Principal, type SourcePolicy, type ItemKind } from
 import { Api } from '../api/api';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
-import { handleExecutorMessage, type Doors } from '../bus/executor';
+import { handleExecutorMessage, CUT, type Doors } from '../bus/executor';
 import { cliRequest, format as cliText } from '../cli/cli';
 import { parseCommand } from '../bus/commands';
 import { rewriteStep, REWRITE_JOBS, type RewriteStore, type RewriteMeta } from './rewrite';
@@ -248,6 +248,7 @@ test('a stale rewrite is made again (replace); the original changing during the 
   await x.store.db.query(`update items set content_hash='changed' where id=$1`, [id]);
   await x.w.onResult(g.job, JSON.stringify({ ok: true, result: { hash, texts: ['## Key points\n\n- A.'], key_points: null }, usage: [] }));
   expect(x.rw.made.length).toBe(0);
+  expect((await x.store.jobs.get(g.job))!).toMatchObject({ state: 'failed', attempts: 1 });   // a refused answer is final
   await x.store.db.query(`update items set content_hash=$2 where id=$1`, [id, hash]);
 
   await x.store.db.query(`update jobs set state='done' where id=$1`, [g.job]);
@@ -339,13 +340,29 @@ test('the poll is estimate: a job that ended without a rewrite shows how; go sta
   await x.w.tick(); await Bun.sleep(20);
   const cut = { chat: async () => ({ text: '## Key points\n\n- Orca reviews', model: 'm', cost: 0.001, messageId: 'c', citations: [], finish: 'length' }) } as unknown as Doors;
   const out = JSON.parse((await handleExecutorMessage('enrich', '#memex', cut, { from: '#memex', body: JSON.stringify(x.sent[0].body), topic: `job:${g2.job}`, message_id: 'z' }, 'emb'))!);
-  expect(out).toMatchObject({ ok: false, error: "the answer was cut at the model's output limit" });
+  expect(out).toMatchObject({ ok: false, error: CUT, final: true });
   expect(out.usage.length).toBe(1);
-  await x.store.db.query(`update jobs set attempts=5 where id=$1`, [g2.job]);
+  // final at the first attempt: no retry pays the same cut again
   await x.w.onResult(g2.job, JSON.stringify(out));
   expect(x.rw.made.length).toBe(0);
   expect((await x.store.items.internal(id))!.archived_at).toBeNull();
-  expect((await x.call({ action: 'estimate', id })).last).toMatchObject({ job: g2.job, state: 'failed' });
+  const jf = (await x.store.jobs.get(g2.job))!;
+  expect(jf.state).toBe('failed');
+  expect(jf.attempts).toBe(1);
+  await x.w.tick(); await Bun.sleep(20);
+  expect(x.sent.length).toBe(1);                                                      // nothing sent again
+  expect((await x.call({ action: 'estimate', id })).last).toEqual({ job: g2.job, state: 'failed', reason: CUT });
+  // no finish reason, but the answer is at the cap: counted as cut (by its output tokens, or its characters at 4 a token)
+  const capOf = x.sent[0].body.payload.calls[0].max_tokens;
+  const silent = (outTokens: number | null, chars: number) => ({ chat: async () => ({ text: '## Key points\n\n- ' + 'a'.repeat(chars), model: 'm', cost: 0.001, messageId: 's', citations: [], finish: null, outTokens }) } as unknown as Doors);
+  const run = async (doors: Doors) => JSON.parse((await handleExecutorMessage('enrich', '#memex', doors, { from: '#memex', body: JSON.stringify(x.sent[0].body), topic: `job:${g2.job}`, message_id: 's' }, 'emb'))!);
+  expect(await run(silent(capOf, 10))).toMatchObject({ ok: false, error: CUT, final: true });
+  expect(await run(silent(null, capOf * 4))).toMatchObject({ ok: false, error: CUT, final: true });
+  expect((await run(silent(Math.floor(capOf * 0.5), 10))).ok).toBe(true);
+  expect((await run(silent(null, 200))).ok).toBe(true);
+  // a transport error is still retried (not final)
+  const down = { chat: async () => { throw new Error('timeout'); } } as unknown as Doors;
+  expect((await run(down)).final).toBeUndefined();
 });
 
 test('the daily limit: a rewrite over it waits, nothing is sent', async () => {
