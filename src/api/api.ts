@@ -21,6 +21,7 @@ import { search, searchWithReason, feed, similar, related, weightsWith, type Emb
 import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, runExplain, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
+import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
@@ -161,6 +162,10 @@ const sourceTitle = (v: unknown): string | undefined => {
   if (t.length > MAX_SOURCE_TITLE) throw new Bad('bad-request', `title is at most ${MAX_SOURCE_TITLE} characters`);
   return t;
 };
+
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const validCategoryId = (id: string): boolean =>
+  typeof id === 'string' && id.length > 0 && id.length <= 120 && !UNSAFE_KEYS.has(id) && !/[\x00-\x1f\x7f]/.test(id);
 
 const bool = (a: Record<string, unknown>, k: string): boolean | undefined => {
   const v = a[k];
@@ -792,9 +797,21 @@ export class Api {
         const yaml = str(a, 'yaml')!;
         const parsed = parseCategoriesYaml(yaml);
         if (!parsed.ok) throw new Bad('bad-request', parsed.error);
+        // M48: refuse removal if a source names the category
+        const current = await loadCategories(store);
+        const removed = Object.keys(current).filter(k => !(k in parsed.categories));
+        if (removed.length) {
+          const sources = await store.sources.list();
+          for (const src of sources) {
+            const s = src.settings as Record<string, unknown> | null;
+            if (!s) continue;
+            const srcCats = new Set([...(Array.isArray(s.categories) ? s.categories as string[] : []),
+              ...Object.values((s.category_rules ?? {}) as Record<string, string[]>).flat()]);
+            const blocked = removed.filter(c => srcCats.has(c));
+            if (blocked.length) throw new Bad('bad-request', `cannot remove ${blocked.join(', ')}: used by source "${src.name}". Rename or change the source first.`);
+          }
+        }
         const preview = await previewCategoryImpact(store, p, parsed.categories);
-        // M30: the settings and the lists change together: no item keeps a category that no longer exists
-        // (hidden and archived items too), and a failure leaves both as they were
         await store.tx(async tx => {
           await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories), tx);
           await store.items.keepOnlyCategories(Object.keys(parsed.categories), tx);
@@ -1173,20 +1190,67 @@ export class Api {
       }
       case 'set': {
         const patch: Record<string, unknown> = {};
+        const merged: Record<string, unknown> = { ...(src.settings ?? {}) };
+        let settingsChanged = false;
         if (a.settings !== undefined || explicitTitle !== undefined) {
-          const merged: Record<string, unknown> = { ...src.settings, ...(a.settings !== undefined ? settings : {}) };
+          Object.assign(merged, a.settings !== undefined ? settings : {});
           if (a.settings !== undefined && (a.settings as Record<string, unknown>).title !== undefined && !settings.title) delete merged.title;
           if (explicitTitle !== undefined) {
             if (explicitTitle) merged.title = explicitTitle; else delete merged.title;
           }
-          patch.settings = merged;
+          settingsChanged = true;
         }
+        // M48: source categories
+        const catInput = a.categories as string[] | undefined;
+        const catMode = a.category_mode as string | undefined;
+        const catRules = a.category_rules as Record<string, string[]> | undefined;
+        const catDescs = (a.category_descriptions && typeof a.category_descriptions === 'object' && !Array.isArray(a.category_descriptions))
+          ? a.category_descriptions as Record<string, string> : undefined;
+        // N-1 + N-2: validate before any writes
+        const allCatIds = [...(catInput ?? []), ...Object.values(catRules ?? {}).flat()].filter(Boolean);
+        for (const c of allCatIds) { if (!validCategoryId(c)) throw new Bad('bad-request', `invalid category id: ${c}`); }
+        if (catRules) { for (const p of Object.keys(catRules)) { if (p.startsWith('/') || p.startsWith('../')) throw new Bad('bad-request', `rule prefix must be relative and not escape the source root: ${p}`); } }
+        if (catInput !== undefined || catMode !== undefined || catRules !== undefined) {
+          if (catInput !== undefined) {
+            if (catInput.length) {
+              await this.ensureCategories(store, catInput, catDescs);
+              merged.categories = catInput;
+            } else {
+              delete merged.categories;
+              delete merged.category_mode;
+              delete merged.category_rules;
+            }
+          }
+          if (catMode !== undefined && merged.categories) merged.category_mode = catMode;
+          if (catRules !== undefined && merged.categories) {
+            const allRuleCats = Object.values(catRules).flat().filter(Boolean);
+            if (allRuleCats.length) await this.ensureCategories(store, allRuleCats, catDescs);
+            const base = bool(a, 'replace_rules') ? {} : { ...((merged.category_rules ?? {}) as Record<string, string[]>) };
+            const cur = { ...base, ...catRules };
+            for (const [k, v] of Object.entries(cur)) { if (!Array.isArray(v) || !v.length) delete cur[k]; }
+            merged.category_rules = Object.keys(cur).length ? cur : undefined;
+            if (!merged.category_rules) delete merged.category_rules;
+          }
+          settingsChanged = true;
+        }
+        if (settingsChanged) patch.settings = merged;
         for (const k of ['external_models', 'accepts_research'] as const) { const v = bool(a, k); if (v !== undefined) patch[k] = v; }
         const vis = str(a, 'visibility', false);
         if (vis) { if (vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public'); patch.visibility = vis; }
         const pr = num(a, 'priority', false); if (pr !== undefined) patch.priority = pr;
-        if (!Object.keys(patch).length) throw new Bad('bad-request', 'nothing to set');
-        await store.sources.update(name, patch as any);
+        if (!Object.keys(patch).length && !catInput && !catRules) throw new Bad('bad-request', 'nothing to set');
+        if (Object.keys(patch).length) await store.sources.update(name, patch as any);
+        // apply source categories to stored items (categories set, or rules-only change while categories exist)
+        const shouldApply = catInput?.length || (catRules !== undefined && !catInput && merged.categories);
+        if (shouldApply) {
+          const result = await this.applySourceCategories(store, name, merged, bool(a, 'yes') ?? false);
+          return { ...(await store.sources.get(name))!, ...result };
+        }
+        // removal: strip by:'source' entries from items
+        if (catInput !== undefined && !catInput.length) {
+          const result = await this.removeSourceCategories(store, name, bool(a, 'yes') ?? false);
+          return { ...(await store.sources.get(name))!, ...result };
+        }
         return store.sources.get(name);
       }
       case 'sync': {
@@ -1654,6 +1718,73 @@ export class Api {
     }
     await store.groups.shareSource(source, group, p.name);
     return { source, group, shared: true, groups: await store.groups.groupsOfSource(source) };
+  }
+
+  private async ensureCategories(store: Store, cats: string[], descriptions?: Record<string, string>): Promise<void> {
+    const known = await loadCategories(store);
+    let changed = false;
+    const next = { ...known };
+    for (const c of cats) {
+      if (!Object.hasOwn(next, c)) {
+        const desc = descriptions && Object.hasOwn(descriptions, c) && typeof descriptions[c] === 'string' && descriptions[c].trim()
+          ? descriptions[c].trim().slice(0, 200) : c;
+        next[c] = desc;
+        changed = true;
+      }
+    }
+    if (changed) await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(next));
+  }
+
+  /** M48: apply source categories to the source's stored items. Dry run when yes=false. */
+  private async applySourceCategories(store: Store, source: string, settings: Record<string, unknown>, yes: boolean): Promise<{ items: number; applied: boolean }> {
+    const BATCH = 200;
+    const total = await store.items.countSourceCatEligible(source);
+    if (!yes) return { items: total, applied: false };
+    let afterId = 0;
+    for (;;) {
+      const rows = await store.items.sourceCatBatch(source, afterId, BATCH);
+      if (!rows.length) break;
+      for (const row of rows) {
+        const sc = resolveSourceCategories(settings as any, row.extra?.path);
+        if (!sc) continue;
+        const cur = row.extra?.enrich?.categorize;
+        const curList = (Array.isArray(cur?.list) ? cur.list : []).filter((e: any) => e.by !== 'source');
+        let list;
+        if (sc.mode === 'fixed') {
+          list = sourceCatEntries(sc.categories);
+        } else {
+          list = mergeSourceAndModel(sc.categories, curList);
+        }
+        const val = { ...(cur ?? {}), category: list[0]?.category ?? null, list, by: 'source', at: new Date().toISOString() };
+        await store.items.setCategorizeUnlessPerson(row.id, val);
+      }
+      afterId = rows[rows.length - 1].id;
+      if (rows.length < BATCH) break;
+    }
+    return { items: total, applied: true };
+  }
+
+  /** M48: remove source categories from stored items. Strips by:'source' entries, leaving the model's. */
+  private async removeSourceCategories(store: Store, source: string, yes: boolean): Promise<{ items: number; applied: boolean }> {
+    const BATCH = 200;
+    const total = await store.items.countSourceCatMarked(source);
+    if (!yes) return { items: total, applied: false };
+    let afterId = 0;
+    for (;;) {
+      const rows = await store.items.sourceCatMarkedBatch(source, afterId, BATCH);
+      if (!rows.length) break;
+      for (const row of rows) {
+        const cur = row.extra?.enrich?.categorize;
+        if (!cur) continue;
+        const list = (Array.isArray(cur.list) ? cur.list : []).filter((e: any) => e.by !== 'source');
+        const val = { ...cur, category: list[0]?.category ?? null, list, at: new Date().toISOString() };
+        delete val.by;
+        await store.items.setCategorizeUnlessPerson(row.id, val);
+      }
+      afterId = rows[rows.length - 1].id;
+      if (rows.length < BATCH) break;
+    }
+    return { items: total, applied: true };
   }
 }
 

@@ -3,7 +3,7 @@
 // The model's probabilities are normalised over the known categories and cut at 0.30, with no second
 // normalising, so a weight is the model's real share; a person's choice is pinned first at 1.0.
 
-export interface CatEntry { category: string; weight: number; by_person?: string }
+export interface CatEntry { category: string; weight: number; by_person?: string; by?: string }
 
 /** The cut: an entry below this share is not kept. */
 export const CAT_MIN = 0.30;
@@ -44,7 +44,7 @@ export function listOf(c: any, known?: readonly string[]): CatEntry[] {
   if (!c || typeof c !== 'object') return [];
   if (Array.isArray(c.list)) {
     return c.list.filter((e: any) => e && typeof e.category === 'string' && typeof e.weight === 'number')
-      .map((e: any) => ({ category: e.category, weight: e.weight, ...(typeof e.by_person === 'string' && e.by_person ? { by_person: e.by_person } : {}) }));
+      .map((e: any) => ({ category: e.category, weight: e.weight, ...(typeof e.by_person === 'string' && e.by_person ? { by_person: e.by_person } : {}), ...(typeof e.by === 'string' && e.by ? { by: e.by } : {}) }));
   }
   const cat = typeof c.category === 'string' && c.category ? c.category : null;
   const by = typeof c.by_person === 'string' && c.by_person && c.by_person !== 'false' ? c.by_person : null;

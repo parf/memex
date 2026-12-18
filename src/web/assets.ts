@@ -970,6 +970,38 @@ header.navbar .mmx-tip[data-tip]::after,
   border-radius: var(--tblr-border-radius);
   background: var(--tblr-bg-surface-secondary);
 }
+/* M48: source-set category mark + Sources page category chips */
+.mmx-cat-src-mark {
+  font-size: 0.82em;
+  opacity: 0.72;
+  font-weight: 400;
+}
+.cat .mmx-cat-src-mark {
+  margin-inline-start: 0.2em;
+  padding-inline-start: 0.35em;
+  border-inline-start: 1px solid currentColor;
+}
+.mmx-cat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8125rem;
+}
+.mmx-cat-chip-rm {
+  background: none;
+  border: 0;
+  padding: 0 0.1rem;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+  line-height: 1;
+  font-size: 0.95rem;
+}
+.mmx-cat-chip-rm:hover,
+.mmx-cat-chip-rm:focus-visible {
+  opacity: 1;
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
@@ -1545,6 +1577,157 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
         .catch(function () {});
     };
     window.setTimeout(tick, 2000);
+  }
+
+  // M48: Sources page category chip editor & folder prefix rules
+  var srcCatForm = document.querySelector('[data-mmx-source-categories]');
+  if (srcCatForm instanceof HTMLElement) {
+    var chipsBox = srcCatForm.querySelector('[data-mmx-cat-chips]');
+    var addInput = srcCatForm.querySelector('[data-mmx-cat-input]');
+    var addBtn = srcCatForm.querySelector('[data-mmx-cat-add]');
+    var createDetails = srcCatForm.querySelector('[data-mmx-cat-create]');
+    var createIdInput = srcCatForm.querySelector('[data-mmx-cat-create-id]');
+    var createDescInput = srcCatForm.querySelector('[data-mmx-cat-create-desc]');
+    var createBtn = srcCatForm.querySelector('[data-mmx-cat-create-btn]');
+    var knownList = document.getElementById('mmx-known-cats');
+    var knownSet = new Set();
+    if (knownList) {
+      knownList.querySelectorAll('option').forEach(function (o) {
+        var val = (o.value || '').trim();
+        if (val) knownSet.add(val);
+      });
+    }
+    var hasChip = function (id) {
+      if (!chipsBox) return false;
+      var inputs = chipsBox.querySelectorAll('input[name="categories"]');
+      for (var i = 0; i < inputs.length; i++) {
+        if (inputs[i] instanceof HTMLInputElement && inputs[i].value === id) return true;
+      }
+      return false;
+    };
+    var appendChip = function (id, desc) {
+      if (!chipsBox || !id || hasChip(id)) return;
+      var emptyNote = chipsBox.querySelector('[data-mmx-cat-empty]');
+      if (emptyNote) emptyNote.remove();
+      var span = document.createElement('span');
+      span.className = 'badge bg-secondary-lt mmx-cat-chip';
+      span.setAttribute('data-mmx-cat-chip', id);
+      var hid = document.createElement('input');
+      hid.type = 'hidden';
+      hid.name = 'categories';
+      hid.value = id;
+      span.appendChild(hid);
+      if (desc) {
+        var did = document.createElement('input');
+        did.type = 'hidden';
+        did.name = 'cat_desc_id';
+        did.value = id;
+        var dval = document.createElement('input');
+        dval.type = 'hidden';
+        dval.name = 'cat_desc_val';
+        dval.value = desc;
+        span.appendChild(did);
+        span.appendChild(dval);
+      }
+      var txt = document.createElement('span');
+      txt.textContent = id;
+      span.appendChild(txt);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mmx-cat-chip-rm';
+      btn.setAttribute('data-mmx-cat-remove', '');
+      btn.setAttribute('aria-label', 'Remove ' + id);
+      btn.textContent = '×';
+      span.appendChild(btn);
+      chipsBox.appendChild(span);
+    };
+    var handleAdd = function () {
+      if (!(addInput instanceof HTMLInputElement)) return;
+      var val = addInput.value.trim().toLowerCase().replace(/\s+/g, '-');
+      if (!val) return;
+      if (knownSet.size && !knownSet.has(val) && createDetails instanceof HTMLDetailsElement && createIdInput instanceof HTMLInputElement) {
+        createDetails.open = true;
+        createIdInput.value = val;
+        if (createDescInput instanceof HTMLInputElement) createDescInput.focus();
+        addInput.value = '';
+        return;
+      }
+      appendChip(val, '');
+      addInput.value = '';
+    };
+    if (addBtn) addBtn.addEventListener('click', handleAdd);
+    if (addInput instanceof HTMLInputElement) {
+      addInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); handleAdd(); }
+      });
+    }
+    if (createBtn) {
+      createBtn.addEventListener('click', function () {
+        if (!(createIdInput instanceof HTMLInputElement)) return;
+        var id = createIdInput.value.trim().toLowerCase().replace(/\s+/g, '-');
+        if (!id) return;
+        var desc = createDescInput instanceof HTMLInputElement ? createDescInput.value.trim() : '';
+        appendChip(id, desc);
+        knownSet.add(id);
+        createIdInput.value = '';
+        if (createDescInput instanceof HTMLInputElement) createDescInput.value = '';
+        if (createDetails instanceof HTMLDetailsElement) createDetails.open = false;
+      });
+    }
+    var rulesList = srcCatForm.querySelector('[data-mmx-cat-rules-list]');
+    var addRuleBtn = srcCatForm.querySelector('[data-mmx-rule-add]');
+    if (addRuleBtn && rulesList) {
+      addRuleBtn.addEventListener('click', function () {
+        var row = document.createElement('div');
+        row.className = 'row g-2 align-items-center mb-2 mmx-cat-rule-row';
+        row.setAttribute('data-mmx-rule-row', '');
+        var c1 = document.createElement('div');
+        c1.className = 'col-sm-5';
+        var i1 = document.createElement('input');
+        i1.type = 'text';
+        i1.name = 'rule_prefix';
+        i1.className = 'form-control form-control-sm font-monospace';
+        i1.placeholder = 'prefix/ (e.g. contracts/)';
+        c1.appendChild(i1);
+        var c2 = document.createElement('div');
+        c2.className = 'col-sm-6';
+        var i2 = document.createElement('input');
+        i2.type = 'text';
+        i2.name = 'rule_categories';
+        i2.className = 'form-control form-control-sm';
+        i2.placeholder = 'category ids (comma-separated)';
+        c2.appendChild(i2);
+        var c3 = document.createElement('div');
+        c3.className = 'col-sm-1 text-end';
+        var rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'btn btn-ghost-secondary btn-sm btn-icon';
+        rm.setAttribute('data-mmx-rule-remove', '');
+        rm.setAttribute('aria-label', 'Remove rule');
+        rm.textContent = '×';
+        c3.appendChild(rm);
+        row.appendChild(c1);
+        row.appendChild(c2);
+        row.appendChild(c3);
+        rulesList.appendChild(row);
+        i1.focus();
+      });
+    }
+    srcCatForm.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!(t instanceof Element)) return;
+      var rmChip = t.closest('[data-mmx-cat-remove]');
+      if (rmChip) {
+        var chip = rmChip.closest('[data-mmx-cat-chip]');
+        if (chip) chip.remove();
+        return;
+      }
+      var rmRule = t.closest('[data-mmx-rule-remove]');
+      if (rmRule) {
+        var rRow = rmRule.closest('[data-mmx-rule-row]');
+        if (rRow) rRow.remove();
+      }
+    });
   }
 })();
 `;
