@@ -185,6 +185,8 @@ export const ESTIMATE_USD: Record<string, number> = {
   triage: 0.002, decide: 0.002, categorize: 0.002, categorize_pack: 0.0001, suggest: 0.02, enrich: 0.003, extract: 0.003, research: 0.15, fetch: 0,   /* research: M42's standard ceiling (a run reserves its own) */ embed_query: 0.0001,
   // M37 (trial: about 0.14 USD for 133 documents, steps 1 to 3): a ceiling, not a guess; idea-check grows with the list
   'idea-topics': 0.0006, 'idea-check': 0.0006, 'idea-check-per-topic': 0.000004, 'idea-join': 0.04, 'idea-pairs': 0.01,
+  // M45: chat commands that call a model
+  'chat-ask': 0.015, 'search-rewrite': 0.001,
   // M38: per 1000 characters of the document (it reads them and writes about as many), the floor of the measured rate;
   // a document in parts pays one Key points call more
   'rewrite-per-1k-chars': 0.005, 'rewrite-key-points': 0.01,

@@ -26,18 +26,30 @@ Reply to a memex message with:
 
 | Command | What it does |
 |---------|-------------|
-| `deep` | Start deep research |
-| `again` | Re-run research |
-| `archive` | Archive the item |
-| `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call |
-| `star` | Star the item |
-| `rewrite` | Rewrite the report |
+| `deep` | Start deep research. Shows the estimate first (up to $1.00 by default), starts on `yes` | varies |
+| `again` | Re-run research | — |
+| `archive` | Archive the item | — |
+| `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call | — |
+| `star` | Star the item | — |
+| `rewrite` | Rewrite the item. Shows the estimate first, starts on `yes` | varies |
+
+## What a Plain Message Does
+
+Not every message is a command. A short message or a link alone triggers
+research; longer text is saved as a document; small talk (like "ok", "thanks",
+"yes") gets a "Not saved" reply.
+
+## What Is Never Stored
+
+- Commands — they are answered and written to the audit, but never saved as items.
+- Small talk — "ok", "thanks", "yes", "nope" and similar.
+- Memex's own replies — echo prevention keeps them out of storage.
 
 ## Access
 
 - **Private chat** (`replies: all`): all commands work for the owner, or for
   users in `reply_authors` if set.
-- **Group chat**: only users in `reply_authors` can issue commands. When
-  `reply_authors` is empty, nobody can use commands in a group.
-- `search`, `ask`, `status`, `recent`, `more` only answer in the private chat.
-  In a group they reply with "Use the private chat."
+- **Group chat**: in a group, only `reply_authors` may use commands, and only
+  `note` and `help`; `search`, `ask`, `status`, `recent`, `more` and replies to
+  memex's posts belong in the private chat. When `reply_authors` is empty,
+  nobody can use commands in a group.
