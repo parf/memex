@@ -899,7 +899,7 @@ test('M40: Saved deferred to after enrich when external_models is on', async () 
   await core.close();
 });
 
-test('M40: private link item + shared chat → no Already saved, falls back to Saved', async () => {
+test('M40: group-shared chat source + private link item → Saved, no title', async () => {
   const { core, f } = await start();
   await core.connectors.ensureSource('link', 'link', 'owner');
   const enc = new TextEncoder();
@@ -909,8 +909,10 @@ test('M40: private link item + shared chat → no Already saved, falls back to S
     url: 'https://example.com/secret', original: { bytes: enc.encode('{}'), truncated: false },
     owner: 'owner', visibility: 'private', trust: 'own',
   });
-  // shared chat: members includes someone other than owner
-  await core.connectors.ensureSource('tg-shared', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5850', replies: 'all', members: ['owner', 'alice'], short_research: false });
+  // chat source shared with a group → not owner-only
+  await core.connectors.ensureSource('tg-shared', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5850', replies: 'all', short_research: false });
+  await core.store.groups.create('team-a', '', 'owner');
+  await core.store.groups.shareSource('tg-shared', 'team-a', 'owner');
   const linkMsg = JSON.stringify({ chat: '5850', user_name: 'alice', message_id: '5101', text: 'look at https://example.com/secret' });
   await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5850' }));
   await Bun.sleep(20);
@@ -919,6 +921,55 @@ test('M40: private link item + shared chat → no Already saved, falls back to S
   const body = JSON.parse(replies[0].body);
   expect(body.text).toMatch(/^Saved: /);
   expect(body.text).not.toContain('Secret Project');
+  await core.close();
+});
+
+test('M40: group-shared chat source + public link item → Already saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/public-article',
+    contentHash: 'h-link-pub', title: 'Public Article', body: 'public body',
+    url: 'https://example.com/public-article', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'public', trust: 'own',
+  });
+  await core.connectors.ensureSource('tg-shared2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5860', replies: 'all', short_research: false });
+  await core.store.groups.create('team-b', '', 'owner');
+  await core.store.groups.shareSource('tg-shared2', 'team-b', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5860', user_name: 'bob', message_id: '5201', text: 'see https://example.com/public-article' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5860' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toMatch(/^Already saved: /);
+  expect(JSON.parse(replies[0].body).text).toContain('Public Article');
+  await core.close();
+});
+
+test('M40: group-shared chat source + link item in another group → Saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  const { id: linkId } = await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/team-only',
+    contentHash: 'h-link-grp', title: 'Team Only Doc', body: 'restricted body',
+    url: 'https://example.com/team-only', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'team', trust: 'own',
+  });
+  await core.store.groups.create('finance', '', 'owner');
+  await core.store.groups.shareItem(linkId, 'finance', 'owner');
+  await core.connectors.ensureSource('tg-shared3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5870', replies: 'all', short_research: false });
+  await core.store.groups.create('engineering', '', 'owner');
+  await core.store.groups.shareSource('tg-shared3', 'engineering', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5870', user_name: 'eve', message_id: '5301', text: 'check https://example.com/team-only' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5870' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).not.toContain('Team Only Doc');
   await core.close();
 });
 

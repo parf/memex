@@ -431,10 +431,10 @@ export class Core {
       const rs1 = replies[mk];
       const merge: Record<string, unknown> = {};
       // a URL in the message that memex already holds as a link item → Already saved
-      // guard: don't reveal a private item's title in a shared chat
-      const chatMembers = ((row?.settings as any)?.members as string[] | undefined) ?? [];
-      const chatIsPrivate = chatMembers.length === 0 || (chatMembers.length === 1 && chatMembers[0] === row?.owner);
-      if (r.status === 'stored' && mode === 'all' && !rs1?.saved) {
+      // guard: only reveal a link item's title when everyone who sees the chat can see the item
+      if (r.status === 'stored' && mode === 'all' && !rs1?.saved && row) {
+        const chatSourceGroups = await this.store.groups.groupsOfSource(src);
+        const chatOwnerOnly = row.visibility === 'private' && chatSourceGroups.length === 0;
         const urls = explicitLinks(item.body ?? item.title).urls;
         for (const u of urls) {
           const cu = canonicalUrl(u);
@@ -442,8 +442,16 @@ export class Core {
           const linkId = await this.store.items.findByKey('link', cu);
           if (linkId === null) continue;
           const linkItem = await this.store.items.internal(linkId);
-          if (!linkItem) continue;
-          if ((linkItem.visibility === 'private' || linkItem.held) && !chatIsPrivate) continue;
+          if (!linkItem || linkItem.held) continue;
+          if (chatOwnerOnly) {
+            // owner-only chat: any non-held link item is fine
+          } else {
+            // shared chat: link item must be broadly visible (public/team, not group-restricted)
+            if (linkItem.visibility !== 'public' && linkItem.visibility !== 'team') continue;
+            const linkItemGroups = await this.store.groups.groupsOfItem(linkId);
+            const linkSourceGroups = await this.store.groups.groupsOfSource(linkItem.source);
+            if (linkItemGroups.length > 0 || linkSourceGroups.length > 0) continue;
+          }
           const link = itemLink(this.s.webUrl, linkId);
           merge.replies = { ...replies, [mk]: { ...rs1, saved: true } };
           await this.chatReply(src, chat, alreadySavedText(linkItem.title, link));
