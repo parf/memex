@@ -895,6 +895,12 @@ export class Items {
     await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(withCatList(patch))]);
   }
 
+  async setResearch(id: number, patch: Record<string, unknown>): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(extra, '{research}', coalesce(extra->'research', '{}'::jsonb) || $2::jsonb, true), updated_at=now() where id=$1`,
+      [id, JSON.stringify(patch)]);
+  }
+
   async claimReplySaved(id: number, messageKey: string): Promise<boolean> {
     const r = await this.db.query<{ id: number }>(
       `update items set extra = jsonb_set(

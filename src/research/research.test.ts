@@ -609,16 +609,30 @@ test('M39 F1: takePlace carries stars/votes to the report; swap carries them to 
   await s.close();
 });
 
-test('requestResearch preserves research.report and prior fields through shallow merge', async () => {
+test('setResearch: interleaved apply and re-request do not lose each other\'s writes', async () => {
   const s = await db.open();
-  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'merge-test', title: 'merge test', text: 'merge test', original: enc('mt'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
-  await s.items.mergeExtra(req.id!, { research: { state: 'done', report: 42, run: 7, how: 'marker', by: 'admin' } });
-  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'interleave-test', title: 'interleave test', text: 'interleave test', original: enc('il'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+
+  // simulate apply finishing (sets report, run, state=done)
+  await s.items.setResearch(req.id!, { state: 'done', run: 5, report: 99, depth: 'standard' });
+  // simulate a concurrent re-request arriving right after (sets state=queued, how, by)
+  await s.items.setResearch(req.id!, { state: 'queued', how: 'again', by: 'admin', depth: 'standard' });
+
   const after = await s.items.internal(req.id!);
   const r = (after!.extra as any).research;
   expect(r.state).toBe('queued');
   expect(r.how).toBe('again');
-  expect(r.report).toBe(42);
-  expect(r.run).toBe(7);
+  expect(r.report).toBe(99);
+  expect(r.run).toBe(5);
+
+  // simulate the second run finishing with a new report
+  await s.items.setResearch(req.id!, { state: 'done', run: 6, report: 100 });
+  const after2 = await s.items.internal(req.id!);
+  const r2 = (after2!.extra as any).research;
+  expect(r2.state).toBe('done');
+  expect(r2.report).toBe(100);
+  expect(r2.run).toBe(6);
+  expect(r2.how).toBe('again');
+
   await s.close();
 });

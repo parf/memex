@@ -911,7 +911,7 @@ export class Api {
     if (!p.mayResearch) {
       // a finished run stays as it is; only the owner may start it again
       if (state === 'done' || state === 'capped') return { research: state, id: it.id };
-      await this.d.store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
+      await this.d.store.items.setResearch(it.id, { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name });
       return { research: 'suggested', id: it.id };
     }
     if (deep) return this.waiting(it.id, await holdDeepResearch(this.d.store, it, how ?? 'topic', p.name, this.d.deepCeilingUsd));
