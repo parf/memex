@@ -410,6 +410,10 @@ export class Core {
     const chat = chatFromDelivery(d);
     if (!chat) return;
     for (const r of rs) {
+      if (r.status === 'refused' && r.id === null) {
+        if (mode === 'all') await this.chatReply(src, chat, notSavedText((r as any).reason ?? 'refused'));
+        continue;
+      }
       if (r.id === null) continue;
       const item = await this.store.items.internal(r.id);
       if (!item) continue;
@@ -422,7 +426,7 @@ export class Core {
         case 'saved': text = savedText(item.title, link); break;
         case 'already-saved': text = alreadySavedText(item.title, link); break;
         case 'researching': text = researchingText(item.title); break;
-        case 'not-saved': text = notSavedText(r.held ? 'held for review' : 'refused'); break;
+        case 'not-saved': text = notSavedText(r.held ? 'held for review' : (r as any).reason ?? 'refused'); break;
         default: continue;
       }
       const flag = decision.kind === 'not-saved' ? 'not_saved' : decision.kind === 'already-saved' ? 'saved' : decision.kind;
