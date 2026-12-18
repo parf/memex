@@ -12,6 +12,7 @@ import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noi
 import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
 import { requeue, type ListOptions } from '../storage/items.js';
+import type { ResearchReference } from '../storage/references.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
@@ -37,6 +38,53 @@ import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
+
+export interface MaskedReference {
+  n: number;
+  url: string | null;
+  title: string | null;
+  read_at: string | null;
+  passages: string[];
+  item_id: number | null;
+  picked_from?: string;
+  hidden?: true;
+}
+
+export async function maskReferences(
+  store: Pick<Store, 'items'>,
+  p: Principal,
+  refs: readonly (ResearchReference & { picked_from?: string })[],
+): Promise<MaskedReference[]> {
+  if (!refs.length) return [];
+  const idsToCheck = new Set<number>();
+  for (const ref of refs) {
+    const m = /^memex:item\/(\d+)$/.exec(ref.url);
+    if (m) idsToCheck.add(Number(m[1]));
+    if (ref.item_id !== null) idsToCheck.add(ref.item_id);
+  }
+  const visible = new Set<number>();
+  if (idsToCheck.size) {
+    const checks = await Promise.all([...idsToCheck].map(async id => [id, await store.items.get(p, id)] as const));
+    for (const [id, vis] of checks) if (vis) visible.add(id);
+  }
+  return refs.map(ref => {
+    const m = /^memex:item\/(\d+)$/.exec(ref.url);
+    if (m) {
+      const cid = Number(m[1]);
+      if (!visible.has(cid)) {
+        return { n: ref.n, url: null, title: null, read_at: null, passages: [], item_id: null, hidden: true };
+      }
+      if (ref.item_id !== null && !visible.has(ref.item_id)) {
+        return { ...ref, item_id: null };
+      }
+      return ref;
+    }
+    if (ref.item_id !== null && !visible.has(ref.item_id)) {
+      return { ...ref, item_id: null, title: ref.url };
+    }
+    return ref;
+  });
+}
 
 export interface ApiDeps {
   store: Store;
@@ -308,11 +356,26 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        const [votes, src, rJobs] = await Promise.all([
+        const [votes, src, rJobs, rawRefs] = await Promise.all([
           store.votes.tally(p.user, it.id),
           store.sources.get(it.source),
           store.jobs.researchForItems([it.id]),
+          it.kind === 'report' ? store.references.ofReport(it.id) : Promise.resolve([]),
         ]);
+        const fallbackRefs = !rawRefs.length && it.kind === 'report' && Array.isArray((it.extra as any)?.citations)
+          ? ((it.extra as any).citations as any[])
+              .filter(c => c && typeof c.url === 'string')
+              .map((c, i) => ({
+                n: i + 1,
+                url: String(c.url),
+                title: typeof c.title === 'string' ? c.title : '',
+                read_at: typeof c.read_at === 'string' ? c.read_at : null,
+                passages: Array.isArray(c.passages) ? c.passages.map((x: unknown) => String(x ?? '')) : [],
+                item_id: Number.isSafeInteger(Number(c.item_id)) && Number(c.item_id) > 0 ? Number(c.item_id) : null,
+                ...(typeof c.picked_from === 'string' && c.picked_from ? { picked_from: c.picked_from } : {}),
+              }))
+          : [];
+        const references = await maskReferences(store, p, rawRefs.length ? rawRefs : fallbackRefs);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         const rj = rJobs.get(it.id);
         const research_job = rj
@@ -322,6 +385,7 @@ export class Api {
           ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize),
           state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes),
           originals: await store.items.originals(p, it.id),
+          ...(references.length ? { references } : {}),
           ...(research_job ? { research_job } : {}),
           ...(await this.itemIdeas(p, it.id)),
         };
