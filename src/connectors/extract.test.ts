@@ -329,6 +329,62 @@ test('M46 verifyExtract hardening: template-heavy paragraph coverage (40 -> 8 re
     'Author: Dr. Elena Vance',
   ].join('\n');
   expect(verifyExtract(orcaDoc, orcaDoc, realLabelValOut, { clearArticle: false, minLineRatio: 1 }).ok).toBe(true);
+
+  // 9. Flattened 1-line page shapes (items 5, 49, 53, 58):
+  // (a) Glued metadata labels (items 49/53): "PublishedDec 1, 2026 CategoryReleases Read time14 min AuthorJane Doe"
+  const gluedBody = 'Skip to content Home Blog PublishedDec 1, 2026 CategoryReleases Read time14 min AuthorJane Doe Today we are releasing the first beta of the storage engine with full streaming support and zero-copy reads.';
+  const gluedExtract = [
+    'Published Dec 1, 2026',
+    'Category Releases',
+    'Read time 14 min',
+    'Author Jane Doe',
+    '',
+    'Today we are releasing the first beta of the storage engine with full streaming support and zero-copy reads.',
+  ].join('\n');
+  const vGlued = verifyExtract(gluedBody, gluedBody, gluedExtract, { clearArticle: false });
+  expect(vGlued.ok).toBe(true);
+  expect(vGlued.unmatchedSample).toEqual([]);
+
+  // (b) 1-line flattened page with table rows + colon list (item 5): preserves exact char offsets so block order stays 100%
+  const flatTableBody = [
+    'Skip to content Docs Search Home',
+    'Overview of Model Tiers for local workspaces and command-line tools.',
+    'Available on App CLI IDE Extensions.',
+    'Model A Small Fast Low Medium High',
+    'Model B Large Deep Medium High Extra',
+    'Billing resets every Monday at midnight UTC for all active accounts.',
+    'Support tickets receive a response within one business day.',
+  ].join(' ');
+  const flatTableExtract = [
+    'Overview of Model Tiers for local workspaces and command-line tools.',
+    '',
+    'Available on: App, CLI, IDE, Extensions.',
+    '',
+    '| Model A | Small, Fast, Low, Medium, High |\n| Model B | Large, Deep, Medium, High, Extra |',
+    '',
+    'Billing resets every Monday at midnight UTC for all active accounts.',
+    '',
+    'Support tickets receive a response within one business day.',
+  ].join('\n');
+  const vFlatTable = verifyExtract(flatTableBody, flatTableBody, flatTableExtract, { clearArticle: false });
+  expect(vFlatTable.ok).toBe(true);
+  expect(vFlatTable.orderRatio).toBe(1);
+
+  // (c) Short 8-line page with bare domain turned into Markdown link (item 58): matches 8/8; invented link still refused
+  const shortProfileBody = 'Log in Sign up Alex Rivera 12K posts @alexrivera Builder of local tools Seattle example.dev Joined May 2012 400 Following 90K Followers';
+  const shortProfileExtract = [
+    'Alex Rivera',
+    '12K posts',
+    '@alexrivera',
+    'Builder of local tools',
+    'Seattle',
+    '[example.dev](https://example.dev)',
+    'Joined May 2012',
+    '400 Following 90K Followers',
+  ].join('\n');
+  expect(verifyExtract(shortProfileBody, shortProfileBody, shortProfileExtract, { clearArticle: false }).ok).toBe(true);
+  const shortWithInventedUrl = shortProfileExtract.replace('[example.dev](https://example.dev)', '[example.dev](https://evil.invalid)');
+  expect(verifyExtract(shortProfileBody, shortProfileBody, shortWithInventedUrl, { clearArticle: false }).ok).toBe(false);
 });
 
 test('M46 long page extracted in parts (split on headings/paragraphs, verified per part, joined)', async () => {
