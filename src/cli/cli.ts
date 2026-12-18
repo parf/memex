@@ -41,6 +41,8 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]  add an IDEA by hand (final at once)
   ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]  list your IDEAs
   ideas suggest [go <run> | status [<run>] | stop <run>]   count, estimate, run, or stop automatic IDEA suggestions
+  rewrite <id> [--length very-short|shorter|same|elaborate] [--lang <code>] [--how <text>] [--go] | rewrite <id> --undo
+                                          clean Markdown as a new item, the original archived: without --go the estimate only
   capture [--research]                    add the clipboard (a link or a text): bind it to a shortcut
 Environment: MEMEX_CORE (default #memex).`;
 
@@ -59,8 +61,8 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived']);
+const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'undo']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -145,6 +147,15 @@ export function cliRequest(argv: string[]): CliRequest {
   }
   if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
   if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
+  if (cmd.op === 'rewrite') {
+    if (flags.go && flags.undo) throw new Error('rewrite: --go or --undo, not both');
+    if (flags.go) a.action = 'go';
+    if (flags.undo) a.action = 'undo';
+    if (a.action === 'undo' && (flags.length || flags.lang || flags.how)) throw new Error('rewrite --undo takes no other option');
+    if (typeof flags.length === 'string') a.length = flags.length;
+    if (typeof flags.lang === 'string') a.lang = flags.lang;
+    if (typeof flags.how === 'string') a.how = flags.how;
+  } else if (flags.length || flags.lang || flags.undo) throw new Error('--length, --lang and --undo are for rewrite');
   if (cmd.op === 'resummarize') {
     if (flags.stale) a.stale = true;
     if (typeof flags.sample === 'string') {
@@ -344,6 +355,7 @@ export function format(op: string, data: any): string {
   if (op === 'golden') return formatGolden(data);
   if (op === 'ideas') return formatIdeas(data);
   if (op === 'idea') return formatIdea(data);
+  if (op === 'rewrite') return formatRewrite(data);
   if (op === 'repairpages') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
@@ -390,6 +402,24 @@ function grantLine(g: any): string {
   const u = g.usage ?? {};
   return `${g.name}  ${rights}${g.groups?.length ? `  groups: ${g.groups.join(', ')}` : ''}  seen: ${g.last_seen ?? 'never'}` +
     `  spent: ${(Number(u.query_usd ?? 0) + Number(u.items_usd ?? 0)).toFixed(4)} USD (${u.queries ?? 0} queries, ${u.items_added ?? 0} items added)`;
+}
+
+const LENGTH_WORDS: Record<string, string> = { 'very-short': 'very short', shorter: 'shorter', same: 'same size', elaborate: 'elaborate' };
+
+/** M38: the estimate (and what to run next), the job going, the rewrite made, or the original back. */
+function formatRewrite(d: any): string {
+  if (d?.original !== undefined) return `the rewrite is removed; item ${d.original} is back`;
+  if (d?.rewrite_id !== undefined) return `rewrite: item ${d.rewrite_id} (the original is archived; undo: mmx rewrite ${d.rewrite_id} --undo)`;
+  if (d?.job !== undefined && d?.chars === undefined) return `rewrite going: job ${d.job} (${d.state})${d.error ? `: ${d.error}` : ''} — run the same command again to see the result`;
+  const lang = d.translated && d.source_lang ? `${d.lang}, translated from ${d.source_lang}` : d.lang;
+  const head = `item ${d.id}: ${d.chars} characters, ${d.chunks} ${d.chunks === 1 ? 'part' : 'parts'}, into ${lang}, ${LENGTH_WORDS[d.length] ?? d.length}: ${d.cost_label}`;
+  if (d.pending) return `${head}
+a rewrite is going: job ${d.pending.job} (${d.pending.state})`;
+  if (!d.eligible) return `${head}
+no rewrite: ${d.reason}${d.rewrite ? ` (undo: mmx rewrite ${d.rewrite} --undo)` : ''}`;
+  return `${head}${d.stale ? `
+its rewrite (item ${d.rewrite}) is stale: --go makes it again` : ''}
+run the same command with --go to rewrite it`;
 }
 
 function formatAgents(data: any): string {
