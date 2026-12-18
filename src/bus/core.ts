@@ -457,6 +457,13 @@ export class Core {
       const mk = messageKey(chat);
       const replies = (extra.replies ?? {}) as Record<string, ReplyState>;
       const rs1 = replies[mk];
+      // M43+M45: free-check junk (small talk) → "Not saved" immediately, no pending
+      if (item.noindex === 'junk' && item.route === 'ignore' && mode === 'all' && !rs1?.not_saved) {
+        const reason = (extra.noindex as Record<string, unknown>)?.reason ?? 'junk';
+        await this.chatReply(src, chat, notSavedCommandText(String(reason), this.s.chatHelpUrl));
+        await this.store.items.mergeExtra(r.id, { replies: { ...replies, [mk]: { ...rs1, not_saved: true } }, chat: { ...(extra.chat ?? {}), author: chat.author } });
+        continue;
+      }
       const merge: Record<string, unknown> = {};
       // a URL in the message that memex already holds as a link item → Already saved
       // guard: only reveal a link item's title when everyone who sees the chat can see the item

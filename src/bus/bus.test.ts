@@ -1029,7 +1029,7 @@ test('M40: concurrent claimReplySaved → exactly one wins', async () => {
 test('M40: reply_authors filters by chat username', async () => {
   const { core, f } = await start();
   await core.connectors.ensureSource('tg-auth', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5700', replies: 'all', reply_authors: ['alice'] });
-  const authMsg = (user: string, id: string) => JSON.stringify({ chat: '5700', user_name: user, message_id: id, text: 'hello' });
+  const authMsg = (user: string, id: string) => JSON.stringify({ chat: '5700', user_name: user, message_id: id, text: 'just finished reading that fascinating article about quantum computing and its implications for cryptography' });
   await core.inbox('chat', msg('#telegram/o@t', authMsg('bob', '4001'), { topic: 'telegram', tag: '5700' }));
   await Bun.sleep(20);
   expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(0);
@@ -1192,5 +1192,49 @@ test('M45: reply command without thread context falls through as normal text', a
   await drain();
   const after = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
   expect(after).toBeGreaterThan(before);
+  await core.close();
+});
+
+test('M45: SMALL_TALK from owner gets "Not saved" with commands URL', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-junk', 'chat', 'owner', { agent: '#telegram/o@t', channel: '970', replies: 'all' });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '970', user_name: 'parf', message_id: '2001', text: 'ok' }), { topic: 'telegram', tag: '970' }));
+  await drain();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('Not saved');
+  expect(text).toContain('/chat-commands');
+  // the item is stored (noindex junk) but no indexed item is created
+  const indexed = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(indexed).toBe(0);
+  await core.close();
+});
+
+test('M45: SMALL_TALK from non-allowed author gets no reply', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-junk2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '971', replies: 'all', reply_authors: ['alice'] });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '971', user_name: 'bob', message_id: '2002', text: 'ok' }), { topic: 'telegram', tag: '971' }));
+  await drain();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M45: help command ends with commands URL', async () => {
+  // verify existing test covers it, and that it creates no indexed item
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-help2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '972', replies: 'all' });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('help', 'parf', '2003'), { topic: 'telegram', tag: '972' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('/chat-commands');
+  const indexed = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(indexed).toBe(0);
   await core.close();
 });
