@@ -138,7 +138,7 @@ test('research on a topic: a report with sources, cited pages stored with the re
   expect(runs[0].refs).toEqual([]);
   expect(fetched).not.toContain('https://evil.example.org/steal'); // H39
   expect((await s.db.query(`select id from items where source='research' and kind='page'`)).rows).toHaveLength(0);
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.03, 6);   // plan + one search + the writer (the cap ends the rounds)
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.05, 6);   // plan + one search + 2 extracts + the writer (the cap ends the rounds)
 
   await s.close();
 });
@@ -295,14 +295,14 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
     { url: 'https://start.example.org/post', format: 'markdown' },
     { url: 'https://picked.example.org/article', format: 'markdown' },
   ]);
-  // pick, plan, then the writer: the cap is full, so no search runs (M42)
-  expect(chats.map(c => c.model)).toEqual(['plan', 'plan', 'text']);
+  // extract start, pick, extract picked, plan, then the writer: the cap is full, so no search runs (M42 + M46)
+  expect(chats.map(c => c.model)).toEqual(['text', 'plan', 'text', 'plan', 'text']);
   // only the writer gets personal item text and have text
   for (const c of chats.slice(0, -1)) {
     expect(c.user).not.toContain('SECRET-PERSONAL-TEXT');
     expect(c.user).not.toContain('SECRET-HAVE-TEXT');
   }
-  expect(chats[0].user).toContain('https://picked.example.org/article');
+  expect(chats[1].user).toContain('https://picked.example.org/article');
   const writer = chats[chats.length - 1];
   expect(writer.user).toContain('SECRET-PERSONAL-TEXT');
   expect(writer.user).toContain('SECRET-HAVE-TEXT');
@@ -324,8 +324,8 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
   expect(researchPages.rows).toHaveLength(0);
   expect(runs[0].refs.map(r => r.item_id).sort()).toEqual([personal.id!, held.id!].sort());
-  // Run cost = pick (0.002) + plan (0.005) + write (0.005) + fetch (0) = 0.012
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.012, 6);
+  // Run cost = 2 extracts (0.010) + pick (0.002) + plan (0.005) + write (0.005) + fetch (0) = 0.022
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.022, 6);
   await s.close();
 });
 
@@ -362,16 +362,16 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   };
 
   await run(s, w, t, spy);
-  // plan, one search, the gap check (one reference of two read), the writer
-  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, 'plan', S.textModel]);
-  // plan, search and gap calls: no memex titles or text
+  // plan, one search, extract fetched page, the gap check (one reference of two read), the writer (M42 + M46)
+  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, S.textModel, 'plan', S.textModel]);
+  // plan, search, extract and gap calls: no memex titles or text
   for (const c of chats.slice(0, -1)) {
     expect(c.user).not.toContain('Private Widgets Title');
     expect(c.user).not.toContain('SECRET-OWNER-EXCERPT');
     expect(c.user).not.toContain('SECRET-OTHER-USER-EXCERPT');
   }
   // the writer: owner's personal item text + fetched page, never other user's private item
-  const writer = chats[3];
+  const writer = chats[chats.length - 1];
   expect(writer.user).toContain('SECRET-OWNER-EXCERPT');
   expect(writer.user).toContain(`memex:item/${ownNote.id}`);
   expect(writer.user).not.toContain('SECRET-OTHER-USER-EXCERPT');
@@ -386,8 +386,8 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   // no reference page becomes an item (M42 part 2)
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
   expect(researchPages.rows).toHaveLength(0);
-  // Run cost = plan (0.004) + search (0.003) + gap (0.004) + writer (0.004) = 0.015
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.015, 6);
+  // Run cost = plan (0.004) + search (0.003) + extract (0.004) + gap (0.004) + writer (0.004) = 0.019
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.019, 6);
   await s.close();
 });
 
@@ -414,7 +414,7 @@ test('triage uses updated stored categories immediately and preserves a person-s
   await s.close();
 });
 
-test('M24 triage: confidence below unclear_below routes the item to unclear', async () => {
+test('M24 → D68 triage: confidence below unclear_below never routes unclear; the research planner decides', async () => {
   const { s, t, w } = await setup();
   const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'unc-1', title: 'ambiguous line', text: 'ambiguous line', original: enc('u') }, note, { maxOriginalBytes: 1e6 });
   const base = makeDoors({ route: 'note', category: 'ai' }).doors;
@@ -426,8 +426,9 @@ test('M24 triage: confidence below unclear_below routes the item to unclear', as
   };
   await run(s, w, t, lowConf);
   const it = await s.items.get(admin, a.id!);
-  expect(it?.route).toBe('unclear');
-  expect((it?.extra as any)?.route?.label).toBe('note');
+  expect(it?.route).not.toBe('unclear');
+  expect((it?.extra as any)?.route).toMatchObject({ label: 'note', unsure: true });
+  expect((await s.jobs.ofItem(a.id!)).map(j => j.step)).toContain('decide');
   await s.close();
 });
 
@@ -550,5 +551,74 @@ test('M9.2 & M17: research reserves before paid call, refs inherit trust & exter
   // Fetch usage row is recorded
   const usageRows = (await s.db.query<{ purpose: string }>(`select purpose from usage`)).rows;
   expect(usageRows.some(u => u.purpose === 'fetch')).toBe(true);
+  await s.close();
+});
+
+test('M39 F1: takePlace carries stars/votes to the report; swap carries them to the new one', async () => {
+  const { s, t, w } = await setup();
+  let runCount = 0;
+  const doors: ResearchDoors = {
+    async decide(model) { return { answers: { route: { choice: 'note', probabilities: { note: 0.9 } }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'd1' }; },
+    async chat(model, _sys, user) {
+      runCount++;
+      return { text: `## Summary\nCarry-over run ${runCount} [1].\n\n## Key facts\n- Facts [1][2].`, citations: [{ url: 'https://a.example.org/w', title: 'A' }, { url: 'https://b.example.org/w', title: 'B' }],
+        cost: 0.01, model, messageId: 'c-' + user.length };
+    },
+    async fetch(url) {
+      return { page: { url, final_url: url, status: 200, title: 'T ' + url, text: `Page ${url}.`, fetched_at: '2026-12-02T00:00:00Z', etag: 'e1', last_modified: null, content_type: 'text/html' }, messageId: 'f-' + url };
+    },
+  };
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'f1-carry', title: 'research: carry-over test', text: 'research: carry-over test', original: enc('f1'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  await s.db.query(`delete from jobs where step='triage'`);
+  await s.items.setUserState('owner', req.id!, { starred: true });
+  await s.votes.set('owner', req.id!, 'up');
+
+  await run(s, w, t, doors);
+
+  const runs1 = await s.runs.ofItem(req.id!);
+  expect(runs1).toHaveLength(1);
+  const rpt1Id = runs1[0].report_item!;
+  expect(rpt1Id).toBeGreaterThan(0);
+
+  const rpt1State = await s.items.userState('owner', rpt1Id);
+  expect(rpt1State.starred).toBe(true);
+  const rpt1Tally = await s.votes.tally('owner', rpt1Id);
+  expect(rpt1Tally.mine).toBe('up');
+
+  const reqAfter1 = await s.items.internal(req.id!);
+  expect(reqAfter1!.extra.replaced_by).toBe(rpt1Id);
+
+  // research again: swap carries star/vote to the new report
+  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  await run(s, w, t, doors);
+
+  const runs2 = await s.runs.ofItem(req.id!);
+  expect(runs2).toHaveLength(2);
+  const rpt2Id = runs2[1].report_item!;
+  expect(rpt2Id).not.toBe(rpt1Id);
+
+  const rpt2State = await s.items.userState('owner', rpt2Id);
+  expect(rpt2State.starred).toBe(true);
+  const rpt2Tally = await s.votes.tally('owner', rpt2Id);
+  expect(rpt2Tally.mine).toBe('up');
+
+  const reqAfter2 = await s.items.internal(req.id!);
+  expect(reqAfter2!.extra.replaced_by).toBe(rpt2Id);
+  expect((reqAfter2!.extra as any).research.report).toBe(rpt2Id);
+
+  await s.close();
+});
+
+test('requestResearch preserves research.report and prior fields through shallow merge', async () => {
+  const s = await db.open();
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'merge-test', title: 'merge test', text: 'merge test', original: enc('mt'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  await s.items.mergeExtra(req.id!, { research: { state: 'done', report: 42, run: 7, how: 'marker', by: 'admin' } });
+  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  const after = await s.items.internal(req.id!);
+  const r = (after!.extra as any).research;
+  expect(r.state).toBe('queued');
+  expect(r.how).toBe('again');
+  expect(r.report).toBe(42);
+  expect(r.run).toBe(7);
   await s.close();
 });

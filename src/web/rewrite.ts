@@ -45,12 +45,17 @@ export function replacedByRewriteId(extra: Record<string, unknown> | null | unde
 }
 
 /** Item action bar "…" menu: only rendered when there is an eligible action (quietest, zero noise). */
-export function itemMoreMenu(itemId: number, est: RewriteEstimate | null): string {
-  if (!est?.eligible) return '';
+export function itemMoreMenu(itemId: number, est: RewriteEstimate | null, idx?: { noindex: string | null; hidden: string } | null): string {
+  // M43: out of the index and back (not for a request: its report is the document)
+  const index = !idx || idx.noindex === 'request' ? ''
+    : `<form method=post action="/item/${itemId}/${idx.noindex ? 'index' : 'noindex'}" class="m-0">${idx.hidden}<button class="dropdown-item d-flex align-items-center gap-2" data-mmx-noindex>` +
+      `${icon(idx.noindex ? 'eye' : 'eye-off')}${idx.noindex ? 'Back in the index' : 'Leave out of the index'}</button></form>`;
+  if (!est?.eligible && !index) return '';
   return `<details class="mmx-more-menu d-inline-block" data-mmx-item-menu>` +
     `<summary class="btn btn-outline-secondary btn-sm btn-icon mmx-tip" aria-label="More actions" data-tip="More actions">…</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
-      `<a href="/item/${itemId}?rewrite=1" class="dropdown-item d-flex align-items-center gap-2" data-mmx-rewrite-open>${icon('pencil')}Rewrite…</a>` +
+      (est?.eligible ? `<a href="/item/${itemId}?rewrite=1" class="dropdown-item d-flex align-items-center gap-2" data-mmx-rewrite-open>${icon('pencil')}Rewrite…</a>` : '') +
+      index +
     `</div></details>`;
 }
 

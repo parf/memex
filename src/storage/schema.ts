@@ -433,7 +433,12 @@ alter table reservations add column if not exists run bigint;`,
   `alter table principals add column if not exists languages text[] not null default '{}';
 alter table principals add constraint languages_max3 check (cardinality(languages) <= 3);`,
 
-  // v18: M45, chat command replies → item mapping. Maps posted message ids back to items for reply commands.
+  // v18: M43 (D65), only documents are indexed and enriched. NULL = indexable; a reason when not: a research
+  // request, junk (the free check or triage's ignore), or a person's choice. Every step and read checks it.
+  `alter table items add column if not exists noindex text check (noindex in ('request','junk','manual'));
+create index if not exists items_noindex on items(noindex) where noindex is not null;`,
+
+  // v19: M45, chat command replies → item mapping. Maps posted message ids back to items for reply commands.
   `create table if not exists chat_posts(
   network text not null,
   chat text not null,

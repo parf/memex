@@ -32,6 +32,7 @@ export const ELIGIBLE_SQL = `i.trust = 'trusted' and not i.held and i.archived_a
   and coalesce(i.extra #>> '{ingest,external_models}', 'true') <> 'false' and coalesce(s.external_models, true)
   and (not (i.extra ? 'link') or (i.extra #>> '{link,state}') = 'fetched')
   and i.route is distinct from 'ignore'
+  and i.noindex is null
   and not exists (${TRIAGE_DUE})
   and not ${PERSON_SQL}`;
 
@@ -76,6 +77,7 @@ export class Categories {
          when i.held then 'held by the secret scan'
          when i.trust <> 'trusted' then 'not trusted'
          when i.route = 'ignore' then 'routed to ignore'
+         when i.noindex is not null then 'not indexed'
          when (i.extra ? 'link') and coalesce(i.extra #>> '{link,state}', '') <> 'fetched' then 'link page not fetched'
          when exists (${TRIAGE_DUE}) then 'its own triage is about to run'
          when ${PERSON_SQL} then 'a person chose its category'
@@ -177,7 +179,7 @@ export class Categories {
     return (await this.db.query<{ id: number; cat: string }>(
       `select i.id, e->>'category' as cat
        from items i, jsonb_array_elements(case when jsonb_typeof(i.extra #> '{enrich,categorize,list}') = 'array' then i.extra #> '{enrich,categorize,list}' else '[]'::jsonb end) e
-       where ${vis} and i.archived_at is null and coalesce(e->>'category', '') <> ''`,
+       where ${vis} and i.archived_at is null and i.noindex is null and coalesce(i.route, '') <> 'ignore' and coalesce(e->>'category', '') <> ''`,
       params,
     )).rows;
   }
@@ -188,7 +190,7 @@ export class Categories {
   async mainCategoryCounts(): Promise<{ name: string; n: number; total: number }[]> {
     return (await this.db.query<{ name: string; n: number; total: number }>(
       `select i.extra #> '{enrich,categorize,list}' -> 0 ->> 'category' name, count(*)::int n, sum(count(*)) over ()::int total
-       from items i where i.archived_at is null group by 1`)).rows;
+       from items i where i.archived_at is null and i.noindex is null group by 1`)).rows;
   }
 
   /**

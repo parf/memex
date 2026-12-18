@@ -4,7 +4,7 @@
 // (`advance`). Every call is reserved against the daily limit and the run's ceiling, and recorded as usage.
 import { createHash } from 'node:crypto';
 import type { Store } from '../storage/db.js';
-import type { Principal } from './model.js';
+import { isIndexable, type Principal } from './model.js';
 import type { UsageEntry } from '../storage/usage.js';
 import { IDEA_PURPOSES, parsePlaces, type RunRow, type IdeaJobStep } from '../storage/idea-runs.js';
 import { normIdeaName } from '../storage/ideas.js';
@@ -18,7 +18,7 @@ import {
   type NameRules, type Dropped, type Fit, type Node, type DocInfo, type KnownName, type ListEntry,
 } from './idea-rules.js';
 import type { IdeaRunStatus, IdeaRunBusy, IdeaRunState, IdeaRunPhase } from './ideas-api.js';
-import type { StepSpec } from '../enrichment/worker.js';
+import { notIndexed, type StepSpec } from '../enrichment/worker.js';
 
 export interface IdeaRunSettings {
   topicModel: string;          // steps 1 and 3, the small model
@@ -294,6 +294,7 @@ async function inlineLoop(d: RunDeps): Promise<number> {
     const item = await d.store.items.internal(job.item_id);
     const cur = await d.store.ideaRuns.get(run.run);
     if (!item || !cur || cur.state !== 'confirmed') { await d.store.jobs.fail(job.id, 'item or run gone', 0); continue; }
+    if (!isIndexable(item)) { await d.store.jobs.finish(job.id, { skipped: notIndexed(item) }); continue; }   // M43, the worker's gate
     if (!mayCallModel(item).ok) { await d.store.jobs.finish(job.id, { skipped: 'not allowed for an external model' }); continue; }   // the worker's gate
     const c = await jobCeiling(d.store, job.id, job.step);
     if (c === 'capped') { await d.store.jobs.dropCapped(job.id); continue; }
@@ -397,7 +398,7 @@ export async function suggest(store: Store, s: IdeaRunSettings, p: Principal, o:
 export function ideaSteps(o: { executor: string; settings: IdeaRunSettings }): StepSpec[] {
   const runOf = async (store: Store, jobId: number) => { const id = await store.ideaRuns.runOfJob(jobId); return id ? store.ideaRuns.get(id) : null; };
   return (['idea-topics', 'idea-check'] as const).map(step => ({
-    name: step, paid: true, executor: o.executor, leaseSec: 300,
+    name: step, paid: true, executor: o.executor, leaseSec: 300, indexes: true,
     async build(ctx) {
       const run = await runOf(ctx.store, ctx.job.id);
       if (!run || run.state !== 'confirmed') return { skip: 'the IDEAs run is not going' };

@@ -199,11 +199,11 @@ test('pages: #fetch first, its text (never raw HTML) cleaned as Markdown; #tinyf
     } as any;
     return { calls, bus, to: () => calls.map(c => c.to) };
   };
-  // no tinyfish: #fetch; research asks Markdown: #fetch's text cleaned here (the agent's markdown format escapes)
+  // no tinyfish: #fetch with format:markdown, main:true, meta:true (M46)
   let m = make('ok', 'good');
   let r = await busDoors(m.bus, at({})).fetch('https://a.example.org/', { format: 'markdown' });
   expect(m.to()).toEqual(['#fetch@t']);
-  expect(m.calls[0].body).not.toHaveProperty('format');
+  expect(m.calls[0].body).toMatchObject({ method: 'get', format: 'markdown', main: true, meta: true });
   expect(r.page).toMatchObject({ title: 'F', content_type: 'text/markdown', server_content_type: 'text/html; charset=utf-8' });
   expect(r.page.text).toBe(LONG);
   // the link path asks no format: #fetch's text as it came, recorded as Markdown (the core cleans it), with
@@ -280,6 +280,10 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
   const a = await add('installed on box seven'), b = await add('green tea keeps well'), c = await add('another odd line');
   for (const id of [a, b, c]) await core.store.items.setRoute(id, 'unclear', { label: 'note' });
+  // M43, D68: the scheduled ask round is off: memex never sends "What is it?" by itself
+  const before = f.sent.length;
+  await core.schedule('ask');
+  expect(f.sent.length).toBe(before);
   expect(await core.askUnclear()).toBe(3);
   const posts = f.sent.filter(x => x.to === '#telegram/o@t');
   expect(posts[0].body).toStartWith(`post -100 ❓ memex #${a}`);
@@ -489,12 +493,16 @@ test('M24: junk-purge schedule respects junk_days, starred & held; junk is out o
   const u3 = await add('unclear three');
   for (const id of [u1, u2, u3]) await core.store.items.setRoute(id, 'unclear', { label: 'note' });
 
-  const beforeAsk = f.sent.length;
+  // M43, D68: the scheduled round sends nothing; the cap and the replies still hold for an ask made by hand
+  const beforeOff = f.sent.length;
   await core.command(msg('#bus@t', 'ask', { topic: 'schedule' }));
+  expect(f.sent.length).toBe(beforeOff);
+  const beforeAsk = f.sent.length;
+  await core.askUnclear();
   const askedPosts = f.sent.slice(beforeAsk).filter(x => x.to === '#telegram/o@t');
   expect(askedPosts).toHaveLength(2);                                        // capped by ask_per_day = 2
   const beforeAsk2 = f.sent.length;
-  await core.command(msg('#bus@t', 'ask', { topic: 'schedule' }));
+  await core.askUnclear();
   expect(f.sent.slice(beforeAsk2).filter(x => x.to === '#telegram/o@t')).toHaveLength(0);
 
   const idOf = (p: (typeof f.sent)[number]) => `m${f.sent.indexOf(p) + 1}`;
@@ -1057,9 +1065,14 @@ test('M45: help command ends with the commands URL', async () => {
 test('M45: search from owner returns results, creates no item', async () => {
   const { core, f, drain } = await start();
   await core.connectors.ensureSource('tg-cmd2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '998', replies: 'all' });
-  // store a known item first
-  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '998', user_name: 'parf', message_id: '601', text: 'green tea benefits and history' }), { topic: 'telegram', tag: '998' }));
-  await drain();
+  // store an indexed item directly (chat messages are noindex=request since M43)
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'note', source: 'tg-cmd2', sourceKey: 'tea-search-1',
+    contentHash: 'h-tea-s1', title: 'Green tea', body: 'Green tea benefits and history of cultivation.',
+    url: null, original: { bytes: enc.encode('Green tea'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
   const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
   f.sent.length = 0;
   await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('find green tea', 'parf', '602'), { topic: 'telegram', tag: '998' }));
@@ -1076,12 +1089,13 @@ test('M45: search from owner returns results, creates no item', async () => {
 test('M45: search from non-allowed author is stored as normal message', async () => {
   const { core, f, drain } = await start();
   await core.connectors.ensureSource('tg-cmd3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '997', replies: 'all', reply_authors: ['alice'] });
-  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  const opts = { includeNoindex: true, includeArchived: true } as const;
+  const before = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
   f.sent.length = 0;
   await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '997', user_name: 'bob', message_id: '701', text: 'find something' }), { topic: 'telegram', tag: '997' }));
   await drain();
   // bob is not in reply_authors → stored as a normal item, not a command
-  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  const after = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
   expect(after).toBeGreaterThan(before);
   // no reply for bob
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
@@ -1170,13 +1184,13 @@ test('M45: star reply command marks item as starred', async () => {
 });
 
 test('M45: reply command without thread context falls through as normal text', async () => {
-  const { core, f } = await start();
+  const { core, f, drain } = await start();
   await core.connectors.ensureSource('tg-noctx', 'chat', 'owner', { agent: '#telegram/o@t', channel: '989', replies: 'all' });
-  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  const opts = { includeNoindex: true, includeArchived: true } as const;
+  const before = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
   await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '989', user_name: 'parf', message_id: '1300', text: 'star' }), { topic: 'telegram', tag: '989' }));
-  await Bun.sleep(20);
-  const replies = f.sent.filter(s => s.topic === 'memex-reply');
-  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  await drain();
+  const after = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
   expect(after).toBeGreaterThan(before);
   await core.close();
 });

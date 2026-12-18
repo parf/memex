@@ -6,6 +6,9 @@ import { filterSql, visibleSql, type ListOptions } from './items.js';
 
 export interface Chunk { ord: number; text: string; vector: number[] }
 
+/** M43: related and similar items are never junk (route ignore, also before the one-time pass flags it) nor out of the index. */
+const NOT_INDEXED_OUT = `i.noindex is null and coalesce(i.route, '') <> 'ignore'`;
+
 const vec = (v: number[]) => `[${v.join(',')}]`;
 
 export class Vectors {
@@ -68,7 +71,7 @@ export class Vectors {
       `select id, distance from (
          select distinct on (i.id) i.id, (c.emb <=> $1::vector) distance
          from chunks c join items i on i.id = c.item_id
-         where c.model = $2 and c.dims = $3 and i.id <> $4 and i.archived_at is null and ${where}
+         where c.model = $2 and c.dims = $3 and i.id <> $4 and i.archived_at is null and ${NOT_INDEXED_OUT} and ${where}
          order by i.id, distance) x order by distance limit $${params.length}`, params);
     return r.rows.map((x: any) => ({ id: Number(x.id), distance: Number(x.distance) }));
   }
@@ -95,7 +98,7 @@ export class Vectors {
     params.push(k);
     const r = await this.db.query<any>(
       `select i.id, i.title, i.kind, r.score, r.how from related r join items i on i.id = r.other_id
-       where r.item_id=$1 and i.archived_at is null and ${where} order by r.score desc limit $${params.length}`, params);
+       where r.item_id=$1 and i.archived_at is null and ${NOT_INDEXED_OUT} and ${where} order by r.score desc limit $${params.length}`, params);
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
   }
 

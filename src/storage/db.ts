@@ -21,6 +21,7 @@ import { IdeaRuns, IdeaRunsReview } from './idea-runs.js';
 import { Replacements } from './replacements.js';
 import { Rewrites } from './rewrites.js';
 import { ChatPosts } from './chat-posts.js';
+import { Requests } from './requests.js';
 
 export type Q = PGlite | Transaction;
 
@@ -42,6 +43,7 @@ export class Store {
   readonly replacements: Replacements;
   readonly rewrites: Rewrites;
   readonly chatPosts: ChatPosts;
+  readonly requests: Requests;
 
   private constructor(readonly db: PGlite, private lockPath: string | null) {
     this.items = new Items(db);
@@ -61,6 +63,7 @@ export class Store {
     this.replacements = new Replacements(db);
     this.rewrites = new Rewrites(db);
     this.chatPosts = new ChatPosts(db);
+    this.requests = new Requests(db);
   }
 
   /** Open (and create or upgrade) the database in dir. ':memory:' opens a throwaway one. */

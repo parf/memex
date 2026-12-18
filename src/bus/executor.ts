@@ -5,7 +5,7 @@ import { pageText, cleanMarkdown } from '../connectors/pagetext.js';
 import type { Bus } from 'ai-agent-bus-sdk';
 import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
-import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
+import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, runDecide, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
@@ -19,8 +19,8 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 /** The steps each executor runs. */
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize', 'categorize_pack'],
-  enrich: ['enrich', 'idea-topics', 'idea-check', 'rewrite'],
-  research: ['research', 'fetch', 'refetch'],
+  enrich: ['enrich', 'extract', 'idea-topics', 'idea-check', 'rewrite'],
+  research: ['research', 'fetch', 'refetch', 'decide'],
 };
 
 const HELP: Record<ExecutorRole, string> = {
@@ -108,7 +108,9 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
     case 'categorize_pack': return runCategorizePack(d, p);
     case 'fetch': case 'refetch': return runFetch(d, p);
     case 'research': return runResearch(d, p);
+    case 'decide': return runDecide(d, p);   // M43, D68
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
+    case 'extract': return runExtract(d, p);
     case 'idea-topics': case 'idea-check': { const r = await ideaChat(d, step, p); return { result: { text: r.text }, usage: r.usage }; }
     case 'rewrite': return runRewrite(d, p);
   }
@@ -160,6 +162,22 @@ async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: u
     // the calls made before a failure cost money: the error carries them (handleExecutorMessage answers them)
     throw Object.assign(e as Error, { usage });
   }
+}
+
+async function runExtract(d: Doors, p: any): Promise<{ result: unknown; usage: unknown[] }> {
+  if (typeof p?.text !== 'string' || !p.instruction?.text) throw new Error('extract needs text and an instruction');
+  const model = typeof p.model === 'string' && p.model ? p.model : 'default';
+  const maxTokens = Number.isFinite(p.max_tokens) && Number(p.max_tokens) > 0 ? Math.min(Math.floor(Number(p.max_tokens)), 16000) : undefined;
+  const user = `<page url="${String(p.url ?? '')}">\n${p.text}\n</page>`;
+  const r = await d.chat(model, String(p.instruction.text), user, 180_000, maxTokens);
+  const instr = `${p.instruction.name ?? 'extract'}@${p.instruction.version ?? 1}`;
+  const usage = [{ purpose: 'extract', model: r.model, cost: r.cost, inputChars: p.text.length, cut: false, messageId: r.messageId, instruction: instr }];
+  if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty extract'), { usage, final: true });
+  const tokens = r.outTokens ?? r.text.length / 4;
+  if (r.finish === 'length' || (!r.finish && maxTokens && tokens >= maxTokens * 0.95)) {
+    throw Object.assign(new Error('the extract was cut at the output limit'), { usage, final: true });
+  }
+  return { result: { text: r.text, model: r.model, raw_hash: p.raw_hash ?? null }, usage };
 }
 
 const short = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);
@@ -232,18 +250,20 @@ export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'
    * With format markdown it is converted here.
    */
   async function rawFetch(url: string, cond?: { etag?: string | null; last_modified?: string | null; format?: 'markdown' }) {
-      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, meta: true,
+      const r = await callAgent(bus, s.fetch, JSON.stringify({ method: 'get', url, format: 'markdown', main: true, meta: true,
         ...(cond?.etag ? { if_none_match: cond.etag } : {}), ...(cond?.last_modified ? { if_modified_since: cond.last_modified } : {}) }), 90000);
       const d = JSON.parse(r.body);
       const server = d.content_type ? String(d.content_type) : null;
       const ct = 'text/markdown';
       const raw = String(d.text ?? d.body ?? '');
       const md = cond?.format === 'markdown' && Number(d.status) !== 304 ? await pageText(raw, ct) : null;
+      const mainFlag = typeof d.meta?.main === 'boolean' ? d.meta.main : typeof d.main === 'boolean' ? d.main : undefined;
       const page: FetchedPage = {
         url, final_url: d.url ?? d.final_url ?? url, status: Number(d.status ?? 0), title: String(d.title ?? '') || md?.title || '',
         text: md ? md.text : raw, fetched_at: d.fetched_at ?? new Date().toISOString(),
         etag: d.etag ?? null, last_modified: d.last_modified ?? null,
         content_type: md ? md.content_type : ct, server_content_type: server,
+        ...(mainFlag !== undefined ? { main: mainFlag } : {}),
         ...(Number(d.status) === 304 ? { not_modified: true } : {}),
       };
       return { page, messageId: r.messageId };

@@ -101,6 +101,7 @@ function toHit(
     ...(researchStatus ? { research_status: researchStatus } : {}),
     read: state?.read ?? false, starred: state?.starred ?? false,
     ...(r.archived_at ? { archived: true } : {}),
+    ...(r.noindex ? { noindex: r.noindex } : {}),   // M43
     ...(tally !== null ? { vote: tally?.mine ?? null, votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
   };
 }

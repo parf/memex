@@ -34,6 +34,15 @@ export class AccessRepo {
       [p.name, p.user_name, p.role, p.sees_private, p.may_research]);
   }
 
+  /**
+   * M43, D68: may this user start research? A person in the principals table by any of their names with the right;
+   * a user with no principal row is the admin in person (who always may).
+   */
+  async userMayResearch(user: string): Promise<boolean> {
+    const r = await this.db.query<{ n: number; may: boolean | null }>(`select count(*)::int n, bool_or(may_research) may from principals where user_name=$1 and name not like '#%'`, [user]);
+    return r.rows[0].n === 0 || Boolean(r.rows[0].may);
+  }
+
   async setScope(name: string, s: { sees_private?: boolean; may_research?: boolean }): Promise<boolean> {
     const r = await this.db.query(`update principals set sees_private=coalesce($2,sees_private), may_research=coalesce($3,may_research), updated_at=now() where name=$1`,
       [name, s.sees_private ?? null, s.may_research ?? null]);

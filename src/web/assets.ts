@@ -958,6 +958,18 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-cite-passages summary {
   cursor: pointer;
 }
+.mmx-research-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.mmx-research-entry {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.875rem;
+  border: 1px solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+  background: var(--tblr-bg-surface-secondary);
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).

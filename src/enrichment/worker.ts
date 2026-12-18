@@ -6,6 +6,7 @@ import type { UsageEntry } from '../storage/usage.js';
 import type { Job } from '../storage/jobs.js';
 import { Budget } from '../models/budget.js';
 import { mayCallModel } from '../models/guard.js';
+import { isIndexable } from '../core/model.js';
 
 export type InternalItem = NonNullable<Awaited<ReturnType<Store['items']['internal']>>>;
 
@@ -35,6 +36,13 @@ export interface StepSpec {
    */
   pack?: number;
   packStep?: string;
+  /**
+   * M43: the step indexes or enriches the item (embeddings, summary, tags, categories, related items, IDEAs,
+   * a rewrite, triage): it is skipped, with nothing paid, for an item with a noindex reason. Checked when the
+   * job starts and again when its answer arrives, so a flag set after the job was queued holds. Research,
+   * fetch and the free step are not such steps: a request is researched although it is not indexed.
+   */
+  indexes?: boolean;
   /** M38: a failure in apply that a retry cannot change (a refused answer): the job fails at once, nothing paid again */
   finalError?(e: Error): boolean;
 }
@@ -139,6 +147,7 @@ export class Worker {
     if (spec.run) {
       const item = await this.store.items.internal(job.item_id);
       if (!item) { await this.store.jobs.fail(job.id, 'item gone', 0); return; }
+      if (spec.indexes && !isIndexable(item)) { await this.store.jobs.finish(job.id, { skipped: notIndexed(item) }); return; }
       const ctx: StepContext = { store: this.store, job, item };
       try {
         const result = await spec.run(ctx);
@@ -160,6 +169,12 @@ export class Worker {
     if (!item) { await this.store.jobs.fail(job.id, 'item gone', 0); return null; }
     const ctx: StepContext = { store: this.store, job, item };
     try {
+      // M43: out of the index, nothing is paid; not the step's refused(): that would change its route or request
+      if (spec.indexes && !isIndexable(item)) {
+        await this.store.jobs.finish(job.id, { skipped: notIndexed(item) });
+        if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
+        return null;
+      }
       if (spec.paid) {
         const g = mayCallModel(item);
         if (!g.ok) {
@@ -278,6 +293,8 @@ export class Worker {
     const ctx: StepContext = { store: this.store, job, item };
     try {
       if (!msg.ok) throw Object.assign(new Error(msg.error ?? 'executor failed'), { final: msg.final === true });
+      // M43: flagged while the call was out: its answer is not written (no vectors, summary or tags)
+      if (spec.indexes && !isIndexable(item)) { await this.store.jobs.finish(jobId, { skipped: notIndexed(item) }); return; }
       const kept = spec.apply ? await spec.apply(ctx, msg.result) : undefined;
       await this.store.jobs.finish(jobId, kept !== undefined ? kept : summarize(msg.result));
       if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'done').catch(() => undefined);
@@ -290,6 +307,9 @@ export class Worker {
     }
   }
 }
+
+/** M43: the skip reason of a step that indexes, for an item out of the index. */
+export const notIndexed = (it: { noindex?: string | null }) => `not indexed (${it.noindex})`;
 
 /** Job results kept in the job row are small: drop bulky fields (vectors, page texts). */
 function summarize(r: unknown): unknown {

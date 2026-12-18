@@ -2,7 +2,8 @@
 // A link is stored at once (keyed by its canonical address, across sources); the page is fetched once
 // by the research executor through #fetch; readable text becomes the body, the fetched page the
 // original, with fetch time, ETag and Last-Modified. A refetch is conditional: "not modified" changes nothing.
-import { pageText, REPAIR_MARK } from './pagetext.js';
+import { REPAIR_MARK } from './pagetext.js';
+import { extractStep1 } from './extract.js';
 import { holdDeepResearch } from '../research/steps.js';
 import type { Connector } from './contract.js';
 import type { StepSpec } from '../enrichment/worker.js';
@@ -59,25 +60,30 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       const p = r.page;
       if (p.status === 304 || p.not_modified) { await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', checked_at: new Date().toISOString() } }); return; }
       if (p.status < 200 || p.status >= 300 || !p.text) throw new Error(`HTTP ${p.status}`);
-      const { title, text } = await pageText(p.text, p.content_type);
-      const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: true };
-      // the fetched page enters through the generic ingest as an update of the link item (D38)
+      const pageUrl = p.final_url || ctx.item.url || ctx.item.source_key;
+      const s1 = await extractStep1(p.text, pageUrl, { contentType: p.content_type, fetchMain: p.main === true });
+      const srcRow = await ctx.store.sources.get(ctx.item.source);
+      const srcExternal = srcRow ? srcRow.external_models : (ctx.item.extra as any)?.ingest?.external_models !== false;
+      const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'], externalModels: srcExternal, acceptsResearch: true };
+      // M46: store Step 1 extracted text as body, raw page only as original; defer enrich until extract ends
       const got = await ingest(ctx.store, {
-        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (link.title || title || p.title || p.final_url || ctx.item.title).slice(0, 300),
-        text: [link.note, text].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
-        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, final_url: p.final_url },
-      }, policy, { maxOriginalBytes: o.maxOriginalBytes });
+        kind: 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: (link.title || s1.title || p.title || p.final_url || ctx.item.title).slice(0, 300),
+        text: [link.note, s1.markdown].filter(Boolean).join('\n\n'), url: ctx.item.url, original: new TextEncoder().encode(p.text),
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, final_url: p.final_url, ...(p.main === true ? { fetch_main: true } : {}) },
+      }, policy, { maxOriginalBytes: o.maxOriginalBytes, deferEnrich: true });
       // the same page under its final address is the same item (H45)
       const fin = canonicalUrl(p.final_url ?? '');
       if (fin && fin !== ctx.item.source_key) await ctx.store.items.sighting(ctx.item.id, ctx.item.source, fin);
-      await ctx.store.items.mergeExtra(ctx.item.id, { link: { ...link, state: 'fetched', fetched_at: p.fetched_at } });
+      await ctx.store.items.mergeExtra(ctx.item.id, {
+        link: { ...link, state: 'fetched', fetched_at: p.fetched_at },
+        extract: { how: 'code', input_hash: s1.input_hash, kept_ratio: s1.kept_ratio, ...(p.main === true ? { fetch_main: true } : {}) },
+      });
       await ctx.store.items.setRoute(ctx.item.id, 'content', { by: 'link connector' });
-      // H24: only new text re-runs paid work. The update itself queues enrich (ingest); a link skips triage
-      // at add (the connector sets its route), so its page is triaged here, for its category only.
+      // H24 + M46: only new text re-runs paid work; extract runs before enrich and chains enrich when it ends.
       if (got.status === 'updated') {
         const now = await ctx.store.items.internal(ctx.item.id);
-        if (now && now.trust === 'trusted' && !now.held && now.route !== 'ignore' && (now.extra as any)?.ingest?.external_models === true) {
-          await ctx.store.jobs.add(ctx.item.id, 'enrich');
+        if (now && now.trust === 'trusted' && !now.held && now.route !== 'ignore' && srcExternal && (now.extra as any)?.ingest?.external_models !== false) {
+          await ctx.store.jobs.add(ctx.item.id, 'extract');
           await ctx.store.jobs.add(ctx.item.id, 'triage');
         }
       }
@@ -107,21 +113,33 @@ export function refetchStep(o: { researchExecutor: string; maxOriginalBytes: num
       if (r.refused) return;
       const p = r.page;
       if (p.status < 200 || p.status >= 300 || !p.text) throw new Error(`HTTP ${p.status}`);
-      const { text } = await pageText(p.text, p.content_type);
-      if (!text) throw new Error('no text in the page');
+      const pageUrl = p.final_url || ctx.item.url || ctx.item.source_key;
+      const s1 = await extractStep1(p.text, pageUrl, { contentType: p.content_type, fetchMain: p.main === true });
+      if (!s1.markdown) throw new Error('no text in the page');
       const ex = (ctx.item.extra as any) ?? {};
+      const srcRow = await ctx.store.sources.get(ctx.item.source);
+      const srcExternal = srcRow ? srcRow.external_models : ex.ingest?.external_models !== false;
       const policy: SourcePolicy = { name: ctx.item.source, owner: ctx.item.owner, visibility: ctx.item.visibility as SourcePolicy['visibility'],
-        externalModels: ex.ingest?.external_models !== false, acceptsResearch: false };
-      const body = ex.link?.note ? `${ex.link.note}\n\n${text}` : text;
+        externalModels: srcExternal, acceptsResearch: false };
+      const body = ex.link?.note ? `${ex.link.note}\n\n${s1.markdown}` : s1.markdown;
       const res = await ingest(ctx.store, {
         kind: ctx.item.kind as 'page', source: ctx.item.source, sourceKey: ctx.item.source_key, title: ctx.item.title, text: body, url: ctx.item.url,
         original: new TextEncoder().encode(p.text),
-        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, final_url: p.final_url, repaired: REPAIR_MARK },
-      }, policy, { maxOriginalBytes: o.maxOriginalBytes, rederive: true });   // the same page, converted better, is new text
+        originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, final_url: p.final_url, repaired: REPAIR_MARK, ...(p.main === true ? { fetch_main: true } : {}) },
+      }, policy, { maxOriginalBytes: o.maxOriginalBytes, rederive: true, deferEnrich: true });   // the same page, converted better, is new text
       // the same text again: nothing to store, but this converter has seen the page; mark its newest original
       // so the repair does not count it again (meta only, no paid work)
       if (res.status === 'unchanged' && res.id === ctx.item.id)
         await ctx.store.items.markLatestOriginalRepaired(ctx.item.id, REPAIR_MARK);
+      if (res.status === 'updated') {
+        await ctx.store.items.mergeExtra(ctx.item.id, {
+          extract: { how: 'code', input_hash: s1.input_hash, kept_ratio: s1.kept_ratio, ...(p.main === true ? { fetch_main: true } : {}) },
+        });
+        const now = await ctx.store.items.internal(ctx.item.id);
+        if (now && now.trust === 'trusted' && !now.held && now.route !== 'ignore' && srcExternal && (now.extra as any)?.ingest?.external_models !== false) {
+          await ctx.store.jobs.add(ctx.item.id, 'extract');
+        }
+      }
     },
   };
 }

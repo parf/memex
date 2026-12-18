@@ -3,7 +3,7 @@
 // job, reserved against the daily limit like every model call), and the checked answer handed to storage
 // (store.rewrites, track B). The rules without I/O: rewrite-rules.ts.
 import type { Store } from '../storage/db.js';
-import type { Principal } from './model.js';
+import { isIndexable, type Principal } from './model.js';
 import type { StepSpec, InternalItem } from '../enrichment/worker.js';
 import { ESTIMATE_USD, id as instrId, REWRITE } from '../models/instructions.js';
 import { mayCallModel } from '../models/guard.js';
@@ -69,13 +69,14 @@ export function options(a: RewriteArgs): { length: RewriteLength; lang: string |
   return { length, lang, how };
 }
 
-type Target = Pick<InternalItem, 'id' | 'kind' | 'source' | 'title' | 'body' | 'held' | 'trust' | 'extra' | 'archived_at' | 'owner' | 'content_hash'>;
+type Target = Pick<InternalItem, 'id' | 'kind' | 'source' | 'title' | 'body' | 'held' | 'trust' | 'extra' | 'archived_at' | 'owner' | 'content_hash'> & { noindex?: string | null };
 
 /** Why an item gets no rewrite (any caller): null when it may have one. Not the "who": see `eligible`. */
 export async function itemRefusal(store: Store, it: Target): Promise<string | null> {
   if (it.source === 'research' || it.kind === 'report') return 'research reports are not rewritten';
   if ((it.extra as { replaced_kind?: unknown }).replaced_kind === 'report') return 'a research report took its place';
   if (!REWRITE_KINDS.includes(it.kind)) return `a ${it.kind} item is not rewritten (only ${REWRITE_KINDS.join(', ')})`;
+  if (!isIndexable(it)) return `it is not indexed (${it.noindex})`;   // M43
   const g = mayCallModel(it);
   if (!g.ok) return g.reason;
   const src = await store.sources.get(it.source);
@@ -292,7 +293,7 @@ export async function applyJob(store: Store, item: InternalItem, result: Rewrite
 export function rewriteStep(o: { executor: string; model: string; timeoutMs?: number }): StepSpec {
   const per = o.timeoutMs ?? 240000;
   return {
-    name: REWRITE_STEP, paid: true, executor: o.executor, leaseSec: Math.ceil((per * (MAX_PARTS + 1)) / 1000) + 60,
+    name: REWRITE_STEP, paid: true, executor: o.executor, indexes: true, leaseSec: Math.ceil((per * (MAX_PARTS + 1)) / 1000) + 60,
     async build(ctx) { return buildJob(ctx.store, ctx.item, o.model, per); },
     async apply(ctx, result) {
       if (result?.skipped) return { skipped: result.skipped };

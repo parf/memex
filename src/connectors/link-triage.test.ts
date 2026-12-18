@@ -47,7 +47,7 @@ test('a fetched link is triaged once for its category: route stays content, no s
   const rep = (await ingest(s, { kind: 'report', source: 'research', sourceKey: 'run:1:report', title: 'Research: a', text: 'report', original: new TextEncoder().encode('r'),
     parentId: id, inheritFrom: id, extra: { research_run: 1, request_item: id } }, { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false }, OPTS)).id!;
   await run('fetch', page('Oolong is a tea.'));
-  expect(await jobs(s, id)).toEqual(['enrich:ready', 'fetch:done', 'free:ready', 'research:ready', 'triage:ready']);
+  expect(await jobs(s, id)).toEqual(['extract:ready', 'fetch:done', 'free:ready', 'research:ready', 'triage:ready']);
   await run('triage', triaged('research', { home: 0.7, science: 0.3 }));
   const it = (await s.items.internal(id))!;
   expect(it.route).toBe('content');
@@ -93,14 +93,14 @@ test('H24 on refetch: the same text queues nothing paid; new text re-runs enrich
   const [l] = await cs.deliver('link', add('https://example.org/a', true), OPTS);
   const id = l.id!;
   await run('fetch', page('Oolong is a tea.'));
-  expect(await jobs(s, id)).toEqual(['enrich:ready', 'fetch:done', 'free:ready', 'research:ready', 'triage:ready']);
+  expect(await jobs(s, id)).toEqual(['extract:ready', 'fetch:done', 'free:ready', 'research:ready', 'triage:ready']);
   await s.db.query(`update jobs set state='done' where item_id=$1`, [id]);              // all of it ran
-  const done = ['enrich:done', 'fetch:done', 'free:done', 'research:done', 'triage:done'];
+  const done = ['extract:done', 'fetch:done', 'free:done', 'research:done', 'triage:done'];
   await s.jobs.add(id, 'fetch');
   await run('fetch', page('Oolong is a tea.'));
   expect(await jobs(s, id)).toEqual(done);                                              // same text: nothing paid
   await s.jobs.add(id, 'fetch');
   await run('fetch', page('Oolong is a tea, and a long story.'));
-  expect(await jobs(s, id)).toEqual(['enrich:ready', 'fetch:done', 'free:ready', 'research:done', 'triage:ready']);
+  expect(await jobs(s, id)).toEqual(['extract:ready', 'fetch:done', 'free:ready', 'research:done', 'triage:ready']);
   await s.close();
 });
