@@ -22,6 +22,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   route <id> <route>    archive <id>    unarchive <id>    purge <id>
   noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, enrich behind an estimate
   admin noindex-pass [--dry-run|--yes]    once: stored requests and junk out of the index; a dry run (the counts) unless --yes
+  admin enrich-missing [--source s] [--yes]  queue enrich for eligible items missing summary or body vectors; dry run unless --yes
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
@@ -213,9 +214,10 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex']);
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex', 'enrichmissing']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
+    if (cmd.op === 'enrichmissing' && typeof flags.source === 'string') a.source = flags.source;
   } else if (cmd.op === 'source' && a.action === 'set' && (a.categories || a.category_rules)) {
     // source set --category/--category-rule ... --yes applies categories to stored items
   } else if (flags.yes) throw new Error('--yes is for the admin passes');
@@ -453,6 +455,20 @@ to apply: mmx admin noindex-pass --yes`;
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} page documents to extract${by ? ` (${by})` : ''}: ${data.cost_label}`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued for extraction now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin extract-pass --yes"' : ''}`;
+  }
+  if (op === 'enrichmissing') {
+    const bySrc = Object.entries(data.by_source ?? {}).sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, n]) => `${n} ${k}`).join(', ');
+    const byRsn = Object.entries(data.by_reason ?? {}).sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, n]) => `${n} ${k}`).join(', ');
+    const head = `enrich-missing: ${data.items} items eligible (${data.cost_label})${data.queued ? `, ${data.queued} already queued` : ''}`;
+    const lines = [head];
+    if (bySrc) lines.push(`by source: ${bySrc}`);
+    if (byRsn) lines.push(`by reason: ${byRsn}`);
+    if (data.queued_now !== undefined) lines.push(`${data.queued_now} queued now`);
+    else if (data.items > 0 && data.apply) lines.push(`to apply: ${data.apply}`);
+    return lines.join('\n');
+  }
+  if (op === 'source' && Number(data?.skipped_items ?? 0) > 0 && data?.enrich_missing_command) {
+    return `${JSON.stringify(data, null, 2)}\n${data.skipped_items} item${data.skipped_items === 1 ? '' : 's'} skipped while external models were off — run "${data.enrich_missing_command}"`;
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'describecategory') return `${data.id}: ${data.description}`;

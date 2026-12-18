@@ -763,6 +763,87 @@ export class Items {
     return { ids: r.rows.filter(x => !x.queued).map(x => x.id), queued: r.rows.filter(x => x.queued).length, sets: r.rows.reduce((n, x) => n + x.sets, 0) };
   }
 
+  /**
+   * Items eligible for AI enrichment now (source allows external models, not flagged/ignored/held/archived,
+   * not a pure request, not awaiting triage) that lack a summary or body vectors. Reports unqueued ids,
+   * already-queued count, and breakdowns by source and by last enrich skip/status reason.
+   */
+  async enrichMissing(source?: string): Promise<{ ids: number[]; queued: number; by_source: Record<string, number>; by_reason: Record<string, number> }> {
+    const params: unknown[] = [];
+    const srcFilter = source ? (params.push(source), `and i.source = $${params.length}`) : '';
+    const r = await this.db.query<{ id: number; source: string; queued: boolean; reason: string }>(
+      `select i.id::int id, i.source,
+         (je.state in ('ready','running','waiting','held')) is true queued,
+         coalesce(
+           nullif(je.result->>'skipped', ''),
+           case when je.state = 'failed' then 'failed'
+                when je.state = 'done' then 'done (incomplete)'
+                when je.id is null then 'never queued'
+                else je.state end
+         ) reason
+       from items i
+       left join sources s on s.name = i.source
+       left join jobs je on je.item_id = i.id and je.step = 'enrich'
+       where i.archived_at is null
+         and not i.held
+         and i.trust = 'trusted'
+         and ${indexableSql('i')}
+         and coalesce(i.route, 'content') not in ('ignore','unclear')
+         and not (i.research_marker and i.kind in ('note','message','mail') and i.url is null and not i.extra ? 'link')
+         and not exists (select 1 from jobs jt where jt.item_id = i.id and jt.step = 'triage' and jt.state in ('ready','running','waiting','held'))
+         and ((s.name is not null and s.external_models = true)
+           or (s.name is null and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = true))
+         and (
+           coalesce(i.extra #>> '{enrich,summarize,summary}', '') = ''
+           or not exists (select 1 from chunks c where c.item_id = i.id and c.vset = 'body')
+         )
+         ${srcFilter}
+       order by i.id`,
+      params,
+    );
+    const by_source: Record<string, number> = {};
+    const by_reason: Record<string, number> = {};
+    const ids: number[] = [];
+    let queued = 0;
+    for (const row of r.rows) {
+      if (row.queued) { queued++; continue; }
+      ids.push(row.id);
+      by_source[row.source] = (by_source[row.source] ?? 0) + 1;
+      by_reason[row.reason] = (by_reason[row.reason] ?? 0) + 1;
+    }
+    return { ids, queued, by_source, by_reason };
+  }
+
+  /**
+   * Queue enrich jobs for a batch of eligible item ids (idempotent: skips items already ready/running/waiting/held).
+   * For items whose live source now allows external models, clears the old ingest.external_models=false stamp
+   * so mayCallModel() lets enrich and its chained digest/link steps run.
+   */
+  async queueEnrichMissingBatch(ids: number[]): Promise<number> {
+    if (!ids.length) return 0;
+    return this.db.transaction(async tx => {
+      await tx.query(
+        `update items i
+         set extra = jsonb_set(coalesce(i.extra, '{}'::jsonb), '{ingest,external_models}', 'true'::jsonb, true)
+         from sources s
+         where i.id = any($1::bigint[])
+           and s.name = i.source
+           and s.external_models = true
+           and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = false`,
+        [ids],
+      );
+      const pending = await tx.query<{ id: number }>(
+        `select i.id::int id from items i
+         where i.id = any($1::bigint[])
+           and not exists (select 1 from jobs j where j.item_id = i.id and j.step = 'enrich' and j.state in ('ready','running','waiting','held'))
+         order by i.id`,
+        [ids],
+      );
+      for (const row of pending.rows) await requeue(tx, row.id, 'enrich');
+      return pending.rows.length;
+    });
+  }
+
   async pagesToExtract(): Promise<{ id: number; source: string; queued: boolean }[]> {
     const r = await this.db.query<{ id: number | string; source: string; queued: boolean }>(
       `select i.id, i.source,

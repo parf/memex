@@ -1025,6 +1025,24 @@ export class Api {
         this.d.log?.(`ref-cleanup by ${p.name}: ${JSON.stringify(counts)}`);
         return { ...counts, applied: true };
       }
+      case 'enrichmissing': {
+        const source = str(a, 'source', false);
+        if (source && !(await store.sources.get(source))) throw new Bad('not-found', `no source ${source}`);
+        const { ids, queued, by_source, by_reason } = await store.items.enrichMissing(source);
+        const costUsd = Number((ids.length * (ESTIMATE_USD.enrich ?? 0.003)).toFixed(6));
+        const apply = source ? `mmx admin enrich-missing --source ${source} --yes` : 'mmx admin enrich-missing --yes';
+        const base = { ...(source ? { source } : {}), items: ids.length, queued, by_source, by_reason, cost_usd: costUsd, cost_label: upTo(costUsd) };
+        if (!bool(a, 'yes')) return { ...base, apply };
+        const BATCH = 100;
+        let queuedNow = 0;
+        for (let i = 0; i < ids.length; i += BATCH) {
+          queuedNow += await store.items.queueEnrichMissingBatch(ids.slice(i, i + BATCH));
+          await yieldTurn();
+        }
+        this.d.log?.(`enrich-missing by ${p.name}: ${queuedNow} queued${source ? ` (source ${source})` : ''}`);
+        if (queuedNow > 0) this.d.wake?.();
+        return { ...base, queued_now: queuedNow };
+      }
       case 'renamecategory': {
         const raw = a.from;
         const from = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map(x => String(x).trim()).filter(Boolean);
@@ -1253,20 +1271,27 @@ export class Api {
         if (vis) { if (vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public'); patch.visibility = vis; }
         const pr = num(a, 'priority', false); if (pr !== undefined) patch.priority = pr;
         if (!Object.keys(patch).length && !catInput && !catRules) throw new Bad('bad-request', 'nothing to set');
+        const turnedOnExtModels = !src.external_models && patch.external_models === true;
         if (Object.keys(patch).length) await store.sources.update(name, patch as any);
+        const extNotice = turnedOnExtModels ? await (async () => {
+          const missing = await store.items.enrichMissing(name);
+          return missing.ids.length > 0
+            ? { skipped_items: missing.ids.length, enrich_missing_command: `mmx admin enrich-missing --source ${name} --yes` }
+            : {};
+        })() : {};
         // apply source categories to stored items (categories set, or rules-only change)
         const hasCatsOrRules = Boolean(merged.categories || merged.category_rules);
         const shouldApply = Boolean(catInput?.length) || (catRules !== undefined && hasCatsOrRules);
         if (shouldApply) {
           const result = await this.applySourceCategories(store, name, merged, bool(a, 'yes') ?? false);
-          return { ...(await store.sources.get(name))!, ...result };
+          return { ...(await store.sources.get(name))!, ...extNotice, ...result };
         }
         // removal: strip by:'source' entries from items when both categories and rules are cleared
         if ((catInput !== undefined || catRules !== undefined) && !hasCatsOrRules) {
           const result = await this.removeSourceCategories(store, name, bool(a, 'yes') ?? false);
-          return { ...(await store.sources.get(name))!, ...result };
+          return { ...(await store.sources.get(name))!, ...extNotice, ...result };
         }
-        return store.sources.get(name);
+        return { ...(await store.sources.get(name))!, ...extNotice };
       }
       case 'sync': {
         if (!this.d.sync) throw new Bad('failed', 'sync is not available on this surface');

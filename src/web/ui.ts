@@ -674,7 +674,12 @@ export class WebUi {
           catch { return P(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources/${encodeURIComponent(name)}" class="btn btn-outline-secondary">Back</a>`, 400, '/sources'); }
         }
         const r = await call('source', args);
-        return r.ok ? redirect('/sources') : err(r);
+        if (!r.ok) return err(r);
+        const d = r.data as any;
+        if (Number(d?.skipped_items ?? 0) > 0) {
+          return redirect(`/sources/${encodeURIComponent(name)}?ext_skipped=${Number(d.skipped_items)}`);
+        }
+        return redirect('/sources');
       }
       if (path === '/groups') {
         const action = v('action');
@@ -1453,7 +1458,9 @@ export class WebUi {
       const appliedParam = url.searchParams.get('cats_applied');
       const appliedCount = appliedParam !== null && /^\d+$/.test(appliedParam) ? Number(appliedParam) : null;
       const cleared = url.searchParams.get('cats_cleared') === '1';
-      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups, { knownCats, appliedCount, cleared }), 200, '/sources', true);
+      const extSkippedParam = url.searchParams.get('ext_skipped');
+      const extSkippedCount = extSkippedParam !== null && /^\d+$/.test(extSkippedParam) ? Number(extSkippedParam) : null;
+      return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups, { knownCats, appliedCount, cleared, extSkippedCount }), 200, '/sources', true);
     }
     if (path === '/config/categories/suggest') {
       if (!isAdmin) return err({ ok: false, error: 'denied', message: `categoryproposals is not allowed for ${s.who?.role ?? 'user'}` });
@@ -3204,6 +3211,7 @@ interface SourceCatEditCtx {
   dryRun?: { items: number; categories: string[]; mode: 'fixed' | 'add'; rules: Record<string, string[]> } | null;
   appliedCount?: number | null;
   cleared?: boolean;
+  extSkippedCount?: number | null;
 }
 
 function sourceEditView(
@@ -3239,6 +3247,9 @@ function sourceEditView(
   const heldBadge = `${s.held_deliveries > 0 ? `<span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? `<span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}`;
   const chatNote = s.connector === 'chat'
     ? '<div class="alert alert-info mb-3" role="note">Edits and removals are not forwarded; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.</div>'
+    : '';
+  const extSkippedBanner = typeof catCtx.extSkippedCount === 'number' && catCtx.extSkippedCount > 0
+    ? `<div class="alert alert-info mb-3" role="status" data-mmx-ext-models-skipped>External models enabled. <strong>${esc(catCtx.extSkippedCount)}</strong> ${catCtx.extSkippedCount === 1 ? 'item was' : 'items were'} skipped while external models were off (not queued automatically). To enrich them, run: <code>mmx admin enrich-missing --source ${esc(s.name)} --yes</code></div>`
     : '';
   const dryRunBanner = catCtx.dryRun
     ? `<div class="alert alert-info mb-3" role="status" data-mmx-source-cats-confirm>
@@ -3321,7 +3332,7 @@ function sourceEditView(
       </form>
     </div>
   </div>`;
-  const main = `${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  const main = `${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
