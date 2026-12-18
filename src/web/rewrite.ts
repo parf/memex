@@ -35,16 +35,13 @@ export function rewriteMetaOf(extra: Record<string, unknown> | null | undefined)
   };
 }
 
-/** Original item -> rewrite id (supports both w4's replaced_by/replaced_kind and w1's rewritten_by). */
+/** Original item -> rewrite id (extra.replaced_by when extra.replaced_kind === 'rewrite'). */
 export function replacedByRewriteId(extra: Record<string, unknown> | null | undefined): number | null {
   if (!extra) return null;
-  const e = extra as { replaced_by?: unknown; replaced_kind?: unknown; rewritten_by?: unknown };
-  if (e.replaced_kind === 'rewrite') {
-    const v = Number(e.replaced_by);
-    if (Number.isSafeInteger(v) && v > 0) return v;
-  }
-  const legacy = Number(e.rewritten_by);
-  return Number.isSafeInteger(legacy) && legacy > 0 ? legacy : null;
+  const e = extra as { replaced_by?: unknown; replaced_kind?: unknown };
+  if (e.replaced_kind !== 'rewrite') return null;
+  const v = Number(e.replaced_by);
+  return Number.isSafeInteger(v) && v > 0 ? v : null;
 }
 
 /** Item action bar "…" menu: only rendered when there is an eligible action (quietest, zero noise). */
