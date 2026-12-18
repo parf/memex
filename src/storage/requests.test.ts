@@ -213,6 +213,21 @@ test('active lists queued and failed research runs for the owner', async () => {
   await s.close();
 });
 
+test('active never shows another owner\'s requests', async () => {
+  const s = await db.open();
+  const other = await s.items.store(request('req-active-other', 'research: secret topic', {
+    owner: 'other-user',
+  }));
+  await s.items.archive(other.id);
+
+  const runs = await s.requests.active('owner');
+  expect(runs.map(r => r.id)).not.toContain(other.id);
+
+  const otherRuns = await s.requests.active('other-user');
+  expect(otherRuns.map(r => r.id)).toContain(other.id);
+  await s.close();
+});
+
 test('research again: swap replaces old report with new', async () => {
   const s = await db.open();
   const req = await s.items.store(request('req-swap'));
