@@ -9,7 +9,7 @@ import type { GoldenKind, GoldenRun } from '../storage/golden.js';
 import { triagePayload, triageDecision } from '../research/steps.js';
 import { loadCategories } from './categories.js';
 import { DEFAULT_LABELS, ESTIMATE_USD, TRIAGE, id as instrId } from '../models/instructions.js';
-import { search, DEFAULT_WEIGHTS, type EmbedQuery, type SearchWeights } from '../search/search.js';
+import { search, searchWithReason, DEFAULT_WEIGHTS, type EmbedQuery, type SearchWeights, type HitWhy } from '../search/search.js';
 import { OLD_KEYWORD, keywordForms, type KeywordWeights } from '../storage/items.js';
 
 /** №Q103: search passes at recall@10 ≥ 0.90 and MRR ≥ 0.75. Route and category have no agreed threshold yet. */
@@ -202,21 +202,92 @@ export function sweepWeights(v: unknown): number[] {
   return [...new Set(list)];
 }
 
-/** M47: keyword weights a sweep may try: `a:b:d` (each 0..1) or 0 (the keyword half as before M47); at most 8. */
+/**
+ * M47: keyword weights a sweep may try: `a:b:d` (each 0..1) or 0 (the keyword half as before M47); at most 12.
+ * M47 tune: named keys after it, `/or=x` (the OR fallback's least share of words), `/rrf=x` (the keyword list's RRF
+ * share) and `/ab` (only title and summary hits count); `a:b:d:or` is the same as `a:b:d/or=x`.
+ */
 export function sweepKeyword(v: unknown): KeywordWeights[] {
-  const bad = () => new Error('kw_weights: 1 to 8 entries, each a:b:d (0 to 1 each) or 0 for the old keyword search, e.g. 0,1:0.4:0.1,1:1:0.1');
+  const bad = () => new Error('kw_weights: 1 to 12 entries, each 0 or a:b:d (0 to 1 each), with /or=x, /rrf=x (0 to 1) or /ab after it, e.g. 0,1:0.4:0.1,1:0.4:0.1/rrf=0.5,1:0.4:0.1/ab/or=0.5');
   const list = (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(x => String(x).trim()).filter(Boolean);
-  if (!list.length || list.length > 8) throw bad();
+  if (!list.length || list.length > 12) throw bad();
+  const unit = (s: string) => { const n = Number(s); if (s.trim() === '' || !Number.isFinite(n) || n < 0 || n > 1) throw bad(); return n; };
   const out = list.map(x => {
-    if (Number(x) === 0 && !x.includes(':')) return OLD_KEYWORD;
-    const n = x.split(':').map(Number);
-    if (n.length !== 3 || n.some(y => !Number.isFinite(y) || y < 0 || y > 1)) throw bad();
-    return { a: n[0], b: n[1], d: n[2] };
+    const [head, ...keys] = x.split('/').map(y => y.trim());
+    let k: KeywordWeights;
+    if (head !== '' && Number(head) === 0 && !head.includes(':')) k = { ...OLD_KEYWORD };
+    else {
+      const n = head.split(':');
+      if (n.length !== 3 && n.length !== 4) throw bad();
+      k = { a: unit(n[0]), b: unit(n[1]), d: unit(n[2]), ...(n[3] !== undefined && unit(n[3]) ? { or: unit(n[3]) } : {}) };
+    }
+    for (const key of keys) {
+      const [name, val] = key.split('=');
+      if (name === 'ab' && (val === undefined || val === '1')) k.ab = true;
+      else if (name === 'or' && val !== undefined) { const n = unit(val); if (n) k.or = n; else delete k.or; }
+      else if (name === 'rrf' && val !== undefined) { const n = unit(val); if (n !== 1) k.rrf = n; }
+      else throw bad();
+    }
+    return k;
   });
   return [...new Map(out.map(k => [keywordLabel(k), k])).values()];
 }
-/** M47: a keyword weight as the sweep table shows it. */
-export const keywordLabel = (k: KeywordWeights) => keywordForms(k) ? `${k.a}:${k.b}:${k.d}` : 'old';
+/** M47: a keyword weight as the sweep table shows it (the tune's keys after it, only when not at their defaults). */
+export const keywordLabel = (k: KeywordWeights) =>
+  (keywordForms(k) ? `${k.a}:${k.b}:${k.d}` : 'old')
+  + (keywordForms(k) && k.or ? `/or=${k.or}` : '') + (k.rrf !== undefined && k.rrf !== 1 ? `/rrf=${k.rrf}` : '') + (keywordForms(k) && k.ab ? '/ab' : '');
+
+export interface ExplainRow {
+  position: number; old_rank: number | null; new_rank: number | null; kw_hits: [number, number];
+  expected?: { old: HitWhy | null; new: HitWhy | null };
+  above?: { id: number; old_rank: number | null; why: HitWhy }[];
+}
+
+/**
+ * M47 tune, `golden search --explain`: every query at the configured weights (old) and at `alt` (new), each embedded
+ * once: the first expected item's rank in each and, where it moved, why: its own and every item now above it with
+ * each half's rank and RRF share. Item ids and positions only (the queries and pages stay in the owner's file).
+ */
+export async function runExplain(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined,
+  leftUsd: (() => Promise<number>) | undefined, base: SearchWeights, alt: SearchWeights) {
+  const cache = new Map<string, Awaited<ReturnType<EmbedQuery>>>();
+  let model: string | null = null;
+  const cached: EmbedQuery | null = embed ? async (q, who, onReason) => {
+    if (cache.has(q)) return cache.get(q)!;
+    const v = await embed(q, who, onReason);
+    if (v) { cache.set(q, v); model = v.model; }
+    return v;
+  } : null;
+  const perCall = ESTIMATE_USD.embed_query ?? 0.0001;
+  const rows: ExplainRow[] = [];
+  let stop: string | null = null, mrrOld = 0, mrrNew = 0, ran = 0;
+  const kwOf = (w: SearchWeights) => w.kwWeights ?? store.items.keyword;
+  for (const [i, g] of set.queries.entries()) {
+    if (!g.expect.length) continue;
+    if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
+    ran++;
+    const o = { limit: 10, ignoreVotes: true, explain: true };
+    const a = (await searchWithReason(store, p, g.q, o, cached, base)).hits;
+    const b = (await searchWithReason(store, p, g.q, o, cached, alt)).hits;
+    const keyOf = async (id: number) => (await store.items.internal(id))!.source_key;
+    const first = async (hits: typeof a) => { for (const [j, h] of hits.entries()) if (g.expect.includes(await keyOf(h.id))) return j; return -1; };
+    const ia = await first(a), ib = await first(b);
+    mrrOld += ia >= 0 ? 1 / (ia + 1) : 0;
+    mrrNew += ib >= 0 ? 1 / (ib + 1) : 0;
+    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, kwOf(base))).length, (await store.items.searchText(p, g.q, { limit: 200 }, kwOf(alt))).length] as [number, number];
+    const row: ExplainRow = { position: i + 1, old_rank: ia >= 0 ? ia + 1 : null, new_rank: ib >= 0 ? ib + 1 : null, kw_hits: kwHits };
+    if (ia !== ib) {
+      row.expected = { old: ia >= 0 ? a[ia].why ?? null : null, new: ib >= 0 ? b[ib].why ?? null : null };
+      row.above = b.slice(0, ib >= 0 ? ib : b.length).map(h => {
+        const j = a.findIndex(x => x.id === h.id);
+        return { id: h.id, old_rank: j >= 0 ? j + 1 : null, why: h.why! };
+      });
+    }
+    rows.push(row);
+  }
+  const round = (x: number) => ran ? Math.round((x / ran) * 1000) / 1000 : null;
+  return { rows, mrr: { old: round(mrrOld), new: round(mrrNew) }, model, stop };
+}
 
 /**
  * M44: the set scored once per digest weight, each query embedded once (its vector reused for every weight), so a
