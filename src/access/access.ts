@@ -16,6 +16,11 @@ export const OPS: Record<string, Role[]> = {
   search: ['admin', 'client', 'agent'],
   feed: ['admin', 'client', 'agent', 'reader'],
   get: ['admin', 'client', 'agent'],
+  // M50: the item chat is a person's own thread (item, user); an agent has none
+  chatitem: ['admin', 'client'],
+  chathistory: ['admin', 'client'],
+  chatclear: ['admin', 'client'],
+  chatsave: ['admin', 'client'],
   original: ['admin', 'client', 'agent'],
   similar: ['admin', 'client', 'agent'],
   related: ['admin', 'client', 'agent'],

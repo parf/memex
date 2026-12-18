@@ -550,6 +550,21 @@ begin
   end loop;
   return h;
 end $$;`,
+  // v23 (M50, D73): the "work with document" chat, one thread per (item, user). Never indexed and never an item (D65);
+  // item_id puts it in purgeTables, so purging the item drops its thread. extra: a related turn's item list.
+  `
+create table if not exists chat(
+  id bigserial primary key,
+  item_id bigint not null references items(id),
+  user_name text not null,
+  role text not null check (role in ('user','assistant')),
+  action text check (action in ('summarize','related','tasks','reply','wiki')),
+  text text not null,
+  cost_usd double precision not null default 0,
+  extra jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists chat_thread on chat(item_id, user_name, id);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

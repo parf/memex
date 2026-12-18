@@ -73,6 +73,26 @@ async function route(o: GatewayOptions, req: Request): Promise<Response> {
   const url = new URL(req.url);
   if (url.pathname === '/health') return new Response('ok');
 
+  // ---- M50: the item chat as REST paths onto the same ops (chatitem, chathistory, chatclear, chatsave) ----
+  const c = url.pathname.match(/^\/api\/items\/(\d+)\/chat(?:\/(\d+)\/save)?$/);
+  if (c) {
+    const op = c[2] ? (req.method === 'POST' ? 'chatsave' : null)
+      : req.method === 'POST' ? 'chatitem' : req.method === 'GET' ? 'chathistory' : req.method === 'DELETE' ? 'chatclear' : null;
+    if (!op) return json(405, { ok: false, error: 'bad-request', message: c[2] ? 'use POST' : 'use GET, POST or DELETE' });
+    const token = tokenOf(req);
+    if (!token) return json(401, { ok: false, error: 'denied', message: 'no valid token' });
+    let args: Record<string, unknown> = {};
+    if (op === 'chatitem') {
+      const text = await req.text();
+      if (text.trim()) {
+        try { args = JSON.parse(text); } catch { return json(400, { ok: false, error: 'bad-request', message: 'body is not JSON' }); }
+        if (!args || typeof args !== 'object' || Array.isArray(args)) return json(400, { ok: false, error: 'bad-request', message: 'body is a JSON object' });
+      }
+    }
+    const r = await o.relay(sha256(token), surfaceOf(req.headers.get('x-memex-surface')), op, { ...args, id: Number(c[1]), ...(c[2] ? { turn: Number(c[2]) } : {}) });
+    return json(statusOf(r), r);
+  }
+
   // ---- API for token clients: POST /api/<op> with a JSON body of arguments ----
   const m = url.pathname.match(/^\/api\/([a-z]+)$/);
   if (m) {

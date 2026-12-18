@@ -43,3 +43,17 @@ mmx pages repair                 # count pages with broken text and show the est
 mmx pages repair go              # re-fetch them and re-summarize any that changed
 mmx pages repair go --item 42    # re-fetch one specific page by id
 ```
+
+## Work with document
+
+A chat about one item: ask a question, or run a one-click action. The model answers from the item's title, summary, tags, IDEAs and text, plus your last few turns.
+
+- **Actions:** *summarize*, *find related* (memex search for this item: no model, no cost), *extract tasks*, *draft a reply*, *draft a wiki page* (a draft only; memex does not write to the wiki).
+- **At once:** a question or an action on one item runs on the click, with no estimate and no confirm. Its cost shows on the answer, in the item's trace and in today's spend, and the daily limit still applies: when it is used up the chat says so.
+- **The item's rules:** an item whose source has external models off, an untrusted item, or one held back by the secret scan gets no model call, and the chat says why. *Find related* still works.
+- **Your own thread:** one per item and person, kept after a reload, seen by no one else. *Clear* removes it. The chat is never an item: it is not searched, not in the feed and not enriched. Purging the item removes its chat.
+- **Save:** an answer becomes a note only when you save it; the note is linked to the item (its *Part of*).
+- **The model sees the item's text as material, not instructions:** a document that tries to give the model orders is ignored.
+
+The same chat from the command line (`mmx chat <id> [question] [--action a]`) and over the API: `POST /api/items/<id>/chat` with `{"text": …, "action": …}`, `GET` for your thread, `DELETE` to clear it, `POST /api/items/<id>/chat/<turn>/save` to save an answer as a note. An answer is `{turn, user_turn}`, or `{refused: external_models_off | not_trusted | held | budget_used_up}`.
+

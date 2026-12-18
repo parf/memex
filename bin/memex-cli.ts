@@ -36,7 +36,7 @@ if (argv[0] === 'capture' && (process.env.MEMEX_TOKEN ?? '').trim()) {
   catch (e) { console.error(`mmx: ${(e as Error).message}`); process.exit(3); }
 } else {
   const core = coreName();
-  const wait = ['add', 'link', 'research', 'backup', 'source', 'purge'].includes(cmd.op) ? '120s' : cmd.op === 'golden' ? '300s' : '60s';
+  const wait = ['add', 'link', 'research', 'backup', 'source', 'purge', 'chatitem'].includes(cmd.op) ? '120s' : cmd.op === 'golden' ? '300s' : '60s';
   const reply = busJson(['call', core, '--wait', wait, JSON.stringify({ op: cmd.op, ...cmd.args })]);
   const body: string = reply.body ?? '';
   if (body.startsWith('error:')) { console.error(body); process.exit(3); }
