@@ -58,10 +58,11 @@ export class IdeaRuns {
    */
   async eligible(p: Principal, exclude: Place[], ownPlaces: Place[]): Promise<{ ids: number[]; own: number[]; not_eligible: Record<string, number> }> {
     const params: unknown[] = [];
-    const vis = filterSql(p, { includeJunk: true }, params);
+    const vis = filterSql(p, { includeJunk: true, includeNoindex: true }, params);
     const ex = placeSql(exclude, params), own = placeSql(ownPlaces, params);
     const r = await this.db.query<{ id: number; why: string | null; own: boolean }>(
       `select i.id::int id, case
+         when i.noindex is not null then 'not indexed'
          when ${ex} then 'excluded place'
          when i.route is distinct from 'content' then 'not content'
          when coalesce(i.extra #>> '{ingest,external_models}', 'true') = 'false' or not coalesce((select s.external_models from sources s where s.name = i.source), true) then 'external models off'

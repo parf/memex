@@ -1,5 +1,18 @@
 // Core: the shared model every other subsystem speaks (Core.md). Definitions only, no I/O.
 
+/**
+ * M43 (D65): an item is indexed and enriched only when it carries no noindex reason. `request`: a research
+ * request (its report is the document); `junk`: the free check or triage's `ignore`; `manual`: a person's choice.
+ * Every step and every read checks it when it runs, as the external-models gate is checked, so a flag set later holds.
+ */
+export const NOINDEX_REASONS = ['request', 'junk', 'manual'] as const;
+export type NoindexReason = typeof NOINDEX_REASONS[number];
+export function isIndexable(it: { noindex?: string | null }): boolean {
+  return it.noindex === null || it.noindex === undefined;
+}
+/** The SQL twin of isIndexable for an items alias. */
+export const indexableSql = (alias = 'i') => `${alias}.noindex is null`;
+
 /** Item kinds (Core.md). A research request is not a kind: it is an item with a research run attached. */
 export const ITEM_KINDS = ['mail', 'message', 'file', 'page', 'note', 'report'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];

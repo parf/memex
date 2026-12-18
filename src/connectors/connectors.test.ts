@@ -245,7 +245,9 @@ test('chat: short messages of one author in a row are one item; a resend changes
   expect(r3.id).not.toBe(r1.id);
   const [r4] = await cs.deliver('chat', tg(4, 'hello', '@b'), O);
   expect(r4.id).not.toBe(r1.id);
-  expect(await s.items.count(admin)).toBe(3);
+  // M43: a one-word message is junk by the free check: its own item, in Junk, out of the feed's count
+  expect(await s.items.get(admin, r4.id!)).toMatchObject({ route: 'ignore', noindex: 'junk' });
+  expect(await s.items.count(admin)).toBe(2);
   // a message that is only a name or a link starts research; small talk and replies do not
   expect(await s.items.get(admin, r1.id!)).toMatchObject({ research_marker: true });
   expect(await s.items.get(admin, r4.id!)).toMatchObject({ research_marker: false });

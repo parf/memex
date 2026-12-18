@@ -20,6 +20,7 @@ export interface IngestResult {
 
 import { hasDeepMarker } from '../research/marker.js';
 import { DEFAULT_DEPTHS } from '../research/rules.js';
+import { freeJunkReason } from './junk.js';
 
 export interface IngestOptions {
   maxOriginalBytes: number;
@@ -97,7 +98,10 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     await store.items.update(known, {
       contentHash: hash, title: titleScan.masked.slice(0, 500), body: bodyScan.masked, held: held || undefined,
       patternsVersion: scan.version, original: { bytes: original, truncated, meta: c.originalMeta },
-    }, [{ step: STEP.free }, ...(cur.route && cur.route !== 'ignore' ? enrichJobs : [])]); // H24: only a changed hash re-runs paid work
+    }, [{ step: STEP.free }, ...(cur.route && cur.route !== 'ignore' && cur.route !== 'unclear' ? enrichJobs : [])]); // H24: only a changed hash re-runs paid work
+    // M43: a joined chat message can turn the free check's junk into something to triage
+    if (cur.noindex === 'junk' && !freeJunkReason({ kind: cur.kind, title: titleScan.masked, text: bodyScan.masked, url: cur.url, researchMarker: cur.research_marker })
+      && await store.items.clearFreeJunk(known) && paidAllowed && !held) await store.jobs.add(known, STEP.triage);
     return { status: 'updated', id: known, held };
   }
 
@@ -109,11 +113,16 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   let researchReason: string | undefined;
   let deepEstimate: number | null = null;
   const deepCeiling = o.deepCeilingUsd ?? DEFAULT_DEPTHS.deep.ceilingUsd;
+  // M43: the free check, before any paid call: obvious junk is flagged out of the index and goes to Junk
+  const junk = !c.route && !researchMade && !c.researchMarker
+    ? freeJunkReason({ kind: c.kind, title: titleScan.masked, text: bodyScan.masked, url: c.url, researchMarker: c.researchMarker }) : null;
   if (c.route) {
     route = c.route;                           // decided by the connector, no model
   } else if (researchMade) {
     route = 'content';                         // H26: no triage, no further research
     jobs.push(...enrichJobs);
+  } else if (junk) {
+    route = 'ignore';                          // no triage, no enrich: nothing is paid for it
   } else if (paidAllowed && !held) {
     jobs.push({ step: STEP.triage, priority: src.priority ?? 0, heldBy: hold });
   } else {
@@ -140,8 +149,10 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     title: titleScan.masked.slice(0, 500), body: bodyScan.masked, url: c.url ?? null, author: c.author ?? null,
     sentAt: c.sentAt ?? null, parentId: c.parentId ?? null, owner, visibility, trust, surface: c.surface ?? null,
     audience: c.audience ?? [], researchMarker: Boolean(c.researchMarker), held, patternsVersion: scan.version, route,
+    ...(junk ? { noindex: 'junk' as const } : {}),
     extra: {
       ...(c.extra ?? {}),
+      ...(junk ? { route: { reason: junk, by: 'free check', by_person: false }, noindex: { reason: 'junk', by: 'free check', at: new Date().toISOString() } } : {}),
       ...(inheritedCat ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: inheritedCat } } : {}),
       ingest: { external_models: externalModels, truncated, scan_hits: scan.hits.map(h => h.kind), by: o.by?.name ?? null },
       ...(research ? { research: { state: research, reason: researchReason ?? null, ...(deepEstimate ? { depth: 'deep', estimate: deepEstimate } : {}) } } : {}),

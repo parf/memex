@@ -140,7 +140,7 @@ export async function runCeiling(store: Store, jobId: number): Promise<{ estimat
 /** The category-only step, on the triage executor. */
 export function categorizeStep(o: { executor: string; model: string; maxModelChars: number; labels?: Record<string, string>; pack?: number }): StepSpec {
   return {
-    name: 'categorize', paid: true, executor: o.executor, leaseSec: 180,
+    name: 'categorize', paid: true, executor: o.executor, leaseSec: 180, indexes: true,
     // bulk: up to `pack` items in one call (the spike's format A); 1 = one call per item
     ...((o.pack ?? 1) > 1 ? { pack: o.pack, packStep: 'categorize_pack' } : {}),
     async build(ctx) {

@@ -60,7 +60,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
   const labels = s.labels ?? DEFAULT_LABELS;
 
   const triage: StepSpec = {
-    name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180,
+    name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180, indexes: true,
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
       // checked again at send time (as enrich and categorize do): the source's switch when it has a row; the
@@ -94,7 +94,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       if (route === 'research-suggested' && !extra.research) {
         await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'pre-classification suggests research' } });
       }
-      if (route !== 'ignore') await ctx.store.jobs.add(ctx.item.id, 'enrich');
+      // M43: junk is out of the index (setRoute flags it); unclear waits for a person without embeddings
+      if (route !== 'ignore' && route !== 'unclear') await ctx.store.jobs.add(ctx.item.id, 'enrich');
     },
   };
 

@@ -76,8 +76,10 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
 
   /** enrich: AI title + summary + tags and the vectors, in one job on the enrich executor */
   const enrich: StepSpec = {
-    name: 'enrich', paid: true, executor: s.enrichExecutor, leaseSec: 300,
+    name: 'enrich', paid: true, executor: s.enrichExecutor, leaseSec: 300, indexes: true,
     async build(ctx) {
+      // M43: junk and unclear items get no AI enrichment (unclear waits for a person, found by its words meanwhile)
+      if (ctx.item.route === 'ignore' || ctx.item.route === 'unclear') return { skip: `routed to ${ctx.item.route}` };
       const sum = enrichOf(ctx.item.extra).summarize;
       const emb = await ctx.store.vectors.chunkInfo(ctx.item.id);
       const sumFresh = sum && (sum.by_person || (sum.input_hash === ctx.item.content_hash && sum.instruction === instrId(SUMMARIZE)));
@@ -114,7 +116,7 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
 
   /** link: related items from vector neighbours and explicit links; free but needs embed */
   const link: StepSpec = {
-    name: 'link', paid: false, leaseSec: 60,
+    name: 'link', paid: false, leaseSec: 60, indexes: true,
     async run(ctx) {
       // related items must be visible to the item's owner: search as the owner
       const owner = ctx.item.owner;

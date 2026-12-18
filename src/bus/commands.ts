@@ -24,6 +24,8 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
   idea <name>, ideas,
   rewrite <id> [go|undo] (clean Markdown as a new item, the original archived; the owner or an admin; without go: the estimate),
+  noindex <id> (out of search, the feed and AI enrichment; its vectors go), index <id> (back in; its enrich waits behind an estimate),
+  admin noindex-pass [yes] (once: stored requests and junk out of the index; without yes the counts only),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -50,6 +52,20 @@ function agentCommand(parts: string[]): Command {
     else throw new Error(usage);
   }
   return { op: 'agent', args };
+}
+
+/** The CLI's short words for commands (mmx show 12, mmx r <topic>, mmx s <words>). */
+export const CLI_ALIASES: Readonly<Record<string, string>> = { show: 'get', r: 'research', s: 'search' };
+
+/**
+ * M43: is this word one of the commands (the CLI's, which are the bus's, plus its short words)? Asked of the
+ * parser itself, so the list is never a copy: an unknown word is the parser's "unknown command".
+ */
+export function isCommandWord(w: string): boolean {
+  const word = w.trim().toLowerCase();
+  if (!/^[a-z][a-z-]*$/.test(word)) return false;
+  try { parseCommand(CLI_ALIASES[word] ?? word); return true; }
+  catch (e) { return !(e as Error).message.startsWith('unknown command'); }
 }
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
@@ -172,6 +188,16 @@ export function parseCommand(body: string): Command {
       }
       if ((parts[0] !== 'items' && parts[0] !== 'search') || parts.length !== 2) throw new Error(usage);
       return { op: 'golden', args: { action: 'run', kind: parts[0], file: parts[1] } };
+    }
+    case 'noindex': case 'index': {
+      if (parts.length !== 1 || !/^\d+$/.test(parts[0])) throw new Error(`usage: ${cmd} <id>`);
+      return { op: cmd, args: { id: Number(parts[0]) } };
+    }
+    case 'admin': {
+      // M43: the one-time noindex pass; a dry run (the counts) unless yes
+      const usage = 'usage: admin noindex-pass [yes]';
+      if (parts[0] !== 'noindex-pass' || parts.length > 2 || (parts[1] && !['yes', '--yes', '--dry-run', 'dry-run'].includes(parts[1]))) throw new Error(usage);
+      return { op: 'noindexpass', args: parts[1] === 'yes' || parts[1] === '--yes' ? { yes: true } : {} };
     }
     case 'rewrite': {
       // M38: estimate first; go runs it, undo brings the original back (length, lang and how: JSON or the mmx flags)
