@@ -187,6 +187,12 @@ export class AccessRepo {
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id), size: Number(x.size) }));
   }
 
+  /** M47: the languages as set, [] when none are (languages() then answers 'en'). */
+  async languagesSet(name: string): Promise<string[]> {
+    const r = await this.db.query<{ languages: string[] }>(`select languages from principals where name=$1`, [name]);
+    return (r.rows[0]?.languages ?? []).filter(c => /^[a-z]{2}$/.test(c));
+  }
+
   async languages(name: string): Promise<string[]> {
     const r = await this.db.query<{ languages: string[] }>(`select languages from principals where name=$1`, [name]);
     const list = r.rows[0]?.languages;

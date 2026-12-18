@@ -18,7 +18,7 @@ import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
-import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, sweepWeights, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
@@ -248,7 +248,8 @@ export class Api {
       const ideaRead = (op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? '')))
         || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate')   // M38: an estimate is a read
         || (op === 'noindexpass' && args?.yes !== true)                       // M43: a dry run is a read
-        || (op === 'refcleanup' && args?.yes !== true);                      // M42: a dry run is a read
+        || (op === 'refcleanup' && args?.yes !== true)                       // M42: a dry run is a read
+        || (op === 'reindex' && args?.yes !== true);                         // M47: a dry run is a read
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -951,6 +952,22 @@ export class Api {
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
+      case 'reindex': {
+        // M47: the keyword index built again for every item (the trigger builds it); without yes the counts only
+        const st = await store.items.keywordStale();
+        const base = { items: st.items, stale: st.stale, languages: st.configs, weights: keywordLabel(store.items.keyword) };
+        if (!bool(a, 'yes')) return base;
+        const t0 = Date.now();
+        let after = 0, done = 0;
+        for (;;) {
+          const r = await store.items.keywordRebuild(after, 200, true);
+          if (r.last === null) break;
+          after = r.last; done += r.done;
+        }
+        const ms = Date.now() - t0;
+        this.d.log?.(`reindex by ${p.name}: ${done} items in ${ms} ms`);
+        return { ...base, stale: 0, rebuilt: done, ms };
+      }
       case 'digestbackfill': {
         // M44, once: the digest for every summarized item that has none; without yes the count and cost only
         const model = this.d.embedModel ?? '';
@@ -1287,15 +1304,19 @@ export class Api {
       // M44: a sweep scores the set at several digest weights, each query embedded once
       let sweepList: number[] | null = null;
       if (a.digest_weights !== undefined) { try { sweepList = sweepWeights(a.digest_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
+      // M47: and at several keyword weights
+      let kwList: ReturnType<typeof sweepKeyword> | null = null;
+      if (a.kw_weights !== undefined) { try { kwList = sweepKeyword(a.kw_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
+      if (kwList && !sweepList) sweepList = [this.weights.digestWeight];
       const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null,
-        weights: { ...searchWeights(this.weights), ...(sweepList ? { sweep: sweepList } : {}) }, by: p.name });
+        weights: { ...searchWeights(this.weights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}) }, by: p.name });
       const started = (await store.golden.get(run))!.started_at;
       try {
         const left = async () => (await budget.state()).left_usd;
         const r = sweepList
           ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList,
             // the same queries as a non-owner viewer of the same user's items: every viewer's digest, no IDEA names
-            { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false })
+            { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false }, kwList ?? undefined)
           : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights);
         const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
         await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));

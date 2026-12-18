@@ -14,7 +14,7 @@ Your choice is remembered in this browser.
 ## Order: New, Relevant, Important
 
 - **New** (default when browsing without a search query) — newest items first.
-- **Relevant** (available and default when searching) — combines keyword match and semantic (vector) similarity with votes; untrusted items, near copies and ignored items rank lower. Neither an item's age nor its kind lifts it here.
+- **Relevant** (available and default when searching) — combines keyword match and semantic (vector) similarity with votes (with keyword weights set, the keyword match knows word forms, "кошки" finds "кошка", and counts a hit in the title or summary above one in the body); untrusted items, near copies and ignored items rank lower. Neither an item's age nor its kind lifts it here.
 - **Important** — ranks items by a time-decayed score: `(points - downvotes) / (age_hours + 2)^1.8`, where `points` starts at `1` plus upvotes (a star counts as an upvote if you have not voted). Newer items with upvotes rise to the top and age down naturally.
 
 In every order, items with more downvotes than upvotes are **demoted** to the bottom of the results (still findable, never silently hidden).

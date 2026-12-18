@@ -6,7 +6,7 @@ import { listOf, type CatEntry } from '../core/catlist.js';
 import type { Principal } from '../core/model.js';
 import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import type { Store } from '../storage/db.js';
-import type { ListOptions, ItemRow } from '../storage/items.js';
+import type { ListOptions, ItemRow, KeywordWeights } from '../storage/items.js';
 import { isDemoted, type Tally, type VoteValue } from '../storage/votes.js';
 import { bodySnippet } from '../models/guard.js';
 
@@ -15,8 +15,11 @@ export type WordsOnlyReason = 'daily budget used up' | 'the model call failed' |
 /** A query vector; `principal` names who searched, so its cost is shown per principal (D57). */
 export type EmbedQuery = (q: string, principal?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => Promise<QueryVector | null>;
 
-/** `digestWeight` (M44): how much an item's digest counts beside its body; 0 reads the body alone, as before M44. */
-export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number }
+/**
+ * `digestWeight` (M44): how much an item's digest counts beside its body; 0 reads the body alone, as before M44.
+ * `kwWeights` (M47): the keyword half's field weights; absent, the store's (the settings'); all 0 = as before M47.
+ */
+export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number; kwWeights?: KeywordWeights }
 export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75, digestWeight: 0 };
 /** The weights with the configured digest weight. */
 export const weightsWith = (digestWeight = 0): SearchWeights => ({ ...DEFAULT_WEIGHTS, digestWeight: Math.max(0, digestWeight) });
@@ -142,7 +145,7 @@ export async function searchWithReason(
   const poolLimit = Math.min((offset + limit) * 3, 500);
   // Query archived items too (strictly inside visibleSql) when the viewer may see them so hidden.archived is exact.
   const pool = { ...o, includeArchived: !o.ignoreVotes && canSeeArchived, limit: poolLimit, offset: 0 };
-  const kw = await store.items.searchText(p, q, pool);
+  const kw = await store.items.searchText(p, q, pool, w.kwWeights ?? store.items.keyword);
   let vec: { id: number; distance: number; chunk: string }[] = [];
   let wordsOnly: WordsOnlyReason | undefined;
   if (!embed) {

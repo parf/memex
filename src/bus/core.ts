@@ -3,6 +3,7 @@
 // topic job:<id>) and schedule firings from #bus. The connector inboxes (mail.in, folder.in, chat.in)
 // go through their sources. The core itself never calls #ai or #fetch: the executors do.
 import type { Settings } from '../core/config.js';
+import { searchConfigs, unknownSearchLanguages } from '../core/languages.js';
 import { Store } from '../storage/db.js';
 import { Budget } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
@@ -73,6 +74,9 @@ export function isBusy(e: unknown): boolean {
   return x?.kind === 'busy' || x?.status === 429 || /\bbusy\b|inbox is full/i.test(String(x?.message ?? ''));
 }
 
+/** M47: the start's keyword index build: items per batch and the pause between batches. */
+const KW_BATCH = 50, KW_PAUSE_MS = 100;
+
 export class Core {
   readonly api: Api;
   readonly worker: Worker;
@@ -83,6 +87,8 @@ export class Core {
   private limitUsd: number;
   private mailSubTask: Promise<void> | null = null;
   private closing = false;
+  /** M47: the keyword index build going at start (close waits for its batch). */
+  private keywordBuild: Promise<void> = Promise.resolve();
   /** Bus names compared by identity: bare and local-qualified spellings are one name (M27). */
   readonly names: LocalNames;
   private readonly executors: { has(name: string): boolean };
@@ -179,6 +185,15 @@ export class Core {
       await this.store.setMeta('digest_weight_linked', String(this.s.digestWeight));
       this.log(`digest: weight ${linkedWith} -> ${this.s.digestWeight}; related items of ${n} items queued to be built again`);
     }
+    // M47: the keyword index's languages and weights; items built with other languages are built again in the
+    // background, a small batch at a time, so the worker and the surfaces are not held up
+    const kwBefore = await this.store.items.keywordConfigs();
+    const kwConfigs = searchConfigs(this.s.searchLanguages, await this.store.access.languagesSet(this.s.owner));
+    const kwUnknown = unknownSearchLanguages(this.s.searchLanguages);
+    if (kwUnknown.length) this.log(`search: search_languages: no word forms for ${kwUnknown.join(', ')} (their words match as written)`);
+    if (await this.store.items.setKeywordConfigs(kwConfigs)) this.log(`search: keyword languages ${kwBefore.join(',') || 'none'} -> ${(await this.store.items.keywordConfigs()).join(',') || 'none'} (and exact words)`);
+    this.store.items.keyword = this.s.keywordWeights;
+    this.keywordBuild = this.buildKeywordIndex();
     // rank@1 stored an age bonus that never aged out: written again once without it (no model call, updated_at kept)
     const reranked = await this.store.items.rerankStale(importance, RANK_INSTRUCTION);
     if (reranked) this.log(`rank: ${reranked} items' importance written again without the age bonus (${RANK_INSTRUCTION})`);
@@ -1050,9 +1065,32 @@ export class Core {
     catch (e) { this.log(`alert not sent: ${(e as Error).message.slice(0, 120)}`); }
   }
 
+  /** M47: build the keyword index of every item built with other languages (or none yet), KW_BATCH at a time. */
+  private async buildKeywordIndex(): Promise<void> {
+    let done = 0;
+    try {
+      const { stale, items } = await this.store.items.keywordStale();
+      if (!stale) return;
+      this.log(`search: building the keyword index of ${stale} of ${items} items, ${KW_BATCH} at a time`);
+      const t0 = Date.now();
+      let after = 0, said = Date.now();
+      while (!this.closing) {
+        const r = await this.store.items.keywordRebuild(after, KW_BATCH);
+        if (r.last === null) break;
+        after = r.last; done += r.done;
+        if (Date.now() - said >= 30_000) { this.log(`search: keyword index ${done} of ${stale} built`); said = Date.now(); }
+        await Bun.sleep(KW_PAUSE_MS);
+      }
+      this.log(`search: keyword index of ${done} items built in ${((Date.now() - t0) / 1000).toFixed(1)} s${this.closing ? ' (stopped: the rest at the next start)' : ''}`);
+    } catch (e) {
+      if (!this.closing) this.log(`search: the keyword index build failed after ${done} items: ${(e as Error).message.slice(0, 160)}`);
+    }
+  }
+
   async close(): Promise<void> {
     this.closing = true;
     this.worker.stop();
+    await this.keywordBuild;
     this.api.stopGolden();   // a golden items run makes no new call and writes nothing more
     await this.connectors.stopDrains();
     if (this.mailSubTask) await this.mailSubTask.catch(() => {});

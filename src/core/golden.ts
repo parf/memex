@@ -10,6 +10,7 @@ import { triagePayload, triageDecision } from '../research/steps.js';
 import { loadCategories } from './categories.js';
 import { DEFAULT_LABELS, ESTIMATE_USD, TRIAGE, id as instrId } from '../models/instructions.js';
 import { search, DEFAULT_WEIGHTS, type EmbedQuery, type SearchWeights } from '../search/search.js';
+import { OLD_KEYWORD, keywordForms, type KeywordWeights } from '../storage/items.js';
 
 /** №Q103: search passes at recall@10 ≥ 0.90 and MRR ≥ 0.75. Route and category have no agreed threshold yet. */
 export const SEARCH_THRESHOLDS = { recallAt10: 0.9, mrr: 0.75 };
@@ -201,6 +202,22 @@ export function sweepWeights(v: unknown): number[] {
   return [...new Set(list)];
 }
 
+/** M47: keyword weights a sweep may try: `a:b:d` (each 0..1) or 0 (the keyword half as before M47); at most 8. */
+export function sweepKeyword(v: unknown): KeywordWeights[] {
+  const bad = () => new Error('kw_weights: 1 to 8 entries, each a:b:d (0 to 1 each) or 0 for the old keyword search, e.g. 0,1:0.4:0.1,1:1:0.1');
+  const list = (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(x => String(x).trim()).filter(Boolean);
+  if (!list.length || list.length > 8) throw bad();
+  const out = list.map(x => {
+    if (Number(x) === 0 && !x.includes(':')) return OLD_KEYWORD;
+    const n = x.split(':').map(Number);
+    if (n.length !== 3 || n.some(y => !Number.isFinite(y) || y < 0 || y > 1)) throw bad();
+    return { a: n[0], b: n[1], d: n[2] };
+  });
+  return [...new Map(out.map(k => [keywordLabel(k), k])).values()];
+}
+/** M47: a keyword weight as the sweep table shows it. */
+export const keywordLabel = (k: KeywordWeights) => keywordForms(k) ? `${k.a}:${k.b}:${k.d}` : 'old';
+
 /**
  * M44: the set scored once per digest weight, each query embedded once (its vector reused for every weight), so a
  * sweep costs what one run costs. `main` is the run at `base` (the configured weight); `sweep` one row per weight.
@@ -208,7 +225,7 @@ export function sweepWeights(v: unknown): number[] {
  * a non-owner (every viewer's digest), from the same vectors.
  */
 export async function runSearchSweep(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined,
-  leftUsd: (() => Promise<number>) | undefined, base: SearchWeights, weights: number[], viewer?: Principal) {
+  leftUsd: (() => Promise<number>) | undefined, base: SearchWeights, weights: number[], viewer?: Principal, keywords?: KeywordWeights[]) {
   const cache = new Map<string, Awaited<ReturnType<EmbedQuery>>>();
   const cached: EmbedQuery | null = embed ? async (q, who, onReason) => {
     if (cache.has(q)) return cache.get(q)!;
@@ -217,11 +234,13 @@ export async function runSearchSweep(store: Store, p: Principal, set: GoldenQuer
     return v;
   } : null;
   const main = await runSearch(store, p, set, cached, leftUsd, base);
-  const sweep: { digest_weight: number; recallAt10: number | null; mrr: number | null; pass: boolean | null; words_only: number; viewer?: { recallAt10: number | null; mrr: number | null } }[] = [];
-  for (const dw of weights) {
-    const r = dw === base.digestWeight ? main : await runSearch(store, p, set, cached, undefined, { ...base, digestWeight: dw });
-    const v = viewer ? await runSearch(store, viewer, set, cached, undefined, { ...base, digestWeight: dw }) : null;
-    sweep.push({ digest_weight: dw, recallAt10: r.scores.recallAt10, mrr: r.scores.mrr, pass: r.scores.pass, words_only: r.scores.words_only.length,
+  const sweep: { digest_weight: number; keyword?: string; recallAt10: number | null; mrr: number | null; pass: boolean | null; words_only: number; viewer?: { recallAt10: number | null; mrr: number | null } }[] = [];
+  // M47: crossed with the keyword weights when given (each query is still embedded once)
+  for (const dw of weights) for (const kw of keywords?.length ? keywords : [undefined]) {
+    const w = { ...base, digestWeight: dw, ...(kw ? { kwWeights: kw } : {}) };
+    const r = dw === base.digestWeight && !kw ? main : await runSearch(store, p, set, cached, undefined, w);
+    const v = viewer ? await runSearch(store, viewer, set, cached, undefined, w) : null;
+    sweep.push({ digest_weight: dw, ...(kw ? { keyword: keywordLabel(kw) } : {}), recallAt10: r.scores.recallAt10, mrr: r.scores.mrr, pass: r.scores.pass, words_only: r.scores.words_only.length,
       ...(v ? { viewer: { recallAt10: v.scores.recallAt10, mrr: v.scores.mrr } } : {}) });
   }
   return { ...main, sweep };
