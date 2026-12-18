@@ -287,6 +287,8 @@ export class Items {
   /** Unclear items not asked about yet, oldest first; and how many were asked today. */
   async toAsk(limit: number): Promise<{ id: number; title: string; source: string; author: string | null }[]> {
     const r = await this.db.query<any>(`select id, title, source, author from items where route = 'unclear' and archived_at is null and not held
+      and not research_marker and not extra ? 'replaced_by'
+      and not exists (select 1 from research_runs rr where rr.item_id = items.id)
       and extra->'ask' is null order by id limit $1`, [limit]);
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
   }

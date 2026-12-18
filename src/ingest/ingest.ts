@@ -109,18 +109,22 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   let researchReason: string | undefined;
   let deepEstimate: number | null = null;
   const deepCeiling = o.deepCeilingUsd ?? DEFAULT_DEPTHS.deep.ceilingUsd;
+  const pureRequest = !researchMade && isPureRequest({ researchMarker: Boolean(c.researchMarker), kind: c.kind, url: c.url, extra: c.extra });
   if (c.route) {
     route = c.route;                           // decided by the connector, no model
   } else if (researchMade) {
     route = 'content';                         // H26: no triage, no further research
     jobs.push(...enrichJobs);
+  } else if (c.researchMarker) {
+    // M39: a research-marked item is never triaged; pure requests skip enrichment,
+    // researched pages/links/files get research-suggested and enrich as documents
+    if (!pureRequest) { route = 'research-suggested'; jobs.push(...enrichJobs); }
   } else if (paidAllowed && !held) {
     jobs.push({ step: STEP.triage, priority: src.priority ?? 0, heldBy: hold });
   } else {
     route = 'content';                         // stored and found by keywords only
   }
   for (const step of c.jobs ?? []) jobs.push({ step, priority: src.priority ?? 0 });
-  const pureRequest = !researchMade && isPureRequest({ researchMarker: Boolean(c.researchMarker), kind: c.kind, url: c.url, extra: c.extra });
   if (!researchMade && c.researchMarker) {
     const right = o.by ? o.by.mayResearch : src.acceptsResearch;
     if (!src.acceptsResearch) { research = 'not-allowed'; researchReason = 'this source does not accept research requests'; }
@@ -128,7 +132,6 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     else if (held) { research = 'suggested'; researchReason = 'held back by the secret scan'; }
     else if (!right) { research = 'suggested'; researchReason = 'the caller may not start research'; }
     else if (hasDeepMarker(c.title, c.text)) {
-      // M42: a deep run asks first: its job waits behind an estimate of its ceiling until "confirm estimate N yes"
       deepEstimate = await store.sources.openEstimate('research', `deep research: ${c.source}:${c.sourceKey}`.slice(0, 300));   // DEEP_ESTIMATE_SOURCE
       research = 'waiting'; researchReason = `deep research costs up to ${deepCeiling.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
       jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });

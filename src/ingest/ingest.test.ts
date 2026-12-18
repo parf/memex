@@ -216,3 +216,53 @@ test('M39: connector update of archived request does not unarchive it', async ()
   expect((await s.items.internal(r.id!))!.archived_at).not.toBeNull();
   await s.close();
 });
+
+test('M39: researched page (non-pure) gets research-suggested route and enrichment, no triage', async () => {
+  const s = await db.open();
+  const r = await ingest(s, cand('req-page-route', 'What is it?', {
+    kind: 'page', researchMarker: true, url: 'https://example.org/page',
+  }), note, opts);
+  expect(r.status).toBe('stored');
+  expect(r.research).toBe('queued');
+
+  const it = await s.items.internal(r.id!);
+  expect(it!.route).toBe('research-suggested');
+  expect(it!.archived_at).toBeNull();
+
+  const j = await steps(s, r.id!);
+  expect(j).toContain('enrich');
+  expect(j).toContain('research');
+  expect(j).not.toContain('triage');
+  await s.close();
+});
+
+test('M39: CLI note with marker and 0.58 score (item 474 shape) — no triage queued', async () => {
+  const s = await db.open();
+  const r = await ingest(s, cand('req-474', 'research: test topic for item 474', { researchMarker: true }), note, opts);
+  expect(r.status).toBe('stored');
+  expect(r.research).toBe('queued');
+
+  const j = await steps(s, r.id!);
+  expect(j).not.toContain('triage');
+  expect(j).toEqual(['free', 'research']);
+
+  const it = await s.items.internal(r.id!);
+  expect(it!.archived_at).not.toBeNull();
+  await s.close();
+});
+
+test('M39: toAsk skips items with research_marker', async () => {
+  const s = await db.open();
+  // create a normal unclear item
+  const normal = await ingest(s, cand('ask-normal', 'unclear normal item'), note, opts);
+  await s.items.setRoute(normal.id!, 'unclear', { by: 'test' });
+  // create a research-marked item forced to unclear
+  const marked = await ingest(s, cand('ask-marked', 'research: marked item', { researchMarker: true }), note, opts);
+  await s.db.query(`update items set route='unclear', archived_at=null where id=$1`, [marked.id]);
+
+  const ask = await s.items.toAsk(100);
+  const ids = ask.map(a => a.id);
+  expect(ids).toContain(normal.id!);
+  expect(ids).not.toContain(marked.id!);
+  await s.close();
+});

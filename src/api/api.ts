@@ -407,7 +407,13 @@ export class Api {
         const route = str(a, 'route')!;
         if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
         await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
-        return { id: it.id, route };
+        const extra = it.extra as Record<string, unknown>;
+        const reportId = typeof extra?.replaced_by === 'number' ? extra.replaced_by : null;
+        const hasRun = (await store.runs.ofItem(it.id)).length > 0;
+        const note = route === 'research-suggested' && (reportId || hasRun)
+          ? `route set; it already has ${reportId ? `a report (#${reportId})` : 'a research run'}; use "research again" to run it again`
+          : undefined;
+        return { id: it.id, route, ...(note ? { note } : {}) };
       }
       case 'category': {
         const it = await this.item(p, a);
