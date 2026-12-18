@@ -116,16 +116,26 @@
   <p>Reply to a memex message with one of these:</p>
   <table>
     <tr><th>Command</th><th>What it does</th></tr>
-    <tr><td><code>deep</code></td><td>Start deep research on the item.</td></tr>
+    <tr><td><code>deep</code></td><td>Start deep research on the item. Shows the estimate first (up to $1.00 by default), starts on <code>yes</code>.</td></tr>
     <tr><td><code>again</code></td><td>Re-run research.</td></tr>
     <tr><td><code>archive</code></td><td>Archive the item.</td></tr>
     <tr><td><code>undo</code></td><td>Within 10 minutes: archive a saved item and drop its queued jobs, or stop research before its first paid call.</td></tr>
     <tr><td><code>star</code></td><td>Star the item.</td></tr>
-    <tr><td><code>rewrite</code></td><td>Rewrite the research report.</td></tr>
+    <tr><td><code>rewrite</code></td><td>Rewrite the item. Shows the estimate first, starts on <code>yes</code>.</td></tr>
   </table>
 
+  <h2>What a Plain Message Does</h2>
+  <p>Not every message is a command. A short message or a link alone triggers research; longer text is saved as a document; small talk (like "ok", "thanks", "yes") gets a "Not saved" reply.</p>
+
+  <h2>What Is Never Stored</h2>
+  <ul>
+    <li><strong>Commands</strong> — answered and written to the audit, but never saved as items.</li>
+    <li><strong>Small talk</strong> — "ok", "thanks", "yes", "nope" and similar.</li>
+    <li><strong>Memex's own replies</strong> — echo prevention keeps them out of storage.</li>
+  </ul>
+
   <h2>Who Can Use Commands</h2>
-  <p class="note">Commands work for the chat source owner and anyone listed in <code>reply_authors</code>. In a group chat, only users in <code>reply_authors</code> can issue commands; if the list is empty, nobody can. Search, ask, status, and recent only work in a private chat with the bot (the chat source with <code>replies: all</code>). In a group, these commands reply with a pointer to the private chat.</p>
+  <p class="note">Commands work for the chat source owner and anyone listed in <code>reply_authors</code>. In a group, only <code>reply_authors</code> may use commands, and only <strong>note</strong> and <strong>help</strong>; search, ask, status, recent, more and replies to memex's posts belong in the private chat. If <code>reply_authors</code> is empty, nobody can use commands in a group.</p>
 
   <footer>
     <a href="/">Memex</a> &middot; open-source knowledge base
