@@ -553,3 +553,72 @@ test('M9.2 & M17: research reserves before paid call, refs inherit trust & exter
   expect(usageRows.some(u => u.purpose === 'fetch')).toBe(true);
   await s.close();
 });
+
+test('M39 F1: takePlace carries stars/votes to the report; swap carries them to the new one', async () => {
+  const { s, t, w } = await setup();
+  let runCount = 0;
+  const doors: ResearchDoors = {
+    async decide(model) { return { answers: { route: { choice: 'note', probabilities: { note: 0.9 } }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'd1' }; },
+    async chat(model, _sys, user) {
+      runCount++;
+      return { text: `## Summary\nCarry-over run ${runCount} [1].\n\n## Key facts\n- Facts [1][2].`, citations: [{ url: 'https://a.example.org/w', title: 'A' }, { url: 'https://b.example.org/w', title: 'B' }],
+        cost: 0.01, model, messageId: 'c-' + user.length };
+    },
+    async fetch(url) {
+      return { page: { url, final_url: url, status: 200, title: 'T ' + url, text: `Page ${url}.`, fetched_at: '2026-12-02T00:00:00Z', etag: 'e1', last_modified: null, content_type: 'text/html' }, messageId: 'f-' + url };
+    },
+  };
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'f1-carry', title: 'research: carry-over test', text: 'research: carry-over test', original: enc('f1'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  await s.db.query(`delete from jobs where step='triage'`);
+  await s.items.setUserState('owner', req.id!, { starred: true });
+  await s.votes.set('owner', req.id!, 'up');
+
+  await run(s, w, t, doors);
+
+  const runs1 = await s.runs.ofItem(req.id!);
+  expect(runs1).toHaveLength(1);
+  const rpt1Id = runs1[0].report_item!;
+  expect(rpt1Id).toBeGreaterThan(0);
+
+  const rpt1State = await s.items.userState('owner', rpt1Id);
+  expect(rpt1State.starred).toBe(true);
+  const rpt1Tally = await s.votes.tally('owner', rpt1Id);
+  expect(rpt1Tally.mine).toBe('up');
+
+  const reqAfter1 = await s.items.internal(req.id!);
+  expect(reqAfter1!.extra.replaced_by).toBe(rpt1Id);
+
+  // research again: swap carries star/vote to the new report
+  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  await run(s, w, t, doors);
+
+  const runs2 = await s.runs.ofItem(req.id!);
+  expect(runs2).toHaveLength(2);
+  const rpt2Id = runs2[1].report_item!;
+  expect(rpt2Id).not.toBe(rpt1Id);
+
+  const rpt2State = await s.items.userState('owner', rpt2Id);
+  expect(rpt2State.starred).toBe(true);
+  const rpt2Tally = await s.votes.tally('owner', rpt2Id);
+  expect(rpt2Tally.mine).toBe('up');
+
+  const reqAfter2 = await s.items.internal(req.id!);
+  expect(reqAfter2!.extra.replaced_by).toBe(rpt2Id);
+  expect((reqAfter2!.extra as any).research.report).toBe(rpt2Id);
+
+  await s.close();
+});
+
+test('requestResearch preserves research.report and prior fields through shallow merge', async () => {
+  const s = await db.open();
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'merge-test', title: 'merge test', text: 'merge test', original: enc('mt'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  await s.items.mergeExtra(req.id!, { research: { state: 'done', report: 42, run: 7, how: 'marker', by: 'admin' } });
+  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  const after = await s.items.internal(req.id!);
+  const r = (after!.extra as any).research;
+  expect(r.state).toBe('queued');
+  expect(r.how).toBe('again');
+  expect(r.report).toBe(42);
+  expect(r.run).toBe(7);
+  await s.close();
+});
