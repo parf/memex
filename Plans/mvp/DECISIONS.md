@@ -242,6 +242,8 @@ Plans/MVP
   parf, 2026-12-18, through CEO: "morphology, absolutely"; "different weights: the digest's are higher". The keyword index stems with the languages in use (English and Russian by default, plus exact words), and title, AI title, summary and tags weigh more than the body. The work: [№M47](TODO.md#M47).
 - 📌 D71 A source can fix the category of everything it brings <a id="D71"></a>
   parf, 2026-12-18, through CEO: "/app/realty must all go into the category real estate". A source setting `categories` (and path rules for folders) puts every item of the source into the given categories, created if missing; fixed by default, the model's categories not added (CEO); a person's pick still wins. The work: [№M48](TODO.md#M48).
+- 📌 D72 The web page registers memex's actions as WebMCP tools <a id="D72"></a>
+  parf, 2026-12-18, through CEO: yes to WebMCP tools in memex's web page (search, ask, show, save, research, rewrite) as thin wrappers over the API in the user's session; paid ones only after their estimate; behind a feature check, since WebMCP is still an origin trial. The work: [№M49](TODO.md#M49).
 
 ## Decided by the Agent Bus team
 
