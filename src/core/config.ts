@@ -2,7 +2,7 @@
 // Names come from the bus (AGENT_BUS_NAME), never from the repository.
 import { parseName, realmOf } from '../bus/names.js';
 
-import { DEFAULT_DEPTHS, type DepthSettings } from '../research/rules.js';
+import { DEFAULT_DEPTHS, DEFAULT_DEEP_CONFIRM_ABOVE_USD, type DepthSettings } from '../research/rules.js';
 
 export type InstanceRole = 'core' | 'triage' | 'enrich' | 'research' | 'web';
 
@@ -69,6 +69,7 @@ export interface Settings {
   // M42: real research, standard by default, deep on request (D64): models, caps and ceilings per depth
   researchStandard: DepthSettings;
   researchDeep: DepthSettings;
+  deepConfirmAboveUsd: number;        // D74: deep research asks to confirm only when its estimate exceeds this (default $1; 0 = always)
   researchMemexMinCoverage: number;  // a keyword-found memex item is a source only when it has this share of the question's words
   webUrl: string;
   chatHelpUrl: string;
@@ -179,6 +180,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     ideaJoinTimeoutMs: Math.max(30, num('idea_join_timeout_sec', 600)) * 1000,
     researchStandard: depth('standard', { ...DEFAULT_DEPTHS.standard, searchModel: str('research_model', DEFAULT_DEPTHS.standard.searchModel) }),
     researchDeep: depth('deep', DEFAULT_DEPTHS.deep),
+    deepConfirmAboveUsd: Math.max(0, num('deep_confirm_above_usd', DEFAULT_DEEP_CONFIRM_ABOVE_USD)),
     researchMemexMinCoverage: Math.min(1, Math.max(0, num('research_memex_min_coverage', 0.6))),
     webUrl: str('web_url', 'http://localhost:7377').replace(/\/+$/, ''),
     chatHelpUrl: str('chat_help_url', 'https://memex.work/chat-commands').replace(/\/+$/, ''),

@@ -75,8 +75,8 @@ export class Connectors {
   private readonly drainAgain = new Set<string>();
   private readonly stoppedSources = new Set<string>();
   private stopping = false;
-  /** o.deepCeilingUsd: the configured deep research ceiling, quoted by a deep request's estimate (M42) */
-  constructor(private store: Store, list: Connector[], private o: { deepCeilingUsd?: number } = {}) { for (const c of list) this.byName.set(c.info.name, c); }
+  /** o.deepCeilingUsd / o.deepConfirmAboveUsd: deep research ceiling and D74 confirm threshold */
+  constructor(private store: Store, list: Connector[], private o: { deepCeilingUsd?: number; deepConfirmAboveUsd?: number } = {}) { for (const c of list) this.byName.set(c.info.name, c); }
 
   connector(name: string): Connector | undefined { return this.byName.get(name); }
   all(): ConnectorInfo[] { return [...this.byName.values()].map(c => c.info); }
@@ -140,7 +140,7 @@ export class Connectors {
         const joined = a.kind === 'candidate' ? await this.joinChat(src.name, a.candidate, o.mergeMinutes ?? 0, d.receivedAt ?? null) : null;
         const r = a.kind === 'removal'
           ? await ingestRemoval(this.store, src.name, a.key)
-          : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold, deepCeilingUsd: this.o.deepCeilingUsd });
+          : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold, deepCeilingUsd: this.o.deepCeilingUsd, deepConfirmAboveUsd: this.o.deepConfirmAboveUsd });
         if (joined && r.id !== null && r.status === 'updated') {
           if (joined.wasArchived) await this.store.items.clearResearchMarker(r.id);
           await this.store.items.sighting(r.id, src.name, joined.ownKey);   // a resend of this message finds the joined item

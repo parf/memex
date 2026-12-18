@@ -31,6 +31,17 @@ export const DEFAULT_DEPTHS: Record<Depth, DepthSettings> = {
 /** A run's wall-clock budget: no new round after it (the research lease is longer). */
 export const TIME_BUDGET_MS: Record<Depth, number> = { standard: 8 * 60_000, deep: 20 * 60_000 };
 
+/** D74: default ceiling threshold above which deep research asks to confirm. */
+export const DEFAULT_DEEP_CONFIRM_ABOVE_USD = 1;
+
+/**
+ * D74: deep research asks for confirmation only when its estimate exceeds `confirmAboveUsd`
+ * (`deep_confirm_above_usd`, default $1). Setting 0 always asks.
+ */
+export function deepNeedsConfirm(ceilingUsd = DEFAULT_DEPTHS.deep.ceilingUsd, confirmAboveUsd = DEFAULT_DEEP_CONFIRM_ABOVE_USD): boolean {
+  return confirmAboveUsd <= 0 || ceilingUsd > confirmAboveUsd;
+}
+
 /**
  * The depth of a request: only what the request recorded (ingest's deep words, API, CLI, bus, a confirmed estimate);
  * never read again from a title, so a fetched page titled "Deep research: …" cannot start a deep run unasked.

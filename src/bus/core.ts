@@ -104,7 +104,7 @@ export class Core {
     this.executors = this.names.set([s.triage, s.enrich, s.research]);
     this.eventlog = s.realm ? `#eventlog@${s.realm}` : '#eventlog';
     this.budget = new Budget(store, () => this.limitUsd);
-    this.connectors = new Connectors(store, [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector], { deepCeilingUsd: s.researchDeep.ceilingUsd });
+    this.connectors = new Connectors(store, [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector], { deepCeilingUsd: s.researchDeep.ceilingUsd, deepConfirmAboveUsd: s.deepConfirmAboveUsd });
     this.access = new Access(store, s.owner, this.names);
     this.io = { call: (to, text, t) => bus.call(to, text, t ?? 60000), bigfileGet: (r, n) => bus.bigfileGet(r, n), realm: s.realm };
     const transport: JobTransport = {
@@ -128,7 +128,7 @@ export class Core {
         depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
         extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio,
         leftUsd: async () => (await this.budget.state()).left_usd }),   // M43, D68
-      fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd }),
+      fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd, deepConfirmAboveUsd: s.deepConfirmAboveUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       extractStep({ enrichExecutor: s.enrich, model: s.extractModel, minLineRatio: s.extractMinLineRatio, minParagraphRatio: s.extractMinParagraphRatio }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
@@ -143,7 +143,7 @@ export class Core {
       afterJob: (itemId, step, outcome) => this.afterJob(itemId, step, outcome),
     }, steps);
     this.api = new Api({
-      store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd,
+      store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd, deepConfirmAboveUsd: s.deepConfirmAboveUsd,
       embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories,
       goldenTriage: { call: this.goldenTriage, triageModel: s.triageModel, maxModelChars: s.maxModelChars, unclearBelow: s.unclearBelow }, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, digestWeight: s.digestWeight, embedModel: s.embedModel, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep, alert: (k, d) => this.alert(k, d),
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),

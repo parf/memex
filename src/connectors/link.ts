@@ -4,7 +4,7 @@
 // original, with fetch time, ETag and Last-Modified. A refetch is conditional: "not modified" changes nothing.
 import { REPAIR_MARK } from './pagetext.js';
 import { extractStep1 } from './extract.js';
-import { holdDeepResearch } from '../research/steps.js';
+import { startDeepResearch } from '../research/steps.js';
 import type { Connector } from './contract.js';
 import type { StepSpec } from '../enrichment/worker.js';
 import type { Surface, SourcePolicy } from '../core/model.js';
@@ -39,7 +39,7 @@ export const linkConnector: Connector = {
 };
 
 /** A page parsed from an HTML answer: title and readable text (no remote content, no script). */
-export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: number; deepCeilingUsd?: number }): StepSpec {
+export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: number; deepCeilingUsd?: number; deepConfirmAboveUsd?: number }): StepSpec {
   return {
     name: 'fetch', paid: true, executor: o.researchExecutor, leaseSec: 180,
     async build(ctx) {
@@ -89,7 +89,7 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
       }
       // the person's research ask runs once: never again on a refetch, changed text or not
       if (link.research && !(await ctx.store.jobs.ofItem(ctx.item.id)).some(j => j.step === 'research')) {
-        if (link.deep) await holdDeepResearch(ctx.store, ctx.item, 'link', String((ctx.item.extra as any)?.added_by ?? ''), o.deepCeilingUsd);   // M42: asks first
+        if (link.deep) await startDeepResearch(ctx.store, ctx.item, 'link', String((ctx.item.extra as any)?.added_by ?? ''), { ceilingUsd: o.deepCeilingUsd, confirmAboveUsd: o.deepConfirmAboveUsd });
         else await ctx.store.jobs.add(ctx.item.id, 'research', 1);
       }
     },
