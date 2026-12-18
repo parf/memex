@@ -699,8 +699,8 @@ test('M40: echo prevention — own reply never becomes an item (Telegram)', asyn
   await core.connectors.ensureSource('tg-echo', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
   await core.inbox('chat', msg('#telegram/o@t', chatMsg('Saved: Some Item http://localhost:7377/item/42', '601'), { topic: 'telegram', tag: '999' }));
   await Bun.sleep(20);
-  const items = (await core.store.db.query<{ id: number }>(`select id from items where source='tg-echo' and source_key like '%:601'`)).rows;
-  expect(items.length).toBe(0);
+  const items = await core.store.items.findByKey('tg-echo', 'telegram:999:601');
+  expect(items).toBeNull();
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(0);
   await core.close();
@@ -712,10 +712,20 @@ test('M40: echo prevention — own reply never becomes an item (Slack)', async (
   const slackMsg = JSON.stringify({ channel: 'C123', ts: '1700001.001', user_name: 'memex', text: 'Report: Green tea http://localhost:7377/item/99 (0.0100 USD)' });
   await core.inbox('chat', msg('#slack@t', slackMsg, { topic: 'slack', tag: 'C123' }));
   await Bun.sleep(20);
-  const items = (await core.store.db.query<{ id: number }>(`select id from items where source='sl-echo'`)).rows;
-  expect(items.length).toBe(0);
+  const items = await core.store.items.findByKey('sl-echo', 'slack:C123:1700001.001');
+  expect(items).toBeNull();
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: a person message starting with "Saved:" but no link is stored normally', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-false', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('Saved: some text without a link', '602'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const items = await core.store.items.findByKey('tg-false', 'telegram:999:602');
+  expect(items).not.toBeNull();
   await core.close();
 });
 
@@ -798,20 +808,20 @@ test('M40: refused post goes to log, no retry', async () => {
   await refuseCore.close();
 });
 
-test('M40: default replies is all for private chat (no members), requests for group', async () => {
+test('M40: default replies is requests (no Saved for plain messages; Researching for research)', async () => {
   const { core, f } = await start();
-  await core.connectors.ensureSource('tg-priv', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999' });
-  await core.inbox('chat', msg('#telegram/o@t', chatMsg('private note', '1101'), { topic: 'telegram', tag: '999' }));
+  await core.connectors.ensureSource('tg-dflt', 'chat', 'owner', { agent: '#telegram/o@t', channel: '7700', short_research: false }, { external_models: true });
+  const dfltMsg = (text: string, id: string) => JSON.stringify({ chat: '7700', user_name: 'parf', message_id: id, text });
+  await core.inbox('chat', msg('#telegram/o@t', dfltMsg('just a note', '1101'), { topic: 'telegram', tag: '7700' }));
   await Bun.sleep(20);
-  const privReplies = f.sent.filter(s => s.topic === 'memex-reply');
-  expect(privReplies.length).toBe(1);
-  expect(JSON.parse(privReplies[0].body).text).toMatch(/^Saved: /);
+  const noReply = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(noReply.length).toBe(0);
 
-  await core.connectors.ensureSource('tg-grp', 'chat', 'owner', { agent: '#telegram/o@t', channel: '888', members: ['alice', 'bob'] });
-  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '888', user_name: 'alice', message_id: 1102, text: 'group note' }), { topic: 'telegram', tag: '888' }));
+  await core.inbox('chat', msg('#telegram/o@t', dfltMsg('research: tea benefits', '1102'), { topic: 'telegram', tag: '7700' }));
   await Bun.sleep(20);
-  const grpReplies = f.sent.filter(s => s.topic === 'memex-reply').length;
-  expect(grpReplies).toBe(1);
+  const researchReply = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(researchReply.length).toBe(1);
+  expect(JSON.parse(researchReply[0].body).text).toMatch(/^Researching: /);
   await core.close();
 });
 

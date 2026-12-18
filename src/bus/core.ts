@@ -399,13 +399,9 @@ export class Core {
 
   private async chatReplyMode(src: string): Promise<ReplyMode> {
     const row = await this.store.sources.get(src);
-    if (!row) return 'requests';
-    const s = row.settings as Record<string, unknown>;
-    const v = s.replies;
+    const v = (row?.settings as any)?.replies;
     if (v === 'all' || v === 'off') return v;
-    if (v === 'requests') return 'requests';
-    const members = (s.members as string[] | undefined) ?? [];
-    return members.length ? 'requests' : 'all';
+    return 'requests';
   }
 
   private async chatReplies(src: string, rs: { status: string; id: number | null; held?: boolean; research?: string | null }[], d: Delivery): Promise<void> {

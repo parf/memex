@@ -56,11 +56,15 @@ describe('shouldReplyResearch', () => {
 });
 
 describe('isOwnReply', () => {
-  test('detects Saved:', () => expect(isOwnReply('Saved: Title http://x/item/1')).toBe(true));
-  test('detects Report:', () => expect(isOwnReply('Report: Title http://x/item/1')).toBe(true));
+  test('detects Saved: with link', () => expect(isOwnReply('Saved: Title http://x/item/1')).toBe(true));
+  test('detects Already saved: with link', () => expect(isOwnReply('Already saved: Title http://x/item/2')).toBe(true));
+  test('detects Report: with link', () => expect(isOwnReply('Report: Title http://x/item/1 (0.0100 USD)')).toBe(true));
   test('detects Research failed:', () => expect(isOwnReply('Research failed: timeout')).toBe(true));
+  test('detects Researching:', () => expect(isOwnReply('Researching: green tea')).toBe(true));
+  test('detects Not saved:', () => expect(isOwnReply('Not saved: held for review')).toBe(true));
   test('regular text is not own', () => expect(isOwnReply('hello world')).toBe(false));
   test('research: prefix is not own', () => expect(isOwnReply('research: green tea')).toBe(false));
+  test('Saved: without link is not own', () => expect(isOwnReply('Saved: some text without a link')).toBe(false));
 });
 
 describe('replyBody', () => {

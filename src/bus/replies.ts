@@ -4,9 +4,10 @@
 
 export type ReplyMode = 'all' | 'requests' | 'off';
 
-const OWN_PREFIXES = ['Saved: ', 'Already saved: ', 'Researching: ', 'Report: ', 'Research failed: ', 'Not saved: '];
+const OWN_RE = /^(?:Saved|Already saved|Report): .+\/item\/\d+/;
+const OWN_SHORT_RE = /^(?:Researching|Research failed|Not saved): /;
 export function isOwnReply(text: string): boolean {
-  return OWN_PREFIXES.some(p => text.startsWith(p));
+  return OWN_RE.test(text) || OWN_SHORT_RE.test(text);
 }
 
 export interface ChatExtra {
