@@ -431,6 +431,9 @@ export class Core {
       const rs1 = replies[mk];
       const merge: Record<string, unknown> = {};
       // a URL in the message that memex already holds as a link item → Already saved
+      // guard: don't reveal a private item's title in a shared chat
+      const chatMembers = ((row?.settings as any)?.members as string[] | undefined) ?? [];
+      const chatIsPrivate = chatMembers.length === 0 || (chatMembers.length === 1 && chatMembers[0] === row?.owner);
       if (r.status === 'stored' && mode === 'all' && !rs1?.saved) {
         const urls = explicitLinks(item.body ?? item.title).urls;
         for (const u of urls) {
@@ -440,6 +443,7 @@ export class Core {
           if (linkId === null) continue;
           const linkItem = await this.store.items.internal(linkId);
           if (!linkItem) continue;
+          if ((linkItem.visibility === 'private' || linkItem.held) && !chatIsPrivate) continue;
           const link = itemLink(this.s.webUrl, linkId);
           merge.replies = { ...replies, [mk]: { ...rs1, saved: true } };
           await this.chatReply(src, chat, alreadySavedText(linkItem.title, link));

@@ -155,9 +155,10 @@ to it. Turn this off with `"short_research": false` in the source settings.
 
 Chat replies: memex can reply in the chat when it stores an item or finishes research. Set `"replies"` in
 the source settings: `all` (every stored message gets a reply), `requests` (only research requests and
-results; the default), or `off`.  Set `"reply_authors"` to a list of chat user names or ids to limit
-replies to those authors; leave it empty (the default) to reply to everyone.  Links in replies point to
-`web_url` (default `http://localhost:7377`).
+results; the default), or `off`.  `replies: all` is intended for a chat with just the owner; its replies
+can name private items.  Set `"reply_authors"` to a list of chat user names or ids to limit replies to
+those authors; leave it empty (the default) to reply to everyone.  Links in replies point to `web_url`
+(default `http://localhost:7377`).
 
 Then subscribe `#memex/folder.in@<realm>` to that FileScan agent, and grant `#memex` maintainer rights on it
 so memex can read `status` and notice when FileScan is paused:

@@ -899,6 +899,29 @@ test('M40: Saved deferred to after enrich when external_models is on', async () 
   await core.close();
 });
 
+test('M40: private link item + shared chat → no Already saved, falls back to Saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/secret',
+    contentHash: 'h-link-secret', title: 'Secret Project', body: 'secret body',
+    url: 'https://example.com/secret', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // shared chat: members includes someone other than owner
+  await core.connectors.ensureSource('tg-shared', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5850', replies: 'all', members: ['owner', 'alice'], short_research: false });
+  const linkMsg = JSON.stringify({ chat: '5850', user_name: 'alice', message_id: '5101', text: 'look at https://example.com/secret' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5850' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).not.toContain('Secret Project');
+  await core.close();
+});
+
 test('M40: concurrent claimReplySaved → exactly one wins', async () => {
   const { core } = await start();
   const enc = new TextEncoder();
