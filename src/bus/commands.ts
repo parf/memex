@@ -259,7 +259,8 @@ export function parseCommand(body: string): Command {
       if (sub === 'status') return { op: 'recatstatus', args: parts[1] ? { run: Number(parts[1]) } : {} };
       if (sub === 'stop') { need(2, 'categories stop <run>'); return { op: 'recatstop', args: { run: Number(parts[1]) } }; }
       if (sub === 'rename' || sub === 'merge') { need(3, 'categories rename <from>[,<from>…] <to>'); return { op: 'renamecategory', args: { from: parts[1].split(','), to: parts[2] } }; }
-      throw new Error('usage: categories [suggest [go] | proposals | accept <id> [name] | reject <id> | apply | recategorize [all|uncategorized|low] | status [run] | stop <run> | rename <from>[,<from>…] <to>]');
+      if (sub === 'describe') { need(3, 'categories describe <id> <text>'); return { op: 'describecategory', args: { id: parts[1], description: parts.slice(2).join(' ') } }; }
+      throw new Error('usage: categories [suggest [go] | proposals | accept <id> [name] | reject <id> | apply | recategorize [all|uncategorized|low] | status [run] | stop <run> | rename <from>[,<from>…] <to> | describe <id> <text>]');
     }
     case 'resummarize': {
       if (parts[0] === 'sample') {

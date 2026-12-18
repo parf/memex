@@ -58,6 +58,7 @@ export const OPS: Record<string, Role[]> = {
   recatstatus: ['admin'],
   recatstop: ['admin'],
   renamecategory: ['admin'],
+  describecategory: ['admin'],
   repairpages: ['admin'],
   extractpass: ['admin'], // M46: one-time pass over stored page documents
   digestbackfill: ['admin'], // M44: once, a digest vector for every summarized item
@@ -98,7 +99,7 @@ export function grantRefusal(p: Principal, op: string, args: Record<string, unkn
 }
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'undo', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'extractpass', 'digestbackfill', 'idea', 'rewrite', 'noindex', 'index', 'noindexpass', 'refcleanup', 'reindex']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'undo', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'describecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'extractpass', 'digestbackfill', 'idea', 'rewrite', 'noindex', 'index', 'noindexpass', 'refcleanup', 'reindex']);
 // 'agent' writes its own lines (grant, revoke, migrate go, with before and after); a listing writes none
 
 export function may(p: Principal, op: string): boolean {

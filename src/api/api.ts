@@ -1033,6 +1033,17 @@ export class Api {
         const stopped = await stopActiveRuns(store, p.name);
         return { from, to, items: r.items, categories: r.categories, ...(stopped ? { stopped_run: stopped } : {}) };
       }
+      case 'describecategory': {
+        const id = str(a, 'id')!.trim();
+        const raw = str(a, 'description')!.trim();
+        if (!raw) throw new Bad('bad-request', 'description cannot be empty');
+        const description = raw.slice(0, 200);
+        const known = await loadCategories(store);
+        if (!Object.hasOwn(known, id)) throw new Bad('not-found', `unknown category: ${id}`);
+        const next = { ...known, [id]: description };
+        await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(next));
+        return { id, description };
+      }
     }
     throw new Bad('bad-request', `unknown operation ${op}`);
   }

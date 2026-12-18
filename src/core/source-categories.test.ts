@@ -613,3 +613,59 @@ test('N-4: rules-only save on a source with no categories saves rules, dry-runs,
 
   await store.close();
 });
+
+// --- M48 follow-up: categories describe + source set --description ---
+
+test('categories describe: admin-only, audited, trimmed/capped at 200, refused for unknown id', async () => {
+  const { store, api } = await setup();
+  const { format } = await import('../cli/cli');
+
+  // Create a category first via source set
+  await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['real-estate'], yes: true }, 'cli');
+  expect((await loadCategories(store))['real-estate']).toBe('real-estate');
+
+  // CLI parsing
+  const parsed = cliRequest(['categories', 'describe', 'real-estate', 'Properties,', 'leases', 'and', 'mortgages']);
+  expect(parsed.cmd).toEqual({ op: 'describecategory', args: { id: 'real-estate', description: 'Properties, leases and mortgages' } });
+
+  // Non-admin refused
+  const client = { name: 'guest', user: 'guest', role: 'client' as const, seesPrivate: false, mayResearch: false };
+  expect(await api.call(client, 'describecategory', { id: 'real-estate', description: 'Nope' })).toMatchObject({ ok: false, error: 'denied' });
+
+  // Unknown id refused
+  expect(await api.call(admin, 'describecategory', { id: 'no-such-cat', description: 'Desc' })).toMatchObject({ ok: false, error: 'not-found' });
+
+  // Empty description refused
+  expect(await api.call(admin, 'describecategory', { id: 'real-estate', description: '   ' })).toMatchObject({ ok: false, error: 'bad-request' });
+
+  // Trimmed and capped at 200 chars, stored and audited
+  const longDesc = `   ${'x'.repeat(250)}   `;
+  const ok = await api.call(admin, 'describecategory', { id: 'real-estate', description: longDesc }, 'cli');
+  expect(ok.ok).toBe(true);
+  expect((ok as any).data).toEqual({ id: 'real-estate', description: 'x'.repeat(200) });
+  expect((await loadCategories(store))['real-estate']).toBe('x'.repeat(200));
+  expect(format('describecategory', (ok as any).data)).toBe(`real-estate: ${'x'.repeat(200)}`);
+
+  const audit = await store.access.auditLog(10);
+  expect(audit.some(e => e.op === 'describecategory')).toBe(true);
+
+  await store.close();
+});
+
+test('CLI source set --description: sets description for newly created single category, refuses multi/missing', async () => {
+  const { store, api } = await setup();
+
+  const r1 = cliRequest(['source', 'set', 'realty-doc', '--category', 'real-estate', '--description', 'Properties and leases', '--yes']);
+  expect(r1.cmd.args.categories).toEqual(['real-estate']);
+  expect(r1.cmd.args.category_descriptions).toEqual({ 'real-estate': 'Properties and leases' });
+
+  const res = await api.call(admin, r1.cmd.op, r1.cmd.args, 'cli');
+  expect(res.ok).toBe(true);
+  expect((await loadCategories(store))['real-estate']).toBe('Properties and leases');
+
+  // Refused with multiple categories or without --category
+  expect(() => cliRequest(['source', 'set', 'realty-doc', '--category', 'a,b', '--description', 'Two cats'])).toThrow('single --category');
+  expect(() => cliRequest(['source', 'set', 'realty-doc', '--description', 'No cat'])).toThrow('single --category');
+
+  await store.close();
+});
