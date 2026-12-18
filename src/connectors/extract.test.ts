@@ -385,6 +385,19 @@ test('M46 verifyExtract hardening: template-heavy paragraph coverage (40 -> 8 re
   expect(verifyExtract(shortProfileBody, shortProfileBody, shortProfileExtract, { clearArticle: false }).ok).toBe(true);
   const shortWithInventedUrl = shortProfileExtract.replace('[example.dev](https://example.dev)', '[example.dev](https://evil.invalid)');
   expect(verifyExtract(shortProfileBody, shortProfileBody, shortWithInventedUrl, { clearArticle: false }).ok).toBe(false);
+
+  // 10. Numeric-token guard (T2d prose & T2c table cell): compact match must never join digits across a space ("120 026" != "120026")
+  const numProseSrc = 'Survey recorded 120 026 samples across the northern basin.';
+  const numProseBad = 'Survey recorded 120026 samples across the northern basin.';
+  const vT2d = verifyExtract(numProseSrc, numProseSrc, numProseBad, { clearArticle: false, minLineRatio: 1 });
+  expect(vT2d.ok).toBe(false);
+  expect(vT2d.unmatchedSample).toEqual([numProseBad]);
+
+  const numTableSrc = 'Metric\nTotal samples\n120 026';
+  const numTableBad = '| Total samples | 120026 |';
+  const vT2c = verifyExtract(numTableSrc, numTableSrc, numTableBad, { clearArticle: false, minLineRatio: 1 });
+  expect(vT2c.ok).toBe(false);
+  expect(vT2c.unmatchedSample).toEqual([numTableBad]);
 });
 
 test('M46 long page extracted in parts (split on headings/paragraphs, verified per part, joined)', async () => {

@@ -444,6 +444,12 @@ function paragraphCoverage(step1Markdown: string, modelOutput: string): { kept: 
   return { kept, total: paras.length, ratio: Number((kept / paras.length).toFixed(4)) };
 }
 
+/**
+ * Strip spaces for glued-word matching EXCEPT spaces between two digits, so "120 026" on the page
+ * never joins into "120026" while "PublishedDec 1, 2026" still matches "Published Dec 1, 2026".
+ */
+const compactSafe = (s: string) => s.replace(/(?<=\d) (?=\d)/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' ');
+
 /** Match a normalized string in primaryCorpus (preferring >= fromPos), compact (glued-word) corpus, or rawCorpus; returns index or -1. */
 function findInCorpus(
   norm: string,
@@ -460,9 +466,9 @@ function findInCorpus(
   if (pos !== -1) return pos;
   const rp = rawCorpus.indexOf(norm);
   if (rp !== -1) return rp;
-  // Glued-word fallback (e.g. "PublishedDec 1, 2026" -> "Published Dec 1, 2026"): require >= 6 alnum chars
-  const cn = norm.replace(/ /g, '');
-  if (cn.length >= 6) {
+  // Glued-word fallback (e.g. "PublishedDec 1, 2026" -> "Published Dec 1, 2026"): require >= 6 non-space chars, never join digits
+  const cn = compactSafe(norm);
+  if (cn.replace(/ /g, '').length >= 6) {
     const scale = compactPrimary.length > 0 ? primaryCorpus.length / compactPrimary.length : 1;
     const fromCompact = Math.max(0, Math.floor(fromPos / scale) - 4);
     let cp = compactPrimary.indexOf(cn, fromCompact);
@@ -504,11 +510,11 @@ function buildCorpusLines(text: string): CorpusLines {
 function matchPartsInWindow(parts: string[], cl: CorpusLines, fromPos: number): number {
   const { lines, offsets } = cl;
   const first = parts[0];
-  const firstCompact = first.replace(/ /g, '');
+  const firstCompact = compactSafe(first);
   const partMatches = (win: string, winCompact: string, p: string): boolean => {
     if (win.includes(p)) return true;
-    const pc = p.replace(/ /g, '');
-    return pc.length >= 6 && winCompact.includes(pc);
+    const pc = compactSafe(p);
+    return pc.replace(/ /g, '').length >= 6 && winCompact.includes(pc);
   };
   const checkLine = (idx: number, minLocal: number): number => {
     const line = lines[idx];
@@ -518,18 +524,18 @@ function matchPartsInWindow(parts: string[], cl: CorpusLines, fromPos: number): 
       const at = line.indexOf(first, searchAt);
       if (at === -1) break;
       const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ').slice(at, at + WINDOW_CHARS);
-      const winCompact = win.replace(/ /g, '');
+      const winCompact = compactSafe(win);
       if (parts.every(p => partMatches(win, winCompact, p))) return offsets[idx] + at;
       searchAt = at + 1;
     }
     // Glued-word anchor fallback when the first cell itself was glued in flattened HTML
-    if (firstCompact.length >= 6) {
-      const lineCompact = line.replace(/ /g, '');
+    if (firstCompact.replace(/ /g, '').length >= 6) {
+      const lineCompact = compactSafe(line);
       const cat = lineCompact.indexOf(firstCompact);
       if (cat !== -1) {
         const approxAt = Math.round(cat * (line.length / Math.max(1, lineCompact.length)));
         const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ').slice(Math.max(0, approxAt - 20), approxAt + WINDOW_CHARS);
-        const winCompact = win.replace(/ /g, '');
+        const winCompact = compactSafe(win);
         if (parts.every(p => partMatches(win, winCompact, p))) return offsets[idx] + approxAt;
       }
     }
@@ -614,8 +620,8 @@ export function verifyExtract(
 
   const primaryCorpus = normForMatch(step1Markdown);
   const rawCorpus = normForMatch(rawText);
-  const compactPrimary = primaryCorpus.replace(/ /g, '');
-  const compactRaw = rawCorpus.replace(/ /g, '');
+  const compactPrimary = compactSafe(primaryCorpus);
+  const compactRaw = compactSafe(rawCorpus);
   const primaryLines = buildCorpusLines(step1Markdown);
   const rawLines = buildCorpusLines(rawText);
   const rawLower = decodeEntities(`${rawText}\n${step1Markdown}`).toLowerCase();
