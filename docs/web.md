@@ -22,7 +22,7 @@ through the page session.
 | `rewrite` | Rewrite an item into clean readable text | Yes |
 | `chat_item` | Send a message or action to an item's document chat | Yes |
 
-### Single-item actions (D74)
+### Single-item actions
 
 Single-item tools (`ask`, `rewrite`, standard `research`, `chat_item`) run
 directly on the call, with no estimate and no confirm step. The daily budget
