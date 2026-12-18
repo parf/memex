@@ -191,7 +191,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  const ADMIN_PASS_YES = new Set(['extractpass']);
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
   } else if (flags.yes) throw new Error('--yes is for the admin passes');
@@ -237,7 +237,7 @@ export function cliRequest(argv: string[]): CliRequest {
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
-  } else if (flags['dry-run'] || (flags.yes && cmd.op !== 'extractpass')) throw new Error('--yes is for admin noindex-pass and extract-pass; --dry-run for noindex-pass');
+  } else if (flags['dry-run']) throw new Error('--yes is for the admin passes; --dry-run for noindex-pass');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
