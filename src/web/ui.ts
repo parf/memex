@@ -26,7 +26,7 @@ import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
 import { researchSubject } from '../research/marker.js';
-import { itemMoreMenu, improveRow, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
+import { itemMoreMenu, improveRow, ADD_TOC_HOW, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
 import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
@@ -377,9 +377,11 @@ export class WebUi {
       const itemRewrite = path.match(/^\/item\/(\d+)\/rewrite$/);
       if (itemRewrite) {
         const id = Number(itemRewrite[1]);
-        const length = (v('length') ?? '').trim();
+        const preset = (v('preset') ?? '').trim();
+        const isAddToc = preset === 'add-toc';
+        const length = isAddToc ? 'same' : (v('length') ?? '').trim();
         const lang = (v('lang') ?? '').trim();
-        const how = (v('how') ?? '').trim();
+        const how = isAddToc ? ADD_TOC_HOW : (v('how') ?? '').trim();
         const args: Record<string, unknown> = { action: 'go', id };
         if (length) args.length = length;
         if (lang) args.lang = lang;

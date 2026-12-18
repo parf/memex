@@ -66,10 +66,13 @@ export function rewriteHint(itemId: number, body: string, est: RewriteEstimate |
   return `<div class="mmx-rewrite-hint text-secondary small mb-2" data-mmx-rewrite-hint>This page looks messy: <a href="/item/${itemId}?rewrite=1">Rewrite…</a></div>`;
 }
 
-const IMPROVE_PRESETS: readonly { length: RewriteLength; label: string }[] = [
-  { length: 'very-short', label: 'much smaller' },
-  { length: 'shorter', label: 'make smaller' },
-  { length: 'elaborate', label: 'elaborate' },
+export const ADD_TOC_HOW = "Put a short table of contents and a bullet list of the document's main ideas at the top; keep the rest of the text exactly as it is.";
+
+const IMPROVE_PRESETS: readonly { key: string; length: RewriteLength; label: string; tip: string; preset?: string }[] = [
+  { key: 'very-short', length: 'very-short', label: 'Much smaller', tip: 'Rewrite much shorter' },
+  { key: 'shorter', length: 'shorter', label: 'Smaller', tip: 'Rewrite shorter' },
+  { key: 'elaborate', length: 'elaborate', label: 'Elaborate', tip: 'Expand with more detail' },
+  { key: 'add-toc', length: 'same', label: 'Add ToC', tip: 'Add a table of contents and main ideas at the top', preset: 'add-toc' },
 ];
 
 /**
@@ -83,22 +86,24 @@ export function improveRow(itemId: number, est: RewriteEstimate | null, form: ()
   const chunksNote = est.chunks > 1 ? ` · ${est.chunks} parts` : '';
   const estText = `${est.cost_label}${chunksNote}`;
   const presets = IMPROVE_PRESETS.map(p =>
-    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="${esc(p.length)}">` +
-      `<summary class="btn btn-outline-secondary btn-sm">${esc(p.label)}</summary>` +
+    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="${esc(p.key)}">` +
+      `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(p.tip)}" data-tip="${esc(p.tip)}">${esc(p.label)}</summary>` +
       `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card">` +
         `<div class="small text-secondary mb-2" data-mmx-improve-est>${esc(p.label)} · <strong>${esc(estText)}</strong></div>` +
         `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
           `${hidden(form())}` +
           `<input type=hidden name=length value="${esc(p.length)}">` +
           `<input type=hidden name=lang value="${esc(est.lang)}">` +
+          (p.preset ? `<input type=hidden name=preset value="${esc(p.preset)}">` : '') +
           `<button class="btn btn-primary btn-sm w-100">Confirm</button>` +
         `</form>` +
       `</div>` +
     `</details>`,
   ).join('');
+  const customTip = 'Rewrite with your own instructions';
   const custom =
     `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">` +
-      `<summary class="btn btn-outline-secondary btn-sm">rewrite</summary>` +
+      `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}">Rewrite</summary>` +
       `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
         `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
           `${hidden(form())}` +

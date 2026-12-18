@@ -6,6 +6,7 @@ import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 import { shouldRenderMarkdown } from './markdown';
+import { ADD_TOC_HOW } from './rewrite';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = {
@@ -288,7 +289,7 @@ test('M38-D: /me Languages settings card reads, saves ordered up to 3, and clear
   await core.close();
 });
 
-test('M50 Improve row: 4 buttons send right length/how, nothing runs before click, hidden on disallowed kinds, undo works after run', async () => {
+test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing runs before click, hidden on disallowed kinds, undo works after run', async () => {
   const { core, req, adminCookie, clientCookie } = await setup();
 
   await core.store.sources.ensure({
@@ -309,22 +310,32 @@ test('M50 Improve row: 4 buttons send right length/how, nothing runs before clic
   const it2 = await makeItem('imp-2');
   const it3 = await makeItem('imp-3');
   const it4 = await makeItem('imp-4');
+  const it5 = await makeItem('imp-5');
   const offItem = await makeItem('imp-off', { source: 'off-src' });
   const reqItem = await makeItem('imp-req', { kind: 'note', researchMarker: true, noindex: 'request' });
   const junkItem = await makeItem('imp-junk', { noindex: 'junk' });
   const manualNoindex = await makeItem('imp-noix', { noindex: 'manual' });
 
-  // 1. Eligible item shows Improve row with all 4 buttons, inline M38 estimate, and Rewrite… menu entry stays
+  // 1. Eligible item shows Improve row with all 5 short-label buttons + hover tooltips, inline M38 estimate, and Rewrite… menu entry stays
   const html1 = await (await req(`/item/${it1.id}`, { headers: adminCookie })).text();
   expect(html1).toContain('data-mmx-improve-row');
   expect(html1).toContain('Improve:');
   expect(html1).toContain('data-mmx-improve="very-short"');
-  expect(html1).toContain('much smaller');
+  expect(html1).toContain('title="Rewrite much shorter"');
+  expect(html1).toContain('>Much smaller</summary>');
   expect(html1).toContain('data-mmx-improve="shorter"');
-  expect(html1).toContain('make smaller');
+  expect(html1).toContain('title="Rewrite shorter"');
+  expect(html1).toContain('>Smaller</summary>');
   expect(html1).toContain('data-mmx-improve="elaborate"');
-  expect(html1).toContain('elaborate');
+  expect(html1).toContain('title="Expand with more detail"');
+  expect(html1).toContain('>Elaborate</summary>');
+  expect(html1).toContain('data-mmx-improve="add-toc"');
+  expect(html1).toContain('title="Add a table of contents and main ideas at the top"');
+  expect(html1).toContain('>Add ToC</summary>');
+  expect(html1).toContain('name=preset value="add-toc"');
   expect(html1).toContain('data-mmx-improve="rewrite"');
+  expect(html1).toContain('title="Rewrite with your own instructions"');
+  expect(html1).toContain('>Rewrite</summary>');
   expect(html1).toContain('name="how"');
   expect(html1).toContain('data-mmx-improve-est');
   expect(html1).toContain('Rewrite…');
@@ -341,7 +352,7 @@ test('M50 Improve row: 4 buttons send right length/how, nothing runs before clic
   const clientHtml = await (await req(`/item/${it1.id}`, { headers: clientCookie })).text();
   expect(clientHtml).not.toContain('data-mmx-improve-row');
 
-  // Helper: extract csrf + hidden length/lang from a specific Improve popover
+  // Helper: extract csrf + hidden length/lang/preset from a specific Improve popover
   const submitImprove = async (itemId: number, key: string, how?: string) => {
     const h = await (await req(`/item/${itemId}`, { headers: adminCookie })).text();
     const start = h.indexOf(`data-mmx-improve="${key}"`);
@@ -350,7 +361,8 @@ test('M50 Improve row: 4 buttons send right length/how, nothing runs before clic
     const tok = slice.match(/name=_f value="([^"]+)"/)![1];
     const length = slice.match(/name=length value="([^"]+)"/)![1];
     const lang = slice.match(/name=lang value="([^"]+)"/)![1];
-    const body = new URLSearchParams({ _f: tok, length, lang, ...(how ? { how } : {}) });
+    const preset = slice.match(/name=preset value="([^"]+)"/)?.[1];
+    const body = new URLSearchParams({ _f: tok, length, lang, ...(preset ? { preset } : {}), ...(how ? { how } : {}) });
     const res = await req(`/item/${itemId}/rewrite`, {
       method: 'POST',
       headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
@@ -358,10 +370,10 @@ test('M50 Improve row: 4 buttons send right length/how, nothing runs before clic
     });
     expect(res.status).toBe(303);
     expect(res.headers.get('location')).toBe(`/item/${itemId}?rewriting=1`);
-    return { length, lang };
+    return { length, lang, preset };
   };
 
-  // 3. Each button sends the right length / how and queues a real rewrite job with those exact params
+  // 3. Each button sends the right length / how (Add ToC resolves server-side constant, ignoring tampered client how)
   const r1 = await submitImprove(it1.id, 'very-short');
   expect(r1.length).toBe('very-short');
   expect(((await core.store.items.internal(it1.id))?.extra as any)?.rewrite_request?.length).toBe('very-short');
@@ -377,6 +389,11 @@ test('M50 Improve row: 4 buttons send right length/how, nothing runs before clic
   const r4 = await submitImprove(it4.id, 'rewrite', 'Bullet points only');
   expect(r4.length).toBe('same');
   expect(((await core.store.items.internal(it4.id))?.extra as any)?.rewrite_request).toMatchObject({ length: 'same', how: 'Bullet points only' });
+
+  const r5 = await submitImprove(it5.id, 'add-toc', 'Tampered client text must be ignored');
+  expect(r5.preset).toBe('add-toc');
+  expect(r5.length).toBe('same');
+  expect(((await core.store.items.internal(it5.id))?.extra as any)?.rewrite_request).toMatchObject({ length: 'same', how: ADD_TOC_HOW });
 
   // While rewrite is pending, Improve row is hidden on that item
   const pendingPage = await (await req(`/item/${it1.id}?rewriting=1`, { headers: adminCookie })).text();
