@@ -98,15 +98,26 @@ export class References {
     const r = await this.db.query<any>(
       `select n, url, title, read_at, passages, item_id from research_references
        where run_id = $1 order by n`, [runId]);
-    return r.rows.map((row: any) => ({
-      n: Number(row.n),
-      url: row.url,
-      title: row.title,
-      read_at: row.read_at,
-      passages: row.passages ?? [],
-      item_id: row.item_id === null ? null : Number(row.item_id),
-    }));
+    return r.rows.map(mapRefRow);
   }
+
+  async ofReport(reportId: number): Promise<ResearchReference[]> {
+    const r = await this.db.query<any>(
+      `select n, url, title, read_at, passages, item_id from research_references
+       where report_id = $1 order by n`, [reportId]);
+    return r.rows.map(mapRefRow);
+  }
+}
+
+function mapRefRow(row: any): ResearchReference {
+  return {
+    n: Number(row.n),
+    url: row.url,
+    title: row.title,
+    read_at: row.read_at instanceof Date ? row.read_at.toISOString() : (row.read_at ?? null),
+    passages: row.passages ?? [],
+    item_id: row.item_id === null ? null : Number(row.item_id),
+  };
 }
 
 function sentences(text: string): string[] {

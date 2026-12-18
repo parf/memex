@@ -1161,3 +1161,105 @@ test('M39: non-owner client cannot dismiss another user\'s request', async () =>
   expect(dismiss).toMatchObject({ ok: false });
   await store.close();
 });
+
+test('M42: API get masks references by caller visibility (maskReferences)', async () => {
+  const { store, api, admin } = await setup();
+  const raw = new TextEncoder().encode('body');
+  const reqItem = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-api-req', contentHash: 'hm42-api-req',
+    title: 'Request', body: 'Research topic', owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: raw, truncated: false },
+  });
+  const pubSaved = await store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-api-pub', contentHash: 'hm42-api-pub',
+    title: 'Public link', body: 'Public body', url: 'https://example.org/pub',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const privSaved = await store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-api-priv', contentHash: 'hm42-api-priv',
+    title: 'My Private Saved Title', body: 'Secret body', url: 'https://example.org/priv',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const sharedSaved = await store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-api-shared', contentHash: 'hm42-api-shared',
+    title: 'Team Custom Title', body: 'Team body', url: 'https://example.org/team',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const privNote = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-api-priv-note', contentHash: 'hm42-api-priv-note',
+    title: 'Secret Private Note', body: 'Top secret memo',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const sharedNote = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-api-shared-note', contentHash: 'hm42-api-shared-note',
+    title: 'Team Shared Note', body: 'Shared team memo',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const report = await store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'm42-api-rep', contentHash: 'hm42-api-rep',
+    title: 'Public report', body: 'Findings [1][2][3][4][5].', parentId: reqItem.id,
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+
+  await store.access.upsertPrincipal({ name: 'alice', user_name: 'alice', role: 'client', sees_private: false, may_research: false });
+  await store.access.upsertPrincipal({ name: 'bob', user_name: 'bob', role: 'client', sees_private: false, may_research: false });
+  await store.groups.create('team', 'Team', 'owner');
+  await store.groups.addMember('team', 'alice', 'owner');
+  await store.groups.shareItem(sharedSaved.id, 'team', 'owner');
+  await store.groups.shareItem(sharedNote.id, 'team', 'owner');
+  const alice: Principal = { name: 'alice', user: 'alice', role: 'client', seesPrivate: false, mayResearch: false };
+  const bob: Principal = { name: 'bob', user: 'bob', role: 'client', seesPrivate: false, mayResearch: false };
+
+  const runRow = await store.db.query<{ id: number }>(
+    `insert into research_runs(item_id, started_by, how, subject, mode, state, report_item, created_at, finished_at)
+     values($1,'owner','auto','API refs','standard','done',$2,now(),now()) returning id`,
+    [reqItem.id, report.id],
+  );
+  await store.references.save(Number(runRow.rows[0].id), report.id, [
+    { n: 1, url: 'https://example.org/pub', title: 'Public', read_at: '2026-12-17T00:00:00.000Z', passages: ['p1'], item_id: pubSaved.id },
+    { n: 2, url: 'https://example.org/priv', title: 'My Private Saved Title', read_at: '2026-12-16T12:00:00.000Z', passages: ['public page excerpt'], item_id: privSaved.id },
+    { n: 3, url: 'https://example.org/team', title: 'Team Custom Title', read_at: null, passages: ['team excerpt'], item_id: sharedSaved.id },
+    { n: 4, url: `memex:item/${privNote.id}`, title: 'Secret Private Note', read_at: '2026-12-15T00:00:00.000Z', passages: ['Confidential passage'], item_id: null },
+    { n: 5, url: `memex:item/${sharedNote.id}`, title: 'Team Shared Note', read_at: null, passages: ['Team shared passage'], item_id: null },
+  ]);
+
+  // Owner sees everything unmasked
+  const adminRes: any = await api.call(admin, 'get', { id: report.id });
+  expect(adminRes.ok).toBe(true);
+  expect(adminRes.data.references).toEqual([
+    { n: 1, url: 'https://example.org/pub', title: 'Public', read_at: '2026-12-17T00:00:00.000Z', passages: ['p1'], item_id: pubSaved.id },
+    { n: 2, url: 'https://example.org/priv', title: 'My Private Saved Title', read_at: '2026-12-16T12:00:00.000Z', passages: ['public page excerpt'], item_id: privSaved.id },
+    { n: 3, url: 'https://example.org/team', title: 'Team Custom Title', read_at: null, passages: ['team excerpt'], item_id: sharedSaved.id },
+    { n: 4, url: `memex:item/${privNote.id}`, title: 'Secret Private Note', read_at: '2026-12-15T00:00:00.000Z', passages: ['Confidential passage'], item_id: null },
+    { n: 5, url: `memex:item/${sharedNote.id}`, title: 'Team Shared Note', read_at: null, passages: ['Team shared passage'], item_id: null },
+  ]);
+
+  // Group client (alice): sees public + team-shared; private real-URL keeps url/read_at/passages but drops item_id and title->url; private memex:item/N is fully masked
+  const aliceRes: any = await api.call(alice, 'get', { id: report.id });
+  expect(aliceRes.ok).toBe(true);
+  expect(aliceRes.data.references).toEqual([
+    { n: 1, url: 'https://example.org/pub', title: 'Public', read_at: '2026-12-17T00:00:00.000Z', passages: ['p1'], item_id: pubSaved.id },
+    { n: 2, url: 'https://example.org/priv', title: 'https://example.org/priv', read_at: '2026-12-16T12:00:00.000Z', passages: ['public page excerpt'], item_id: null },
+    { n: 3, url: 'https://example.org/team', title: 'Team Custom Title', read_at: null, passages: ['team excerpt'], item_id: sharedSaved.id },
+    { n: 4, url: null, title: null, read_at: null, passages: [], item_id: null, hidden: true },
+    { n: 5, url: `memex:item/${sharedNote.id}`, title: 'Team Shared Note', read_at: null, passages: ['Team shared passage'], item_id: null },
+  ]);
+  const aliceJson = JSON.stringify(aliceRes.data.references);
+  expect(aliceJson).not.toContain('My Private Saved Title');
+  expect(aliceJson).not.toContain('Secret Private Note');
+  expect(aliceJson).not.toContain('Confidential passage');
+  expect(aliceJson).not.toContain(`memex:item/${privNote.id}`);
+
+  // Non-member client (bob): team-shared items are also masked
+  const bobRes: any = await api.call(bob, 'get', { id: report.id });
+  expect(bobRes.ok).toBe(true);
+  expect(bobRes.data.references).toEqual([
+    { n: 1, url: 'https://example.org/pub', title: 'Public', read_at: '2026-12-17T00:00:00.000Z', passages: ['p1'], item_id: pubSaved.id },
+    { n: 2, url: 'https://example.org/priv', title: 'https://example.org/priv', read_at: '2026-12-16T12:00:00.000Z', passages: ['public page excerpt'], item_id: null },
+    { n: 3, url: 'https://example.org/team', title: 'https://example.org/team', read_at: null, passages: ['team excerpt'], item_id: null },
+    { n: 4, url: null, title: null, read_at: null, passages: [], item_id: null, hidden: true },
+    { n: 5, url: null, title: null, read_at: null, passages: [], item_id: null, hidden: true },
+  ]);
+
+  await store.close();
+});
