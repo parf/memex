@@ -334,6 +334,14 @@ test('noindex and index: the item\'s owner or an admin; a client that does not o
 });
 
 test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes); the CLI says what happened', () => {
+  // the merged admin word keeps both passes (M43 noindex-pass, M46 extract-pass), from the bus and from a shell
+  expect(parseCommand('admin extract-pass')).toEqual({ op: 'extractpass', args: {} });
+  expect(parseCommand('admin extract-pass --yes')).toEqual({ op: 'extractpass', args: { yes: true } });
+  expect(parseCommand('admin noindex-pass yes')).toEqual({ op: 'noindexpass', args: { yes: true } });
+  expect(cliRequest(['admin', 'extract-pass', '--yes']).cmd).toEqual({ op: 'extractpass', args: { yes: true } });
+  expect(cliRequest(['admin', 'noindex-pass', '--yes']).cmd).toEqual({ op: 'noindexpass', args: { yes: true } });
+  expect(() => cliRequest(['admin', 'extract-pass', '--dry-run'])).toThrow('--dry-run for noindex-pass');
+  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for admin noindex-pass and extract-pass');
   // item 479: "mmx research list" is refused, not stored as the note "list"; the word in quotes is researched
   expect(() => parseCommand('research list')).toThrow('research list is not a command');
   expect(() => cliRequest(['research', 'list'])).toThrow('to research the word itself: add "research: list"');
@@ -355,7 +363,7 @@ test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes)
   expect(cliRequest(['admin', 'noindex-pass']).cmd).toEqual({ op: 'noindexpass', args: {} });
   expect(cliRequest(['admin', 'noindex-pass', '--dry-run']).cmd).toEqual({ op: 'noindexpass', args: {} });
   expect(cliRequest(['admin', 'noindex-pass', '--yes']).cmd).toEqual({ op: 'noindexpass', args: { yes: true } });
-  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes and --dry-run are for admin noindex-pass');
+  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for admin noindex-pass and extract-pass');
   expect(cliText('noindex', { id: 5, noindex: 'manual', chunks_deleted: 3 })).toBe('item 5 is out of the index: 3 vector rows deleted');
   expect(cliText('noindexpass', { applied: false, requests: 2, ignore: 3, unclear: 1, decide_usd: 0.002, chunks: 9, summaries: 4, tags: 4, categories: 5 }))
     .toBe('noindex pass (dry run): requests 2, junk (ignore) 3, unclear to decide 1 (~0.0020 USD), vector rows 9, AI summaries 4, AI tag lists 4, model categories 5\nto apply: mmx admin noindex-pass --yes');
@@ -577,12 +585,13 @@ test('the gate: every step that indexes or enriches is marked; research, fetch a
   const { ideaSteps, runSettings } = await import('./idea-run');
   const { rewriteStep } = await import('./rewrite');
   const { fetchStep, refetchStep } = await import('../connectors/link');
+  const { extractStep } = await import('../connectors/extract');
   const steps = [...enrichSteps(ENRICH), ...researchSteps(RS), categorizeStep({ executor: '#t', model: 'm', maxModelChars: 8000, pack: 1 }),
     ...ideaSteps({ executor: '#e', settings: runSettings({ ideaTopicModel: 'm', ideaJoinModel: 'm', ideaRunMaxDocs: 10, maxModelChars: 8000, ideaOwnNotes: [], ideaExclude: [], ideaJoinTimeoutMs: 1000 }) }),
-    rewriteStep({ executor: '#e', model: 'm' }), fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })];
+    rewriteStep({ executor: '#e', model: 'm' }), fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), extractStep({ enrichExecutor: '#e', model: 'm' })];
   const marked = Object.fromEntries(steps.map(x => [x.name, Boolean(x.indexes)]));
   expect(marked).toEqual({ free: false, enrich: true, link: true, triage: true, research: false, decide: true, categorize: true,
-    'idea-topics': true, 'idea-check': true, rewrite: true, fetch: false, refetch: false });
+    'idea-topics': true, 'idea-check': true, rewrite: true, fetch: false, refetch: false, extract: true });
 });
 
 test('category counts for suggestions leave out what is not indexed', async () => {
@@ -662,5 +671,17 @@ test('done when: an unclear item has no chunks rows: the pass counts stored Uncl
   expect((await s.items.internal(own))!.route).toBe('unclear');
   expect((await s.jobs.ofItem(own)).map(j => j.step)).not.toContain('decide');
   expect((await apiOn(s).call(admin, 'noindexpass', {}) as any).data.unclear).toBe(0);   // idempotent
+  await s.close();
+});
+
+test('M46 extract-pass leaves out what is not indexed', async () => {
+  const s = await db.open();
+  const mk = async (k: string) => (await s.items.store({ kind: 'page', source: 'note', sourceKey: 'xp-' + k, contentHash: 'xh' + k, title: 'Page ' + k, body: 'a page ' + k,
+    url: 'https://example.org/' + k, owner: 'owner', visibility: 'private', trust: 'trusted', route: 'content', original: { bytes: enc(k), truncated: false } })).id;
+  const a = await mk('a'), b = await mk('b');
+  await s.items.setNoindex(b, 'manual', 'owner');
+  const ids = (await s.items.pagesToExtract()).map(r => r.id);
+  expect(ids).toContain(a);
+  expect(ids).not.toContain(b);
   await s.close();
 });

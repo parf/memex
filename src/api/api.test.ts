@@ -1107,3 +1107,57 @@ test('settings languages: roles agent/reader/capture are denied', async () => {
 
   await store.close();
 });
+
+// ---- M39: research-runs E2E, owner dismiss/retry ----
+
+test('M39: research-runs op returns active requests through api.call', async () => {
+  const { store, api, admin } = await setup();
+  const client: Principal = { name: 'client-rr', user: 'owner', role: 'client', seesPrivate: false, mayResearch: true };
+  await store.access.upsertPrincipal({ name: 'client-rr', user_name: 'owner', role: 'client', sees_private: false, may_research: true });
+
+  const r = await api.call(admin, 'add', { text: 'research: whales for api test', research: true }, 'cli');
+  expect(r).toMatchObject({ ok: true });
+  const id = (r as any).data.id;
+  expect(id).toBeGreaterThan(0);
+
+  const runs: any = await api.call(admin, 'research-runs', {});
+  expect(runs).toMatchObject({ ok: true });
+  expect((runs as any).data.map((x: any) => x.id)).toContain(id);
+
+  const clientRuns: any = await api.call(client, 'research-runs', {});
+  expect(clientRuns).toMatchObject({ ok: true });
+  expect((clientRuns as any).data.map((x: any) => x.id)).toContain(id);
+  await store.close();
+});
+
+test('M39: owner (client role) can dismiss and retry a failed request', async () => {
+  const { store, api, admin } = await setup();
+  const client: Principal = { name: 'client-dr', user: 'owner', role: 'client', seesPrivate: true, mayResearch: true };
+  await store.access.upsertPrincipal({ name: 'client-dr', user_name: 'owner', role: 'client', sees_private: true, may_research: true });
+
+  const r = await api.call(admin, 'add', { text: 'research: failing topic', research: true }, 'cli');
+  const id = (r as any).data.id;
+  await store.items.mergeExtra(id, { research: { state: 'failed', reason: 'timeout' } });
+
+  const dismiss = await api.call(client, 'confirm', { item: id, action: 'dismiss' });
+  expect(dismiss).toMatchObject({ ok: true, data: { item: id, research: 'dismissed' } });
+
+  await store.items.mergeExtra(id, { research: { state: 'failed', reason: 'timeout again' } });
+  const retry = await api.call(client, 'confirm', { item: id, action: 'retry' });
+  expect(retry).toMatchObject({ ok: true, data: { item: id, research: 'queued' } });
+  await store.close();
+});
+
+test('M39: non-owner client cannot dismiss another user\'s request', async () => {
+  const { store, api, admin } = await setup();
+  const other: Principal = { name: 'other-dr', user: 'other-user', role: 'client', seesPrivate: false, mayResearch: true };
+  await store.access.upsertPrincipal({ name: 'other-dr', user_name: 'other-user', role: 'client', sees_private: false, may_research: true });
+
+  const r = await api.call(admin, 'add', { text: 'research: private topic', research: true }, 'cli');
+  const id = (r as any).data.id;
+  await store.items.mergeExtra(id, { research: { state: 'failed', reason: 'timeout' } });
+
+  const dismiss = await api.call(other, 'confirm', { item: id, action: 'dismiss' });
+  expect(dismiss).toMatchObject({ ok: false });
+  await store.close();
+});

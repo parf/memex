@@ -4,7 +4,7 @@
 import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH_DECIDE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, id as instrId } from '../models/instructions.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH_DECIDE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { loadCategories } from '../core/categories.js';
 import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
@@ -24,6 +24,10 @@ export interface ResearchSettings {
   depths?: Record<Depth, DepthSettings>;
   /** M42: a keyword-found memex item is a source only with this share of the question's words */
   memexMinCoverage?: number;
+  /** M46: cheap model and verification thresholds for extracting fetched public pages in research */
+  extractModel?: string;
+  extractMinLineRatio?: number;
+  extractMinParagraphRatio?: number;
   unclearBelow?: number;   // a label less sure than this goes to Unclear (default 0.6)
   labels?: { route: Record<string, string>; category: Record<string, string> };
   /** M43, D68: today's remaining budget; a request the planner found waits behind an estimate when the day is short */
@@ -234,6 +238,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(stripDeep(it.body), 4000).text : '', mode, depth, cfg, budgetUsd,
         timeBudgetMs: TIME_BUDGET_MS[depth], links, have, known, languages,
         instructions: { plan: RESEARCH_PLAN, search: RESEARCH_SEARCH, gap: RESEARCH_GAP, write: RESEARCH_WRITE, pick: RESEARCH_PICK },
+        extract: { model: s.extractModel ?? s.textModel, instruction: EXTRACT, minLineRatio: s.extractMinLineRatio ?? 0.95, minParagraphRatio: s.extractMinParagraphRatio ?? 0.5, estimateUsd: ESTIMATE_USD.extract ?? 0.003 },
       };
       return payload;
     },
@@ -286,6 +291,11 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
           ...(typeof r.spent_usd === 'number' ? { spent_usd: r.spent_usd } : {}), ...(r.plan ? { plan: r.plan } : {}), instruction: instructions.write, instructions },
       }, policy, { maxOriginalBytes: s.maxOriginalBytes });
       const refs = await storeReferences(ctx.store, run.id, rep.id!, refsOf);
+      if (isPureRequest({ researchMarker: it.research_marker, kind: it.kind, url: it.url ?? undefined, extra: it.extra as Record<string, unknown> })) {
+        const prev = await ctx.store.replacements.of(it.id);
+        if (prev) await ctx.store.replacements.swap(it.id, prev.id, rep.id!);
+        else await ctx.store.replacements.takePlace(it.id, rep.id!, 'report');
+      }
       const state = r.capped ? 'capped' : 'done';
       await ctx.store.runs.finish(run.id, state, rep.id, refs, [...(r.notes ?? []), ...failed.map(f => `failed: ${f.url}`)].join('; ') || undefined);
       await ctx.store.items.mergeExtra(it.id, { research: { ...((it.extra as Extra).research ?? {}), state, run: run.id, report: rep.id, depth, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) } });

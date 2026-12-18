@@ -8,6 +8,7 @@ import { Budget } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
 import { noteConnector } from '../connectors/note.js';
 import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
+import { extractStep } from '../connectors/extract.js';
 import { mailConnector } from '../connectors/mail.js';
 import { ensureMailSubscriptions, clearAllMailSubErrors } from '../connectors/mail-subscription.js';
 import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
@@ -112,9 +113,11 @@ export class Core {
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
         depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
+        extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio,
         leftUsd: async () => (await this.budget.state()).left_usd }),   // M43, D68
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
+      extractStep({ enrichExecutor: s.enrich, model: s.extractModel, minLineRatio: s.extractMinLineRatio, minParagraphRatio: s.extractMinParagraphRatio }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
       ...ideaSteps({ executor: s.enrich, settings: runSettings(s) }),
       rewriteStep({ executor: s.enrich, model: s.textModel }),   // M38
@@ -173,6 +176,8 @@ export class Core {
     if (rb.runs || rb.reports || rb.requests || rb.urls) {
       this.log(`research backfill: ${rb.runs} runs, ${rb.reports} reports, ${rb.requests} requests, ${rb.urls} report urls`);
     }
+    const archived = await this.store.requests.archiveStored();
+    if (archived) this.log(`requests: ${archived} pure requests archived`);
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
     if (this.s.backupDir) {

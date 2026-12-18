@@ -144,32 +144,8 @@ export function coverage(qTerms: string[], text: string): number {
   return qTerms.filter(w => t.includes(w)).length / qTerms.length;
 }
 
-// ---- page chrome, stripped by code (M38's rules without a model) ----
-
-const CHROME = /^(home|menu|search|log ?in|sign ?in|sign ?up|register|subscribe|newsletter|share|tweet|pin it|print|email|close|skip to (main )?content|accept( all)?( cookies)?|cookie (settings|policy)|privacy( policy)?|terms( of (use|service))?|contact( us)?|about( us)?|advertis(e|ement)|follow us|read more|load more|back to top|next|previous|related( posts| articles)?|all rights reserved.*|©.*|copyright.*)$/i;
-
-/**
- * The page's text without its chrome: menu, login, cookie and share lines, and short lines repeated over the page
- * (a menu shown twice). A table row or a price list is kept: lines with a "|", a digit with a unit or currency, or
- * sentence punctuation are content.
- */
-export function stripChrome(text: string): string {
-  const lines = text.replace(/\r/g, '').split('\n');
-  const count = new Map<string, number>();
-  for (const l of lines) { const k = l.trim().toLowerCase(); if (k) count.set(k, (count.get(k) ?? 0) + 1); }
-  const content = (l: string) => /\|/.test(l) || /[.!?:;]$/.test(l) || /\d/.test(l) && /[$€£¥%]|\b(usd|eur|kg|mb|gb|ms|km)\b|\d[.,]\d/i.test(l);
-  const out: string[] = [];
-  for (const raw of lines) {
-    const l = raw.trim();
-    if (!l) { if (out.length && out[out.length - 1] !== '') out.push(''); continue; }
-    const bare = l.replace(/^[#>*\-+\s]+/, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
-    if (CHROME.test(bare)) continue;
-    const short = bare.split(/\s+/).length <= 4 && bare.length <= 40;
-    if (short && !content(bare) && (count.get(l.toLowerCase()) ?? 0) >= 2) continue;
-    out.push(raw.replace(/\s+$/, ''));
-  }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-}
+// ---- page chrome, stripped by code (shared with M46 extract.ts) ----
+export { stripChrome } from '../connectors/extract.js';
 
 // ---- citations ----
 

@@ -68,8 +68,8 @@ export class Requests {
            noindex = coalesce(noindex, 'request'),
            extra = extra #- '{enrich,summarize}' #- '{enrich,categorize}',
            updated_at = now()
-         where ${PURE_REQUEST_SQL} and (archived_at is null or noindex is null)
-         returning id`);
+         where id in (select id from items where ${PURE_REQUEST_SQL} and (archived_at is null or noindex is null) limit $1)
+         returning id`, [batch]);
       if (r.rows.length) {
         const ids = r.rows.map(x => Number(x.id));
         await this.db.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);

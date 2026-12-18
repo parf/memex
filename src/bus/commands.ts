@@ -30,7 +30,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
-const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'unarchive', 'purge']);
+const idOps = new Set(['get', 'original', 'similar', 'related', 'trace', 'archive', 'unarchive', 'purge']);
 const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'held', 'principals', 'audit']);
 
 /** agent grant|revoke|migrate (D57): words, quotes around the name allowed, flags --add and --research. */
@@ -102,7 +102,10 @@ export function parseCommand(body: string): Command {
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };
     }
-    case 'runs': return { op: 'research-runs', args: { ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    case 'runs': {
+      if (parts[0] && /^\d+$/.test(parts[0])) return { op: 'runs', args: { id: Number(parts[0]) } };
+      return { op: 'research-runs', args: { ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    }
     case 'search': {
       const all = parts.includes('--all');
       const q = parts.filter(p => p !== '--all').join(' ').trim();
@@ -192,12 +195,6 @@ export function parseCommand(body: string): Command {
       if (parts.length !== 1 || !/^\d+$/.test(parts[0])) throw new Error(`usage: ${cmd} <id>`);
       return { op: cmd, args: { id: Number(parts[0]) } };
     }
-    case 'admin': {
-      // M43: the one-time noindex pass; a dry run (the counts) unless yes
-      const usage = 'usage: admin noindex-pass [yes]';
-      if (parts[0] !== 'noindex-pass' || parts.length > 2 || (parts[1] && !['yes', '--yes', '--dry-run', 'dry-run'].includes(parts[1]))) throw new Error(usage);
-      return { op: 'noindexpass', args: parts[1] === 'yes' || parts[1] === '--yes' ? { yes: true } : {} };
-    }
     case 'rewrite': {
       // M38: estimate first; go runs it, undo brings the original back (length, lang and how: JSON or the mmx flags)
       const usage = 'usage: rewrite <id> [go|undo]';
@@ -214,6 +211,18 @@ export function parseCommand(body: string): Command {
         else throw new Error(usage);
       }
       return { op: 'repairpages', args };
+    }
+    case 'admin': {
+      // one-time passes, a dry run (the counts) unless yes: M43 noindex-pass, M46 extract-pass
+      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes]';
+      if (parts[0] === 'noindex-pass') {
+        if (parts.length > 2 || (parts[1] && !['yes', '--yes', '--dry-run', 'dry-run'].includes(parts[1]))) throw new Error(usage);
+        return { op: 'noindexpass', args: parts[1] === 'yes' || parts[1] === '--yes' ? { yes: true } : {} };
+      }
+      if (parts[0] !== 'extract-pass') throw new Error(usage);
+      const rest = parts.slice(1);
+      if (rest.some(w => w !== '--yes' && w !== 'yes' && w !== 'go')) throw new Error(usage);
+      return { op: 'extractpass', args: rest.length ? { yes: true } : {} };
     }
     case 'categories': {
       // M31: categorize again, its status and stop; renames and merges

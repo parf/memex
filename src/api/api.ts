@@ -179,8 +179,12 @@ export class Api {
       return { ok: false, error: 'denied', message: `${op} needs a grant: mmx agent grant '${p.name}' [group:<g>] [--add] [--research]` };
     }
     if (!may(p, op)) {
-      if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
-      return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+      const ownerConfirm = op === 'confirm' && args && typeof args.item === 'number'
+        && (args.action === 'dismiss' || args.action === 'retry');
+      if (!ownerConfirm) {
+        if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
+        return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+      }
     }
     const refused = grantRefusal(p, op, args ?? {});
     if (refused) {
@@ -519,9 +523,13 @@ export class Api {
         if (a.item !== undefined) {
           const action = str(a, 'action')!;
           const id = num(a, 'item')!;
-          if (!(await store.items.get(p, id))) throw new Bad('not-found', `no item ${id}`);
+          const it = await store.items.get(p, id);
+          if (!it) throw new Bad('not-found', `no item ${id}`);
           if (action === 'release') { await store.items.setHeld(id, false); return { item: id, held: false }; }
           if (action === 'purge') { await store.items.purge(id); return { item: id, purged: true }; }
+          if (action === 'dismiss' || action === 'retry') {
+            if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss or retry');
+          }
           if (action === 'dismiss') {
             if (!await store.requests.dismiss(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
             return { item: id, research: 'dismissed' };
@@ -857,6 +865,21 @@ export class Api {
         const base = { items: rows.length, by_source: by, enrich_usd: enrich, cost_label: upTo(enrich) };
         if (!bool(a, 'go')) return { ...base, queued: rows.length - ids.length, ids: rows.slice(0, 50).map(r => Number(r.id)) };
         for (const id of ids) await store.jobs.add(id, 'refetch');
+        this.d.wake?.();
+        return { ...base, queued_now: ids.length };
+      }
+      case 'extractpass': {
+        // M46: one-time pass over stored page documents (skips M42 research references & M43 flagged/replaced items)
+        const rows = await store.items.pagesToExtract();
+        const by: Record<string, number> = {};
+        for (const r of rows) by[r.source] = (by[r.source] ?? 0) + 1;
+        const ids = rows.filter(r => !r.queued).map(r => Number(r.id));
+        const extractUsd = Number((ids.length * (ESTIMATE_USD.extract ?? 0.003)).toFixed(6));
+        const enrichUsd = Number((ids.length * (ESTIMATE_USD.enrich ?? 0.003)).toFixed(6));
+        const totalUsd = Number((extractUsd + enrichUsd).toFixed(6));
+        const base = { items: rows.length, by_source: by, extract_usd: extractUsd, enrich_usd: enrichUsd, cost_usd: totalUsd, cost_label: upTo(totalUsd) };
+        if (!bool(a, 'yes') && !bool(a, 'go')) return { ...base, queued: rows.length - ids.length, ids: rows.slice(0, 50).map(r => Number(r.id)) };
+        for (const id of ids) await store.jobs.add(id, 'extract');
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }

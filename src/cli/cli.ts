@@ -190,6 +190,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
+  if (cmd.op === 'extractpass' && (flags.yes || flags.go)) a.yes = true;
   if (cmd.op === 'idea' && a.action === 'create') {
     if (typeof flags.item === 'string') {
       const n = Number(flags.item);
@@ -232,7 +233,7 @@ export function cliRequest(argv: string[]): CliRequest {
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
-  } else if (flags.yes || flags['dry-run']) throw new Error('--yes and --dry-run are for admin noindex-pass');
+  } else if (flags['dry-run'] || (flags.yes && cmd.op !== 'extractpass')) throw new Error('--yes is for admin noindex-pass and extract-pass; --dry-run for noindex-pass');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
@@ -390,6 +391,11 @@ to apply: mmx admin noindex-pass --yes`;
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx pages repair go"' : ''}`;
+  }
+  if (op === 'extractpass') {
+    const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
+    const head = `${data.items} page documents to extract${by ? ` (${by})` : ''}: ${data.cost_label}`;
+    return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued for extraction now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin extract-pass --yes"' : ''}`;
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'resummarize') {
