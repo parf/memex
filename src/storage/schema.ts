@@ -449,6 +449,20 @@ create index if not exists items_noindex on items(noindex) where noindex is not 
   primary key (network, chat, posted_id)
 );
 create index if not exists chat_posts_at on chat_posts(at);`,
+
+  // v20: M42 part 2, research references. Each reference is a source the research run cited.
+  `create table if not exists research_references (
+  run_id int not null references research_runs(id) on delete cascade,
+  n int not null,
+  report_id int not null,
+  url text not null,
+  title text not null,
+  read_at timestamptz,
+  passages jsonb not null default '[]',
+  item_id int references items(id) on delete set null,
+  primary key (run_id, n)
+);
+create index if not exists research_references_item on research_references(item_id) where item_id is not null;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
