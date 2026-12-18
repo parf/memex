@@ -1119,10 +1119,12 @@ export class Api {
         const catInput = a.categories as string[] | undefined;
         const catMode = a.category_mode as string | undefined;
         const catRules = a.category_rules as Record<string, string[]> | undefined;
+        const catDescs = (a.category_descriptions && typeof a.category_descriptions === 'object' && !Array.isArray(a.category_descriptions))
+          ? a.category_descriptions as Record<string, string> : undefined;
         if (catInput !== undefined || catMode !== undefined || catRules !== undefined) {
           if (catInput !== undefined) {
             if (catInput.length) {
-              await this.ensureCategories(store, catInput);
+              await this.ensureCategories(store, catInput, catDescs);
               merged.categories = catInput;
             } else {
               delete merged.categories;
@@ -1133,9 +1135,10 @@ export class Api {
           if (catMode !== undefined && merged.categories) merged.category_mode = catMode;
           if (catRules !== undefined && merged.categories) {
             const allRuleCats = Object.values(catRules).flat().filter(Boolean);
-            if (allRuleCats.length) await this.ensureCategories(store, allRuleCats);
-            const cur = { ...((merged.category_rules ?? {}) as Record<string, string[]>), ...catRules };
-            for (const [k, v] of Object.entries(cur)) { if (!v.length) delete cur[k]; }
+            if (allRuleCats.length) await this.ensureCategories(store, allRuleCats, catDescs);
+            const base = bool(a, 'replace_rules') ? {} : { ...((merged.category_rules ?? {}) as Record<string, string[]>) };
+            const cur = { ...base, ...catRules };
+            for (const [k, v] of Object.entries(cur)) { if (!Array.isArray(v) || !v.length) delete cur[k]; }
             merged.category_rules = Object.keys(cur).length ? cur : undefined;
             if (!merged.category_rules) delete merged.category_rules;
           }
@@ -1615,13 +1618,17 @@ export class Api {
     return { source, group, shared: true, groups: await store.groups.groupsOfSource(source) };
   }
 
-  /** M48: add missing category ids to the stored category list (name = description). */
-  private async ensureCategories(store: Store, cats: string[]): Promise<void> {
+  /** M48: add missing category ids to the stored category list (description from map, or id). */
+  private async ensureCategories(store: Store, cats: string[], descriptions?: Record<string, string>): Promise<void> {
     const known = await loadCategories(store);
     let changed = false;
     const next = { ...known };
     for (const c of cats) {
-      if (!(c in next)) { next[c] = c; changed = true; }
+      if (!(c in next)) {
+        const desc = typeof descriptions?.[c] === 'string' && descriptions[c].trim() ? descriptions[c].trim().slice(0, 200) : c;
+        next[c] = desc;
+        changed = true;
+      }
     }
     if (changed) await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(next));
   }
