@@ -36,6 +36,12 @@ export class Usage {
     await this.db.query(`update reservations set settled_at=now() where id=$1 and settled_at is null`, [id]);
   }
 
+  /** Reserve for a command (no job, no run): returns the reservation id, or false if over limit. */
+  async reserveCommand(purpose: string, amount: number, limit: number): Promise<number | false> {
+    const r = await this.reserveOne(null, null, null, purpose, amount, limit);
+    return r === 'capped' ? false : r;
+  }
+
   private async reserveOne(jobId: number | null, run: number | null, itemId: number | null, purpose: string, amount: number, limit: number,
     ceiling?: { usd: number; since: string; purposes?: string[] }): Promise<number | false | 'capped'> {
     return this.db.transaction(async tx => {

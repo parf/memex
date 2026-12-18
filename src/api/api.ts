@@ -481,6 +481,20 @@ export class Api {
       }
       case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
       case 'unarchive': { const it = await this.item(p, a); await store.items.unarchive(it.id); return { id: it.id, archived: false }; }
+      case 'undo': {
+        const it = await this.item(p, a);
+        const raw = await store.items.internal(it.id);
+        if (!raw) throw new Bad('not-found', `item ${it.id} not found`);
+        const age = Date.now() - new Date(raw.created_at).getTime();
+        if (age > 600_000) throw new Bad('bad-request', 'Too late to undo; use archive.');
+        if (raw.research_marker) {
+          const { stopped } = await store.items.undoRequest(it.id);
+          if (!stopped) throw new Bad('bad-request', 'Research already started; it will report.');
+          return { id: it.id, undone: true, kind: 'request', stopped: true };
+        }
+        const { dropped } = await store.items.undoSaved(it.id);
+        return { id: it.id, undone: true, kind: 'saved', jobs_dropped: dropped };
+      }
       case 'trace': {
         const t = await trace(store, this.d.owner, num(a, 'id')!);
         if (!t) throw new Bad('not-found', `no item ${a.id}`);

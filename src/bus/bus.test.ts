@@ -1029,7 +1029,7 @@ test('M40: concurrent claimReplySaved → exactly one wins', async () => {
 test('M40: reply_authors filters by chat username', async () => {
   const { core, f } = await start();
   await core.connectors.ensureSource('tg-auth', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5700', replies: 'all', reply_authors: ['alice'] });
-  const authMsg = (user: string, id: string) => JSON.stringify({ chat: '5700', user_name: user, message_id: id, text: 'hello' });
+  const authMsg = (user: string, id: string) => JSON.stringify({ chat: '5700', user_name: user, message_id: id, text: 'just finished reading that fascinating article about quantum computing and its implications for cryptography' });
   await core.inbox('chat', msg('#telegram/o@t', authMsg('bob', '4001'), { topic: 'telegram', tag: '5700' }));
   await Bun.sleep(20);
   expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(0);
@@ -1038,5 +1038,381 @@ test('M40: reply_authors filters by chat username', async () => {
   await Bun.sleep(20);
   expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(1);
   expect(JSON.parse(f.sent.filter(s => s.topic === 'memex-reply')[0].body).text).toMatch(/^Saved: /);
+  await core.close();
+});
+
+// ---- M45: chat commands ----
+
+function cmdChatMsg(text: string, user = 'parf', messageId = '500') {
+  return JSON.stringify({ chat: '999', user_name: user, message_id: messageId, text });
+}
+
+test('M45: help command ends with the commands URL', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-cmd', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('help'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('/chat-commands');
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBe(before);
+  await core.close();
+});
+
+test('M45: search from owner returns results, creates no item', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-cmd2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '998', replies: 'all' });
+  // store an indexed item directly (chat messages are noindex=request since M43)
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'note', source: 'tg-cmd2', sourceKey: 'tea-search-1',
+    contentHash: 'h-tea-s1', title: 'Green tea', body: 'Green tea benefits and history of cultivation.',
+    url: null, original: { bytes: enc.encode('Green tea'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('find green tea', 'parf', '602'), { topic: 'telegram', tag: '998' }));
+  await Bun.sleep(50);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('/item/');
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBe(before);
+  await core.close();
+});
+
+test('M45: search from non-allowed author is stored as normal message', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-cmd3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '997', replies: 'all', reply_authors: ['alice'] });
+  const opts = { includeNoindex: true, includeArchived: true } as const;
+  const before = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '997', user_name: 'bob', message_id: '701', text: 'find something' }), { topic: 'telegram', tag: '997' }));
+  await drain();
+  // bob is not in reply_authors → stored as a normal item, not a command
+  const after = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
+  expect(after).toBeGreaterThan(before);
+  // no reply for bob
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M45: search in a group chat gets the private-chat line and costs nothing', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-grp', 'chat', 'owner', { agent: '#telegram/o@t', channel: '996', replies: 'requests', reply_authors: ['parf'] });
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '996', user_name: 'parf', message_id: '801', text: 'find x' }), { topic: 'telegram', tag: '996' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('private chat');
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBe(before);
+  await core.close();
+});
+
+test('M45: status command returns budget and item count', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-status', 'chat', 'owner', { agent: '#telegram/o@t', channel: '995', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('status', 'parf', '900'), { topic: 'telegram', tag: '995' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('Spent today:');
+  expect(text).toContain('Items saved today:');
+  await core.close();
+});
+
+test('M45: note command saves via note connector, no research', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-note', 'chat', 'owner', { agent: '#telegram/o@t', channel: '994', replies: 'all' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('note: quick reminder', 'parf', '1000'), { topic: 'telegram', tag: '994' }));
+  await drain();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toMatch(/^Saved: /);
+  // verify no research job was created
+  const item = (await core.store.db.query<{ id: number }>(`select id from items where source='note' order by id desc limit 1`)).rows[0];
+  expect(item).toBeDefined();
+  const researchJobs = (await core.store.db.query<{ n: number }>(`select count(*)::int n from jobs where item_id=$1 and step='research'`, [item.id])).rows[0].n;
+  expect(researchJobs).toBe(0);
+  await core.close();
+});
+
+test('M45: replies=all on a group-shared chat → "use the private chat", no results', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-shared', 'chat', 'owner', { agent: '#telegram/o@t', channel: '993', replies: 'all' });
+  await core.store.groups.create('team', '', 'owner');
+  await core.store.groups.shareSource('tg-shared', 'team', 'owner');
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '993', user_name: 'parf', message_id: '1100', text: 'find test' }), { topic: 'telegram', tag: '993' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('private chat');
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBe(before);
+  await core.close();
+});
+
+test('M45: star reply command marks item as starred', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-star', 'chat', 'owner', { agent: '#telegram/o@t', channel: '990', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'note', source: 'tg-star', sourceKey: 'star-test-1',
+    contentHash: 'h-star-1', title: 'Star Me', body: 'body',
+    url: null, original: { bytes: enc.encode('body'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  await core.store.chatPosts.record('telegram', '990', 'p100', itemId, 'saved');
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '990', user_name: 'parf', message_id: '1200', reply_to: 'p100', text: 'star' }), { topic: 'telegram', tag: '990' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('Starred —');
+  const us = await core.store.items.userState('owner', itemId);
+  expect(us.starred).toBe(true);
+  await core.close();
+});
+
+test('M45: reply command without thread context falls through as normal text', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-noctx', 'chat', 'owner', { agent: '#telegram/o@t', channel: '989', replies: 'all' });
+  const opts = { includeNoindex: true, includeArchived: true } as const;
+  const before = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '989', user_name: 'parf', message_id: '1300', text: 'star' }), { topic: 'telegram', tag: '989' }));
+  await drain();
+  const after = (await core.store.items.count(adminPrincipal('owner'), opts)).valueOf();
+  expect(after).toBeGreaterThan(before);
+  await core.close();
+});
+
+test('M45: SMALL_TALK from owner gets "Not saved" with commands URL', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-junk', 'chat', 'owner', { agent: '#telegram/o@t', channel: '970', replies: 'all' });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '970', user_name: 'parf', message_id: '2001', text: 'ok' }), { topic: 'telegram', tag: '970' }));
+  await drain();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('Not saved');
+  expect(text).toContain('/chat-commands');
+  // the item is stored (noindex junk) but no indexed item is created
+  const indexed = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(indexed).toBe(0);
+  await core.close();
+});
+
+test('M45: decide-junk sends "Not saved" via afterJob', async () => {
+  const decideDoors: Doors = {
+    ...doors,
+    async decide(model) { return { answers: { route: { choice: 'note', probabilities: { note: 0.3 } }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'dd1' }; },
+    async chat(model, _sys, _user) { return { text: '{"as":"junk","why":"not useful"}', citations: [], cost: 0.001, model, messageId: 'dc1' }; },
+  };
+  const { core, f, drain } = await start({ doors: decideDoors });
+  await core.connectors.ensureSource('tg-decide', 'chat', 'owner', { agent: '#telegram/o@t', channel: '960', replies: 'all' }, { external_models: true });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '960', user_name: 'parf', message_id: '3001', text: 'this is a longer message that should go through triage and then decide' }), { topic: 'telegram', tag: '960' }));
+  await drain(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  const junkReply = replies.find(r => JSON.parse(r.body).text.includes('Not saved'));
+  expect(junkReply).toBeTruthy();
+  expect(JSON.parse(junkReply!.body).text).toContain('/chat-commands');
+  await core.close();
+});
+
+test('M45: SMALL_TALK from non-allowed author gets no reply', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-junk2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '971', replies: 'all', reply_authors: ['alice'] });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '971', user_name: 'bob', message_id: '2002', text: 'ok' }), { topic: 'telegram', tag: '971' }));
+  await drain();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M45: help command ends with commands URL', async () => {
+  // verify existing test covers it, and that it creates no indexed item
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-help2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '972', replies: 'all' });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('help', 'parf', '2003'), { topic: 'telegram', tag: '972' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('/chat-commands');
+  const indexed2 = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(indexed2).toBe(0);
+  await core.close();
+});
+
+test('M45: ask shows estimate, yes confirms and answers', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-ask', 'chat', 'owner', { agent: '#telegram/o@t', channel: '950', replies: 'all' }, { external_models: true });
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'note', source: 'tg-ask', sourceKey: 'ask-item-1',
+    contentHash: 'h-ask-1', title: 'Benefits of green tea', body: 'Green tea contains antioxidants and improves focus.',
+    url: null, original: { bytes: enc.encode('Green tea'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+  });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('? green tea', 'parf', '5001'), { topic: 'telegram', tag: '950' }));
+  await Bun.sleep(50);
+  const estimate = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(estimate.length).toBe(1);
+  expect(JSON.parse(estimate[0].body).text).toContain('Reply yes to confirm');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('yes', 'parf', '5002'), { topic: 'telegram', tag: '950' }));
+  await Bun.sleep(50);
+  const answer = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(answer.length).toBe(1);
+  const ansText = JSON.parse(answer[0].body).text as string;
+  expect(ansText).toContain('Sources:');
+  await core.close();
+});
+
+test('M45: Telegram reply_to number is converted to string', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-numid', 'chat', 'owner', { agent: '#telegram/o@t', channel: '940', replies: 'all' });
+  const enc = new TextEncoder();
+  const stored = await core.store.items.store({
+    kind: 'note', source: 'tg-numid', sourceKey: 'num-id-1',
+    contentHash: 'h-num-1', title: 'Test item', body: 'An item to star.',
+    url: null, original: { bytes: enc.encode('test'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  await core.store.chatPosts.record('telegram', '940', '800', stored.id, 'saved');
+  f.sent.length = 0;
+  // Telegram sends reply_to as a number
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '940', user_name: 'parf', message_id: '801', reply_to: 800, text: 'star' }), { topic: 'telegram', tag: '940' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('Starred');
+  await core.close();
+});
+
+// ---- undo tests (four cases) ----
+
+test('M45: undo saved item within 10 min — archives and drops queued jobs', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-undo1', 'chat', 'owner', { agent: '#telegram/o@t', channel: '930', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'note', source: 'tg-undo1', sourceKey: 'undo-saved-1',
+    contentHash: 'h-undo-1', title: 'Undo me', body: 'body',
+    url: null, original: { bytes: enc.encode('body'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // seed queued jobs: one ready (should be dropped), one running (should be left alone)
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'extract', 'ready')`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'decide', 'ready')`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'enrich', 'running')`, [itemId]);
+  await core.store.chatPosts.record('telegram', '930', 'p200', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '930', user_name: 'parf', message_id: '1400', reply_to: 'p200', text: 'undo' }), { topic: 'telegram', tag: '930' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const text = JSON.parse(replies[0].body).text as string;
+  expect(text).toContain('Undone: archived');
+  expect(text).toContain('2 queued job(s) dropped');
+  // verify item is archived
+  const it = await core.store.items.internal(itemId);
+  expect(it!.archived_at).not.toBeNull();
+  // verify: ready jobs dropped, running job left alone
+  const jobs = await core.store.db.query<{ step: string; state: string }>(`select step, state from jobs where item_id=$1 order by step`, [itemId]);
+  const byStep = Object.fromEntries(jobs.rows.map(j => [j.step, j.state]));
+  expect(byStep.extract).toBe('dropped');
+  expect(byStep.decide).toBe('dropped');
+  expect(byStep.enrich).toBe('running');
+  await core.close();
+});
+
+test('M45: undo after 10 min — too late', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-undo2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '931', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'note', source: 'tg-undo2', sourceKey: 'undo-late-1',
+    contentHash: 'h-undo-2', title: 'Old item', body: 'body',
+    url: null, original: { bytes: enc.encode('body'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // backdate the item to 11 minutes ago
+  await core.store.db.query(`update items set created_at = now() - interval '11 minutes' where id=$1`, [itemId]);
+  await core.store.chatPosts.record('telegram', '931', 'p201', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '931', user_name: 'parf', message_id: '1401', reply_to: 'p201', text: 'undo' }), { topic: 'telegram', tag: '931' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toBe('Too late to undo; use archive.');
+  await core.close();
+});
+
+test('M45: undo research request pre-send — stops and archives', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-undo3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '932', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'message', source: 'tg-undo3', sourceKey: 'undo-req-1',
+    contentHash: 'h-undo-3', title: 'Research this', body: 'Please research quantum computing',
+    url: null, original: { bytes: enc.encode('research this'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // mark as research request and seed a pre-send research job
+  await core.store.db.query(`update items set research_marker=true, noindex='request', archived_at=now() where id=$1`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'ready')`, [itemId]);
+  await core.store.chatPosts.record('telegram', '932', 'p202', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '932', user_name: 'parf', message_id: '1402', reply_to: 'p202', text: 'undo' }), { topic: 'telegram', tag: '932' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('Undone: research stopped');
+  // verify job dropped and research state dismissed
+  const job = await core.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='research'`, [itemId]);
+  expect(job.rows[0].state).toBe('dropped');
+  const it = await core.store.items.internal(itemId);
+  expect((it!.extra as any)?.research?.state).toBe('dismissed');
+  await core.close();
+});
+
+test('M45: undo research request already running — cannot stop', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-undo4', 'chat', 'owner', { agent: '#telegram/o@t', channel: '933', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'message', source: 'tg-undo4', sourceKey: 'undo-req-2',
+    contentHash: 'h-undo-4', title: 'Research this too', body: 'Please research machine learning',
+    url: null, original: { bytes: enc.encode('research this'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // mark as request with a running research job (already sent a call)
+  await core.store.db.query(`update items set research_marker=true, noindex='request', archived_at=now() where id=$1`, [itemId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'running')`, [itemId]);
+  await core.store.chatPosts.record('telegram', '933', 'p203', itemId, 'saved');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '933', user_name: 'parf', message_id: '1403', reply_to: 'p203', text: 'undo' }), { topic: 'telegram', tag: '933' }));
+  await Bun.sleep(30);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toBe('Research already started; it will report.');
+  // verify job is NOT dropped
+  const job = await core.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='research'`, [itemId]);
+  expect(job.rows[0].state).toBe('running');
   await core.close();
 });
