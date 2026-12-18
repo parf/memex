@@ -362,6 +362,12 @@ test('orvec: the OR fallback runs only when the vector\'s best is weak; off at 0
   // words only (no embedder): no vector answer to trust, the fallback runs
   const none = (await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, null, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } })).hits;
   expect(none.map(h => h.id)).toContain(some);
+  // the answer says so (with explain), and golden --explain counts the keyword hits the search used
+  expect((await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, sure, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } })).or_skipped).toBe(true);
+  expect((await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, weak, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } })).or_skipped).toBeUndefined();
+  const set = { name: 'q27', queries: [{ q, expect: ['q27right'] }] };
+  const ex = await runExplain(s, admin, set, sure, undefined, { ...weightsWith(0), kwWeights: OR }, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } });
+  expect(ex.rows[0]).toMatchObject({ old_rank: 2, new_rank: 1, kw_hits: [1, 0] });
   await s.close();
 });
 

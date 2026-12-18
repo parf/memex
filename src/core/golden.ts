@@ -278,16 +278,18 @@ export async function runExplain(store: Store, p: Principal, set: GoldenQuerySet
     ran++;
     const o = { limit: 10, ignoreVotes: true, explain: true };
     await yieldTurn();
-    const a = (await searchWithReason(store, p, g.q, o, cached, base)).hits;
+    const ra = await searchWithReason(store, p, g.q, o, cached, base), a = ra.hits;
     await yieldTurn();
-    const b = (await searchWithReason(store, p, g.q, o, cached, alt)).hits;
+    const rb = await searchWithReason(store, p, g.q, o, cached, alt), b = rb.hits;
     const keyOf = async (id: number) => (await store.items.internal(id))!.source_key;
     const first = async (hits: typeof a) => { for (const [j, h] of hits.entries()) if (g.expect.includes(await keyOf(h.id))) return j; return -1; };
     const ia = await first(a), ib = await first(b);
     mrrOld += ia >= 0 ? 1 / (ia + 1) : 0;
     mrrNew += ib >= 0 ? 1 / (ib + 1) : 0;
     await yieldTurn();
-    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, kwOf(base), { snippets: false })).length, (await store.items.searchText(p, g.q, { limit: 200 }, kwOf(alt), { snippets: false })).length] as [number, number];
+    // the keyword list as the search used it: without the OR fallback when orvec skipped it there
+    const used = (w: SearchWeights, skipped?: boolean) => skipped ? { ...kwOf(w), or: 0 } : kwOf(w);
+    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, used(base, ra.or_skipped), { snippets: false })).length, (await store.items.searchText(p, g.q, { limit: 200 }, used(alt, rb.or_skipped), { snippets: false })).length] as [number, number];
     const row: ExplainRow = { position: i + 1, old_rank: ia >= 0 ? ia + 1 : null, new_rank: ib >= 0 ? ib + 1 : null, kw_hits: kwHits };
     if (ia !== ib) {
       row.expected = { old: ia >= 0 ? a[ia].why ?? null : null, new: ib >= 0 ? b[ib].why ?? null : null };

@@ -130,7 +130,8 @@ export interface SearchOptions extends ListOptions {
   /** M47 tune: each hit carries `why` (golden --explain). */
   explain?: boolean;
 }
-export interface SearchAnswer { hits: Hit[]; hidden: HiddenCounts; words_only?: WordsOnlyReason }
+/** or_skipped (with explain, M47 round 3): orvec found the vector's best confident, so the OR fallback did not run. */
+export interface SearchAnswer { hits: Hit[]; hidden: HiddenCounts; words_only?: WordsOnlyReason; or_skipped?: boolean }
 
 /** Format hidden search counts into one quiet line (e.g. "2 downvoted · 2 archived"); empty when both are 0. */
 export function formatHiddenLine(hidden?: Partial<HiddenCounts> | null): string {
@@ -247,6 +248,7 @@ export async function searchWithReason(
     hits: hits.slice(offset, offset + limit),
     hidden: { downvoted: hiddenDownvoted, archived: hiddenArchived },
     ...(wordsOnly ? { words_only: wordsOnly } : {}),
+    ...(o.explain && orSkipped ? { or_skipped: true } : {}),
   };
 }
 
