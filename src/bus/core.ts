@@ -36,7 +36,7 @@ import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from 
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, isOwnReply, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
-import { parseChatCommand, needsPrivateChat, needsAuth, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, askAnswerText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
+import { parseChatCommand, needsPrivateChat, needsAuth, REPLY_COMMANDS, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, askAnswerText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { search as searchItems, feed as feedItems } from '../search/search.js';
@@ -85,6 +85,7 @@ export class Core {
   private readonly executors: { has(name: string): boolean };
   private readonly dispatched = new Map<number, string>();
   private readonly eventlog: string;
+  private readonly searchState = new Map<string, { query: string; offset: number }>();
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
     this.limitUsd = s.dailyUsd;
@@ -625,6 +626,8 @@ export class Core {
     const isOwnerChat = mode === 'all';
     const authorAllowed = authors.length === 0 ? isOwnerChat : authors.includes(chat.author || '');
     if (!authorAllowed) return false;
+    // reply commands without a reply context → normal text
+    if (REPLY_COMMANDS.has(cmd.kind) && !chat.thread) return false;
     if (needsPrivateChat(cmd.kind)) {
       if (!isOwnerChat) { await this.chatReply(src, chat, privateChatText()); return true; }
       const chatSourceGroups = await this.store.groups.groupsOfSource(src);
@@ -688,6 +691,25 @@ export class Core {
           page.map(h => ({ id: h.id, title: h.title, summary: h.snippet, starred: h.starred ?? false, vote: h.vote === 'up' ? 1 : h.vote === 'down' ? -1 : 0 })),
           0, total, this.s.webUrl, cmd.args,
         );
+        const chatKey = `${chat.network}:${chat.id}`;
+        if (all.length > PAGE) this.searchState.set(chatKey, { query: q, offset: PAGE });
+        else this.searchState.delete(chatKey);
+        break;
+      }
+      case 'more': {
+        const chatKey = `${chat.network}:${chat.id}`;
+        const ss = this.searchState.get(chatKey);
+        if (!ss) { reply = 'No previous search. Use: search <query>'; break; }
+        const PAGE = 5;
+        const all = await searchItems(this.store, p, ss.query, { limit: PAGE + 1, offset: ss.offset }, this.embedQuery);
+        const page = all.slice(0, PAGE);
+        const total = all.length > PAGE ? ss.offset + PAGE + 1 : ss.offset + page.length;
+        reply = searchResultText(
+          page.map(h => ({ id: h.id, title: h.title, summary: h.snippet, starred: h.starred ?? false, vote: h.vote === 'up' ? 1 : h.vote === 'down' ? -1 : 0 })),
+          ss.offset, total, this.s.webUrl, ss.query,
+        );
+        if (all.length > PAGE) this.searchState.set(chatKey, { query: ss.query, offset: ss.offset + PAGE });
+        else this.searchState.delete(chatKey);
         break;
       }
       default:
