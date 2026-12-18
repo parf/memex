@@ -288,7 +288,7 @@ test('golden --kw-weights: one row per keyword weight (crossed with the digest w
   const crossed = await runSearchSweep(s, admin, set, null, undefined, weightsWith(0), [0, 1], undefined, sweepKeyword('0,1:1:0.1'));
   expect(crossed.sweep.map(x => [x.digest_weight, x.keyword])).toEqual([[0, 'old'], [0, '1:1:0.1'], [1, 'old'], [1, '1:1:0.1']]);
   expect(sweepKeyword('0, 1:0.4:0.1 ,0')).toEqual([OLD_KEYWORD, FORMS]);
-  for (const bad of ['', '1:2:0', '1:1', 'x', '0,0:0:0:0']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
+  for (const bad of ['', '1:2:0', '1:1', 'x', '0,0:0:0:0:0']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
   expect(() => cliRequest(['search', 'x', '--kw-weights', '0'])).toThrow('--kw-weights is for golden search');
   expect(cliText('golden', { id: 5, state: 'complete', kind: 'search', scores: { queries: 2, recallAt10: 1, mrr: 1, threshold: { recallAt10: 0.9, mrr: 0.75 }, pass: true, sweep: [{ digest_weight: 0, keyword: 'old', recallAt10: 0, mrr: 0 }, { digest_weight: 0, keyword: '1:0.4:0.1', recallAt10: 1, mrr: 1 }] } }))
     .toContain('digest and keyword weight sweep (as the owner):\n    0     old           recall@10 0, MRR 0\n    0     1:0.4:0.1     recall@10 1, MRR 1');
@@ -308,7 +308,7 @@ test('the core at start: the languages from the owner\'s list, the weights from 
   const core = await Core.open(S, bus as any, (m: string) => logs.push(m), s);
   try {
     expect(await s.items.keywordConfigs()).toEqual(['german', 'russian']);
-    expect(s.items.keyword).toEqual(FORMS);
+    expect(s.items.keyword).toEqual({ ...FORMS, or: 0, rrf: 1, ab: false });
     await (core as any).keywordBuild;
     expect(await s.items.keywordStale()).toMatchObject({ items: 120, stale: 0 });
     expect(await ids(s, 'katze')).toHaveLength(1);                             // German forms, from the owner's list

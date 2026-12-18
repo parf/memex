@@ -18,7 +18,7 @@ import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
-import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, runExplain, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
@@ -1300,6 +1300,14 @@ export class Api {
           .finally(() => { this.goldenBusy = false; if (this.goldenStop === stop) this.goldenStop = null; });
         handedOff = true;
         return { go: true, run, state: 'running', ...base, see: 'golden history' };
+      }
+      // M47 tune: --explain, each query at the configured keyword weights and at one other; nothing recorded
+      if (a.explain !== undefined) {
+        let alt: ReturnType<typeof sweepKeyword>;
+        try { alt = sweepKeyword(a.explain); } catch (e) { throw new Bad('bad-request', (e as Error).message); }
+        if (alt.length !== 1) throw new Bad('bad-request', 'explain takes one keyword weight, e.g. 1:0.4:0.1');
+        const r = await runExplain(store, p, queries!, this.embedFor(p), async () => (await budget.state()).left_usd, this.weights, { ...this.weights, kwWeights: alt[0] });
+        return { explain: true, ...base, digest_weight: this.weights.digestWeight, old: keywordLabel(store.items.keyword), new: keywordLabel(alt[0]), ...r };
       }
       // M44: a sweep scores the set at several digest weights, each query embedded once
       let sweepList: number[] | null = null;

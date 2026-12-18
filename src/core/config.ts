@@ -52,7 +52,7 @@ export interface Settings {
   unclearBelow: number;    // a triage label less sure than this goes to the Unclear folder
   digestWeight: number;    // M44: the digest vector's weight in search and related items; 0 = the body alone (as before)
   searchLanguages: string; // M47: the keyword index's languages (codes or configuration names); '' = the owner's, else en,ru
-  keywordWeights: { a: number; b: number; d: number };   // M47: ts_rank weights of title (a), summary and tags (b), body (d); all 0 = as before
+  keywordWeights: { a: number; b: number; d: number; or: number; rrf: number; ab: boolean };   // rrf, ab (M47 tune): the keyword list's RRF share; only title/summary hits count   // or (M47 tune): the OR fallback's least share of query words; 0 = off   // M47: ts_rank weights of title (a), summary and tags (b), body (d); all 0 = as before
   junkDays: number;        // Junk is purged after this many days
   mergeMinutes: number;    // chat messages of one author closer than this are one item
   askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
@@ -158,7 +158,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     unclearBelow: num('unclear_below', 0.6),
     digestWeight: Math.max(0, num('digest_weight', 0)),
     searchLanguages: str('search_languages', ''),
-    keywordWeights: { a: unit(num('search_weight_a', 0)), b: unit(num('search_weight_b', 0)), d: unit(num('search_weight_d', 0)) },
+    keywordWeights: { a: unit(num('search_weight_a', 0)), b: unit(num('search_weight_b', 0)), d: unit(num('search_weight_d', 0)), or: unit(num('search_keyword_or', 0)),
+      rrf: unit(num('search_keyword_rrf', 1)), ab: cfg.search_keyword_ab === true || cfg.search_keyword_ab === 'yes' },
     junkDays: num('junk_days', 30),
     mergeMinutes: num('merge_minutes', 5),
     askAgent: str('ask_agent', ''),

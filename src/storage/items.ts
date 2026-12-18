@@ -97,7 +97,15 @@ export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string
  * M47 (D70): the keyword half's weights, `ts_rank` weights of the title and AI title (a), the summary and tags (b)
  * and the body (d). All 0: the keyword half as before M47 (title and body as exact words, no word forms).
  */
-export interface KeywordWeights { a: number; b: number; d: number }
+export interface KeywordWeights {
+  a: number; b: number; d: number;
+  /** M47 tune: OR fallback, the least share of query words (0 or absent = off) */
+  or?: number;
+  /** M47 tune: the keyword list's share in the RRF (0..1; absent = 1, as before) */
+  rrf?: number;
+  /** M47 tune: a keyword hit counts in the RRF only when the query matches the title, AI title, summary or tags (A/B) */
+  ab?: boolean;
+}
 export const OLD_KEYWORD: KeywordWeights = { a: 0, b: 0, d: 0 };
 export const keywordForms = (k: KeywordWeights) => k.a > 0 || k.b > 0 || k.d > 0;
 
@@ -562,7 +570,7 @@ export class Items {
    * Full-text search inside the visibility filter (Search.md: full text first). M47: with keyword weights, word forms
    * in every configuration and the weighted fields; the snippet is the summary when the body itself has no match.
    */
-  async searchText(p: Principal, q: string, o: ListOptions = {}, k: KeywordWeights = this.keyword): Promise<(ItemRow & { snippet: string; score: number })[]> {
+  async searchText(p: Principal, q: string, o: ListOptions = {}, k: KeywordWeights = this.keyword): Promise<(ItemRow & { snippet: string; score: number; share?: number; ab?: boolean })[]> {
     const params: unknown[] = [q];
     const where = filterSql(p, o, params);
     params.push(Math.min(o.limit ?? 20, 200));
@@ -571,15 +579,42 @@ export class Items {
       ? `mmx_kwheadline(i.body, $1)`
       : `ts_headline('simple', i.body, websearch_to_tsquery('simple',$1), 'MaxFragments=1,MaxWords=25,MinWords=8')`;
     const r = await this.db.query<any>(
-      `select ${COLS}, ${keywordRankSql(k, '$1')} score, ${headline} snippet
+      `select ${COLS}, ${keywordRankSql(k, '$1')} score, ${headline} snippet${forms && k.ab ? `, coalesce(ts_filter(i.kw, '{a,b}') @@ mmx_kwq($1), false) ab` : ''}
        from items i where ${keywordMatchSql(k, '$1')} and ${where}
        order by score desc, i.id desc limit $${params.length}`, params);
     const rows = r.rows.map(norm);
-    if (forms) for (const x of rows) {
+    const limit = Math.min(o.limit ?? 20, 200);
+    const all: (ItemRow & { snippet: string; score: number; share?: number; ab?: boolean })[] = rows;
+    if (forms && (k.or ?? 0) > 0 && rows.length < limit) all.push(...await this.searchSome(p, q, o, k, limit - rows.length));
+    if (forms) for (const x of all) {
       const sum = (x.extra as any)?.enrich?.summarize?.summary;
       if (!String(x.snippet ?? '').includes('<b>') && typeof sum === 'string' && sum.trim()) x.snippet = sum.trim().slice(0, 240);
     }
-    return rows;
+    return all;
+  }
+
+  /**
+   * M47 tune, the OR fallback (behind `or`): items that have some of the query's words but not all, at least the share
+   * `or` of them (and two words when the query has more than two), by that share and then by weighted rank. They come
+   * after every item that has all the words, so they only fill the list a long query leaves short.
+   */
+  private async searchSome(p: Principal, q: string, o: ListOptions, k: KeywordWeights, limit: number): Promise<(ItemRow & { snippet: string; score: number; share: number; ab?: boolean })[]> {
+    const words = [...new Set((q.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_.-]*/gu) ?? []))].slice(0, 8);
+    if (words.length < 2) return [];
+    const params: unknown[] = [q, ...words];
+    const wq = words.map((_, i) => `mmx_kwq($${i + 2})`);
+    const where = filterSql(p, o, params);
+    params.push(limit);
+    const need = Math.max(k.or ?? 0, words.length > 2 ? 2 / words.length : 0);
+    const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;
+    const r = await this.db.query<any>(
+      `select * from (
+         select ${COLS}, (${wq.map(x => `(i.kw @@ ${x})::int`).join(' + ')})::float / ${words.length} share,
+           ts_rank(array[${w(k.d)},${w(k.d)},${w(k.b)},${w(k.a)}]::float4[], i.kw, ${wq.join(' || ')}) score,
+           mmx_kwheadline(i.body, $1) snippet${k.ab ? `, coalesce(ts_filter(i.kw, '{a,b}') @@ (${wq.join(' || ')}), false) ab` : ''}
+         from items i where i.kw @@ (${wq.join(' || ')}) and not (i.kw @@ mmx_kwq($1)) and ${where}) x
+       where share >= ${need} - 1e-9 order by share desc, score desc, id desc limit $${params.length}`, params);
+    return r.rows.map((x: any) => ({ ...norm(x), share: Math.round(Number(x.share) * 1000) / 1000 }));
   }
 
   /** M47: the stemming configurations the keyword index is built with (kw_config). */
