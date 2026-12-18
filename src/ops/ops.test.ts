@@ -84,3 +84,19 @@ test('M19 & M18: status shows a paused memex source (enabled=false); trace shows
   expect(tr.cost_usd).toBeCloseTo(0.002, 6);
   await s.close();
 });
+
+test('deploy\'s status over the bus, as the owner person (not a token or agent), still carries the job counts', async () => {
+  const { loadSettings } = await import('../core/config');
+  const { Core } = await import('../bus/core');
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const core = await Core.open(S, { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() }, () => {}, await db.open());
+  const body = JSON.parse((await core.command({ from: 'parf', body: 'status', message_id: 'd1' }))!);
+  expect(body.jobs).toMatchObject({ ready: expect.any(Number), failed: expect.any(Number) });
+  expect(body.schema).toBeDefined();
+  // a bus agent with an admin row does not
+  await core.store.access.upsertPrincipal({ name: '#ops-admin', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+  const agent = JSON.parse((await core.command({ from: '#ops-admin', body: 'status', message_id: 'd2' }))!);
+  expect(agent.items).toEqual(expect.any(Number));                            // answered, not refused
+  expect(agent.jobs).toBeUndefined();
+  await core.store.close();
+});
