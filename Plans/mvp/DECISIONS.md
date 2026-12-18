@@ -236,6 +236,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO: "any short message is a research task"; "/^search|find/i … pass through AI, then our search, and give the results back"; the rest of the command set was proposed by the CEO. A command is answered and never stored; search and ask answer in the owner's own chat only in the first version. The work: [№M45](TODO.md#M45).
 - 📌 D68 What memex did not understand goes to research, whose AI decides what it is <a id="D68"></a>
   parf, 2026-12-17, through CEO, after memex asked "What is it?" about "research: Orca …": "everything we did not understand is research", then "there let the AI itself decide: a document or something else". An unsure triage from any source sends the item to the research executor; its planning model decides document, research request or junk, and only a request is researched. memex stops asking. The work: [№M43](TODO.md#M43).
+- 📌 D69 A fetched page is kept as its main content in Markdown, cut out by AI <a id="D69"></a>
+  parf, 2026-12-17, through CEO, on item 465: "extract only the main document part and present it as md; never save temp results like this". Every fetched page goes through a free main-part pick and one cheap extraction call that keeps the page's own words; the raw page is only the original. Research references are never stored (№D64). `#fetch` is asked for a main-content option. The work: [№M46](TODO.md#M46).
 
 ## Decided by the Agent Bus team
 
