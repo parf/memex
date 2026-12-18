@@ -1076,7 +1076,8 @@ export class WebUi {
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/item/${id}`);
       const pendingDraft = this.ideaDrafts.get(noticeKey);
       const ideaDraft = pendingDraft?.itemId === id ? (this.ideaDrafts.delete(noticeKey), pendingDraft.draft) : null;
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft), 200, '/', true);
+      const view: FeedView = parseView(cookie(req, 'mx_view')) ?? 'cards';
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -1887,6 +1888,17 @@ function hits(
     return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary mb-3">${msg}</p><div class="btn-list justify-content-center">${clearBtns.join('')}</div></div></div>`;
   }
 
+  return feedCards(list, form, backUrl, opts);
+}
+
+/** Shared card / list renderer used by the front-page feed and the item page's Related section. */
+function feedCards(
+  list: any[],
+  form?: () => string,
+  backUrl: string | null = null,
+  opts: { canVote: boolean; isAdmin: boolean; q?: string; order?: string; url?: URL; view?: FeedView; offset?: number } = { canVote: false, isAdmin: false },
+): string {
+  if (!list.length) return '';
   const backField = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const delBack = backUrl ? `?back=${encodeURIComponent(backUrl)}` : '';
   const renderCard = (h: any) => {
@@ -1916,12 +1928,13 @@ function hits(
     const shownTags = tags.slice(0, 2).map(t => `<a href="${esc(tagHref(opts.url ?? null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('');
     const moreTags = tags.length > 2 ? `<span class="badge bg-secondary-lt">+${tags.length - 2}</span>` : '';
     const catsHtml = catChips(Array.isArray(h.categories) ? h.categories : h.category ? [{ category: h.category, weight: CAT_UNSCORED }] : []);
-    const sourceLabel = displaySourceTitle(h.source, h.source_title);
+    const srcName = String(h.source ?? '');
+    const sourceLabel = srcName ? displaySourceTitle(srcName, h.source_title) : '';
     const fullTs = String(h.created_at ?? '');
-    const relDate = relativeDate(fullTs);
+    const relDate = fullTs ? relativeDate(fullTs) : '';
     const researchBadge = researchStatusBadge(h.research_status);
 
-    const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', h.source) : `/?source=${encodeURIComponent(h.source)}`;
+    const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', srcName) : `/?source=${encodeURIComponent(srcName)}`;
     const sourcesBadge = isReport && citeCount !== null
       ? `<span class="badge bg-purple-lt">${citeCount} source${citeCount === 1 ? '' : 's'}</span>`
       : '';
@@ -1978,10 +1991,11 @@ function hits(
       const domainHtml = cardSafeUrl && domain
         ? `<a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="mmx-list-domain text-secondary text-decoration-none">(${esc(domain)})</a>`
         : '';
-      const sourceLabel = displaySourceTitle(h.source, h.source_title);
-      const sourceHref = toggleHref(opts.url ?? new URL('http://x/'), '/', 'source', h.source);
+      const srcName = String(h.source ?? '');
+      const sourceLabel = srcName ? displaySourceTitle(srcName, h.source_title) : '';
+      const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', srcName) : `/?source=${encodeURIComponent(srcName)}`;
       const fullTs = String(h.created_at ?? '');
-      const relDate = relativeDate(fullTs);
+      const relDate = fullTs ? relativeDate(fullTs) : '';
       const primaryCat: string = (Array.isArray(h.categories) && h.categories[0]?.category) || h.category || '';
       const tags: string[] = Array.isArray(h.tags) ? h.tags.slice(0, 2) : [];
       const researchBadge = researchStatusBadge(h.research_status);
@@ -2156,7 +2170,7 @@ function itemView(
   it: any, related: any[], runs: any[], form: () => string, reportRun: any = null,
   duplicates: any[] = [], citedItems: Map<number, { title: string; excerpt: string } | null> = new Map(),
   cats: string[] = Object.keys(DEFAULT_LABELS.category),
-  perms: { isAdmin: boolean; canVote: boolean } = { isAdmin: true, canVote: true },
+  perms: { isAdmin: boolean; canVote: boolean; view?: FeedView } = { isAdmin: true, canVote: true },
   itemGroups: { shared: string[]; all: string[]; warning?: string } | null = null,
   backUrl = '/',
   parentTitle: string | null = null,
@@ -2261,7 +2275,7 @@ function itemView(
   ${failedList}
   ${itemGroups && (itemGroups.shared.length || itemGroups.all.length) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
   ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
-  ${related.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Related</h3></div><div class="list-group list-group-flush">${related.map(r => `<div class="list-group-item d-flex justify-content-between align-items-center gap-2"><a href="/item/${r.id}">${esc(r.title)}</a> <span class="badge bg-secondary-lt">${esc(r.how)}</span></div>`).join('')}</div></div>` : ''}`;
+  ${related.length ? `<section class="mmx-related mb-3" aria-label="Related"><h3 class="h4 mb-2">Related</h3>${feedCards(related, form, `/item/${it.id}`, { canVote: perms.canVote, isAdmin: perms.isAdmin, view: perms.view ?? 'cards' })}</section>` : ''}`;
 }
 
 function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {

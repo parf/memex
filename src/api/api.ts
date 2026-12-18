@@ -14,7 +14,7 @@ import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, searchWithReason, feed, similar, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
+import { search, searchWithReason, feed, similar, related, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
 import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
@@ -315,7 +315,7 @@ export class Api {
         catch { return { id: it.id, size: bytes.length, base64: Buffer.from(bytes).toString('base64') }; }
       }
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
-      case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
+      case 'related': { const it = await this.item(p, a); return this.withIdeas(p, await related(store, p, it.id, num(a, 'k', false) ?? 10)); }
       case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
       case 'facets': {
         const q = str(a, 'q', false);
