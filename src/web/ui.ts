@@ -3028,7 +3028,7 @@ function itemView(
     `<summary class="btn btn-outline-primary btn-sm px-2" aria-label="Research depth" title="Standard or Deep research">▾</summary>` +
     `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
       `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="standard"><button class="dropdown-item">Standard (default)</button></form>` +
-      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="deep"><button class="dropdown-item">Deep (asks to confirm)</button></form>` +
+      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="deep"><button class="dropdown-item">Deep</button></form>` +
     `</div></details>`;
   const researchBtnHtml = `<span class="d-inline-flex align-items-center gap-1" data-mmx-research-control>${researchPrimaryBtn}${researchDepthMenu}</span>`;
   const routeChoices: string[] = [...ALL_ROUTES];

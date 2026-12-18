@@ -265,9 +265,9 @@ test('the job reserves what the run may spend; a retry gets only the rest of the
   await s.close();
 });
 
-test('deep: the marker holds the job behind an estimate of its ceiling; confirmed, it runs with the deep models', async () => {
+test('deep: the marker holds the job behind an estimate when above threshold; confirmed, it runs with the deep models', async () => {
   const { s, t, w } = await setup();
-  const r = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'd1', title: 'research deep: orca terminal', text: 'research deep: orca terminal', original: enc('d'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  const r = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'd1', title: 'research deep: orca terminal', text: 'research deep: orca terminal', original: enc('d'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin, deepConfirmAboveUsd: 0 });
   expect(r.research).toBe('waiting');
   const it = await s.items.internal(r.id!);
   const est = (it!.extra as any).research.estimate;
@@ -391,4 +391,40 @@ test('the marker path quotes the configured deep ceiling; the writer reserve is 
   expect(cfg.researchDeep).toMatchObject({ ceilingUsd: 2.5, writeModel: 'm', writeReserveUsd: DEFAULT_DEPTHS.deep.writeReserveUsd });
   expect(cfg.researchStandard.writeReserveUsd).toBe(0.05);
   expect(loadSettings({ AGENT_BUS_NAME: '#memex' }).dailyUsd).toBe(1);   // the code default stays $1; a host sets its own
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex' }).deepConfirmAboveUsd).toBe(1);
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex', AGENT_BUS_CONFIG: JSON.stringify({ deep_confirm_above_usd: 0 }) }).deepConfirmAboveUsd).toBe(0);
+});
+
+test('D74: deep at $0.50 runs without pending; at $2 goes pending; setting 0 always confirms', async () => {
+  const s = await db.open();
+  const { startDeepResearch } = await import('./steps');
+  const mk = async (k: string) => (await s.items.internal((await ingest(s, { kind: 'note', source: 'note', sourceKey: k, title: k, text: k, original: enc(k) }, note, { maxOriginalBytes: 1e6, by: admin })).id!))!;
+
+  // $0.50 <= default $1 threshold -> queued immediately with depth: deep, no estimate
+  const i1 = await mk('d74-low');
+  const r1 = await startDeepResearch(s, i1, 'topic', 'owner', { ceilingUsd: 0.5, confirmAboveUsd: 1 });
+  expect(r1).toEqual({ state: 'queued' });
+  expect(((await s.items.internal(i1.id))!.extra as any).research).toMatchObject({ state: 'queued', depth: 'deep' });
+  expect((await s.jobs.ofItem(i1.id)).find(j => j.step === 'research')?.state).toBe('ready');
+
+  // $2.00 > default $1 threshold -> waiting behind pending estimate
+  const i2 = await mk('d74-high');
+  const r2 = await startDeepResearch(s, i2, 'topic', 'owner', { ceilingUsd: 2, confirmAboveUsd: 1 });
+  expect(r2.state).toBe('waiting');
+  expect((await s.sources.estimates('waiting')).find(e => e.id === (r2 as any).estimate)).toMatchObject({ cost_usd: 2 });
+  expect((await s.jobs.ofItem(i2.id)).find(j => j.step === 'research')?.state).toBe('held');
+
+  // setting 0 -> always confirms, even at $0.50
+  const i3 = await mk('d74-zero');
+  const r3 = await startDeepResearch(s, i3, 'topic', 'owner', { ceilingUsd: 0.5, confirmAboveUsd: 0 });
+  expect(r3.state).toBe('waiting');
+  expect((await s.sources.estimates('waiting')).find(e => e.id === (r3 as any).estimate)).toMatchObject({ cost_usd: 0.5 });
+
+  // marker path at $0.50 queues directly with depth: deep
+  const r4 = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'd74-marker', title: 'research deep: fast check', text: 'research deep: fast check', original: enc('m'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin, deepCeilingUsd: 0.5, deepConfirmAboveUsd: 1 });
+  expect(r4.research).toBe('queued');
+  expect(r4.estimate).toBeUndefined();
+  expect(((await s.items.internal(r4.id!))!.extra as any).research).toMatchObject({ state: 'queued', depth: 'deep' });
+
+  await s.close();
 });

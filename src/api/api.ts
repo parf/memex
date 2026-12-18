@@ -27,7 +27,8 @@ import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
 import { validateLanguages } from '../core/languages.js';
-import { requestResearch, holdDeepResearch, DECIDE_STEP } from '../research/steps.js';
+import { requestResearch, startDeepResearch, DECIDE_STEP } from '../research/steps.js';
+import { deepNeedsConfirm } from '../research/rules.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
@@ -96,6 +97,8 @@ export interface ApiDeps {
   maxOriginalBytes: number;
   /** M42: what a deep research run may spend (its estimate); the default depth's when absent */
   deepCeilingUsd?: number;
+  /** D74: deep research asks to confirm only when its estimate exceeds this (default $1; 0 = always) */
+  deepConfirmAboveUsd?: number;
   /** Query vector for search, made through the enrich executor; null = keyword only. */
   embedQuery?: EmbedQuery | null;
   /** Dry-run summary preview for M32, made through the enrich executor without storing. */
@@ -323,9 +326,14 @@ export class Api {
       case 'add': {
         const text = str(a, 'text')!;
         const category = await this.validCategory(str(a, 'category', false));
+        const research = bool(a, 'research') ?? false;
+        const deep = bool(a, 'deep') ?? false;
+        if (research && deep && p.mayResearch && (await this.d.budget.state()).left_usd <= 0) {
+          throw new Bad('denied', 'daily budget used up');
+        }
         const body = JSON.stringify({
           text, title: str(a, 'title', false), note: str(a, 'note', false),
-          research: bool(a, 'research') ?? false, deep: bool(a, 'deep') ?? false, surface,
+          research, deep, surface,
           addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name,
         });
         const r = await this.deliver('note', body, p);
@@ -1091,7 +1099,13 @@ export class Api {
       await this.d.store.items.setResearch(it.id, { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name });
       return { research: 'suggested', id: it.id };
     }
-    if (deep) return this.waiting(it.id, await holdDeepResearch(this.d.store, it, how ?? 'topic', p.name, this.d.deepCeilingUsd));
+    if (deep) {
+      if ((await this.d.budget.state()).left_usd <= 0) throw new Bad('denied', 'daily budget used up');
+      const res = await startDeepResearch(this.d.store, it, how ?? 'topic', p.name, { ceilingUsd: this.d.deepCeilingUsd, confirmAboveUsd: this.d.deepConfirmAboveUsd });
+      if (res.state === 'waiting') return this.waiting(it.id, res.estimate);
+      this.d.wake?.();
+      return { research: 'queued', id: it.id };
+    }
     await requestResearch({ store: this.d.store }, it.id, how ?? 'topic', p.name);
     this.d.wake?.();
     return { research: 'queued', id: it.id };
@@ -1133,10 +1147,12 @@ export class Api {
   private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string, deep = false) {
     const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
+    if (allowed && deep && (await this.d.budget.state()).left_usd <= 0) throw new Bad('denied', 'daily budget used up');
     const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, deep: allowed && deep, note, surface, by: p.name }), p);
     if (cat && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);   // new, or one the caller sees
     if (!research || !r.id || r.status === 'refused') return this.delivered(r);
-    if (r.status === 'stored' && allowed) return this.delivered({ ...r, research: deep ? 'after-fetch-waiting' : 'after-fetch' });
+    const waits = deep && deepNeedsConfirm(this.d.deepCeilingUsd, this.d.deepConfirmAboveUsd);
+    if (r.status === 'stored' && allowed) return this.delivered({ ...r, research: waits ? 'after-fetch-waiting' : 'after-fetch' });
     // research on a link already there: by its visibility (a capture token asks for research on a public link,
     // as desktop capture --research does), recorded whether or not the caller is told its id
     const it = r.status === 'stored' ? await this.d.store.items.internal(r.id) : await this.d.store.items.get(p, r.id);
