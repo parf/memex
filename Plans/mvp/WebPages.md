@@ -31,6 +31,7 @@ One document.
 - ✅ AI title, summary and tags; body as inert text; source, author, date, original link
 - ✅ Actions: mark read or unread, star, research this, archive, open the original
 - ✅ Related items
+- [ ] Related items as the feed's own cards (the same renderer: title, summary, source, date, tags and IDEAs, star and vote on hover, grid or list by the feed's view switch); order and count as before, no new controls (parf, 2026-12-17)
 - ✅ For a research request: its runs with state, cost and report link
 - ✅ For a report: its request, mode, cost, sources and pages that failed to open
 - ✅ Duplicates
