@@ -575,6 +575,24 @@ export class Items {
    * skips M42 research references, skips M43 flagged/replaced items, skips items already extracted
    * with the model, and skips sources with external_models off).
    */
+  /**
+   * M44: summarized, indexed items with no digest for this embedding model (the backfill's list), and how many of
+   * them already have a digest job waiting. Items whose source keeps external models off are left out.
+   */
+  async digestsMissing(model: string): Promise<{ ids: number[]; queued: number; sets: number }> {
+    const r = await this.db.query<{ id: number; queued: boolean; sets: number }>(
+      `select i.id::int id, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'digest' and j.state in ('ready','running','held')) queued,
+         (select 2 - count(distinct c.vset)::int from chunks c where c.item_id = i.id and c.model = $1 and c.vset in ('digest','digest_owner')) sets
+       from items i left join sources s on s.name = i.source
+       where i.archived_at is null and not i.held and ${indexableSql('i')}
+         and coalesce(i.route, 'content') not in ('ignore','unclear')
+         and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''
+         and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) and coalesce(s.external_models, true)
+         and (select count(distinct c.vset) from chunks c where c.item_id = i.id and c.model = $1 and c.vset in ('digest','digest_owner')) < 2
+       order by i.id`, [model]);
+    return { ids: r.rows.filter(x => !x.queued).map(x => x.id), queued: r.rows.filter(x => x.queued).length, sets: r.rows.reduce((n, x) => n + x.sets, 0) };
+  }
+
   async pagesToExtract(): Promise<{ id: number; source: string; queued: boolean }[]> {
     const r = await this.db.query<{ id: number | string; source: string; queued: boolean }>(
       `select i.id, i.source,
@@ -1134,6 +1152,19 @@ async function insertOriginal(q: Q, itemId: number, hash: string, o: NewItem['or
  * update or a plain jobs.add must never release paid work); a running job is marked to rerun, and
  * Jobs.finish sends that rerun back to held while its estimate is waiting.
  */
+/**
+ * M44: queue the digest of these items, only where one can be made (a summary, indexed, not junk or unclear): an
+ * IDEA or tag change on any other item queues nothing, and leaves no trace in the job counts.
+ */
+export async function queueDigest(q: Q, ids: number[]): Promise<number> {
+  if (!ids.length) return 0;
+  const r = await q.query<{ id: number }>(
+    `select id::int id from items i where i.id = any($1::bigint[]) and ${indexableSql('i')} and coalesce(i.route, 'content') not in ('ignore','unclear')
+       and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''`, [ids]);
+  for (const x of r.rows) await requeue(q, x.id, 'digest');
+  return r.rows.length;
+}
+
 export async function requeue(q: Q, itemId: number, step: string, priority = 0, heldBy: number | null = null): Promise<void> {
   const fresh = heldBy ? 'held' : 'ready';
   await q.query(

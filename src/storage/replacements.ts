@@ -2,6 +2,7 @@
 // One item takes the place of another: the original is archived, the replacement shows in its place,
 // links go both ways, and what people set carries over. Used by Rewrites (M38) and Reports (M39).
 import type { PGlite, Transaction } from '@electric-sql/pglite';
+import { queueDigest } from './items.js';
 
 type Q = PGlite | Transaction;
 
@@ -181,6 +182,7 @@ async function carryOver(q: Q, fromId: number, toId: number): Promise<void> {
          '{enrich,summarize}', (coalesce(extra #> '{enrich,summarize}', '{}'::jsonb)) || $2::jsonb, true), updated_at=now() where id=$1`,
       [toId, JSON.stringify(tagPatch)]);
   }
+  await queueDigest(q, [toId]);   // M44: its tags and IDEAs are the old item's now
 }
 
 // Snapshot + apply for the swap case where the source is purged before the target is inserted
@@ -249,4 +251,5 @@ export async function applyCarryOver(q: Q, toId: number, snap: CarryOverSnapshot
          '{enrich,summarize}', (coalesce(extra #> '{enrich,summarize}', '{}'::jsonb)) || $2::jsonb, true), updated_at=now() where id=$1`,
       [toId, JSON.stringify(snap.extraSumm)]);
   }
+  await queueDigest(q, [toId]);   // M44: its tags and IDEAs are the old item's now
 }

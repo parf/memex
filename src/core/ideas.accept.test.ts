@@ -12,13 +12,45 @@ import { Budget } from '../models/budget';
 import { adminPrincipal, type Principal } from '../core/model';
 import { TIME_SCOPES } from './scope';
 import type { IdeaBrief, IdeaDocument, IdeaPeriod, IdeaSuggestion } from './ideas-api';
+import type { EmbedQuery } from '../search/search';
+import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
+import { enrichSteps, runDigestJob, DIGEST_STEP } from '../enrichment/enrichers';
+import { queueDigest } from '../storage/items';
+import type { Store } from '../storage/db';
+
+// M44: a toy embedding for the digest checks: one axis for a private word, small text-derived noise beside it
+const toyVec = (t: string) => {
+  const l = t.toLowerCase();
+  let h = 2166136261;
+  const noise = Array.from({ length: 8 }, () => { for (const ch of l) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return ((h >>> 0) % 1000) / 1000 - 0.5; });
+  return [l.includes('zeppelin') ? 2 : 0, ...noise.map(x => x * 0.6)];
+};
+const toyEmbed: EmbedQuery = async q => ({ model: 'toy', vector: toyVec(q) });
+
+/** M44: run the queued digest jobs of the store with the toy embedding (both sets; nothing else is run). */
+async function buildDigests(store: Store) {
+  const sent: { topic: string; body: any }[] = [];
+  const t: JobTransport = { async send(_to, topic, body) { sent.push({ topic, body: JSON.parse(body) }); return { ok: true }; } };
+  const steps = enrichSteps({ enrichExecutor: '#e', nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: 8000, textModel: 'text', embedModel: 'toy', digestWeight: 1.2 })
+    .filter(x => x.name === DIGEST_STEP || x.name === 'link');
+  const w = new Worker(store, new Budget(store, () => 1), t, { concurrency: 4, maxAttempts: 1, baseDelaySec: 0, log: () => {} }, steps);
+  for (let i = 0; i < 8; i++) {
+    await w.tick(); await Bun.sleep(5);
+    const batch = sent.splice(0);
+    if (!batch.length) break;
+    for (const m of batch) {
+      const out = await runDigestJob({ embed: async (model, input) => ({ vectors: input.map(toyVec), cost: 0, model, messageId: 'e' }) }, m.body.payload);
+      await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: true, ...out }));
+    }
+  }
+}
 
 const db = sharedStore();
 afterAll(() => db.close());
 
 const enc = (s: string) => new TextEncoder().encode(s);
 
-async function setup() {
+async function setup(o: { digestWeight?: number; embedQuery?: EmbedQuery } = {}) {
   const store = await db.open();
   const connectors = new Connectors(store, [noteConnector, linkConnector]);
   await connectors.ensureSource('note', 'note', 'owner');
@@ -26,7 +58,7 @@ async function setup() {
   const access = new Access(store, 'owner', new LocalNames('t'));
   const api = new Api({
     store, owner: 'owner', access, connectors,
-    budget: new Budget(store, () => 1), maxOriginalBytes: 1 << 20,
+    budget: new Budget(store, () => 1), maxOriginalBytes: 1 << 20, ...o,
   });
   const owner = adminPrincipal('owner');
   const call = (p: Principal, op: string, args: Record<string, unknown> = {}) => api.call(p, op, args, 'api');
@@ -374,7 +406,8 @@ test('M36 Suggestions & Matching: whole-phrase name & other_name, no word-form/s
 // ---------------------------------------------------------------------------
 
 test('M36 Access: every other role (client, reader, capture, granted agent, bus-agent admin, other owner) sees no trace', async () => {
-  const { store, access, owner, call, ok, addItem } = await setup();
+  // M44: at a digest weight above 0, with the digests built: an IDEA's private name must not move anyone else's search
+  const { store, access, owner, call, ok, addItem } = await setup({ digestWeight: 1.2, embedQuery: toyEmbed });
 
   // Items readable by various non-owner roles
   const pubItem = await addItem('Public discussion about distributed consensus and raft.', {
@@ -408,10 +441,12 @@ test('M36 Access: every other role (client, reader, capture, granted agent, bus-
 
   const otherOwner = adminPrincipal('other-owner');
 
-  const snapshot = async (p: Principal, ops: ('feed' | 'search' | 'facets' | 'getPub' | 'getShared' | 'status')[]) => {
+  const snapshot = async (p: Principal, ops: ('feed' | 'search' | 'facets' | 'getPub' | 'getShared' | 'status' | 'similar')[]) => {
     const out: Record<string, ApiResult> = {};
     if (ops.includes('feed')) out.feed = await call(p, 'feed', {});
     if (ops.includes('search')) out.search = await call(p, 'search', { q: 'consensus' });
+    if (ops.includes('search')) out.searchPrivateName = await call(p, 'search', { q: 'zeppelin' });   // M44: a word only in an IDEA's name
+    if (ops.includes('similar')) out.similar = await call(p, 'similar', { id: pubItem });
     if (ops.includes('facets')) out.facets = await call(p, 'facets', {});
     if (ops.includes('getPub')) out.getPub = await call(p, 'get', { id: pubItem });
     if (ops.includes('getShared')) out.getShared = await call(p, 'get', { id: sharedItem });
@@ -419,15 +454,22 @@ test('M36 Access: every other role (client, reader, capture, granted agent, bus-
     return out;
   };
 
-  const roles: { label: string; p: Principal; ops: ('feed' | 'search' | 'facets' | 'getPub' | 'getShared' | 'status')[] }[] = [
-    { label: 'client(no-private)', p: cliNoPriv, ops: ['feed', 'search', 'facets', 'getPub', 'status'] },
-    { label: 'client(sees-private)', p: cliPriv, ops: ['feed', 'search', 'facets', 'getPub', 'getShared', 'status'] },
+  const roles: { label: string; p: Principal; ops: ('feed' | 'search' | 'facets' | 'getPub' | 'getShared' | 'status' | 'similar')[] }[] = [
+    { label: 'client(no-private)', p: cliNoPriv, ops: ['feed', 'search', 'facets', 'getPub', 'status', 'similar'] },
+    { label: 'client(sees-private)', p: cliPriv, ops: ['feed', 'search', 'facets', 'getPub', 'getShared', 'status', 'similar'] },
     { label: 'reader', p: reader, ops: ['feed'] },
     { label: 'capture', p: capture, ops: ['feed'] },
     { label: 'granted-agent', p: bot, ops: ['feed', 'search', 'facets', 'getShared', 'status'] },
     { label: 'bus-agent-admin', p: busAdmin, ops: ['feed', 'search', 'facets', 'getPub', 'getShared', 'status'] },
     { label: 'other-owner', p: otherOwner, ops: ['feed', 'search', 'facets', 'getPub', 'status'] },
   ];
+
+  // M44: every summarized item has its digests before the IDEAs exist
+  await queueDigest(store.db, [pubItem, sharedItem, privItem]);
+  await buildDigests(store);
+  expect((await store.db.query<{ n: number }>(`select count(*)::int n from chunks where vset like 'digest%'`)).rows[0].n).toBeGreaterThanOrEqual(4);
+  const ownerZeppelin = async () => ((await ok<{ id: number }[]>(owner, 'search', { q: 'zeppelin' })) ?? []).map(h => h.id);
+  expect(await ownerZeppelin()).not.toContain(pubItem);
 
   const before = new Map<string, Record<string, ApiResult>>();
   for (const r of roles) before.set(r.label, await snapshot(r.p, r.ops));
@@ -438,6 +480,10 @@ test('M36 Access: every other role (client, reader, capture, granted agent, bus-
   })).idea;
   await ok(owner, 'idea', { action: 'add-item', id: idea.id, item: sharedItem });
   await ok(owner, 'idea', { action: 'add-item', id: idea.id, item: privItem });
+  // M44: an IDEA whose name has a word found nowhere else; the owner's digests are made again with it
+  await ok(owner, 'idea', { action: 'create', name: 'zeppelin vault', item: pubItem, quote: 'distributed consensus' });
+  await buildDigests(store);
+  expect(await ownerZeppelin()).toContain(pubItem);                              // the owner's own search finds it by the name
 
   // Compare every role's answers AFTER vs BEFORE: must be identical (no `ideas` field, no `idea_suggestions`, no trace)
   for (const r of roles) {
