@@ -93,6 +93,19 @@ test('triage: label maps to a route, category stored; a research label only sugg
   await s.close();
 });
 
+test('triage at send time: a source switched off after arrival sends nothing and routes the item to content', async () => {
+  const { s, t, w } = await setup();
+  await s.sources.ensure({ name: 'notes2', connector: 'note', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: true, enrichers: null, priority: 0 });
+  const a = await ingest(s, { kind: 'note', source: 'notes2', sourceKey: 'a', title: 'look into widgets', text: 'look into widgets', original: enc('a') }, { ...note, name: 'notes2' }, { maxOriginalBytes: 1e6 });
+  await s.sources.update('notes2', { external_models: false });
+  await w.tick(); await Bun.sleep(30);
+  expect(t.sent.filter(m => m.body.step === 'triage').length).toBe(0);
+  const it = await s.items.get(admin, a.id!);
+  expect(it?.route).toBe('content');
+  expect((await s.jobs.ofItem(a.id!)).find(j => j.step === 'triage')).toMatchObject({ state: 'done' });
+  await s.close();
+});
+
 test('triage: a label outside the configured set is rejected, retried, then parked', async () => {
   const { s, t, w } = await setup();
   await ingest(s, { kind: 'note', source: 'note', sourceKey: 'b', title: 'x', text: 'x', original: enc('b') }, note, { maxOriginalBytes: 1e6 });
@@ -470,7 +483,7 @@ test('M9.1: Jev failure retried and parked, and the item is not lost (still read
   const { s, t, w } = await setup();
   const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'jev-fail', title: 'Kombucha fermentation', text: 'scoby starter notes', original: enc('scoby') }, note, { maxOriginalBytes: 1e6 });
   for (let i = 0; i < 4; i++) {
-    await w.tick();
+    await w.tick(); await Bun.sleep(10); // the build reads the source row first, so the send lands after tick returns
     const m = t.sent.shift();
     if (m) await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: false, error: 'model unavailable' }));
   }
