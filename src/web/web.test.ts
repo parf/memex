@@ -3393,3 +3393,90 @@ test('item page Related renders feed cards with same structure, order, view swit
 
   await core.close();
 });
+
+test('filter-chips: search word, source (titled), category, and URL filters each show a removable chip keeping others, with one Clear', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  await core.connectors.ensureSource('wiki_custom', 'folder', 'owner', { filescan_agent: '#filescan/w@t', root: 'wiki', title: 'My Wiki' });
+  await core.store.items.store({
+    kind: 'page', source: 'wiki_custom', sourceKey: 'fc-1', contentHash: 'h-fc-1',
+    title: 'Orca notes', body: 'Orca search benchmark notes.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: { enrich: { categorize: { category: 'tech' }, summarize: { title: 'Orca notes', summary: 'Orca search benchmark notes.', tags: ['open-source'] } } },
+    original: { bytes: new TextEncoder().encode('orca'), truncated: false },
+  });
+
+  // 1. Default feed: no Filters line, no filter chips
+  const defHtml = await (await req('/', { headers: cookie })).text();
+  expect(defHtml).not.toContain('data-mmx-active-filters');
+  expect(defHtml).not.toContain('data-mmx-filter-chip');
+
+  // 2. Combined filters: q + source (with custom title) + category + tag -> each chip present; each × drops only itself; Clear drops all
+  const comboHtml = await (await req('/?q=orca&source=wiki_custom&category=tech&tag=open-source&view=list', { headers: cookie })).text();
+  expect(comboHtml).toContain('data-mmx-active-filters');
+  expect(comboHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  const chipHref = (html: string, key: string) => {
+    const m = html.match(new RegExp(`<a href="([^"]+)"[^>]*data-mmx-filter-chip="${key}"`));
+    expect(m, `missing chip ${key}`).toBeTruthy();
+    return m![1].replace(/&amp;/g, '&');
+  };
+
+  expect(comboHtml).toContain('“orca”');
+  expect(comboHtml).toContain('source: My Wiki');
+  expect(comboHtml).toContain('category: tech');
+  expect(comboHtml).toContain('#open-source');
+
+  const withoutQ = new URL(`http://localhost${chipHref(comboHtml, 'q')}`);
+  expect(withoutQ.searchParams.get('q')).toBeNull();
+  expect(withoutQ.searchParams.get('source')).toBe('wiki_custom');
+  expect(withoutQ.searchParams.get('category')).toBe('tech');
+  expect(withoutQ.searchParams.getAll('tag')).toEqual(['open-source']);
+
+  const withoutSrc = new URL(`http://localhost${chipHref(comboHtml, 'source')}`);
+  expect(withoutSrc.searchParams.get('source')).toBeNull();
+  expect(withoutSrc.searchParams.get('q')).toBe('orca');
+  expect(withoutSrc.searchParams.get('category')).toBe('tech');
+  expect(withoutSrc.searchParams.getAll('tag')).toEqual(['open-source']);
+
+  const withoutCat = new URL(`http://localhost${chipHref(comboHtml, 'category')}`);
+  expect(withoutCat.searchParams.get('category')).toBeNull();
+  expect(withoutCat.searchParams.get('q')).toBe('orca');
+  expect(withoutCat.searchParams.get('source')).toBe('wiki_custom');
+  expect(withoutCat.searchParams.getAll('tag')).toEqual(['open-source']);
+
+  // Clear removes all filters while keeping view=list
+  const clearMatch = comboHtml.match(/<a href="([^"]+)" class="btn btn-outline-secondary btn-sm memex-icon-btn">[^]*?Clear<\/a>/);
+  expect(clearMatch).toBeTruthy();
+  const clearUrl = new URL(`http://localhost${clearMatch![1].replace(/&amp;/g, '&')}`);
+  expect(clearUrl.searchParams.get('q')).toBeNull();
+  expect(clearUrl.searchParams.get('source')).toBeNull();
+  expect(clearUrl.searchParams.get('category')).toBeNull();
+  expect(clearUrl.searchParams.getAll('tag')).toEqual([]);
+  expect(clearUrl.searchParams.get('view')).toBe('list');
+
+  // 3. Single filter shows ONLY its own chip (no unrelated chips)
+  const qOnly = await (await req('/?q=orca', { headers: cookie })).text();
+  expect(qOnly).toContain('data-mmx-filter-chip="q"');
+  expect(qOnly).not.toContain('data-mmx-filter-chip="source"');
+  expect(qOnly).not.toContain('data-mmx-filter-chip="category"');
+
+  // 4. Other URL filters (uncategorized, kind, route, read, starred, archived) each get a chip so "Filters: Clear" never stands alone
+  const otherHtml = await (await req('/?category=__uncategorized__&kind=page&route=content&read=false&starred=true&archived=true', { headers: cookie })).text();
+  expect(otherHtml).toContain('category: Uncategorized');
+  expect(otherHtml).toContain('kind: Web page');
+  expect(otherHtml).toContain('route: content');
+  expect(otherHtml).toContain('data-mmx-filter-chip="read"');
+  expect(otherHtml).toContain('unread');
+  expect(otherHtml).toContain('data-mmx-filter-chip="starred"');
+  expect(otherHtml).toContain('data-mmx-filter-chip="archived"');
+  expect(otherHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  await core.close();
+});
