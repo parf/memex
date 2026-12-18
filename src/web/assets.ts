@@ -1039,6 +1039,101 @@ header.navbar .mmx-tip[data-tip]::after,
   gap: 0.375rem;
   flex: none;
 }
+.mmx-chat-layout {
+  display: flex;
+  gap: 1.5rem;
+  align-items: flex-start;
+}
+.mmx-chat-layout > .mmx-chat-main {
+  flex: 1;
+  min-width: 0;
+}
+.mmx-chat-panel {
+  width: 400px;
+  flex: none;
+  position: sticky;
+  top: 1rem;
+  max-height: calc(100vh - 2rem);
+  display: flex;
+  flex-direction: column;
+}
+.mmx-chat-panel[hidden] { display: none; }
+.mmx-chat-history {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.75rem;
+  min-height: 0;
+}
+.mmx-chat-turn {
+  margin-bottom: 0.75rem;
+}
+.mmx-chat-turn-user {
+  text-align: right;
+}
+.mmx-chat-turn-user .mmx-chat-bubble {
+  background: var(--tblr-primary-lt);
+  display: inline-block;
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  max-width: 90%;
+}
+.mmx-chat-turn-assistant .mmx-chat-bubble {
+  padding: 0.5rem 0;
+  max-width: 100%;
+}
+.mmx-chat-turn-assistant .mmx-chat-bubble .memex-md {
+  font-size: 0.875rem;
+}
+.mmx-chat-cost {
+  font-size: 0.75rem;
+  color: var(--tblr-secondary);
+  margin-top: 0.25rem;
+}
+.mmx-chat-actions {
+  display: flex;
+  gap: 0.375rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--tblr-border-color);
+}
+.mmx-chat-input-row {
+  display: flex;
+  gap: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--tblr-border-color);
+}
+.mmx-chat-input-row textarea {
+  flex: 1;
+  resize: none;
+  min-height: 2.25rem;
+  max-height: 6rem;
+  font-size: 0.875rem;
+}
+
+
+.mmx-chat-refused {
+  padding: 0.5rem 0.75rem;
+  color: var(--tblr-secondary);
+  font-size: 0.8125rem;
+}
+.mmx-chat-related a {
+  display: block;
+  padding: 0.125rem 0;
+}
+.mmx-chat-turn-actions {
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+}
+@media (max-width: 991.98px) {
+  .mmx-chat-layout { flex-direction: column; }
+  .mmx-chat-panel {
+    width: 100%;
+    position: static;
+    max-height: none;
+  }
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
@@ -2050,16 +2145,12 @@ const WEBMCP_JS = `(function () {
     {
       name: 'ask',
       naturalLanguageProperties: {
-        description: 'Ask a question answered from the user\\'s saved items. First call with question returns an estimate and pending ID; the user must click Confirm in the memex page. Call again with pending to check status (waiting, confirmed with answer, cancelled, expired). Paid.',
-        inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'The question to answer' }, pending: { type: 'string', description: 'Pending ID from the first call to check status or get the answer' } } },
+        description: 'Ask a question answered from the user\\'s saved items. Paid.',
+        inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'The question to answer' } }, required: ['question'] },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
-        if (input && input.pending) return pendingStatus('ask', input.pending).then(function (r) {
-          return r.ok ? r : err(r);
-        });
         return api('ask', { question: input.question }).then(function (r) {
-          if (r.ok && r.state === 'confirm-in-page') notifyPending();
           return r.ok ? r : err(r);
         });
       }
@@ -2067,8 +2158,8 @@ const WEBMCP_JS = `(function () {
     {
       name: 'research',
       naturalLanguageProperties: {
-        description: 'Start research on an item. First call with id returns a pending ID; the user must click Confirm in the memex page. Call again with pending to check status (waiting, confirmed, cancelled, expired). Paid.',
-        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, deep: { type: 'boolean', description: 'Deep research (higher cost)' }, pending: { type: 'string', description: 'Pending ID from the first call to check status' } } },
+        description: 'Start research on an item. Standard research runs directly. Deep research may require confirmation in the memex page; call again with pending to check status.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, deep: { type: 'boolean', description: 'Deep research (higher cost)' }, pending: { type: 'string', description: 'Pending ID from deep research to check status' } } },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
@@ -2084,16 +2175,28 @@ const WEBMCP_JS = `(function () {
     {
       name: 'rewrite',
       naturalLanguageProperties: {
-        description: 'Rewrite an item into clean readable text. First call with id returns a cost estimate and pending ID; the user must click Confirm in the memex page. Call again with pending to check status (waiting, confirmed, cancelled, expired). Paid.',
-        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, pending: { type: 'string', description: 'Pending ID from the first call to check status' } } },
+        description: 'Rewrite an item into clean readable text. Paid.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' } }, required: ['id'] },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
-        if (input && input.pending) return pendingStatus('rewrite', input.pending).then(function (r) {
+        return api('rewrite', { id: input.id }).then(function (r) {
           return r.ok ? r : err(r);
         });
-        return api('rewrite', { id: input.id }).then(function (r) {
-          if (r.ok && r.state === 'confirm-in-page') notifyPending();
+      }
+    },
+    {
+      name: 'chat_item',
+      naturalLanguageProperties: {
+        description: 'Send a message or action to an item\\'s document chat. Paid.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, text: { type: 'string', description: 'Free-text message' }, action: { type: 'string', description: 'One-click action: summarize, related, tasks, reply, wiki' } } },
+        annotations: { consequentialHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        var args = { id: input.id };
+        if (input.text) args.text = input.text;
+        if (input.action) args.action = input.action;
+        return api('chatitem', args).then(function (r) {
           return r.ok ? r : err(r);
         });
       }
@@ -2111,6 +2214,197 @@ const WEBMCP_JS = `(function () {
       }
     }
   }
+})();
+`;
+
+const CHAT_PANEL_JS = `(function () {
+  var panel = document.getElementById('mmx-chat-panel');
+  if (!panel) return;
+  var itemId = Number(panel.getAttribute('data-item-id'));
+  if (!itemId) return;
+  var toggleBtn = document.querySelector('[data-mmx-chat-toggle]');
+  var history = panel.querySelector('[data-mmx-chat-history]');
+  var input = panel.querySelector('[data-mmx-chat-input]');
+  var sendBtn = panel.querySelector('[data-mmx-chat-send]');
+  var clearBtn = panel.querySelector('[data-mmx-chat-clear]');
+  var actionsRow = panel.querySelector('[data-mmx-chat-actions]');
+  var loading = false;
+
+  function post(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      credentials: 'same-origin',
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    }).then(function (r) { return r.json(); });
+  }
+
+  function renderTurn(t) {
+    var div = document.createElement('div');
+    div.className = 'mmx-chat-turn mmx-chat-turn-' + (t.role === 'user' ? 'user' : 'assistant');
+    div.setAttribute('data-turn-id', String(t.id));
+    var bubble = document.createElement('div');
+    bubble.className = 'mmx-chat-bubble';
+    if (t.role === 'user') {
+      bubble.textContent = t.text || (t.action ? actionLabel(t.action) : '');
+    } else {
+      if (t.html) {
+        var md = document.createElement('div');
+        md.className = 'memex-md';
+        md.innerHTML = t.html;
+        bubble.appendChild(md);
+      } else {
+        bubble.textContent = t.text || '';
+      }
+      if (t.items && t.items.length) {
+        var links = document.createElement('div');
+        links.className = 'mmx-chat-related mt-2';
+        for (var i = 0; i < t.items.length; i++) {
+          var a = document.createElement('a');
+          a.href = '/item/' + t.items[i].id;
+          a.textContent = t.items[i].title || ('#' + t.items[i].id);
+          links.appendChild(a);
+        }
+        bubble.appendChild(links);
+      }
+      if (t.cost_usd && t.cost_usd > 0) {
+        var cost = document.createElement('div');
+        cost.className = 'mmx-chat-cost';
+        cost.textContent = '$' + Number(t.cost_usd).toFixed(4);
+        bubble.appendChild(cost);
+      }
+      var acts = document.createElement('div');
+      acts.className = 'mmx-chat-turn-actions';
+      var saveBtn = document.createElement('button');
+      saveBtn.className = 'btn btn-sm btn-outline-secondary';
+      saveBtn.textContent = 'Save as note';
+      saveBtn.addEventListener('click', function () { saveTurn(t.id); });
+      acts.appendChild(saveBtn);
+      bubble.appendChild(acts);
+    }
+    div.appendChild(bubble);
+    return div;
+  }
+
+  function actionLabel(a) {
+    var labels = { summarize: 'Summarize', related: 'Find related', tasks: 'Extract tasks', reply: 'Draft a reply', wiki: 'Draft for wiki' };
+    return labels[a] || a;
+  }
+
+  function scrollBottom() {
+    if (history) history.scrollTop = history.scrollHeight;
+  }
+
+  function showRefused(reason) {
+    var messages = {
+      external_models_off: "This source doesn't allow external models.",
+      not_trusted: 'This item is not trusted for model use.',
+      held: 'This item is held back by the secret scan.',
+      budget_used_up: 'Daily budget used up.'
+    };
+    var div = document.createElement('div');
+    div.className = 'mmx-chat-refused';
+    div.textContent = messages[reason] || reason;
+    if (history) history.appendChild(div);
+    scrollBottom();
+  }
+
+  function setLoading(v) {
+    loading = v;
+    if (sendBtn) sendBtn.disabled = v;
+    if (input) input.disabled = v;
+    var btns = actionsRow ? actionsRow.querySelectorAll('button') : [];
+    for (var i = 0; i < btns.length; i++) btns[i].disabled = v;
+  }
+
+  function sendMessage(text, action) {
+    if (loading) return;
+    var body = {};
+    if (text) body.text = text;
+    if (action) body.action = action;
+    if (text && !action) {
+      if (history) history.appendChild(renderTurn({ id: 0, role: 'user', text: text }));
+      scrollBottom();
+    }
+    if (input) input.value = '';
+    setLoading(true);
+    post('/api/items/' + itemId + '/chat', body).then(function (r) {
+      setLoading(false);
+      if (!r.ok) { showRefused(r.error || r.message || 'error'); return; }
+      var d = r.data;
+      if (d.refused) { showRefused(d.refused); return; }
+      if (d.user_turn && history) history.appendChild(renderTurn(d.user_turn));
+      if (d.turn && history) history.appendChild(renderTurn(d.turn));
+      scrollBottom();
+    }).catch(function () { setLoading(false); });
+  }
+
+  function loadHistory() {
+    fetch('/api/items/' + itemId + '/chat', {
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (!r.ok || !r.data || !r.data.turns) return;
+      if (history) history.innerHTML = '';
+      for (var i = 0; i < r.data.turns.length; i++) {
+        if (history) history.appendChild(renderTurn(r.data.turns[i]));
+      }
+      scrollBottom();
+    });
+  }
+
+  function clearHistory() {
+    fetch('/api/items/' + itemId + '/chat', {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    }).then(function (r) { return r.json(); }).then(function (r) {
+      if (r.ok && history) history.innerHTML = '';
+    });
+  }
+
+  function saveTurn(turnId) {
+    post('/api/items/' + itemId + '/chat/' + turnId + '/save', {}).then(function (r) {
+      if (r.ok && r.data && r.data.note_id) {
+        var el = history ? history.querySelector('[data-turn-id="' + turnId + '"]') : null;
+        if (el) {
+          var acts = el.querySelector('.mmx-chat-turn-actions');
+          if (acts) acts.innerHTML = '<a href="/item/' + r.data.note_id + '" class="btn btn-sm btn-outline-secondary">Saved as #' + r.data.note_id + '</a>';
+        }
+      }
+    });
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', function () {
+      var wasHidden = panel.hidden;
+      panel.hidden = !wasHidden;
+      if (wasHidden) loadHistory();
+    });
+  }
+
+  if (sendBtn && input) {
+    sendBtn.addEventListener('click', function () {
+      var text = input.value.trim();
+      if (text) sendMessage(text, null);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        var text = input.value.trim();
+        if (text) sendMessage(text, null);
+      }
+    });
+  }
+
+  if (actionsRow) {
+    actionsRow.addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-chat-action]');
+      if (btn) sendMessage(null, btn.getAttribute('data-chat-action'));
+    });
+  }
+
+  if (clearBtn) clearBtn.addEventListener('click', clearHistory);
 })();
 `;
 
@@ -2146,6 +2440,10 @@ const ASSETS: Record<string, AssetSpec> = {
   'webmcp.js': {
     contentType: 'application/javascript; charset=utf-8',
     body: () => WEBMCP_JS,
+  },
+  'chat-panel.js': {
+    contentType: 'application/javascript; charset=utf-8',
+    body: () => CHAT_PANEL_JS,
   },
 };
 
