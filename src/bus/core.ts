@@ -111,7 +111,8 @@ export class Core {
       ...enrichSteps({ enrichExecutor: s.enrich, nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: s.maxModelChars, textModel: s.textModel, embedModel: s.embedModel }),
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
-        depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage }),
+        depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
+        leftUsd: async () => (await this.budget.state()).left_usd }),   // M43, D68
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
@@ -702,7 +703,8 @@ export class Core {
   /** A schedule firing (Ops.md). */
   async schedule(name: string): Promise<void> {
     try {
-      if (name === 'ask') { const n = await this.askUnclear(); if (n) this.log(`asked about ${n} unclear items`); return; }
+      // M43, D68: memex no longer asks "What is it?": what triage cannot place goes to the research planner
+      if (name === 'ask') return;
       if (name === 'digest') { await this.digest(); return; }
       if (name === 'filescan-status') { await this.watchFolders(); return; }
       if (name === 'junk-purge') { const n = await this.purgeJunk(this.s.junkDays); if (n) this.log(`junk purged: ${n}`); return; }

@@ -54,6 +54,9 @@ function agentCommand(parts: string[]): Command {
   return { op: 'agent', args };
 }
 
+/** M43: one word after "research" that reads as a command someone expected (item 479, "research list"), not a topic. */
+const RESEARCH_NOT_TOPICS = new Set(['list', 'ls', 'runs', 'status', 'show', 'help', 'stop', 'cancel', 'dismiss', 'retry', 'history', 'queue']);
+
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
   const text = body.trim();
@@ -83,9 +86,12 @@ export function parseCommand(body: string): Command {
       const deepWord = /^deep\s*:\s*/i.test(rest);
       const deep = deepWord || parts.includes('--deep');
       const ps = deepWord ? rest.replace(/^deep\s*:\s*/i, '').split(/\s+/).filter(Boolean) : parts.filter(p => p !== '--deep');
-      const r = ps.join(' ').trim();
+      let r = ps.join(' ').trim();
       const d = deep ? { deep: true } : {};
       if (!r) throw new Error('usage: research [--deep] <id|url|topic>');
+      // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
+      if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: research "${r}"`);
+      if (/^(["'«“]).+(["'»”])$/u.test(r)) r = r.slice(1, -1).trim();
       if (/^\d+$/.test(r)) return { op: 'research', args: { id: Number(r), ...d } };
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };

@@ -414,7 +414,7 @@ test('triage uses updated stored categories immediately and preserves a person-s
   await s.close();
 });
 
-test('M24 triage: confidence below unclear_below routes the item to unclear', async () => {
+test('M24 → D68 triage: confidence below unclear_below never routes unclear; the research planner decides', async () => {
   const { s, t, w } = await setup();
   const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'unc-1', title: 'ambiguous line', text: 'ambiguous line', original: enc('u') }, note, { maxOriginalBytes: 1e6 });
   const base = makeDoors({ route: 'note', category: 'ai' }).doors;
@@ -426,8 +426,9 @@ test('M24 triage: confidence below unclear_below routes the item to unclear', as
   };
   await run(s, w, t, lowConf);
   const it = await s.items.get(admin, a.id!);
-  expect(it?.route).toBe('unclear');
-  expect((it?.extra as any)?.route?.label).toBe('note');
+  expect(it?.route).not.toBe('unclear');
+  expect((it?.extra as any)?.route).toMatchObject({ label: 'note', unsure: true });
+  expect((await s.jobs.ofItem(a.id!)).map(j => j.step)).toContain('decide');
   await s.close();
 });
 

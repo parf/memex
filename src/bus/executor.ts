@@ -5,7 +5,7 @@ import { pageText, cleanMarkdown } from '../connectors/pagetext.js';
 import type { Bus } from 'ai-agent-bus-sdk';
 import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
-import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
+import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, runDecide, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
@@ -20,7 +20,7 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize', 'categorize_pack'],
   enrich: ['enrich', 'idea-topics', 'idea-check', 'rewrite'],
-  research: ['research', 'fetch', 'refetch'],
+  research: ['research', 'fetch', 'refetch', 'decide'],
 };
 
 const HELP: Record<ExecutorRole, string> = {
@@ -108,6 +108,7 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
     case 'categorize_pack': return runCategorizePack(d, p);
     case 'fetch': case 'refetch': return runFetch(d, p);
     case 'research': return runResearch(d, p);
+    case 'decide': return runDecide(d, p);   // M43, D68
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
     case 'idea-topics': case 'idea-check': { const r = await ideaChat(d, step, p); return { result: { text: r.text }, usage: r.usage }; }
     case 'rewrite': return runRewrite(d, p);

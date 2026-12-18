@@ -16,7 +16,7 @@ import { cliRequest, format as cliText } from '../cli/cli';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
 import { enrichSteps } from '../enrichment/enrichers';
 import { researchSteps } from '../research/steps';
-import { runTriage, type ResearchDoors } from '../research/work';
+import { runTriage, runDecide, type ResearchDoors } from '../research/work';
 import { searchWithReason, feed, similar, related } from '../search/search';
 import { DEFAULT_DEPTHS } from '../research/rules';
 import { INDEX_ESTIMATE_SOURCE, REQUEST_NOT_DOCUMENT } from './noindex';
@@ -45,6 +45,12 @@ function worker(s: Store, t: Loop) {
   return new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [...enrichSteps(ENRICH), ...researchSteps(RS)]);
 }
 
+const decideDoors = (text: string): ResearchDoors => ({
+  async decide() { throw new Error('no decide'); },
+  async chat(model) { return { text, citations: [], cost: 0.001, model, messageId: 'c' }; },
+  async fetch() { throw new Error('no fetch'); },
+});
+
 const triageDoors = (route: string, p = 0.9): ResearchDoors => ({
   async decide(model) { return { answers: { route: { choice: route, probabilities: { [route]: p } }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'd' }; },
   async chat() { throw new Error('no chat'); },
@@ -52,13 +58,15 @@ const triageDoors = (route: string, p = 0.9): ResearchDoors => ({
 });
 
 /** One pass: what the worker sent is answered by triage or by a fake enrich executor (summary + one chunk). */
-async function pass(s: Store, w: Worker, t: Loop, route = 'note') {
+async function pass(s: Store, w: Worker, t: Loop, route = 'note', o: { p?: number; decide?: string; stop?: string[] } = {}) {
   for (let i = 0; i < 6; i++) {
     await w.tick(); await Bun.sleep(5);
     const batch = t.sent.splice(0);
     if (!batch.length) break;
     for (const m of batch) {
-      const out = m.body.step === 'triage' ? await runTriage(triageDoors(route), m.body.payload)
+      if (o.stop?.includes(m.body.step)) { t.sent.push(m); continue; }
+      const out = m.body.step === 'triage' ? await runTriage(triageDoors(route, o.p ?? 0.9), m.body.payload)
+        : m.body.step === 'decide' ? await runDecide(decideDoors(o.decide ?? '{"as":"document","why":"x"}'), m.body.payload)
         : { result: { summary: { title: 'AI title', summary: 'An AI summary.', tags: ['t1'] }, text_model: 'text', embed_model: MODEL, chunks: [{ ord: 0, text: 'chunk', vector: vec(0.5) }] }, usage: [] };
       await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: true, ...out }));
     }
@@ -148,14 +156,13 @@ test('free check: a chat follow-up joined onto junk makes it something to triage
 
 test('done when: an unclear item has no chunks rows; it keeps its words; deciding content holds enrich behind an estimate', async () => {
   const { store: s2, api: api2 } = await apiSetup();
-  const t2 = new Loop();
-  const w2 = new Worker(s2, new Budget(s2, () => 1), t2, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, [...enrichSteps(ENRICH), ...researchSteps({ ...RS, unclearBelow: 0.95 })]);
-  const u = await add(s2, 'u2', 'something about the thing we said');
-  await pass(s2, w2, t2, 'note');                                           // probability 0.9 < 0.95: unclear
+  const u = await add(s2, 'u2', 'something about the thing we said', { route: 'content' } as any);
+  await s2.db.query(`update jobs set state='done' where item_id=$1`, [u.id!]);
+  // Unclear only by a person's hand (D68)
+  expect(await api2.call(admin, 'route', { id: u.id!, route: 'unclear' })).toMatchObject({ ok: true, data: { route: 'unclear' } });
   const it = (await s2.items.internal(u.id!))!;
-  expect(it.route).toBe('unclear');
   expect(it.noindex).toBeNull();                                            // not flagged: found by its words
-  expect(await stepsOf(s2, u.id!)).not.toContain('enrich');
+  expect((await s2.jobs.ofItem(u.id!)).filter(j => j.step === 'enrich' && j.state !== 'done')).toEqual([]);
   expect(await chunkRows(s2, u.id!)).toBe(0);
   expect((await s2.items.searchText(admin, 'thing')).map(x => x.id)).toContain(u.id!);
   expect((await s2.items.folder(admin, 'unclear')).map(x => x.id)).toEqual([u.id!]);
@@ -321,6 +328,13 @@ test('noindex and index: the item\'s owner or an admin; a client that does not o
 });
 
 test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes); the CLI says what happened', () => {
+  // item 479: "mmx research list" is refused, not stored as the note "list"; the word in quotes is researched
+  expect(() => parseCommand('research list')).toThrow('research list is not a command');
+  expect(() => cliRequest(['research', 'list'])).toThrow('to research the word itself: research "list"');
+  expect(() => cliRequest(['r', 'status'])).toThrow('research status is not a command');
+  expect(parseCommand('research "list"')).toEqual({ op: 'add', args: { text: 'list', research: true } });
+  expect(parseCommand('research Orca')).toEqual({ op: 'add', args: { text: 'Orca', research: true } });
+  expect(parseCommand('research list of terminals')).toEqual({ op: 'add', args: { text: 'list of terminals', research: true } });
   expect(parseCommand('noindex 12')).toEqual({ op: 'noindex', args: { id: 12 } });
   expect(parseCommand('index 12')).toEqual({ op: 'index', args: { id: 12 } });
   expect(() => parseCommand('noindex')).toThrow('usage: noindex <id>');
@@ -384,5 +398,87 @@ test('done when: the one-time pass shows the counts first, applies in batches, k
   // a dry run is not audited, a run is
   const acts = (await s.db.query<{ op: string }>(`select op from audit where op='noindexpass'`)).rows;
   expect(acts.length).toBe(1);
+  await s.close();
+});
+
+// ---- D68: what triage cannot place goes to the research planner ----
+
+const mail: SourcePolicy = { name: 'mail', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
+async function decideSetup(o: { left?: number } = {}) {
+  const s = await db.open();
+  await s.sources.ensure({ name: 'note', connector: 'note', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: true, enrichers: null, priority: 0 });
+  await s.sources.ensure({ name: 'mail', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
+  const t = new Loop();
+  const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} },
+    [...enrichSteps(ENRICH), ...researchSteps({ ...RS, leftUsd: async () => o.left ?? 1 })]);
+  return { s, t, w };
+}
+const decided = async (s: Store, id: number) => ((await s.items.internal(id))!.extra as any).decided;
+
+test('D68: an owner note triage is unsure of (0.58) goes to the planner: a request, the request flag and one standard run', async () => {
+  const { s, t, w } = await decideSetup();
+  const r = await add(s, 'o1', 'Orca the new terminal thing');
+  await pass(s, w, t, 'note', { p: 0.58, decide: '{"as":"request","why":"a name to look up"}', stop: ['research'] });
+  const it = (await s.items.internal(r.id!))!;
+  expect(it.route).toBeNull();                                              // never unclear
+  expect(it.noindex).toBe('request');
+  expect(await decided(s, r.id!)).toMatchObject({ as: 'request', model: DEFAULT_DEPTHS.standard.planModel, instruction: 'research-decide@1' });
+  expect((it.extra as any).research).toMatchObject({ state: 'running', depth: 'standard', how: 'decided' });   // sent, its answer held back here
+  expect(t.sent.filter(m => m.body.step === 'research').length).toBe(1);   // one run sent
+  expect(await stepsOf(s, r.id!)).not.toContain('enrich');
+  const usage = (await s.db.query<{ purpose: string; model: string }>(`select purpose, model from usage where item_id=$1 order by id`, [r.id!])).rows;
+  expect(usage.map(u => u.purpose)).toEqual(['triage', 'research-decide']);
+  await s.close();
+});
+
+test('D68: a mail triage is unsure of goes to the planner; a document is content, enriched; junk is flagged', async () => {
+  const { s, t, w } = await decideSetup();
+  const m = await ingest(s, { kind: 'mail', source: 'mail', sourceKey: 'm1', title: 'Re: the thing', text: 'as said before, the thing', original: enc('m1') }, mail, opts);
+  await pass(s, w, t, 'note', { p: 0.58, decide: '```json\n{"as":"document","why":"a message with content"}\n```' });
+  expect((await s.items.internal(m.id!))!).toMatchObject({ route: 'content', noindex: null });
+  expect(await decided(s, m.id!)).toMatchObject({ as: 'document' });
+  expect(await chunkRows(s, m.id!)).toBe(1);                               // enriched as a document
+  const j = await add(s, 'j1', 'asdf qwer zxcv');
+  await pass(s, w, t, 'note', { p: 0.4, decide: '{"as":"junk","why":"keyboard mash"}' });
+  expect((await s.items.internal(j.id!))!).toMatchObject({ route: 'ignore', noindex: 'junk' });
+  expect(await chunkRows(s, j.id!)).toBe(0);
+  // a request where research is not allowed (mail does not accept research): a document with the suggestion
+  const q = await ingest(s, { kind: 'mail', source: 'mail', sourceKey: 'm2', title: 'Orca?', text: 'Orca terminal?', original: enc('m2') }, mail, opts);
+  await pass(s, w, t, 'note', { p: 0.5, decide: '{"as":"request","why":"x"}' });
+  expect((await s.items.internal(q.id!))!).toMatchObject({ route: 'content', noindex: null });
+  expect(((await s.items.internal(q.id!))!.extra as any).research).toMatchObject({ state: 'suggested' });
+  expect(await stepsOf(s, q.id!)).not.toContain('research');
+  await s.close();
+});
+
+test('D68: a broken answer is content with no run; a source switched off after arrival sends no decide call', async () => {
+  const { s, t, w } = await decideSetup();
+  const b = await add(s, 'b1', 'hmm about that one thing');
+  await pass(s, w, t, 'note', { p: 0.5, decide: 'I think it is probably a document' });
+  expect((await s.items.internal(b.id!))!).toMatchObject({ route: 'content', noindex: null });
+  expect(await decided(s, b.id!)).toMatchObject({ as: 'document', fallback: 'answer not understood' });
+  expect(await stepsOf(s, b.id!)).not.toContain('research');
+  expect((await s.jobs.ofItem(b.id!)).filter(j => j.step === 'decide').map(j => j.state)).toEqual(['done']);   // no retry loop
+  // switched off between triage and decide
+  const o = await add(s, 'b2', 'another unsure few words');
+  await pass(s, w, t, 'note', { p: 0.5, stop: ['decide'] });
+  await s.sources.update('note', { external_models: false });
+  t.sent.length = 0;
+  await s.db.query(`update jobs set state='ready', lease_until=null where item_id=$1 and step='decide'`, [o.id!]);
+  await w.tick(); await Bun.sleep(10);
+  expect(t.sent.filter(m => m.body.step === 'decide')).toEqual([]);
+  expect((await s.items.internal(o.id!))!.route).toBe('content');
+  await s.close();
+});
+
+test('D68: a request found on a short day waits behind an estimate of the standard ceiling', async () => {
+  const { s, t, w } = await decideSetup({ left: 0.01 });
+  const r = await add(s, 'sd', 'Orca the new terminal thing');
+  await pass(s, w, t, 'note', { p: 0.5, decide: '{"as":"request","why":"x"}' });
+  const it = (await s.items.internal(r.id!))!;
+  expect(it.noindex).toBe('request');
+  expect((it.extra as any).research).toMatchObject({ state: 'waiting', depth: 'standard' });
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'research')).toMatchObject({ state: 'held' });
+  expect(t.sent.filter(m => m.body.step === 'research')).toEqual([]);
   await s.close();
 });

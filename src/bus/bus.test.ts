@@ -280,6 +280,10 @@ test('folders and asking: Unclear is asked about in the chat, a reply decides; J
   const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
   const a = await add('installed on box seven'), b = await add('green tea keeps well'), c = await add('another odd line');
   for (const id of [a, b, c]) await core.store.items.setRoute(id, 'unclear', { label: 'note' });
+  // M43, D68: the scheduled ask round is off: memex never sends "What is it?" by itself
+  const before = f.sent.length;
+  await core.schedule('ask');
+  expect(f.sent.length).toBe(before);
   expect(await core.askUnclear()).toBe(3);
   const posts = f.sent.filter(x => x.to === '#telegram/o@t');
   expect(posts[0].body).toStartWith(`post -100 ❓ memex #${a}`);
@@ -489,12 +493,16 @@ test('M24: junk-purge schedule respects junk_days, starred & held; junk is out o
   const u3 = await add('unclear three');
   for (const id of [u1, u2, u3]) await core.store.items.setRoute(id, 'unclear', { label: 'note' });
 
-  const beforeAsk = f.sent.length;
+  // M43, D68: the scheduled round sends nothing; the cap and the replies still hold for an ask made by hand
+  const beforeOff = f.sent.length;
   await core.command(msg('#bus@t', 'ask', { topic: 'schedule' }));
+  expect(f.sent.length).toBe(beforeOff);
+  const beforeAsk = f.sent.length;
+  await core.askUnclear();
   const askedPosts = f.sent.slice(beforeAsk).filter(x => x.to === '#telegram/o@t');
   expect(askedPosts).toHaveLength(2);                                        // capped by ask_per_day = 2
   const beforeAsk2 = f.sent.length;
-  await core.command(msg('#bus@t', 'ask', { topic: 'schedule' }));
+  await core.askUnclear();
   expect(f.sent.slice(beforeAsk2).filter(x => x.to === '#telegram/o@t')).toHaveLength(0);
 
   const idOf = (p: (typeof f.sent)[number]) => `m${f.sent.indexOf(p) + 1}`;
