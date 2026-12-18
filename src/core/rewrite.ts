@@ -7,6 +7,7 @@ import type { Principal } from './model.js';
 import type { StepSpec, InternalItem } from '../enrichment/worker.js';
 import { ESTIMATE_USD, id as instrId, REWRITE } from '../models/instructions.js';
 import { mayCallModel } from '../models/guard.js';
+import { languageOwner } from './languages.js';
 import { upTo } from './recategorize.js';
 import {
   plan, parts, assemble, inventedFacts, rewriteTitle, detectLang, pickLang, langList, isLength, isLangCode,
@@ -43,9 +44,8 @@ export function rewritesOf(store: Store): RewriteStore | null {
 }
 
 /** A principal's languages (track C: store.access.languages(name)); until it lands, and when empty: English. */
-export async function languagesOf(store: Store, name: string): Promise<string[]> {
-  const a = store.access as unknown as { languages?: (name: string) => Promise<string[] | null> };
-  try { return langList(typeof a.languages === 'function' ? await a.languages(name) : []); } catch { return ['en']; }
+export async function languagesOf(store: Store, name: string, owner: string): Promise<string[]> {
+  try { return langList(await store.access.languages(await languageOwner(store, name, owner))); } catch { return ['en']; }
 }
 
 /** The options of one run, kept on the original (extra.rewrite_request) for the job. */
@@ -164,7 +164,7 @@ export interface RewriteEstimate {
 export async function estimate(store: Store, p: Principal, id: number, a: RewriteArgs): Promise<RewriteEstimate> {
   const o = options(a);
   const { original: it, current } = await resolve(store, p, id);
-  const l = pickLang(await languagesOf(store, p.name), detectLang(`${it.title}\n${it.body}`), o.lang);
+  const l = pickLang(await languagesOf(store, p.name, it.owner), detectLang(`${it.title}\n${it.body}`), o.lang);
   const n = parts(it.body).length;
   const cost = costOf(it.body.length, n, await ratePerKChars(store));
   let reason = await itemRefusal(store, it);
@@ -255,7 +255,7 @@ export async function buildJob(store: Store, item: InternalItem, model: string, 
     const r = await store.items.internal(by);
     if (r && rewriteOfExtra(r.extra)?.of === item.id && !rewriteOfExtra(r.extra)?.stale) return { skip: 'it already has a current rewrite' };
   }
-  const list = await languagesOf(store, req.by);
+  const list = await languagesOf(store, req.by, item.owner);
   const l = pickLang(list, detectLang(`${item.title}\n${item.body}`), req.lang);
   const pl = plan(item.title, item.body, { lang: l.lang, source: l.source, list, length: req.length, how: req.how });
   return { model, hash: item.content_hash, calls: pl.calls, key_points: pl.keyPoints, key_points_tokens: pl.keyPointsTokens, timeout_ms: timeoutMs };
@@ -270,7 +270,7 @@ export async function applyJob(store: Store, item: InternalItem, result: Rewrite
   if (!req) throw new RewriteRefused('the rewrite request is gone');
   if (result.hash !== item.content_hash || req.hash !== item.content_hash) throw new RewriteRefused('the original changed during the rewrite');
   const body = assemble(result.texts ?? [], result.key_points === undefined ? undefined : result.key_points);
-  const list = await languagesOf(store, req.by);
+  const list = await languagesOf(store, req.by, item.owner);
   const l = pickLang(list, detectLang(`${item.title}\n${item.body}`), req.lang);
   const meta: RewriteMeta = {
     of: item.id, model: String(result.model ?? model), instruction: instrId(REWRITE), lang: l.lang, length: req.length, how: req.how,
