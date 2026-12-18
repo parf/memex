@@ -17,6 +17,7 @@ import { parseCommand } from '../bus/commands';
 import { rewriteStep, type RewriteStore, type RewriteMeta } from './rewrite';
 import {
   assemble, inventedFacts, parts, plan, pickLang, detectLang, messyCrawl, langList, rewriteTitle, RewriteRefused, PART_CHARS,
+  maxTokensFor, MAX_OUTPUT_TOKENS, KEY_POINTS_TOKENS, MAX_PARTS,
 } from './rewrite-rules';
 import { REWRITE, REWRITE_PART, REWRITE_KEY_POINTS } from '../models/instructions';
 
@@ -74,6 +75,10 @@ test('parts: nothing dropped, at most the part size, on paragraph borders; plan 
   expect(ps.length).toBeGreaterThan(1);
   expect(ps.every(p => p.length <= 5000)).toBe(true);
   expect(ps.join('\n\n').replace(/\s+/g, ' ').trim()).toBe(text.replace(/\s+/g, ' ').trim());
+  // the output cap: grows with the part and the length, never over the cap; the longest part at elaborate fits it
+  expect(maxTokensFor(1000, 'very-short')).toBeLessThan(maxTokensFor(1000, 'elaborate'));
+  expect(maxTokensFor(PART_CHARS, 'elaborate')).toBeLessThanOrEqual(MAX_OUTPUT_TOKENS);
+  expect(maxTokensFor(10 ** 6, 'same')).toBe(MAX_OUTPUT_TOKENS);
   const long = 'x'.repeat(12000);
   expect(parts(long, 5000).join('')).toBe(long);
 
@@ -200,6 +205,8 @@ test('estimate, go through the worker and the executor, the check, go again, und
   expect(msg.step).toBe('rewrite');
   expect(msg.payload.calls.length).toBe(1);
   expect(msg.payload.key_points).toBeNull();
+  expect(msg.payload.calls[0].max_tokens).toBe(maxTokensFor(PAGE.length, 'shorter'));
+  expect(est.max_tokens).toBe(maxTokensFor(PAGE.length, 'same'));
   expect(msg.payload.calls[0].instruction.text).toContain('shorter than the real content');
   expect(msg.payload.calls[0].instruction.text).toContain('keep it plain');
   // reserved at the estimate shown
@@ -285,7 +292,7 @@ test('eligibility refusals: research, chat message, held, untrusted, external mo
   await x.store.items.archive(arch);
   expect(await reason(arch)).toBe('archived: unarchive it first');
   expect((await x.fail({ action: 'go', id: held })).message).toBe('no rewrite: item is held back by the secret scan');
-  const big = await x.item('big', ('A long sentence of words. '.repeat(40) + '\n\n').repeat(Math.ceil((PART_CHARS * 9) / 1000)));
+  const big = await x.item('big', ('A long sentence of words. '.repeat(40) + '\n\n').repeat(Math.ceil((PART_CHARS * (MAX_PARTS + 1)) / 1000)));
   expect(await reason(big)).toMatch(/^too long: /);
   // the job checks again at send time: a refusal finishes it skipped, nothing sent
   const later = await x.item('later', PAGE);
@@ -361,10 +368,13 @@ test('a long document: parts, one Key points call over them, Key points once on 
   expect(p.key_points.text).toContain('Key points');
   // the executor runs every part, then the Key points call, and answers them with their usage
   const asked: { system: string; text: string }[] = [];
-  const doors = { chat: async (_m: string, system: string, t: string) => { asked.push({ system, text: t }); return { text: system.includes('Write only its') ? '## Key points\n\n- The document has sections.' : `## Part\n\nRewritten ${asked.length}.`, model: 'm2', cost: 0.001, messageId: `m${asked.length}`, citations: [] }; } } as unknown as Doors;
+  const caps: (number | undefined)[] = [];
+  const doors = { chat: async (_m: string, system: string, t: string, _w?: number, mt?: number) => { asked.push({ system, text: t }); caps.push(mt); return { text: system.includes('Write only its') ? '## Key points\n\n- The document has sections.' : `## Part\n\nRewritten ${asked.length}.`, model: 'm2', cost: 0.001, messageId: `m${asked.length}`, citations: [] }; } } as unknown as Doors;
   const out = JSON.parse((await handleExecutorMessage('enrich', '#memex', doors, { from: '#memex', body: JSON.stringify(x.sent[0].body), topic: `job:${g.job}`, message_id: 'x' }, 'emb'))!);
   expect(out.ok).toBe(true);
   expect(asked.length).toBe(est.chunks + 1);
+  expect(caps.slice(0, -1).every(c => c! > 0 && c! <= MAX_OUTPUT_TOKENS)).toBe(true);
+  expect(caps[caps.length - 1]).toBe(KEY_POINTS_TOKENS);
   expect(out.usage.map((u: any) => u.purpose)).toEqual([...Array(est.chunks).fill('rewrite'), 'rewrite-key-points']);
   await x.w.onResult(g.job, JSON.stringify(out));
   const body = x.rw.made[0].body;

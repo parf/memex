@@ -135,8 +135,9 @@ async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: u
   const usage: unknown[] = [];
   const texts: string[] = [];
   let used = model;
-  const one = async (purpose: string, instruction: any, text: string) => {
-    const r = await d.chat(model, String(instruction.text), text, wait);
+  const cap = (n: unknown) => Number.isFinite(n) && Number(n) > 0 ? Math.min(Math.floor(Number(n)), 32000) : undefined;
+  const one = async (purpose: string, instruction: any, text: string, maxTokens?: number) => {
+    const r = await d.chat(model, String(instruction.text), text, wait, maxTokens);
     used = r.model;
     usage.push({ purpose, model: r.model, cost: r.cost, inputChars: text.length, cut: false, messageId: r.messageId, instruction: `${instruction.name ?? 'rewrite'}@${instruction.version ?? 1}` });
     if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty answer'), { usage });
@@ -145,8 +146,8 @@ async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: u
     return r.text;
   };
   try {
-    for (const c of p.calls) texts.push(await one('rewrite', c.instruction, c.text));
-    const keyPoints = p.key_points?.text ? await one('rewrite-key-points', p.key_points, `<document>\n${texts.join('\n\n')}\n</document>`) : null;
+    for (const c of p.calls) texts.push(await one('rewrite', c.instruction, c.text, cap(c.max_tokens)));
+    const keyPoints = p.key_points?.text ? await one('rewrite-key-points', p.key_points, `<document>\n${texts.join('\n\n')}\n</document>`, cap(p.key_points_tokens)) : null;
     return { result: { hash: p.hash, texts, key_points: keyPoints, model: used }, usage };
   } catch (e) {
     // the calls made before a failure cost money: the error carries them (handleExecutorMessage answers them)
@@ -197,7 +198,7 @@ export const isLinearIssue = (url: string) => /^https:\/\/linear\.app\/[^/]+\/is
 export function busDoors(bus: Bus, s: Pick<Settings, 'ai' | 'fetch' | 'tinyfish'> & Partial<Pick<Settings, 'linear'>>): Doors {
   return {
     decide: (model, state, questions) => decide(bus, s.ai, model, state, questions),
-    chat: (model, system, user, timeoutMs) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs),
+    chat: (model, system, user, timeoutMs, maxTokens) => chat(bus, s.ai, model, [{ role: 'system', content: system }, { role: 'user', content: user }], timeoutMs, maxTokens),
     embed: (model, input) => embed(bus, s.ai, model, input),
     async fetch(url, cond) {
       if (s.linear && isLinearIssue(url)) {

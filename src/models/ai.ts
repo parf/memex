@@ -22,8 +22,9 @@ export async function decide(bus: Bus, ai: string, model: string, state: string,
 }
 
 /** OpenAI-style chat request through #ai; returns text, URL citations and cost. */
-export async function chat(bus: Bus, ai: string, model: string, messages: { role: string; content: string }[], timeoutMs = 180000) {
-  const r = await callAgent(bus, ai, JSON.stringify({ model, messages }), timeoutMs);
+export async function chat(bus: Bus, ai: string, model: string, messages: { role: string; content: string }[], timeoutMs = 180000, maxTokens?: number) {
+  // max_tokens only when asked (M38): every other call keeps the provider's default
+  const r = await callAgent(bus, ai, JSON.stringify({ model, messages, ...(maxTokens ? { max_tokens: maxTokens } : {}) }), timeoutMs);
   const d = JSON.parse(r.body);
   const msg = d.choices?.[0]?.message ?? {};
   const citations: { url: string; title: string }[] = [];

@@ -10,7 +10,7 @@ import { mayCallModel } from '../models/guard.js';
 import { upTo } from './recategorize.js';
 import {
   plan, parts, assemble, inventedFacts, rewriteTitle, detectLang, pickLang, langList, isLength, isLangCode,
-  MAX_HOW, MAX_PARTS, PART_CHARS, RewriteRefused, type RewriteLength,
+  MAX_HOW, MAX_PARTS, PART_CHARS, RewriteRefused, maxTokensFor, type RewriteLength,
 } from './rewrite-rules.js';
 
 export const REWRITE_STEP = 'rewrite';
@@ -148,6 +148,8 @@ export function costOf(chars: number, nParts: number, perK: number): number {
 export interface RewriteEstimate {
   id: number; eligible: boolean; reason?: string; lang: string; source_lang: string | null; translated: boolean;
   length: RewriteLength; chars: number; chunks: number; cost_usd: number; cost_label: string;
+  /** the output cap of the largest part's call (max_tokens); an answer cut at it fails */
+  max_tokens: number;
   rewrite?: number; stale?: boolean; pending?: { job: number; state: string };
   /** the last rewrite job of this item ended without a rewrite (the poll: estimate, never go) */
   last?: { job: number; state: 'failed' | 'skipped'; reason: string };
@@ -169,6 +171,7 @@ export async function estimate(store: Store, p: Principal, id: number, a: Rewrit
   return {
     id: it.id, eligible: !reason, ...(reason ? { reason } : {}), lang: l.lang, source_lang: l.source, translated: l.translated,
     length: o.length, chars: it.body.length, chunks: n, cost_usd: cost, cost_label: upTo(cost),
+    max_tokens: maxTokensFor(Math.max(0, ...parts(it.body).map(x => x.length)), o.length),
     ...(current ? { rewrite: current.id, stale: current.stale } : {}), ...(pending ? { pending } : {}), ...(last ? { last } : {}),
   };
 }
@@ -229,8 +232,8 @@ export async function reserveAmount(store: Store, itemId: number): Promise<numbe
 }
 
 export interface RewritePayload {
-  model: string; hash: string; calls: { instruction: { name: string; version: number; text: string }; text: string }[];
-  key_points: { name: string; version: number; text: string } | null; timeout_ms: number;
+  model: string; hash: string; calls: { instruction: { name: string; version: number; text: string }; text: string; max_tokens: number }[];
+  key_points: { name: string; version: number; text: string } | null; key_points_tokens: number; timeout_ms: number;
 }
 export interface RewriteResult { hash?: string; texts?: string[]; key_points?: string | null; model?: string }
 
@@ -249,7 +252,7 @@ export async function buildJob(store: Store, item: InternalItem, model: string, 
   const list = await languagesOf(store, req.by);
   const l = pickLang(list, detectLang(`${item.title}\n${item.body}`), req.lang);
   const pl = plan(item.title, item.body, { lang: l.lang, source: l.source, list, length: req.length, how: req.how });
-  return { model, hash: item.content_hash, calls: pl.calls, key_points: pl.keyPoints, timeout_ms: timeoutMs };
+  return { model, hash: item.content_hash, calls: pl.calls, key_points: pl.keyPoints, key_points_tokens: pl.keyPointsTokens, timeout_ms: timeoutMs };
 }
 
 /**

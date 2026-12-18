@@ -15,10 +15,25 @@ const LENGTH_TEXT: Record<RewriteLength, string> = {
 
 /** Extra instructions of one run: one paragraph, at most this many characters. */
 export const MAX_HOW = 500;
-/** One call's part of the document, in characters; a longer document is rewritten in parts. */
-export const PART_CHARS = 12000;
+/**
+ * One call's part of the document, in characters; a longer document is rewritten in parts. Chosen so a part's output,
+ * at the longest length (elaborate) and Cyrillic's ~2.5 characters per token, fits MAX_OUTPUT_TOKENS.
+ */
+export const PART_CHARS = 8000;
 /** The most parts one rewrite takes; a longer document gets no rewrite (a reason, never a cut). */
-export const MAX_PARTS = 8;
+export const MAX_PARTS = 12;
+/** The output cap set on every rewrite call (max_tokens); an answer cut at it fails the rewrite (finish_reason length). */
+export const MAX_OUTPUT_TOKENS = 8000;
+/** The Key points call writes 3 to 7 bullets. */
+export const KEY_POINTS_TOKENS = 1200;
+/** How much a length writes against the real content, and the characters per token counted (Cyrillic: about 2 to 3). */
+const LENGTH_OUT: Record<RewriteLength, number> = { 'very-short': 0.3, shorter: 0.7, same: 1.1, elaborate: 1.6 };
+const CHARS_PER_TOKEN = 2.5;
+
+/** max_tokens of one part's call: its expected output for the length, with headroom, within the cap. */
+export function maxTokensFor(chars: number, length: RewriteLength): number {
+  return Math.min(MAX_OUTPUT_TOKENS, Math.ceil((chars * LENGTH_OUT[length] / CHARS_PER_TOKEN) * 1.3) + 600);
+}
 
 // ---- languages ----
 
@@ -150,11 +165,11 @@ export const docText = (title: string, body: string, part?: { n: number; of: num
   `${part ? `Part ${part.n} of ${part.of} of one document.\n` : ''}<document title="${title.replace(/["\n]/g, ' ').slice(0, 300)}">\n${body}\n</document>`;
 
 /** What one rewrite sends: the calls in order, and for a document in parts one call more for the Key points. */
-export function plan(title: string, body: string, o: RewriteOptions, size = PART_CHARS): { calls: { instruction: Instruction; text: string }[]; keyPoints: Instruction | null } {
+export function plan(title: string, body: string, o: RewriteOptions, size = PART_CHARS): { calls: { instruction: Instruction; text: string; max_tokens: number }[]; keyPoints: Instruction | null; keyPointsTokens: number } {
   const ps = parts(body, size);
-  if (ps.length <= 1) return { calls: [{ instruction: fill(REWRITE, o), text: docText(title, ps[0] ?? '') }], keyPoints: null };
+  if (ps.length <= 1) return { calls: [{ instruction: fill(REWRITE, o), text: docText(title, ps[0] ?? ''), max_tokens: maxTokensFor((ps[0] ?? '').length, o.length) }], keyPoints: null, keyPointsTokens: 0 };
   const inst = fill(REWRITE_PART, o);
-  return { calls: ps.map((p, i) => ({ instruction: inst, text: docText(title, p, { n: i + 1, of: ps.length }) })), keyPoints: fill(REWRITE_KEY_POINTS, o) };
+  return { calls: ps.map((p, i) => ({ instruction: inst, text: docText(title, p, { n: i + 1, of: ps.length }), max_tokens: maxTokensFor(p.length, o.length) })), keyPoints: fill(REWRITE_KEY_POINTS, o), keyPointsTokens: KEY_POINTS_TOKENS };
 }
 
 // ---- the answers put together ----
