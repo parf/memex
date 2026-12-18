@@ -140,6 +140,8 @@ async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: u
     used = r.model;
     usage.push({ purpose, model: r.model, cost: r.cost, inputChars: text.length, cut: false, messageId: r.messageId, instruction: `${instruction.name ?? 'rewrite'}@${instruction.version ?? 1}` });
     if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty answer'), { usage });
+    // a part cut at the output limit would drop facts without a trace: the rewrite fails, the original stays
+    if (r.finish === 'length') throw Object.assign(new Error('the answer was cut at the model\'s output limit'), { usage });
     return r.text;
   };
   try {

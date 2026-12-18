@@ -63,7 +63,7 @@ export const OPS: Record<string, Role[]> = {
   idea: ['admin'],
   categorysuggest: ['admin'],
   categoryproposals: ['admin'],
-  rewrite: ['admin', 'client'],   // M38: the item's owner or an admin (checked in the core)
+  rewrite: ['admin'],    // M38: the owner or an admin (v1, CEO 2026-12-17); the core checks the owner as well
 };
 
 /**

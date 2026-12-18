@@ -36,10 +36,10 @@ export function rewritesOf(store: Store): RewriteStore | null {
   return (store as unknown as { rewrites?: RewriteStore }).rewrites ?? null;
 }
 
-/** A person's languages (track C: store.principals.languages); until it lands, and when empty: English. */
-export async function languagesOf(store: Store, user: string): Promise<string[]> {
-  const p = (store as unknown as { principals?: { languages?: (user: string) => Promise<string[] | null> } }).principals;
-  try { return langList(p?.languages ? await p.languages(user) : []); } catch { return ['en']; }
+/** A principal's languages (track C: store.access.languages(name)); until it lands, and when empty: English. */
+export async function languagesOf(store: Store, name: string): Promise<string[]> {
+  const a = store.access as unknown as { languages?: (name: string) => Promise<string[] | null> };
+  try { return langList(typeof a.languages === 'function' ? await a.languages(name) : []); } catch { return ['en']; }
 }
 
 /** The options of one run, kept on the original (extra.rewrite_request) for the job. */
@@ -68,11 +68,14 @@ type Target = Pick<InternalItem, 'id' | 'kind' | 'source' | 'title' | 'body' | '
 /** Why an item gets no rewrite (any caller): null when it may have one. Not the "who": see `eligible`. */
 export async function itemRefusal(store: Store, it: Target): Promise<string | null> {
   if (it.source === 'research' || it.kind === 'report') return 'research reports are not rewritten';
+  if ((it.extra as { replaced_kind?: unknown }).replaced_kind === 'report') return 'a research report took its place';
   if (!REWRITE_KINDS.includes(it.kind)) return `a ${it.kind} item is not rewritten (only ${REWRITE_KINDS.join(', ')})`;
   const g = mayCallModel(it);
   if (!g.ok) return g.reason;
   const src = await store.sources.get(it.source);
   if (src && !src.external_models) return 'external models are off for its source';
+  const link = (it.extra as { link?: { state?: unknown } }).link;
+  if (link && link.state !== 'fetched') return 'its page is not fetched yet';
   if (!it.body.trim()) return 'it has no text';
   const n = parts(it.body).length;
   if (n > MAX_PARTS) return `too long: ${it.body.length} characters, at most ${MAX_PARTS * PART_CHARS}`;
@@ -80,8 +83,11 @@ export async function itemRefusal(store: Store, it: Target): Promise<string | nu
 }
 
 const rewriteOfExtra = (extra: Record<string, unknown>) => (extra as { rewrite?: Partial<RewriteMeta> }).rewrite;
+/** The original's link to its rewrite (B: extra.replaced_by with replaced_kind 'rewrite'; M39 uses 'report' for research). */
 const rewrittenBy = (extra: Record<string, unknown>) => {
-  const v = Number((extra as { rewritten_by?: unknown }).rewritten_by);
+  const x = extra as { replaced_by?: unknown; replaced_kind?: unknown };
+  if (x.replaced_kind !== 'rewrite') return null;
+  const v = Number(x.replaced_by);
   return Number.isSafeInteger(v) && v > 0 ? v : null;
 };
 
@@ -143,12 +149,14 @@ export interface RewriteEstimate {
   id: number; eligible: boolean; reason?: string; lang: string; source_lang: string | null; translated: boolean;
   length: RewriteLength; chars: number; chunks: number; cost_usd: number; cost_label: string;
   rewrite?: number; stale?: boolean; pending?: { job: number; state: string };
+  /** the last rewrite job of this item ended without a rewrite (the poll: estimate, never go) */
+  last?: { job: number; state: 'failed' | 'skipped'; reason: string };
 }
 
 export async function estimate(store: Store, p: Principal, id: number, a: RewriteArgs): Promise<RewriteEstimate> {
   const o = options(a);
   const { original: it, current } = await resolve(store, p, id);
-  const l = pickLang(await languagesOf(store, p.user), detectLang(`${it.title}\n${it.body}`), o.lang);
+  const l = pickLang(await languagesOf(store, p.name), detectLang(`${it.title}\n${it.body}`), o.lang);
   const n = parts(it.body).length;
   const cost = costOf(it.body.length, n, await ratePerKChars(store));
   let reason = await itemRefusal(store, it);
@@ -157,27 +165,39 @@ export async function estimate(store: Store, p: Principal, id: number, a: Rewrit
   const j = await jobOf(store, it.id);
   const pending = j && OPEN.includes(j.state) ? { job: j.id, state: j.state } : undefined;
   if (!reason && pending) reason = 'a rewrite of it is going';
+  const last = j ? lastOutcome(j, current) : undefined;
   return {
     id: it.id, eligible: !reason, ...(reason ? { reason } : {}), lang: l.lang, source_lang: l.source, translated: l.translated,
     length: o.length, chars: it.body.length, chunks: n, cost_usd: cost, cost_label: upTo(cost),
-    ...(current ? { rewrite: current.id, stale: current.stale } : {}), ...(pending ? { pending } : {}),
+    ...(current ? { rewrite: current.id, stale: current.stale } : {}), ...(pending ? { pending } : {}), ...(last ? { last } : {}),
   };
 }
 
-export type RewriteGo = { rewrite_id: number; state: 'done' } | { job: number; state: string; error?: string };
+/** A finished job that made no rewrite: parked or failed, or skipped at send time; its reason is memex's own words. */
+function lastOutcome(j: { id: number; state: string; error: string | null; result: unknown }, current: Resolved['current']): RewriteEstimate['last'] {
+  const r = j.result as { skipped?: unknown; rewrite?: unknown } | null;
+  if (j.state === 'done' && r && typeof r === 'object' && 'skipped' in r) return { job: j.id, state: 'skipped', reason: String(r.skipped).slice(0, 200) };
+  if ((j.state === 'parked' || j.state === 'failed') && !(current && !current.stale)) return { job: j.id, state: 'failed', reason: String(j.error ?? 'it failed').slice(0, 200) };
+  return undefined;
+}
+
+export type RewriteGo = { id: number; rewrite_id: number; state: 'done' } | { id: number; job: number; state: string };
 
 /**
- * Go: the job is queued on the original (its options kept on the original). Repeated, it answers the same job while it
- * runs, then the rewrite it made. A rewrite that is current (not stale) is the answer; a stale one is made again.
+ * Go: the job is queued on the original (its options kept on the original). While it runs, go answers the same job; a
+ * current rewrite (not stale) is the answer; a stale one is made again. Go always means "start": a job that ended
+ * without a rewrite is started again, so a client polls with estimate, never with go.
  */
 export async function go(store: Store, p: Principal, id: number, a: RewriteArgs, wake?: () => void): Promise<RewriteGo> {
   const o = options(a);
   const { original: it, current } = await resolve(store, p, id);
   const j = await jobOf(store, it.id);
-  if (j && OPEN.includes(j.state)) return { job: j.id, state: j.state };
-  if (current && !current.stale) return { rewrite_id: current.id, state: 'done' };
+  if (j && OPEN.includes(j.state)) return { id: it.id, job: j.id, state: j.state };
+  if (current && !current.stale) return { id: it.id, rewrite_id: current.id, state: 'done' };
   const refused = await itemRefusal(store, it);
   if (refused) throw new RewriteBad('bad-request', `no rewrite: ${refused}`);
+  const rs = rewritesOf(store);
+  if (!rs || (current && typeof rs.replace !== 'function')) throw new RewriteBad('failed', 'rewrites are not stored on this version yet');   // never a paid call whose answer cannot be kept
   if (it.archived_at && !current) throw new RewriteBad('bad-request', 'no rewrite: archived: unarchive it first');
   const est = await estimate(store, p, it.id, o);
   const req: RewriteRequest = { length: o.length, lang: o.lang ?? est.lang, how: o.how, by: p.name, user: p.user, at: new Date().toISOString(), hash: it.content_hash, cost_usd: est.cost_usd };
@@ -186,7 +206,7 @@ export async function go(store: Store, p: Principal, id: number, a: RewriteArgs,
   wake?.();
   const nj = await jobOf(store, it.id);
   if (!nj) throw new RewriteBad('failed', 'the rewrite job could not be queued');
-  return { job: nj.id, state: nj.state };
+  return { id: it.id, job: nj.id, state: nj.state };
 }
 
 /** Undo: the rewrite goes, the original comes back. Takes the rewrite's id or the original's. */
@@ -226,7 +246,7 @@ export async function buildJob(store: Store, item: InternalItem, model: string, 
     const r = await store.items.internal(by);
     if (r && rewriteOfExtra(r.extra)?.of === item.id && !rewriteOfExtra(r.extra)?.stale) return { skip: 'it already has a current rewrite' };
   }
-  const list = await languagesOf(store, req.user);
+  const list = await languagesOf(store, req.by);
   const l = pickLang(list, detectLang(`${item.title}\n${item.body}`), req.lang);
   const pl = plan(item.title, item.body, { lang: l.lang, source: l.source, list, length: req.length, how: req.how });
   return { model, hash: item.content_hash, calls: pl.calls, key_points: pl.keyPoints, timeout_ms: timeoutMs };
@@ -241,7 +261,7 @@ export async function applyJob(store: Store, item: InternalItem, result: Rewrite
   if (!req) throw new RewriteRefused('the rewrite request is gone');
   if (result.hash !== item.content_hash || req.hash !== item.content_hash) throw new RewriteRefused('the original changed during the rewrite');
   const body = assemble(result.texts ?? [], result.key_points === undefined ? undefined : result.key_points);
-  const list = await languagesOf(store, req.user);
+  const list = await languagesOf(store, req.by);
   const l = pickLang(list, detectLang(`${item.title}\n${item.body}`), req.lang);
   const meta: RewriteMeta = {
     of: item.id, model: String(result.model ?? model), instruction: instrId(REWRITE), lang: l.lang, length: req.length, how: req.how,
