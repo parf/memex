@@ -189,3 +189,11 @@ test('askAnswerText format', () => {
   expect(t).toContain('/item/2');
   expect(t).toContain('$0.015');
 });
+
+test('ask estimate text is caught by isOwnReply', () => {
+  expect(isOwnReply('Found 3 item(s). Answering will use budget. Left: $1.23. Reply yes to confirm.')).toBe(true);
+});
+
+test('no items found text is caught by isOwnReply', () => {
+  expect(isOwnReply('No items found that can answer this question.')).toBe(true);
+});

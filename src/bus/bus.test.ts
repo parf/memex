@@ -1212,6 +1212,24 @@ test('M45: SMALL_TALK from owner gets "Not saved" with commands URL', async () =
   await core.close();
 });
 
+test('M45: decide-junk sends "Not saved" via afterJob', async () => {
+  const decideDoors: Doors = {
+    ...doors,
+    async decide(model) { return { answers: { route: { choice: 'note', probabilities: { note: 0.3 } }, category: { choice: 'ai' } }, cost: 0.0005, model, messageId: 'dd1' }; },
+    async chat(model, _sys, _user) { return { text: '{"as":"junk","why":"not useful"}', citations: [], cost: 0.001, model, messageId: 'dc1' }; },
+  };
+  const { core, f, drain } = await start({ doors: decideDoors });
+  await core.connectors.ensureSource('tg-decide', 'chat', 'owner', { agent: '#telegram/o@t', channel: '960', replies: 'all' }, { external_models: true });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '960', user_name: 'parf', message_id: '3001', text: 'this is a longer message that should go through triage and then decide' }), { topic: 'telegram', tag: '960' }));
+  await drain(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  const junkReply = replies.find(r => JSON.parse(r.body).text.includes('Not saved'));
+  expect(junkReply).toBeTruthy();
+  expect(JSON.parse(junkReply!.body).text).toContain('/chat-commands');
+  await core.close();
+});
+
 test('M45: SMALL_TALK from non-allowed author gets no reply', async () => {
   const { core, f, drain } = await start();
   await core.connectors.ensureSource('tg-junk2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '971', replies: 'all', reply_authors: ['alice'] });
@@ -1234,7 +1252,54 @@ test('M45: help command ends with commands URL', async () => {
   expect(replies.length).toBe(1);
   const text = JSON.parse(replies[0].body).text as string;
   expect(text).toContain('/chat-commands');
-  const indexed = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
-  expect(indexed).toBe(0);
+  const indexed2 = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(indexed2).toBe(0);
+  await core.close();
+});
+
+test('M45: ask shows estimate, yes confirms and answers', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-ask', 'chat', 'owner', { agent: '#telegram/o@t', channel: '950', replies: 'all' }, { external_models: true });
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'note', source: 'tg-ask', sourceKey: 'ask-item-1',
+    contentHash: 'h-ask-1', title: 'Benefits of green tea', body: 'Green tea contains antioxidants and improves focus.',
+    url: null, original: { bytes: enc.encode('Green tea'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+  });
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('? green tea', 'parf', '5001'), { topic: 'telegram', tag: '950' }));
+  await Bun.sleep(50);
+  const estimate = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(estimate.length).toBe(1);
+  expect(JSON.parse(estimate[0].body).text).toContain('Reply yes to confirm');
+  f.sent.length = 0;
+  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('yes', 'parf', '5002'), { topic: 'telegram', tag: '950' }));
+  await Bun.sleep(50);
+  const answer = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(answer.length).toBe(1);
+  const ansText = JSON.parse(answer[0].body).text as string;
+  expect(ansText).toContain('Sources:');
+  await core.close();
+});
+
+test('M45: Telegram reply_to number is converted to string', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-numid', 'chat', 'owner', { agent: '#telegram/o@t', channel: '940', replies: 'all' });
+  const enc = new TextEncoder();
+  const stored = await core.store.items.store({
+    kind: 'note', source: 'tg-numid', sourceKey: 'num-id-1',
+    contentHash: 'h-num-1', title: 'Test item', body: 'An item to star.',
+    url: null, original: { bytes: enc.encode('test'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  await core.store.chatPosts.record('telegram', '940', '800', stored.id, 'saved');
+  f.sent.length = 0;
+  // Telegram sends reply_to as a number
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '940', user_name: 'parf', message_id: '801', reply_to: 800, text: 'star' }), { topic: 'telegram', tag: '940' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('Starred');
   await core.close();
 });

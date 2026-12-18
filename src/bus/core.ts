@@ -51,7 +51,8 @@ function chatFromDelivery(d: Delivery): ChatExtra | null {
     const id = slack ? m.ts : String(m.message_id);
     const where = slack ? `#${m.channel_name ?? chatId}` : (m.chat_name ?? chatId);
     const author = String(m.user_name ?? m.user ?? '');
-    return { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread: m.thread_ts ?? m.reply_to ?? null, author };
+    const thread = m.thread_ts ?? (m.reply_to != null ? String(m.reply_to) : null);
+    return { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread, author };
   } catch { return null; }
 }
 
@@ -88,7 +89,7 @@ export class Core {
   private readonly dispatched = new Map<number, string>();
   private readonly eventlog: string;
   private readonly searchState = new Map<string, { query: string; offset: number }>();
-  private readonly pendingActions = new Map<string, { kind: string; itemId: number; expiresAt: number }>();
+  private readonly pendingActions = new Map<string, { kind: string; itemId: number; expiresAt: number; askCtx?: { src: string; chat: ChatExtra; question: string; readable: { id: number; title: string; body: string }[]; p: Principal; rid: number } }>();
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
     this.limitUsd = s.dailyUsd;
@@ -556,10 +557,10 @@ export class Core {
       return;
     }
 
-    // enrich or triage: send pending Saved (or Not saved for junk) replies if no more enrichment jobs remain
-    if (step !== 'enrich' && step !== 'triage') return;
+    // enrich, triage or decide: send pending Saved (or Not saved for junk) replies if no more paid work remains
+    if (step !== 'enrich' && step !== 'triage' && step !== 'decide') return;
     const jobs = await this.store.jobs.ofItem(itemId);
-    const active = jobs.some(j => (j.step === 'enrich' || j.step === 'triage') && j.state !== 'done' && j.state !== 'failed');
+    const active = jobs.some(j => (j.step === 'enrich' || j.step === 'triage' || j.step === 'decide') && j.state !== 'done' && j.state !== 'failed');
     if (active) return;
     const isJunk = item.route === 'ignore';
     for (const [mk, rs1] of Object.entries(replies)) {
@@ -569,8 +570,9 @@ export class Core {
       if (!claimed) continue;
       const chatForKey = { ...chat, message: mk.split(':').slice(2).join(':') };
       if (isJunk) {
-        const triageLabel = (extra.triage as Record<string, unknown>)?.label ?? 'junk';
-        await this.chatReply(src, chatForKey as ChatExtra, notSavedCommandText(String(triageLabel), this.s.chatHelpUrl));
+        const reason = (extra.decided as Record<string, unknown>)?.as === 'junk' ? 'junk'
+          : (extra.triage as Record<string, unknown>)?.label ?? 'junk';
+        await this.chatReply(src, chatForKey as ChatExtra, notSavedCommandText(String(reason), this.s.chatHelpUrl));
       } else {
         const link = itemLink(this.s.webUrl, itemId);
         await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
@@ -608,7 +610,14 @@ export class Core {
       await this.chatReply(src, chat, 'No items found that can answer this question.');
       return;
     }
-    const context = readable.map(r => `[${r.id}] ${r.title}\n${r.body}`).join('\n\n---\n\n');
+    const chatKey = `${chat.network}:${chat.id}`;
+    const budget = await this.budget.state();
+    this.pendingActions.set(chatKey, { kind: 'ask', itemId: 0, expiresAt: Date.now() + 600_000, askCtx: { src, chat, question, readable, p, rid } });
+    await this.chatReply(src, chat, `Found ${readable.length} item(s). Answering will use budget. Left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`);
+  }
+
+  private async chatAskConfirm(ctx: { src: string; chat: ChatExtra; question: string; readable: { id: number; title: string; body: string }[]; p: Principal; rid: number }): Promise<string> {
+    const context = ctx.readable.map(r => `[${r.id}] ${r.title}\n${r.body}`).join('\n\n---\n\n');
     const instruction = {
       name: 'chat-ask', version: 1,
       text: `Answer the question using ONLY the provided context. Be concise (1-3 sentences). If the context doesn't contain the answer, say so. Cite item numbers in brackets like [123].`,
@@ -616,19 +625,19 @@ export class Core {
     try {
       const r = await this.bus.call(this.s.enrich, JSON.stringify({
         idea_call: true, purpose: 'chat-ask', model: this.s.textModel,
-        instruction, text: `Question: ${question}\n\nContext:\n${context}`, timeout_ms: 25000,
+        instruction, text: `Question: ${ctx.question}\n\nContext:\n${context}`, timeout_ms: 25000,
       }), 30000);
       const d = JSON.parse(r.body);
       const usage = (d.usage ?? []).map((u: any) => ({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }));
-      await this.budget.settleCommand(rid, usage);
+      await this.budget.settleCommand(ctx.rid, usage);
       let cost = 0;
       for (const u of usage) cost += Number(u.cost ?? 0);
-      if (!d.ok) { await this.chatReply(src, chat, 'Could not answer: the model call failed.'); return; }
+      if (!d.ok) return 'Could not answer: the model call failed.';
       const answer = String(d.text ?? '').trim();
-      await this.chatReply(src, chat, askAnswerText(answer, readable.map(r => ({ id: r.id, title: r.title })), this.s.webUrl, cost));
+      return askAnswerText(answer, ctx.readable.map(r => ({ id: r.id, title: r.title })), this.s.webUrl, cost);
     } catch (e) {
-      await this.budget.settleCommand(rid, []);
-      await this.chatReply(src, chat, `Could not answer: ${(e as Error).message.slice(0, 100)}`);
+      await this.budget.settleCommand(ctx.rid, []);
+      return `Could not answer: ${(e as Error).message.slice(0, 100)}`;
     }
   }
 
@@ -772,6 +781,8 @@ export class Core {
         } else if (pending.kind === 'rewrite') {
           const r = await this.api.call(p, 'rewrite', { id: pending.itemId, action: 'go' }, 'bus');
           reply = r.ok ? 'Rewrite started.' : `Error: ${r.message}`;
+        } else if (pending.kind === 'ask' && pending.askCtx) {
+          reply = await this.chatAskConfirm(pending.askCtx);
         } else {
           reply = `Unknown pending action: ${pending.kind}`;
         }
@@ -990,7 +1001,11 @@ export class Core {
       if (name === 'ask') return;
       if (name === 'digest') { await this.digest(); return; }
       if (name === 'filescan-status') { await this.watchFolders(); return; }
-      if (name === 'junk-purge') { const n = await this.purgeJunk(this.s.junkDays); if (n) this.log(`junk purged: ${n}`); return; }
+      if (name === 'junk-purge') {
+        const n = await this.purgeJunk(this.s.junkDays); if (n) this.log(`junk purged: ${n}`);
+        const cp = await this.store.chatPosts.purgeOld(); if (cp) this.log(`chat_posts purged: ${cp}`);
+        return;
+      }
       if (name === 'mail-catchup') {
         for (const src of await this.store.sources.list()) {
           if (src.connector !== 'mail' || !src.enabled) continue;
