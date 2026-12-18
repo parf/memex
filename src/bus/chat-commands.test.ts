@@ -1,5 +1,6 @@
 import { test, expect } from 'bun:test';
 import { parseChatCommand, helpText, statusText, searchResultText, recentText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText } from './chat-commands';
+import { isOwnReply } from './replies';
 
 // ---- parser ----
 
@@ -142,4 +143,35 @@ test('notSavedCommandText', () => {
 
 test('privateChatText', () => {
   expect(privateChatText()).toContain('private chat');
+});
+
+// ---- echo prevention: every command reply is caught by isOwnReply ----
+
+test('helpText is caught by isOwnReply', () => {
+  expect(isOwnReply(helpText('https://example.com'))).toBe(true);
+});
+
+test('statusText is caught by isOwnReply', () => {
+  expect(isOwnReply(statusText({ spent: 0, limit: 1, left: 1, running: 0, savedToday: 0 }))).toBe(true);
+});
+
+test('searchResultText with hits is caught by isOwnReply', () => {
+  const t = searchResultText([{ id: 1, title: 'A', summary: 'B', starred: false, vote: 0 }], 0, 1, 'http://localhost:7377', 'q');
+  expect(isOwnReply(t)).toBe(true);
+});
+
+test('searchResultText empty is caught by isOwnReply', () => {
+  expect(isOwnReply(searchResultText([], 0, 0, 'http://localhost:7377', 'q'))).toBe(true);
+});
+
+test('recentText is caught by isOwnReply', () => {
+  expect(isOwnReply(recentText([], 'http://localhost:7377'))).toBe(true);
+});
+
+test('notSavedCommandText is caught by isOwnReply', () => {
+  expect(isOwnReply(notSavedCommandText('junk', 'https://example.com'))).toBe(true);
+});
+
+test('privateChatText is caught by isOwnReply', () => {
+  expect(isOwnReply(privateChatText())).toBe(true);
 });

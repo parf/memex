@@ -95,6 +95,7 @@ test('docs/README.md links exist, no internal M/D/H IDs in docs/*.md, and Help p
   expect(files.sort()).toEqual([
     'README.md',
     'categories.md',
+    'chat-commands.md',
     'cli.md',
     'feed.md',
     'ideas.md',

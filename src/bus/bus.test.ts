@@ -1076,10 +1076,14 @@ test('M45: search from owner returns results, creates no item', async () => {
 test('M45: search from non-allowed author is stored as normal message', async () => {
   const { core, f, drain } = await start();
   await core.connectors.ensureSource('tg-cmd3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '997', replies: 'all', reply_authors: ['alice'] });
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
   f.sent.length = 0;
   await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '997', user_name: 'bob', message_id: '701', text: 'find something' }), { topic: 'telegram', tag: '997' }));
   await drain();
-  // bob is not in reply_authors → stored as a normal item, not a command; no reply for bob
+  // bob is not in reply_authors → stored as a normal item, not a command
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBeGreaterThan(before);
+  // no reply for bob
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(0);
   await core.close();
@@ -1112,13 +1116,18 @@ test('M45: status command returns budget and item count', async () => {
   await core.close();
 });
 
-test('M45: note command is NOT intercepted (falls through to ingest)', async () => {
+test('M45: note command saves via note connector, no research', async () => {
   const { core, f, drain } = await start();
-  await core.connectors.ensureSource('tg-note', 'chat', 'owner', { agent: '#telegram/o@t', channel: '994', replies: 'all' });
+  await core.connectors.ensureSource('tg-note', 'chat', 'owner', { agent: '#telegram/o@t', channel: '994', replies: 'all' }, { external_models: true });
   await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('note: quick reminder', 'parf', '1000'), { topic: 'telegram', tag: '994' }));
   await drain();
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
-  // note is stored as an item and gets a Saved reply (all mode), not a command reply
-  expect(replies.some(r => JSON.parse(r.body).text?.startsWith('Saved:'))).toBe(true);
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toMatch(/^Saved: /);
+  // verify no research job was created
+  const item = (await core.store.db.query<{ id: number }>(`select id from items where source='note' order by id desc limit 1`)).rows[0];
+  expect(item).toBeDefined();
+  const researchJobs = (await core.store.db.query<{ n: number }>(`select count(*)::int n from jobs where item_id=$1 and step='research'`, [item.id])).rows[0].n;
+  expect(researchJobs).toBe(0);
   await core.close();
 });

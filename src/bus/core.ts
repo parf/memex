@@ -35,7 +35,7 @@ import { rewriteStep } from '../core/rewrite.js';
 import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from '../core/idea-run.js';
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
-import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
+import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, isOwnReply, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
 import { parseChatCommand, needsPrivateChat, needsAuth, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
@@ -426,8 +426,7 @@ export class Core {
     const hasEnrich = row?.external_models ?? false;
     for (const r of rs) {
       if (r.status === 'refused' && r.id === null) {
-        const helpUrl = this.s.chatHelpUrl || `${this.s.webUrl}/chat-commands`;
-        if (mode === 'all') await this.chatReply(src, chat, notSavedCommandText(r.reason ?? 'refused', helpUrl));
+        if (mode === 'all') await this.chatReply(src, chat, notSavedCommandText(r.reason ?? 'refused', this.s.chatHelpUrl));
         continue;
       }
       if (r.id === null) continue;
@@ -529,32 +528,25 @@ export class Core {
       return;
     }
 
-    // M45: triage classified the item as junk → reply with reason + commands URL
-    if (step === 'triage' && item.route === 'ignore') {
-      const mk = messageKey(chat);
-      const rs1 = replies[mk];
-      if (rs1?.pending && !rs1.not_saved && replyCount(rs1) < 2) {
-        const helpUrl = this.s.chatHelpUrl || `${this.s.webUrl}/chat-commands`;
-        await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, not_saved: true } } });
-        const triageLabel = (extra.triage as Record<string, unknown>)?.label ?? 'junk';
-        await this.chatReply(item.source, chat, notSavedCommandText(String(triageLabel), helpUrl));
-      }
-      return;
-    }
-
-    // enrich or triage: send pending Saved replies if no more enrichment jobs remain
+    // enrich or triage: send pending Saved (or Not saved for junk) replies if no more enrichment jobs remain
     if (step !== 'enrich' && step !== 'triage') return;
     const jobs = await this.store.jobs.ofItem(itemId);
     const active = jobs.some(j => (j.step === 'enrich' || j.step === 'triage') && j.state !== 'done' && j.state !== 'failed');
     if (active) return;
+    const isJunk = item.route === 'ignore';
     for (const [mk, rs1] of Object.entries(replies)) {
       if (!rs1.pending || rs1.saved) continue;
       if (replyCount(rs1) >= 2) continue;
       const claimed = await this.store.items.claimReplySaved(itemId, mk);
       if (!claimed) continue;
-      const link = itemLink(this.s.webUrl, itemId);
       const chatForKey = { ...chat, message: mk.split(':').slice(2).join(':') };
-      await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
+      if (isJunk) {
+        const triageLabel = (extra.triage as Record<string, unknown>)?.label ?? 'junk';
+        await this.chatReply(src, chatForKey as ChatExtra, notSavedCommandText(String(triageLabel), this.s.chatHelpUrl));
+      } else {
+        const link = itemLink(this.s.webUrl, itemId);
+        await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
+      }
     }
   }
 
@@ -573,6 +565,7 @@ export class Core {
     let m: any;
     try { m = JSON.parse(d.body); } catch { return false; }
     const text = String(m.text ?? '').trim();
+    if (isOwnReply(text)) return false;
     const cmd = parseChatCommand(text);
     if (!cmd) return false;
     const chat = chatFromDelivery(d);
@@ -583,15 +576,8 @@ export class Core {
     const isOwnerChat = mode === 'all';
     const authorAllowed = authors.length === 0 ? isOwnerChat : authors.includes(chat.author || '');
     if (!authorAllowed) return false;
-    const helpUrl = this.s.chatHelpUrl || `${this.s.webUrl}/chat-commands`;
     if (needsPrivateChat(cmd.kind) && !isOwnerChat) {
       await this.chatReply(src, chat, privateChatText());
-      await this.store.usage.couldNotIngest(src, null, `command:${cmd.kind}:private`, d.messageId);
-      return true;
-    }
-    if (needsAuth(cmd.kind) && !isOwnerChat) {
-      await this.chatReply(src, chat, privateChatText());
-      await this.store.usage.couldNotIngest(src, null, `command:${cmd.kind}:auth`, d.messageId);
       return true;
     }
     const owner = row?.owner ?? this.s.owner;
@@ -599,15 +585,34 @@ export class Core {
     let reply: string;
     switch (cmd.kind) {
       case 'help':
-        reply = helpText(helpUrl);
+        reply = helpText(this.s.chatHelpUrl);
         break;
-      case 'note':
-        return false;
+      case 'note': {
+        if (!cmd.args) { reply = 'Usage: note: <text>'; break; }
+        const noteBody = JSON.stringify({ text: cmd.args, surface: 'chat', addId: d.messageId ?? `${Date.now()}`, by: owner });
+        const noteD: Delivery = { body: noteBody, from: d.from, topic: d.topic, tag: d.tag, messageId: d.messageId };
+        try {
+          const rs = await this.connectors.deliver('note', noteD, { maxOriginalBytes: this.s.maxOriginalBytes, io: this.io, log: this.log });
+          if (rs.some(r => r.status === 'stored')) {
+            this.worker.wake();
+            const stored = rs.find(r => r.id !== null);
+            if (stored?.id) {
+              const link = itemLink(this.s.webUrl, stored.id);
+              await this.chatReply(src, chat, savedText('Note', link));
+            }
+          }
+        } catch (e) {
+          reply = `Not saved: ${(e as Error).message.slice(0, 100)}`;
+          break;
+        }
+        return true;
+      }
       case 'status': {
-        const [budget, savedToday, jobCounts] = await Promise.all([
-          this.budget.state(), this.store.items.countToday(p), this.store.jobs.counts(),
+        const [budget, savedToday, researchRunning] = await Promise.all([
+          this.budget.state(), this.store.items.countToday(p), this.store.jobs.runningByStep(['research']),
         ]);
-        reply = statusText({ spent: budget.spent_today_usd, limit: budget.daily_limit_usd, left: budget.left_usd, running: jobCounts.running, savedToday });
+        const running = researchRunning.reduce((n, r) => n + r.n, 0);
+        reply = statusText({ spent: budget.spent_today_usd, limit: budget.daily_limit_usd, left: budget.left_usd, running, savedToday });
         break;
       }
       case 'recent': {
@@ -618,10 +623,13 @@ export class Core {
       }
       case 'search': {
         if (!cmd.args) { reply = 'Usage: search <query>'; break; }
-        const hits = await searchItems(this.store, p, cmd.args, { limit: 5 }, this.embedQuery);
+        const PAGE = 5;
+        const all = await searchItems(this.store, p, cmd.args, { limit: PAGE + 1 }, this.embedQuery);
+        const page = all.slice(0, PAGE);
+        const total = all.length > PAGE ? PAGE + 1 : page.length;
         reply = searchResultText(
-          hits.map(h => ({ id: h.id, title: h.title, summary: h.snippet, starred: h.starred ?? false, vote: h.vote === 'up' ? 1 : h.vote === 'down' ? -1 : 0 })),
-          0, hits.length >= 5 ? 999 : hits.length, this.s.webUrl, cmd.args,
+          page.map(h => ({ id: h.id, title: h.title, summary: h.snippet, starred: h.starred ?? false, vote: h.vote === 'up' ? 1 : h.vote === 'down' ? -1 : 0 })),
+          0, total, this.s.webUrl, cmd.args,
         );
         break;
       }
@@ -629,7 +637,6 @@ export class Core {
         reply = `Command "${cmd.kind}" is not yet implemented.`;
     }
     await this.chatReply(src, chat, reply);
-    await this.store.usage.couldNotIngest(src, null, `command:${cmd.kind}`, d.messageId);
     return true;
   }
 

@@ -8,7 +8,7 @@ export type ReplyMode = 'all' | 'requests' | 'off';
 
 const OWN_RE = /^(?:Saved|Already saved|Report): .+\/item\/\d+/;
 const OWN_SHORT_RE = /^(?:Researching|Research failed|Not saved): /;
-const OWN_CMD_RE = /^(?:search <query>|Spent today:|Nothing found\.|No items saved|Use the private chat|Usage: search|Command ")/;
+const OWN_CMD_RE = /^(?:search <query>|Spent today:|Nothing found\.|No items saved|Use the private chat|Usage: search|Command "|[★👍·] .+ — .+\/item\/\d+)/;
 export function isOwnReply(text: string): boolean {
   return OWN_RE.test(text) || OWN_SHORT_RE.test(text) || OWN_CMD_RE.test(text);
 }

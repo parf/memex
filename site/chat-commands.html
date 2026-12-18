@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Chat Commands — Memex</title>
+<meta name="description" content="Commands you can use in Telegram and Slack to search, ask, and manage your Memex knowledge base.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #f6f2ea;
+    --surface: #fffdf8;
+    --ink: #1b2330;
+    --muted: #5b6472;
+    --line: #ddd5c6;
+    --accent: #1f3a5f;
+    --accent-ink: #f6f2ea;
+    --tag: #e9e1d1;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161d;
+      --surface: #1a2029;
+      --ink: #e9e4d8;
+      --muted: #9aa3b2;
+      --line: #2c3442;
+      --accent: #9dbbe6;
+      --accent-ink: #12161d;
+      --tag: #242c38;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 0 20px; }
+  header.top {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 22px 0; gap: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: .01em; }
+  .brand img { width: 28px; height: 28px; }
+  nav a { color: var(--muted); text-decoration: none; margin-left: 18px; font-size: 15px; }
+  nav a:hover { color: var(--ink); }
+  h1 {
+    font: 600 32px/1.2 ui-serif, Georgia, serif;
+    margin: 40px 0 12px; letter-spacing: -.01em;
+  }
+  .lede { font-size: 18px; color: var(--muted); margin: 0 0 32px; }
+  h2 { font: 600 22px/1.3 ui-serif, Georgia, serif; margin: 36px 0 14px; }
+  table { width: 100%; border-collapse: collapse; margin: 0 0 20px; }
+  th { text-align: left; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 12px; border-bottom: 2px solid var(--line); }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  code { background: var(--tag); padding: 2px 6px; border-radius: 4px; font-size: 15px; }
+  .cost { color: var(--muted); font-size: 14px; }
+  .note { color: var(--muted); margin: 24px 0; }
+  .note a { color: var(--accent); }
+  footer { padding: 30px 0 48px; color: var(--muted); font-size: 15px; border-top: 1px solid var(--line); margin-top: 40px; }
+  footer a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/"><img src="favicon.svg" alt="">Memex</a>
+    <nav><a href="/">Home</a></nav>
+  </header>
+
+  <h1>Chat Commands</h1>
+  <p class="lede">Search, ask questions, and manage items from Telegram or Slack.</p>
+
+  <h2>Search and Ask</h2>
+  <table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr>
+      <td><code>search &lt;query&gt;</code></td>
+      <td>Find items by keyword or meaning. Also: <code>find</code>, <code>s</code>, <code>найди</code>, <code>поиск</code>. <span class="cost">~$0.001</span></td>
+    </tr>
+    <tr>
+      <td><code>ask &lt;question&gt;</code></td>
+      <td>Answer a question from your saved items. Also: <code>?</code>. <span class="cost">~$0.01–0.03</span></td>
+    </tr>
+    <tr>
+      <td><code>more</code></td>
+      <td>Show the next page of search results.</td>
+    </tr>
+  </table>
+
+  <h2>Save and Review</h2>
+  <table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr>
+      <td><code>note: &lt;text&gt;</code></td>
+      <td>Save a note without research. Also: <code>+ &lt;text&gt;</code>.</td>
+    </tr>
+    <tr>
+      <td><code>status</code></td>
+      <td>Today's spend, limit, running research, and saved count. Also: <code>today</code>.</td>
+    </tr>
+    <tr>
+      <td><code>recent</code></td>
+      <td>Last saved items. <code>recent 5</code> for a custom count.</td>
+    </tr>
+    <tr>
+      <td><code>help</code></td>
+      <td>List available commands.</td>
+    </tr>
+  </table>
+
+  <h2>Reply Commands</h2>
+  <p>Reply to a memex message with one of these:</p>
+  <table>
+    <tr><th>Command</th><th>What it does</th></tr>
+    <tr><td><code>deep</code></td><td>Start deep research on the item.</td></tr>
+    <tr><td><code>again</code></td><td>Re-run research.</td></tr>
+    <tr><td><code>archive</code></td><td>Archive the item.</td></tr>
+    <tr><td><code>undo</code></td><td>Undo the last action on the item.</td></tr>
+    <tr><td><code>star</code></td><td>Star the item.</td></tr>
+    <tr><td><code>rewrite</code></td><td>Rewrite the research report.</td></tr>
+  </table>
+
+  <h2>Who Can Use Commands</h2>
+  <p class="note">Commands work for the chat source owner and anyone listed in <code>reply_authors</code>. In a group chat, only users in <code>reply_authors</code> can issue commands; if the list is empty, nobody can. Search, ask, status, and recent only work in a private chat with the bot (the chat source with <code>replies: all</code>). In a group, these commands reply with a pointer to the private chat.</p>
+
+  <footer>
+    <a href="/">Memex</a> &middot; open-source knowledge base
+  </footer>
+</div>
+</body>
+</html>
