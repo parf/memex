@@ -27,8 +27,9 @@ export interface ItemChatDeps {
   maxChars: number;
 }
 
-/** The newest turns sent back to the model with a new question, and the most of each. */
-export const CHAT_HISTORY_TURNS = 6, CHAT_TURN_CHARS = 1500;
+/** The newest turns sent back to the model with a new question, the most of each, the longest question, and the share
+ *  of the model cap the earlier turns may take (the document keeps the rest). */
+export const CHAT_HISTORY_TURNS = 6, CHAT_TURN_CHARS = 1500, CHAT_QUESTION_CHARS = 4000, CHAT_HISTORY_SHARE = 0.3;
 const FENCE = /<\s*\/?\s*(document|history)\b[^>]*>/gi;
 /** Text inside a fence cannot close it: its own <document>/<history> tags are made harmless. */
 export const unfence = (s: string) => s.replace(FENCE, m => m.replace(/</g, '‹').replace(/>/g, '›'));
@@ -37,7 +38,7 @@ export class ItemChat {
   constructor(private d: ItemChatDeps) {}
 
   async turn(p: Principal, itemId: number, o: { text?: string; action?: string }): Promise<ChatAnswer> {
-    const text = (o.text ?? '').trim().slice(0, 4000);
+    const text = (o.text ?? '').trim().slice(0, Math.min(CHAT_QUESTION_CHARS, Math.floor(this.d.maxChars / 4)));
     const action = o.action ? o.action as ChatAction : null;
     if (action !== null && !(CHAT_ACTIONS as readonly string[]).includes(action)) throw new ChatInputError('bad-request', `action is one of ${CHAT_ACTIONS.join(', ')}`);
     if (!action && !text) throw new ChatInputError('bad-request', 'text or action is required');
@@ -87,14 +88,23 @@ export class ItemChat {
       Array.isArray(sum.tags) && sum.tags.length ? `Tags: ${sum.tags.join(', ')}` : '',
       ideas.length ? `IDEAs: ${ideas.map(x => x.name).join(', ')}` : '',
     ].filter(Boolean).join('\n');
-    const turns = await this.d.store.chat.thread(it.id, p.user, CHAT_HISTORY_TURNS);
-    const history = turns.map(t => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text.slice(0, CHAT_TURN_CHARS)}`).join('\n\n');
+    // the earlier turns, newest kept first, within their share of the cap; a related list never goes back to the model
+    // (its titles may be items the model rules keep from it)
+    const turns = (await this.d.store.chat.thread(it.id, p.user, CHAT_HISTORY_TURNS * 2)).filter(t => t.action !== 'related').slice(-CHAT_HISTORY_TURNS);
     const tail = `Task: ${CHAT_TASKS[action ?? 'question']}${text ? `\n${action ? 'User\'s note' : 'Question'}: ${text}` : ''}`;
-    const room = Math.max(1000, this.d.maxChars - head.length - Math.min(history.length, 6 * CHAT_TURN_CHARS) - tail.length - 200);
-    const body = (it.body ?? '').slice(0, room);
-    return `<document>\n${unfence(head)}\n\nBody:\n${unfence(body)}\n</document>\n`
+    const fixed = head.length + tail.length + 120;   // the fences, the labels and the line breaks
+    const kept: string[] = [];
+    let histRoom = Math.floor(this.d.maxChars * CHAT_HISTORY_SHARE);
+    for (const t of turns.reverse()) {
+      const line = `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text.slice(0, CHAT_TURN_CHARS)}`;
+      if (line.length + 2 > histRoom) break;
+      kept.unshift(line); histRoom -= line.length + 2;
+    }
+    const history = kept.join('\n\n');
+    const body = (it.body ?? '').slice(0, Math.max(0, this.d.maxChars - fixed - (history ? history.length + 24 : 0)));
+    return (`<document>\n${unfence(head)}\n\nBody:\n${unfence(body)}\n</document>\n`
       + (history ? `<history>\n${unfence(history)}\n</history>\n` : '')
-      + `\n${tail}`;
+      + `\n${tail}`);
   }
 
   /** memex search seeded from the item (M41: no viewer-downvoted or archived item): its stored-vector neighbours, then

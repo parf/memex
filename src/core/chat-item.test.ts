@@ -16,6 +16,7 @@ import { adminPrincipal, type Principal } from './model';
 import { CHAT_ITEM } from '../models/instructions';
 import { estimateUsd, unfence } from './chat-item';
 import type { ModelCall } from './idea-run';
+import type { EmbedQuery } from '../search/search';
 
 const db = sharedStore();
 const dirs: string[] = [];
@@ -25,14 +26,17 @@ const alice: Principal = { name: 'alice-token', user: 'alice', role: 'client', s
 const agent: Principal = { name: '#helper@t', user: 'owner', role: 'agent', seesPrivate: true, mayResearch: false };
 
 /** The model door, recorded: every call it got, and an answer with a cost. */
-function door(cost = 0.0042) {
+function door(cost = 0.0042, answer = (n: number) => `answer ${n}`) {
   const calls: { text: string; instruction: string }[] = [];
-  const call: ModelCall = async o => { calls.push({ text: o.text, instruction: o.instruction.text }); return { text: `answer ${calls.length}`, model: 'm', usage: [{ purpose: 'chat-item', model: 'm', cost }] }; };
+  const call: ModelCall = async o => { calls.push({ text: o.text, instruction: o.instruction.text }); return { text: answer(calls.length), model: 'm', usage: [{ purpose: 'chat-item', model: 'm', cost }] }; };
   return { calls, call };
 }
+/** The query-vector door, recorded: related must never call it (no bus call at all). */
+const embeds: string[] = [];
+const embedQuery: EmbedQuery = async q => { embeds.push(q); return { model: 'emb', vector: [1, 0, 0] }; };
 function api(s: Store, call?: ModelCall, limit = 1) {
   return new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: new Connectors(s, [noteConnector]), budget: new Budget(s, () => limit),
-    maxOriginalBytes: 1 << 20, log: () => {}, wake: () => {}, chatCall: call, chatModel: 'm', chatMaxChars: 12000 });
+    maxOriginalBytes: 1 << 20, log: () => {}, wake: () => {}, chatCall: call, chatModel: 'm', chatMaxChars: 12000, embedQuery });
 }
 let n = 0;
 async function item(s: Store, o: { title?: string; body?: string; visibility?: string; extra?: Record<string, unknown>; source?: string } = {}) {
@@ -123,17 +127,28 @@ test('related: memex search seeded from the item (its words and stored vectors),
   const near = await item(s, { title: 'Zeppelin history', body: 'The zeppelin era.' });
   const gone = await item(s, { title: 'Zeppelin archived', body: 'Old zeppelin.' });
   const down = await item(s, { title: 'Zeppelin downvoted', body: 'Bad zeppelin.' });
+  const byVector = await item(s, { title: 'Airship sheds', body: 'Large sheds for airships.' });   // no shared word: its stored vector only
+  const vec = async (x: number, v: number[]) => s.vectors.putChunks(x, 'emb', `v${x}`, [{ ord: 0, text: 'x', vector: v }], 'body');
+  await vec(id, [1, 0, 0]); await vec(byVector, [0.95, 0.31, 0]); await vec(gone, [1, 0, 0]); await vec(down, [0.99, 0.1, 0]);
   await s.items.archive(gone);
   await s.votes.set('owner', down, 'down');
+  embeds.length = 0;
   const r = ok(await a.call(owner, 'chatitem', { id, action: 'related' }));
   const ids = r.turn.items.map((x: any) => x.id);
-  expect(ids).toContain(near);
+  expect(ids).toContain(near);                                                  // by its words
+  expect(ids).toContain(byVector);                                              // by its stored vector
   expect(ids).not.toContain(id);
   expect(ids).not.toContain(gone);
   expect(ids).not.toContain(down);
+  expect(embeds).toEqual([]);                                                   // no query vector made: no bus call
+  // a related list never goes back to the model, nor into a note
+  ok(await a.call(owner, 'chatitem', { id, text: 'And so?' }));
+  expect(d.calls[0].text).not.toContain('Zeppelin history');
+  expect(d.calls[0].text).not.toContain('Related items');
+  expect(await a.call(owner, 'chatsave', { id, turn: r.turn.id })).toMatchObject({ ok: false, error: 'bad-request' });
   expect(r.turn.items[0]).toMatchObject({ id: expect.any(Number), title: expect.any(String), source: 'note', kind: 'note', score: expect.any(Number) });
   expect(r.user_turn).toMatchObject({ text: 'Find related', action: 'related' });
-  expect(d.calls).toHaveLength(0);
+  expect(d.calls).toHaveLength(1);
   await s.close();
 });
 
@@ -147,6 +162,9 @@ test('spend: the turn is reserved on the daily limit and settled with the real c
   expect(st.spent_today_usd).toBeCloseTo(0.0042, 6);
   expect(st.reserved_usd).toBe(0);
   expect((await s.db.query<any>(`select purpose, item_id::int item, cost_usd::float8 c from usage`)).rows).toEqual([{ purpose: 'chat-item', item: id, c: 0.0042 }]);
+  const tr = JSON.stringify(ok(await a.call(owner, 'trace', { id })));
+  expect(tr).toContain('chat-item');                                            // in the item's trace
+  expect(tr).toContain('0.0042');
   const poor = api(s, d.call, 0.0045);                                          // 0.0003 left: less than any turn
   expect(ok(await poor.call(owner, 'chatitem', { id, action: 'summarize' }))).toEqual({ refused: 'budget_used_up' });
   // the model door failing: the reservation is released, no turn is written
@@ -178,20 +196,28 @@ test('untrusted fencing: the item and the history go fenced and marked as materi
   const big = await item(s, { body: 'word '.repeat(10000) });
   ok(await a.call(owner, 'chatitem', { id: big, action: 'summarize' }));
   expect(d.calls[1].text.length).toBeLessThanOrEqual(12000);
+  for (let i = 0; i < 4; i++) await s.chat.addPair(big, 'owner', null, 'q'.repeat(3000), { text: 'a'.repeat(3000), cost_usd: 0 });
+  ok(await a.call(owner, 'chatitem', { id: big, text: 'z'.repeat(5000) }));
+  const t3 = d.calls[2].text;
+  expect(t3.length).toBeLessThanOrEqual(12000);
+  expect(t3).toContain('Question: ' + 'z'.repeat(3000));                        // the question cut to a quarter of the cap
+  expect(t3).not.toContain('z'.repeat(3001));
+  expect(t3.match(/word /g)!.length * 5).toBeGreaterThan(4500);                 // the body keeps its share
+  expect(t3.match(/<history>[\s\S]*<\/history>/)![0].length).toBeLessThanOrEqual(3600 + 30);
   await s.close();
 });
 
 test('the chat is never an item: not in search, not a document; purging the item drops its thread; a saved answer is a note linked to the item', async () => {
   const s = await db.open();
-  const d = door();
+  const d = door(0.001, () => 'research: quokkas in the wild');
   const a = api(s, d.call);
   const id = await item(s);
-  const r = ok(await a.call(owner, 'chatitem', { id, text: 'quokkaword research: about quokkas?' }));
+  const r = ok(await a.call(owner, 'chatitem', { id, text: 'quokkaword about quokkas?' }));
   expect(ok(await a.call(owner, 'search', { q: 'quokkaword' }))).toEqual([]);
   const items0 = Number((await s.db.query<any>(`select count(*)::int n from items`)).rows[0].n);
   const saved = ok(await a.call(owner, 'chatsave', { id, turn: r.turn.id }));
   const note = (await s.db.query<any>(`select parent_id::int parent, kind, title, body, research_marker, extra from items where id = $1`, [saved.note_id])).rows[0];
-  expect(note).toMatchObject({ parent: id, kind: 'note', body: 'answer 1', research_marker: false, extra: expect.objectContaining({ chat_of: { item: id, turn: r.turn.id } }) });
+  expect(note).toMatchObject({ parent: id, kind: 'note', body: 'research: quokkas in the wild', research_marker: false, extra: expect.objectContaining({ chat_of: { item: id, turn: r.turn.id } }) });
   expect(note.title).toStartWith('Answer: ');
   expect(Number((await s.db.query<any>(`select count(*)::int n from items`)).rows[0].n)).toBe(items0 + 1);   // only on the explicit save
   expect(ok(await a.call(owner, 'chatsave', { id, turn: r.turn.id })).note_id).toBe(saved.note_id);        // the same answer once
@@ -215,6 +241,8 @@ test('surfaces: the REST paths map onto the ops; the CLI parses mmx chat and pri
     { op: 'chatclear', args: { id: 7 } }, { op: 'chatsave', args: { id: 7, turn: 42 } },
   ]);
   expect((await g(new Request('http://localhost/api/items/7/chat', { method: 'GET', headers: { host: 'localhost' } }))).status).toBe(401);
+  const withUi = gateway({ allowedHosts: ['localhost'], relay: async () => ({ ok: true, data: {} }), ui: async (_r, u) => u.pathname.endsWith('/chat') ? new Response('panel', { status: 200 }) : null });
+  expect(await (await withUi(new Request('http://localhost/api/items/7/chat', { method: 'GET', headers: { host: 'localhost', cookie: 's=1' } }))).text()).toBe('panel');   // the page's session
   expect(cliRequest(['chat', '5', 'who', 'reviews?']).cmd).toEqual({ op: 'chatitem', args: { id: 5, text: 'who reviews?' } });
   expect(() => cliRequest(['chat', '5', 'who?', '--yes'])).toThrow('--yes is for the admin passes');   // D74: one item never asks
   expect(cliRequest(['chat', '5', '--action', 'summarize']).cmd).toEqual({ op: 'chatitem', args: { id: 5, action: 'summarize' } });

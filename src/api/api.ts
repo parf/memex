@@ -428,10 +428,12 @@ export class Api {
         const turn = num(a, 'turn')!;
         const t = await store.chat.turn(it.id, p.user, turn);
         if (!t || t.role !== 'assistant') throw new Bad('not-found', `no answer ${turn} in your chat on item ${it.id}`);
+        // a related list names other items, some perhaps kept from external models: a note of it would be enriched
+        if (t.action === 'related') throw new Bad('bad-request', 'a related list is not saved as a note; open the items instead');
         const label = t.action ? ({ summarize: 'Summary', related: 'Related', tasks: 'Tasks', reply: 'Reply draft', wiki: 'Wiki draft' } as const)[t.action] : 'Answer';
         const body = JSON.stringify({ text: t.text, title: `${label}: ${it.title}`.slice(0, 200), surface, addId: `chat-${t.id}`, by: p.name, chat: { item: it.id, turn: t.id } });
         const r = await this.deliver('note', body, p);
-        if (!r.id) throw new Bad('failed', 'the note was not stored');
+        if (!r.id || !r.seen) throw new Bad('failed', 'the note was not stored');
         return { note_id: r.id };
       }
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10, this.weights.digestWeight); }

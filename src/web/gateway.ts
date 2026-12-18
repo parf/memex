@@ -80,7 +80,10 @@ async function route(o: GatewayOptions, req: Request): Promise<Response> {
       : req.method === 'POST' ? 'chatitem' : req.method === 'GET' ? 'chathistory' : req.method === 'DELETE' ? 'chatclear' : null;
     if (!op) return json(405, { ok: false, error: 'bad-request', message: c[2] ? 'use POST' : 'use GET, POST or DELETE' });
     const token = tokenOf(req);
-    if (!token) return json(401, { ok: false, error: 'denied', message: 'no valid token' });
+    if (!token) {   // no bearer token: the web screens may serve the same path with the page's session (the item panel)
+      if (o.ui) { const r = await o.ui(req, url); if (r) return r; }
+      return json(401, { ok: false, error: 'denied', message: 'no valid token' });
+    }
     let args: Record<string, unknown> = {};
     if (op === 'chatitem') {
       const text = await req.text();
