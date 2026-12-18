@@ -180,7 +180,8 @@ export class AccessRepo {
 
   async languages(name: string): Promise<string[]> {
     const r = await this.db.query<{ languages: string[] }>(`select languages from principals where name=$1`, [name]);
-    return r.rows[0]?.languages ?? [];
+    const list = r.rows[0]?.languages;
+    return list && list.length ? list : ['en'];
   }
 
   async setLanguages(name: string, languages: string[]): Promise<boolean> {

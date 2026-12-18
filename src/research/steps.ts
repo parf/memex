@@ -127,9 +127,10 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
           if (known.length >= 5 || budget <= 0) break;
         }
       }
-      // M38: requester's language list; for an agent or schedule, use the owner's
-      const requester = extra.ingest?.by ?? extra.added_by ?? it.source;
-      const langPrincipal = typeof requester === 'string' && requester.startsWith('#') ? 'admin' : (requester || 'admin');
+      // M38: requester's language list; a person or agent maps to the item's owner
+      const requester = extra.research?.by ?? extra.ingest?.by;
+      const isAgent = typeof requester === 'string' && requester.startsWith('#');
+      const langPrincipal = (!requester || isAgent || requester === 'admin') ? it.owner : requester;
       const languages = await ctx.store.access.languages(langPrincipal);
       return {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(it.body, 4000).text : '', mode, links, have, known,

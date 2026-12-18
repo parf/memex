@@ -381,10 +381,7 @@ export function format(op: string, data: any): string {
     return `${head}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
   }
   if (op === 'token' && data.token) return `token for ${data.id}: ${data.token}\n(shown once; memex keeps only its hash)`;
-  if (op === 'settings') {
-    const langs = Array.isArray(data.languages) ? data.languages : [];
-    return langs.length ? `languages: ${langs.join(', ')}` : 'languages: (default: en)';
-  }
+  if (op === 'settings') return `languages: ${(data.languages ?? ['en']).join(', ')}`;
   return JSON.stringify(data, null, 2);
 }
 

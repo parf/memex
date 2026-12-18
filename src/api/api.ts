@@ -494,19 +494,22 @@ export class Api {
       case 'settings': {
         const action = str(a, 'action')!;
         if (action === 'languages') {
+          // the owner in person is one person across CLI and web: use the owner name as key
+          const inPerson = p.role === 'admin' && !p.name.startsWith('#');
+          const langKey = inPerson ? this.d.owner : p.name;
           const set = a.set;
           if (set !== undefined) {
             if (!Array.isArray(set)) throw new Bad('bad-request', 'set must be an array of language codes');
             const v = validateLanguages(set as string[]);
             if (!v.ok) throw new Bad('bad-request', v.reason);
-            const updated = await store.access.setLanguages(p.name, v.codes);
+            const updated = await store.access.setLanguages(langKey, v.codes);
             if (!updated) {
-              await store.access.upsertPrincipal({ name: p.name, user_name: p.user, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch });
-              await store.access.setLanguages(p.name, v.codes);
+              await store.access.upsertPrincipal({ name: langKey, user_name: p.user, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch });
+              await store.access.setLanguages(langKey, v.codes);
             }
             return { languages: v.codes };
           }
-          return { languages: await store.access.languages(p.name) };
+          return { languages: await store.access.languages(langKey) };
         }
         throw new Bad('bad-request', 'unknown settings action');
       }
