@@ -302,9 +302,9 @@ test('M37 migration v15 -> v16 on a real v15 database: idea_runs, ideas.run and 
   expect((await old.query(`select to_regclass('idea_runs') r`)).rows).toEqual([{ r: null }]);
   await old.close();
 
-  expect(SCHEMA_VERSION).toBe(21);
+  expect(SCHEMA_VERSION).toBe(22);
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(21);
+  expect(await s.schemaVersion()).toBe(22);
   expect((await s.db.query(`select name, run, why from ideas`)).rows).toEqual([{ name: 'kept topic', run: null, why: null }]);
   expect((await s.db.query(`select job_id::int j, run from reservations`)).rows).toEqual([{ j: 7, run: null }]);
   const e = Number((await s.db.query<{ id: number }>(`insert into estimates(source,reason,items,calls,cost_usd) values('ideas','ideas',0,0,0) returning id`)).rows[0].id);
@@ -326,9 +326,9 @@ test('M38 migration v16 -> v17 adds principals.languages; languages getter/sette
   expect((await old.query(`select column_name from information_schema.columns where table_name='principals' and column_name='languages'`)).rows).toHaveLength(0);
   await old.close();
 
-  expect(SCHEMA_VERSION).toBe(21);
+  expect(SCHEMA_VERSION).toBe(22);
   const s = await Store.open(d);
-  expect(await s.schemaVersion()).toBe(21);
+  expect(await s.schemaVersion()).toBe(22);
   expect(await s.access.languages('admin')).toEqual(['en']);
   expect(await s.access.setLanguages('admin', ['ru', 'en'])).toBe(true);
   expect(await s.access.languages('admin')).toEqual(['ru', 'en']);
