@@ -35,7 +35,7 @@ import { rewriteStep } from '../core/rewrite.js';
 import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from '../core/idea-run.js';
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
-import { shouldReply, shouldReplyResearch, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, isOwnReply, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
+import { shouldReply, shouldReplyResearch, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
 
 function chatFromDelivery(d: Delivery): ChatExtra | null {
   try {
@@ -399,9 +399,13 @@ export class Core {
 
   private async chatReplyMode(src: string): Promise<ReplyMode> {
     const row = await this.store.sources.get(src);
-    const v = (row?.settings as any)?.replies;
+    if (!row) return 'requests';
+    const s = row.settings as Record<string, unknown>;
+    const v = s.replies;
     if (v === 'all' || v === 'off') return v;
-    return 'requests';
+    if (v === 'requests') return 'requests';
+    const members = (s.members as string[] | undefined) ?? [];
+    return members.length ? 'requests' : 'all';
   }
 
   private async chatReplies(src: string, rs: { status: string; id: number | null; held?: boolean; research?: string | null }[], d: Delivery): Promise<void> {
@@ -413,7 +417,6 @@ export class Core {
       if (r.id === null) continue;
       const item = await this.store.items.internal(r.id);
       if (!item) continue;
-      if (isOwnReply(item.title)) continue;
       const replyState = (item.extra as any)?.reply as ReplyState | undefined;
       const decision = shouldReply({ mode, status: r.status, held: r.held ?? item.held, research: (r.research as string) ?? null, replyState });
       if (decision.kind === 'none') continue;
@@ -448,7 +451,9 @@ export class Core {
     const decision = shouldReplyResearch({ mode, state: researchState as 'done' | 'capped' | 'failed', replyState });
     if (decision.kind === 'none') return;
     if (decision.kind === 'failed') {
-      const reason = scanText(String(extra.research?.reason ?? 'unknown error').slice(0, 200)).masked;
+      let raw = extra.research?.reason;
+      if (!raw) raw = await this.store.jobs.lastError(itemId, 'research');
+      const reason = scanText(String(raw ?? 'unknown error').slice(0, 200)).masked;
       await this.store.items.mergeExtra(itemId, { reply: { ...replyState, failed: true } });
       await this.chatReply(src, chat, researchFailedText(reason));
       return;

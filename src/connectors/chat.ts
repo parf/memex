@@ -4,6 +4,7 @@
 // arrived while it was down; Slack does not. Membership of the chat is recorded when known.
 import type { Connector } from './contract.js';
 import { hasResearchMarker, isShortRequest } from '../research/marker.js';
+import { isOwnReply } from '../bus/replies.js';
 
 interface SlackMsg { channel: string; channel_name?: string; user?: string; user_name?: string; text: string; ts: string; thread_ts?: string }
 interface TelegramMsg { chat: string; chat_name?: string; user?: number | string; user_name?: string; text: string; message_id: number; reply_to?: number }
@@ -26,6 +27,7 @@ export const chatConnector: Connector = {
     if (want && chatId !== want && d.tag !== want) return [{ kind: 'skip', reason: 'message from another chat' }];
     const text = String(m.text ?? '').trim();
     if (!text) return [{ kind: 'skip', reason: 'empty message' }];
+    if (isOwnReply(text)) return [{ kind: 'skip', reason: 'own reply echo' }];
     const id = slack ? (m as SlackMsg).ts : String((m as TelegramMsg).message_id);
     const where = slack ? `#${m.channel_name ?? chatId}` : (m.chat_name ?? chatId);
     const author = String(m.user_name ?? m.user ?? '');

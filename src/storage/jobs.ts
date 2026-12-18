@@ -85,6 +85,11 @@ export class Jobs {
     await this.db.query(`update jobs set state='ready', attempts=greatest(attempts-1,0), lease_until=null, run_after=now()+make_interval(secs=>$2), updated_at=now() where id=$1 and state='running'`, [id, delaySec]);
   }
 
+  async lastError(itemId: number, step: string): Promise<string | null> {
+    const r = await this.db.query<{ error: string }>(`select error from jobs where item_id=$1 and step=$2 order by id desc limit 1`, [itemId, step]);
+    return r.rows[0]?.error ?? null;
+  }
+
   async release(reason: string): Promise<number> {
     const r = await this.db.query(`update jobs set state='ready', wait_reason=null, run_after=now(), updated_at=now() where state='waiting' and wait_reason=$1`, [reason]);
     return r.affectedRows ?? 0;
