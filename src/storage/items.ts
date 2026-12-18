@@ -1,6 +1,7 @@
 // Storage: items, originals, sightings and per-user state. Every read of items passes the one
 // visibility filter below (H54): nothing reads items around it.
 import { normTag, normTags } from '../core/tags.js';
+import { yieldTurn, turns } from '../core/turn.js';
 import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import { indexableSql, PURE_REQUEST_SQL, type NoindexReason, type Principal } from '../core/model.js';
@@ -118,6 +119,10 @@ export interface KeywordWeights {
   strict?: boolean;
   /** M47 tune 2: equal scores go to the item in both lists, then to the vector's */
   tie?: boolean;
+  /** M47 round 3: the OR fallback only when the vector's best is weak, its distance above this (0..1; 0 = always) */
+  orvec?: number;
+  /** M47 round 3: an OR-fallback hit never outranks the vector's best when its distance is at most this (0..1; 0 = off) */
+  orcap?: number;
 }
 export const OLD_KEYWORD: KeywordWeights = { a: 0, b: 0, d: 0 };
 export const keywordForms = (k: KeywordWeights) => k.a > 0 || k.b > 0 || k.d > 0;
@@ -763,6 +768,87 @@ export class Items {
     return { ids: r.rows.filter(x => !x.queued).map(x => x.id), queued: r.rows.filter(x => x.queued).length, sets: r.rows.reduce((n, x) => n + x.sets, 0) };
   }
 
+  /**
+   * Items eligible for AI enrichment now (source allows external models, not flagged/ignored/held/archived,
+   * not a pure request, not awaiting triage) that lack a summary or body vectors. Reports unqueued ids,
+   * already-queued count, and breakdowns by source and by last enrich skip/status reason.
+   */
+  async enrichMissing(source?: string): Promise<{ ids: number[]; queued: number; by_source: Record<string, number>; by_reason: Record<string, number> }> {
+    const params: unknown[] = [];
+    const srcFilter = source ? (params.push(source), `and i.source = $${params.length}`) : '';
+    const r = await this.db.query<{ id: number; source: string; queued: boolean; reason: string }>(
+      `select i.id::int id, i.source,
+         (je.state in ('ready','running','waiting','held')) is true queued,
+         coalesce(
+           nullif(je.result->>'skipped', ''),
+           case when je.state = 'failed' then 'failed'
+                when je.state = 'done' then 'done (incomplete)'
+                when je.id is null then 'never queued'
+                else je.state end
+         ) reason
+       from items i
+       left join sources s on s.name = i.source
+       left join jobs je on je.item_id = i.id and je.step = 'enrich'
+       where i.archived_at is null
+         and not i.held
+         and i.trust = 'trusted'
+         and ${indexableSql('i')}
+         and coalesce(i.route, 'content') not in ('ignore','unclear')
+         and not (i.research_marker and i.kind in ('note','message','mail') and i.url is null and not i.extra ? 'link')
+         and not exists (select 1 from jobs jt where jt.item_id = i.id and jt.step = 'triage' and jt.state in ('ready','running','waiting','held'))
+         and ((s.name is not null and s.external_models = true)
+           or (s.name is null and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = true))
+         and (
+           coalesce(i.extra #>> '{enrich,summarize,summary}', '') = ''
+           or not exists (select 1 from chunks c where c.item_id = i.id and c.vset = 'body')
+         )
+         ${srcFilter}
+       order by i.id`,
+      params,
+    );
+    const by_source: Record<string, number> = {};
+    const by_reason: Record<string, number> = {};
+    const ids: number[] = [];
+    let queued = 0;
+    for (const row of r.rows) {
+      if (row.queued) { queued++; continue; }
+      ids.push(row.id);
+      by_source[row.source] = (by_source[row.source] ?? 0) + 1;
+      by_reason[row.reason] = (by_reason[row.reason] ?? 0) + 1;
+    }
+    return { ids, queued, by_source, by_reason };
+  }
+
+  /**
+   * Queue enrich jobs for a batch of eligible item ids (idempotent: skips items already ready/running/waiting/held).
+   * For items whose live source now allows external models, clears the old ingest.external_models=false stamp
+   * so mayCallModel() lets enrich and its chained digest/link steps run.
+   */
+  async queueEnrichMissingBatch(ids: number[]): Promise<number> {
+    if (!ids.length) return 0;
+    return this.db.transaction(async tx => {
+      await tx.query(
+        `update items i
+         set extra = jsonb_set(coalesce(i.extra, '{}'::jsonb), '{ingest,external_models}', 'true'::jsonb, true)
+         from sources s
+         where i.id = any($1::bigint[])
+           and s.name = i.source
+           and s.external_models = true
+           and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = false`,
+        [ids],
+      );
+      const pending = await tx.query<{ id: number }>(
+        `select i.id::int id from items i
+         where i.id = any($1::bigint[])
+           and not exists (select 1 from jobs j where j.item_id = i.id and j.step = 'enrich' and j.state in ('ready','running','waiting','held'))
+         order by i.id`,
+        [ids],
+      );
+      for (const row of pending.rows) await requeue(tx, row.id, 'enrich');
+      return pending.rows.length;
+    });
+  }
+
   async pagesToExtract(): Promise<{ id: number; source: string; queued: boolean }[]> {
     const r = await this.db.query<{ id: number | string; source: string; queued: boolean }>(
       `select i.id, i.source,
@@ -970,6 +1056,7 @@ export class Items {
     };
     const before = await count();
     if (!o.apply) return before;
+    const turn = turns();
     // stored Unclear (triage's, from before D68): no vectors, and the research planner decides it now
     for (;;) {
       const ids = (await this.db.query<{ id: number }>(`select i.id from items i where ${UNCLEAR_PASS} order by i.id limit $1`, [batch])).rows.map(x => Number(x.id));
@@ -980,7 +1067,7 @@ export class Items {
           where i.id = any($1::bigint[])`, [ids]);
         await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
         await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
-        for (const id of ids) await requeue(tx, id, 'decide');
+        for (const id of ids) { await requeue(tx, id, 'decide'); await turn(); }
       });
       if (ids.length < batch) break;
     }
@@ -998,6 +1085,7 @@ export class Items {
         await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
         await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
       });
+      await yieldTurn();
       if (ids.length < batch) break;
     }
     return before;
@@ -1306,8 +1394,10 @@ export class Items {
   /** Queue jobs held by an estimate until the admin confirms (H24). */
   async holdJobs(itemIds: number[], step: string, estimateId: number, priority = -1): Promise<number> {
     if (!itemIds.length) return 0;
+    // one transaction (the run's items are held together); turns inside it keep the other surfaces' non-database work going
+    const turn = turns();
     return this.db.transaction(async tx => {
-      for (const id of itemIds) await requeue(tx, id, step, priority, estimateId);
+      for (const id of itemIds) { await requeue(tx, id, step, priority, estimateId); await turn(); }
       return itemIds.length;
     });
   }

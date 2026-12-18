@@ -2,6 +2,7 @@
 // The rules (scopes, ceilings, merges) stay in core/recategorize.ts and core/suggest.ts; only the
 // queries live here (M2: no subsystem other than storage touches the database).
 import type { PGlite, Transaction } from '@electric-sql/pglite';
+import { turns } from '../core/turn.js';
 import type { Principal } from '../core/model.js';
 import { visibleSql } from './items.js';
 
@@ -161,6 +162,7 @@ export class Categories {
    */
   async renameInItems(metaKey: string, settings: string, from: string[], rewrite: (c: any) => unknown): Promise<number> {
     let items = 0;
+    const turn = turns();   // one transaction (the list and the items agree); turns inside it for the other surfaces
     await this.db.transaction(async tx => {
       await setMeta(tx, metaKey, settings);
       const rows = (await tx.query<{ id: number; c: any }>(
@@ -170,6 +172,7 @@ export class Categories {
                 or (extra #>> '{enrich,categorize,category}') = any($1))`, [from])).rows;
       for (const row of rows) {
         await tx.query(`update items set extra = jsonb_set(extra, '{enrich,categorize}', $2::jsonb), updated_at=now() where id=$1`, [row.id, JSON.stringify(rewrite(row.c))]);
+        await turn();
         items++;
       }
     });

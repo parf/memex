@@ -422,6 +422,8 @@
     "search_keyword_or_strict": { "type": "string", "help": "yes: the OR fallback only when no item has every query word; default no" },
     "search_keyword_exact": { "type": "string", "help": "yes: exact-word hits first in their old order, word-form hits after; default no" },
     "search_keyword_tail": { "type": "string", "help": "With search_keyword_exact: the rank share (0..1) of the word-form hits; default 1" },
+    "search_keyword_or_vec_min": { "type": "string", "help": "With search_keyword_or: the OR fallback only when the vector's best is farther than this (0..1); default 0 (always)" },
+    "search_keyword_or_vec_cap": { "type": "string", "help": "With search_keyword_or: no OR hit ranks above the vector's best when it is at most this far (0..1); default 0 (off)" },
     "search_tie_vector": { "type": "string", "help": "yes: equal scores go to the item in both lists, then to the vector's; default no" },
     "digest_weight": {
       "type": "string",
