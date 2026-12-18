@@ -563,3 +563,53 @@ test('N-3: rules-only change triggers apply pass with dry-run count', async () =
 
   await store.close();
 });
+
+// --- nit N-4: rules-only save on a source with NO categories ---
+
+test('N-4: rules-only save on a source with no categories saves rules, dry-runs, and applies', async () => {
+  const { store, api } = await setup();
+
+  // Ingest two items into realty-doc (which has NO settings.categories)
+  const lease = await ingest(store, {
+    kind: 'note', source: 'realty-doc', sourceKey: 'n4-lease', title: 'Lease',
+    text: 'Lease agreement', original: enc('lease'), extra: { path: 'contracts/lease.pdf' },
+  }, pol('realty-doc'), { maxOriginalBytes: 1e6, by: admin });
+  const readme = await ingest(store, {
+    kind: 'note', source: 'realty-doc', sourceKey: 'n4-readme', title: 'Readme',
+    text: 'General readme', original: enc('readme'), extra: { path: 'readme.md' },
+  }, pol('realty-doc'), { maxOriginalBytes: 1e6, by: admin });
+
+  // 1. Dry-run rules-only save (no categories on source): saves rules + mode, returns { items, applied: false }
+  const dry = await api.call(admin, 'source', {
+    action: 'set', name: 'realty-doc', category_mode: 'fixed', category_rules: { 'contracts/': ['legal'] },
+  }, 'cli');
+  expect(dry.ok).toBe(true);
+  expect((dry as any).data.applied).toBe(false);
+  expect((dry as any).data.items).toBe(2);
+  expect((dry as any).data.settings.categories).toBeUndefined();
+  expect((dry as any).data.settings.category_rules).toEqual({ 'contracts/': ['legal'] });
+  expect((dry as any).data.settings.category_mode).toBe('fixed');
+  // Not applied yet
+  expect(((await store.items.internal(lease.id!))?.extra as any)?.enrich?.categorize).toBeUndefined();
+
+  // 2. Confirm (yes: true): applies rule to contracts/ item only; non-matching item stays untouched
+  const applied = await api.call(admin, 'source', {
+    action: 'set', name: 'realty-doc', category_rules: { 'contracts/': ['legal'] }, yes: true,
+  }, 'cli');
+  expect(applied.ok).toBe(true);
+  expect((applied as any).data.applied).toBe(true);
+  expect(((await store.items.internal(lease.id!))?.extra as any)?.enrich?.categorize?.category).toBe('legal');
+  expect(((await store.items.internal(readme.id!))?.extra as any)?.enrich?.categorize).toBeUndefined();
+
+  // 3. Dropping the last rule strips by:'source' entries on --yes
+  const cleared = await api.call(admin, 'source', {
+    action: 'set', name: 'realty-doc', category_rules: { 'contracts/': [] }, yes: true,
+  }, 'cli');
+  expect(cleared.ok).toBe(true);
+  expect((cleared as any).data.applied).toBe(true);
+  expect((cleared as any).data.settings.category_rules).toBeUndefined();
+  expect((cleared as any).data.settings.category_mode).toBeUndefined();
+  expect(((await store.items.internal(lease.id!))?.extra as any)?.enrich?.categorize?.category).toBeNull();
+
+  await store.close();
+});

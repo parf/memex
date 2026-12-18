@@ -512,7 +512,7 @@ export class WebUi {
         const args: Record<string, unknown> = {
           action: 'set',
           name,
-          ...(categories.length || clearAll || !hasRules ? { categories } : {}),
+          categories,
           ...(hasSetting ? { category_mode, category_rules: rules, replace_rules: true } : {}),
           ...(Object.keys(descriptions).length ? { category_descriptions: descriptions } : {}),
           ...(confirmYes ? { yes: true } : {}),
@@ -2941,7 +2941,7 @@ function sourceEditView(
   const catsCard = `<div class="card mb-3" data-mmx-source-categories>
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
       <h3 class="card-title mb-0">Categories</h3>
-      ${curCats.length ? `<span class="badge bg-secondary-lt">${esc(curMode)}</span>` : ''}
+      ${curCats.length || curRules.length ? `<span class="badge bg-secondary-lt">${esc(curMode)}</span>` : ''}
     </div>
     <div class="card-body">
       ${dryRunBanner}${appliedBanner}${clearedBanner}
