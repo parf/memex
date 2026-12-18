@@ -8,12 +8,15 @@ import { canonicalUrl } from '../core/url.js';
 import { cut } from '../models/guard.js';
 import { RESEARCH_PICK } from '../models/instructions.js';
 import { checkPlan, checkGap, pickSources, stripChrome, terms, renumber, passagesFor, type Candidate, type Depth, type DepthSettings } from './rules.js';
+import { extractMain, extractStep1 } from '../connectors/extract.js';
 
 export interface FetchedPage {
   url: string; final_url: string; status: number; title: string; text: string; fetched_at: string | null;
   etag: string | null; last_modified: string | null; content_type: string | null; not_modified?: boolean;
   /** what the site said it served, when content_type describes the text we hold instead (#fetch's text) */
   server_content_type?: string | null;
+  /** M46: true when #fetch returned its own main-content pick (main: true) */
+  main?: boolean;
 }
 
 export interface ResearchDoors {
@@ -424,6 +427,8 @@ export interface RealPayload {
   known: { id: number; title: string; text: string }[];                   // memex items about the question: the writer only
   languages?: string[];
   instructions: { plan: Instr; search: Instr; gap: Instr; write: Instr; pick?: Instr };
+  /** M46: optional cheap-model extraction for fetched public pages, counted inside budgetUsd & writeReserveUsd */
+  extract?: { model: string; instruction: Instr; minLineRatio?: number; estimateUsd?: number };
 }
 
 
@@ -443,6 +448,7 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
   const c = p.cfg;
   let spent = 0;
   let searchCost = c.searchUsd;
+  let extractCost = p.extract?.estimateUsd ?? 0.003;
   const fits = (next: number) => spent + next + c.writeReserveUsd <= p.budgetUsd + 1e-9;
   const late = () => now() - t0 > p.timeBudgetMs;
   const call = async (purpose: string, model: string, instr: Instr, text: string, maxTokens?: number, timeoutMs = 240_000) => {
@@ -464,8 +470,25 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
         usage.push({ purpose: 'fetch', model: 'fetch', cost: 0, messageId: r.messageId });
         const pg = r.page;
         if (pg.status < 200 || pg.status >= 300 || !pg.text) { failed.push({ url, reason: `HTTP ${pg.status}` }); return false; }
-        const clean = stripChrome(pg.text);
+        const step1 = await extractStep1(pg.text, pg.final_url || url, { contentType: pg.content_type, fetchMain: pg.main === true });
+        let clean = step1.markdown;
         if (thinPage(clean)) { failed.push({ url, reason: 'no readable content (a loader or sign-in page)' }); return false; }
+        if (p.extract && !late() && fits(extractCost)) {
+          try {
+            const ex = await extractMain(pg.text, pg.final_url || url, {
+              contentType: pg.content_type,
+              fetchMain: pg.main === true,
+              minLineRatio: p.extract.minLineRatio,
+              instruction: p.extract.instruction,
+              callModel: async req => {
+                const cr = await call('extract', p.extract!.model, p.extract!.instruction, req.user, req.maxTokens, 180_000);
+                extractCost = Math.max(extractCost, cr.cost);
+                return { text: cr.text, model: cr.model, finish: cr.finish, outTokens: cr.outTokens };
+              },
+            });
+            clean = ex.markdown;
+          } catch { /* keep Step 1 text */ }
+        }
         const final = canonicalUrl(pg.final_url || url) ?? (pg.final_url || url);
         seen.add(final);
         pages.push({ ...pg, title: pg.title || title });   // in memory only (the pick step); never sent back

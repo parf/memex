@@ -801,6 +801,21 @@ export class Api {
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
+      case 'extractpass': {
+        // M46: one-time pass over stored page documents (skips M42 research references & M43 flagged/replaced items)
+        const rows = await store.items.pagesToExtract();
+        const by: Record<string, number> = {};
+        for (const r of rows) by[r.source] = (by[r.source] ?? 0) + 1;
+        const ids = rows.filter(r => !r.queued).map(r => Number(r.id));
+        const extractUsd = Number((ids.length * (ESTIMATE_USD.extract ?? 0.003)).toFixed(6));
+        const enrichUsd = Number((ids.length * (ESTIMATE_USD.enrich ?? 0.003)).toFixed(6));
+        const totalUsd = Number((extractUsd + enrichUsd).toFixed(6));
+        const base = { items: rows.length, by_source: by, extract_usd: extractUsd, enrich_usd: enrichUsd, cost_usd: totalUsd, cost_label: upTo(totalUsd) };
+        if (!bool(a, 'yes') && !bool(a, 'go')) return { ...base, queued: rows.length - ids.length, ids: rows.slice(0, 50).map(r => Number(r.id)) };
+        for (const id of ids) await store.jobs.add(id, 'extract');
+        this.d.wake?.();
+        return { ...base, queued_now: ids.length };
+      }
       case 'renamecategory': {
         const raw = a.from;
         const from = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map(x => String(x).trim()).filter(Boolean);

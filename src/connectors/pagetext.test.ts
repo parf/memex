@@ -148,7 +148,7 @@ test('pages repair: counts the broken pages (free), go fetches them again; new t
   const it = await s.items.internal(broken);
   expect(it!.body).toStartWith('## Features\n\nStalwart is');
   expect(it!.kind).toBe('page');
-  expect((await s.jobs.ofItem(broken)).map(j => `${j.step}:${j.state}`).sort()).toEqual(['enrich:ready', 'free:ready', 'refetch:done']);
+  expect((await s.jobs.ofItem(broken)).map(j => `${j.step}:${j.state}`).sort()).toEqual(['extract:ready', 'free:ready', 'refetch:done']);
   expect(((await api.call(admin, 'repairpages', {})) as any).data.items).toBe(2);
   // admin only; the CLI
   expect(await api.call({ ...admin, role: 'client' } as any, 'repairpages', {})).toMatchObject({ ok: false, error: 'denied' });

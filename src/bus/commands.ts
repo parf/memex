@@ -190,6 +190,13 @@ export function parseCommand(body: string): Command {
       }
       return { op: 'repairpages', args };
     }
+    case 'admin': {
+      const usage = 'usage: admin extract-pass [--yes]';
+      if (parts[0] !== 'extract-pass') throw new Error(usage);
+      const rest = parts.slice(1);
+      if (rest.some(w => w !== '--yes' && w !== 'yes' && w !== 'go')) throw new Error(usage);
+      return { op: 'extractpass', args: rest.length ? { yes: true } : {} };
+    }
     case 'categories': {
       // M31: categorize again, its status and stop; renames and merges
       const sub = parts[0];

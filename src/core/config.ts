@@ -39,6 +39,8 @@ export interface Settings {
   maxOriginalBytes: number;// largest original stored (H36)
   fetchSources: number;    // how many cited pages research reads
   textModel: string;       // summaries and link reports
+  extractModel: string;    // M46: cheap model for extracting main content of fetched pages (D69)
+  extractMinLineRatio: number; // M46: fraction of non-empty output lines that must appear in the input (default 0.95)
   embedModel: string;      // vectors (H41: every vector is tagged with it)
   backupDir: string;       // where daily backups go (core only); empty = no backups
   backupKeep: number;
@@ -137,6 +139,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     maxOriginalBytes: num('max_original_bytes', 5 * 1024 * 1024),
     fetchSources: num('fetch_sources', 3),
     textModel: str('text_model', 'openai/gpt-6-luna'),
+    extractModel: str('extract_model', str('text_model', 'openai/gpt-6-luna')),
+    extractMinLineRatio: Math.min(1, Math.max(0.5, num('extract_min_line_ratio', 0.95))),
     embedModel: str('embed_model', 'openai/text-embedding-3-small'),
     backupDir: str('backup_dir', work ? `${work}/backups` : ''),
     backupKeep: num('backup_keep', 7),

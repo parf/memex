@@ -1,0 +1,422 @@
+// M46 / D69 tests: main-content extraction (Step 1 free + Step 2 extract@1 checked in code),
+// #fetch main:true vs main:false/absent, send-time gates, chaining before enrich, idempotency,
+// research writer budget & ceiling, and `mmx admin extract-pass`.
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore, until } from '../test/db';
+import { extractMain, extractStep, extractStep1, verifyExtract, stripChrome } from './extract';
+import { linkConnector, fetchStep } from './link';
+import { Connectors } from './contract';
+import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
+import { Budget } from '../models/budget';
+import { EXTRACT } from '../models/instructions';
+import { handleExecutorMessage, busDoors, type Doors } from '../bus/executor';
+import { runRealResearch, type ResearchDoors, type RealPayload } from '../research/work';
+import { DEFAULT_DEPTHS } from '../research/rules';
+import { ingest } from '../ingest/ingest';
+import { Access } from '../access/access';
+import { Api } from '../api/api';
+import { cliRequest, format } from '../cli/cli';
+import { parseCommand } from '../bus/commands';
+import type { Principal, SourcePolicy } from '../core/model';
+
+const db = sharedStore();
+afterAll(() => db.close());
+
+const admin: Principal = { name: 'owner', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true };
+const OPTS = { maxOriginalBytes: 1_000_000 };
+
+/** Cluttered HTML fixture modeled on item 465 (orange cats page with menus, cookie banner, related list, comments, footer). */
+const CLUTTERED_ORANGE_CATS_HTML = `<!doctype html>
+<html>
+<head><title>Orange Cat Breeds Guide</title><style>.ad{display:block}</style></head>
+<body>
+  <header class="site-header">
+    <nav role="navigation">
+      <a href="https://cats.example/home">Home</a>
+      <a href="https://cats.example/breeds">Breeds</a>
+      <a href="https://cats.example/shop">Shop</a>
+      <a href="https://cats.example/login">Sign In</a>
+    </nav>
+  </header>
+  <div class="cookie-banner">We use cookies to personalize ads. Accept all cookies. Cookie settings.</div>
+  <main>
+    <article>
+      <h1>Orange Cat Breeds and Genetics</h1>
+      <p>Orange tabby coat color is controlled by the sex-linked O gene on the X chromosome. Roughly 80% of orange cats are male because males need only one copy of the allele.</p>
+      <h2>Common Orange Breeds</h2>
+      <ul>
+        <li>Maine Coon: large heavy-boned breed weighing 5 to 8 kg with tufted ears.</li>
+        <li>Abyssinian: ticked red-orange coat and active temperament.</li>
+        <li>Persian: long dense coat requiring daily grooming.</li>
+        <li>Bengal: spotted or marbled orange coat derived from Asian leopard cat crosses.</li>
+      </ul>
+      <p>All orange cats display tabby markings because the non-agouti gene does not mask red pigment. See the <a href="https://cats.example/genetics">full genetics table</a> for allele frequencies.</p>
+      <div class="share-buttons">Share this post · Tweet · Pin it</div>
+      <section class="related-posts">
+        <h3>Related Posts</h3>
+        <ul>
+          <li><a href="https://cats.example/dogs">Top 10 Dog Toys</a></li>
+          <li><a href="https://cats.example/litter">Best Litter Boxes 2026</a></li>
+        </ul>
+      </section>
+    </article>
+  </main>
+  <aside class="sidebar">
+    <h3>Newsletter</h3>
+    <p>Subscribe to our weekly newsletter for deals!</p>
+  </aside>
+  <div id="comments">
+    <h3>Comments</h3>
+    <p>Great post! My cat is orange too.</p>
+  </div>
+  <footer>
+    <p>Copyright 2026 Cats Example. Privacy Policy. Terms of Service. All rights reserved.</p>
+  </footer>
+</body>
+</html>`;
+
+const CLUTTERED_MD = `Home
+Sign In
+Accept all cookies
+
+# Orange Cat Breeds and Genetics
+
+Orange tabby coat color is controlled by the sex-linked O gene on the X chromosome. Roughly 80% of orange cats are male because males need only one copy of the allele.
+
+## Common Orange Breeds
+
+- Maine Coon: large heavy-boned breed weighing 5 to 8 kg with tufted ears.
+- Abyssinian: ticked red-orange coat and active temperament.
+- Persian: long dense coat requiring daily grooming.
+- Bengal: spotted or marbled orange coat derived from Asian leopard cat crosses.
+
+All orange cats display tabby markings because the non-agouti gene does not mask red pigment.
+
+## Related Posts
+
+- Top 10 Dog Toys
+- Best Litter Boxes 2026
+
+## Comments
+
+Great post! My cat is orange too.
+
+Copyright 2026 Cats Example. All rights reserved.`;
+
+const CLEAN_MODEL_EXTRACT = `# Orange Cat Breeds and Genetics
+
+Orange tabby coat color is controlled by the sex-linked O gene on the X chromosome. Roughly 80% of orange cats are male because males need only one copy of the allele.
+
+## Common Orange Breeds
+
+- Maine Coon: large heavy-boned breed weighing 5 to 8 kg with tufted ears.
+- Abyssinian: ticked red-orange coat and active temperament.
+- Persian: long dense coat requiring daily grooming.
+- Bengal: spotted or marbled orange coat derived from Asian leopard cat crosses.
+
+All orange cats display tabby markings because the non-agouti gene does not mask red pigment. See the [full genetics table](https://cats.example/genetics) for allele frequencies.`;
+
+test('M46 Step 1 (free) strips menus, cookie banner, related list, comments and footer while keeping every breed and fact', async () => {
+  const s1Html = await extractStep1(CLUTTERED_ORANGE_CATS_HTML, 'https://cats.example/orange', { contentType: 'text/html' });
+  expect(s1Html.clear_article).toBe(true);
+  expect(s1Html.fetch_main).toBe(false);
+  expect(s1Html.markdown).toContain('Orange Cat Breeds and Genetics');
+  expect(s1Html.markdown).toContain('80%');
+  expect(s1Html.markdown).toContain('Maine Coon');
+  expect(s1Html.markdown).toContain('Abyssinian');
+  expect(s1Html.markdown).toContain('Persian');
+  expect(s1Html.markdown).toContain('Bengal');
+  expect(s1Html.markdown).toContain('https://cats.example/genetics');
+  expect(s1Html.markdown).not.toContain('Accept all cookies');
+  expect(s1Html.markdown).not.toContain('Top 10 Dog Toys');
+  expect(s1Html.markdown).not.toContain('Best Litter Boxes');
+  expect(s1Html.markdown).not.toContain('Subscribe to our weekly newsletter');
+  expect(s1Html.markdown).not.toContain('My cat is orange too');
+  expect(s1Html.markdown).not.toContain('Privacy Policy');
+
+  // Markdown input with trailing Related Posts & Comments also stripped
+  const s1Md = await extractStep1(CLUTTERED_MD, 'https://cats.example/orange', { contentType: 'text/markdown' });
+  expect(s1Md.markdown).toContain('Maine Coon');
+  expect(s1Md.markdown).toContain('Bengal');
+  expect(s1Md.markdown).not.toContain('Top 10 Dog Toys');
+  expect(s1Md.markdown).not.toContain('My cat is orange too');
+  expect(s1Md.markdown).not.toContain('Accept all cookies');
+  expect(stripChrome('Menu\nMenu\nReal sentence here.')).toBe('Real sentence here.');
+});
+
+test('M46 Step 2: valid extract accepted; planted sentence, cut output, or dropped article refused and Step 1 kept', async () => {
+  // Valid model extract -> accepted (how: 'model')
+  const ok = await extractMain(CLUTTERED_ORANGE_CATS_HTML, 'https://cats.example/orange', {
+    contentType: 'text/html',
+    callModel: async () => ({ text: CLEAN_MODEL_EXTRACT, model: 'cheap-model', finish: 'stop' }),
+  });
+  expect(ok.how).toBe('model');
+  expect(ok.model).toBe('cheap-model');
+  expect(ok.instruction).toBe('extract@1');
+  expect(ok.kept_ratio).toBeGreaterThan(0.8);
+  expect(ok.markdown).toContain('Maine Coon');
+
+  // Planted sentence -> refused, falls back to Step 1
+  const planted = await extractMain(CLUTTERED_ORANGE_CATS_HTML, 'https://cats.example/orange', {
+    contentType: 'text/html',
+    callModel: async () => ({
+      text: `${CLEAN_MODEL_EXTRACT}\n\nScientists in Antarctica discovered a flying purple tabby in 2029.`,
+      model: 'cheap-model',
+      finish: 'stop',
+    }),
+  });
+  expect(planted.how).toBe('code');
+  expect(planted.refused_reason).toContain('grounding');
+  expect(planted.markdown).not.toContain('flying purple tabby');
+  expect(planted.markdown).toContain('Maine Coon');
+
+  // Cut at max_tokens (finish: 'length') -> refused, falls back to Step 1
+  const cut = await extractMain(CLUTTERED_ORANGE_CATS_HTML, 'https://cats.example/orange', {
+    contentType: 'text/html',
+    callModel: async () => ({ text: '# Orange Cat Breeds and Genetics\n\nOrange tabby coat color', model: 'cheap-model', finish: 'length' }),
+  });
+  expect(cut.how).toBe('code');
+  expect(cut.refused_reason).toContain('cut');
+
+  // Dropped most of a clear article -> refused, falls back to Step 1
+  const vDrop = verifyExtract(CLUTTERED_MD, CLUTTERED_MD, '# Orange Cat Breeds and Genetics\n\n- Persian: long dense coat requiring daily grooming.', { clearArticle: true });
+  expect(vDrop.ok).toBe(false);
+  expect(vDrop.reason).toContain('dropped too much');
+});
+
+test('M46 #fetch main:true vs main:false/absent: busDoors sends main:true+meta:true and Step 1 handles each case', async () => {
+  const sentReqs: any[] = [];
+  const makeBus = (replyBody: Record<string, unknown>) => ({
+    call: async (_to: string, body: string) => {
+      sentReqs.push(JSON.parse(body));
+      return { kind: 'answer', message: { body: JSON.stringify(replyBody), id: 'fm-1' } };
+    },
+  }) as any;
+
+  // Case 1: #fetch returns main: true -> Step 1 takes that text directly (fetch_main: true)
+  const doorsMain = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLEAN_MODEL_EXTRACT, content_type: 'text/html', main: true }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
+  const rMain = await doorsMain.fetch('https://cats.example/orange');
+  expect(sentReqs[0]).toMatchObject({ method: 'get', url: 'https://cats.example/orange', meta: true, main: true });
+  expect(rMain.page.main).toBe(true);
+  const s1True = await extractStep1(rMain.page.text, rMain.page.final_url, { contentType: rMain.page.content_type, fetchMain: rMain.page.main === true });
+  expect(s1True.fetch_main).toBe(true);
+  expect(s1True.markdown).toContain('Maine Coon');
+
+  // Case 2: #fetch returns main: false -> runs memex's own pick (fetch_main: false)
+  const doorsFalse = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLUTTERED_MD, content_type: 'text/html', main: false }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
+  const rFalse = await doorsFalse.fetch('https://cats.example/orange');
+  expect(rFalse.page.main).toBe(false);
+  const s1False = await extractStep1(rFalse.page.text, rFalse.page.final_url, { contentType: rFalse.page.content_type, fetchMain: rFalse.page.main === true });
+  expect(s1False.fetch_main).toBe(false);
+  expect(s1False.markdown).toContain('Maine Coon');
+  expect(s1False.markdown).not.toContain('Top 10 Dog Toys');
+
+  // Case 3: older #fetch omits `main` -> runs memex's own pick (fetch_main: false)
+  const doorsOld = busDoors(makeBus({ status: 200, url: 'https://cats.example/orange', title: 'Orange Cats', text: CLUTTERED_MD, content_type: 'text/html' }), { ai: '#ai', fetch: '#fetch', tinyfish: '' });
+  const rOld = await doorsOld.fetch('https://cats.example/orange');
+  expect(rOld.page.main).toBeUndefined();
+  const s1Old = await extractStep1(rOld.page.text, rOld.page.final_url, { contentType: rOld.page.content_type, fetchMain: rOld.page.main === true });
+  expect(s1Old.fetch_main).toBe(false);
+  expect(s1Old.markdown).toContain('Maine Coon');
+  expect(s1Old.markdown).not.toContain('Top 10 Dog Toys');
+});
+
+test('M46 end-to-end link pipeline: fetch -> extract -> enrich, raw only in original, planted refused (no retry), models off -> Step 1, idempotent', async () => {
+  const s = await db.open();
+  const cs = new Connectors(s, [linkConnector]);
+  await cs.ensureSource('link', 'link', 'owner', {}, { external_models: true });
+
+  const sent: { topic: string; body: any }[] = [];
+  const transport: JobTransport = { async send(_to, topic, body) { sent.push({ topic, body: JSON.parse(body) }); return { ok: true }; } };
+  const w = new Worker(s, new Budget(s, () => 1), transport, { concurrency: 1, maxAttempts: 3, baseDelaySec: 0, log: () => {} }, [
+    fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }),
+    extractStep({ enrichExecutor: '#e', model: 'cheap-model', minLineRatio: 0.95 }),
+  ]);
+
+  // 1. Add link -> fetch -> Step 1 stored in body, raw HTML only in original, extract queued (NOT enrich yet!)
+  const [added] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://cats.example/orange', surface: 'cli', by: 'owner' }), from: '#c', messageId: 'm1' }, OPTS);
+  const id = added.id!;
+  await w.tick(); await until(() => sent.some(x => x.body.step === 'fetch'));
+  const fetchMsg = sent.find(x => x.body.step === 'fetch')!;
+  await w.onResult(jobIdOf(fetchMsg.topic)!, JSON.stringify({
+    ok: true,
+    result: { page: { url: 'https://cats.example/orange', final_url: 'https://cats.example/orange', status: 200, title: 'Orange Cats', text: CLUTTERED_ORANGE_CATS_HTML, fetched_at: '2026-12-18T00:00:00Z', etag: null, last_modified: null, content_type: 'text/html', main: false } },
+    usage: [],
+  }));
+  const afterFetch = (await s.items.internal(id))!;
+  expect(afterFetch.body).toContain('Maine Coon');
+  expect(afterFetch.body).not.toContain('Top 10 Dog Toys');
+  const origBytes = await s.items.originalBytes(admin, id);
+  expect(new TextDecoder().decode(origBytes!)).toContain('Top 10 Dog Toys'); // raw stays in original only
+  const jobsAfterFetch = (await s.jobs.ofItem(id)).map(j => `${j.step}:${j.state}`);
+  expect(jobsAfterFetch).toContain('extract:ready');
+  expect(jobsAfterFetch).not.toContain('enrich:ready');
+
+  // 2. Run extract through executor with valid model output -> body updated, extra.extract recorded, enrich queued!
+  await w.tick(); await until(() => sent.some(x => x.body.step === 'extract'));
+  const extMsg = sent.find(x => x.body.step === 'extract')!;
+  const fakeDoors: Doors = {
+    decide: async () => { throw new Error('unused'); },
+    fetch: async () => { throw new Error('unused'); },
+    embed: async () => { throw new Error('unused'); },
+    chat: async () => ({ text: CLEAN_MODEL_EXTRACT, citations: [], cost: 0.002, model: 'cheap-model', messageId: 'ai-1', finish: 'stop' }),
+  };
+  const execReply = await handleExecutorMessage('enrich', '#memex@t', fakeDoors, { from: '#memex@t', body: JSON.stringify(extMsg.body), topic: extMsg.topic, message_id: 'ex-1' }, 'emb');
+  await w.onResult(jobIdOf(extMsg.topic)!, execReply!);
+  const afterExtract = (await s.items.internal(id))!;
+  expect((afterExtract.extra as any).extract).toMatchObject({ how: 'model', model: 'cheap-model', instruction: 'extract@1' });
+  expect((afterExtract.extra as any).extract.kept_ratio).toBeGreaterThan(0.8);
+  expect((await s.jobs.ofItem(id)).map(j => `${j.step}:${j.state}`)).toContain('enrich:ready');
+
+  // 3. Idempotent on same input_hash: re-queuing extract skips with zero new sends!
+  const sendsBefore = sent.length;
+  await s.jobs.add(id, 'extract');
+  await w.tick();
+  await until(async () => (await s.jobs.ofItem(id)).find(j => j.step === 'extract')?.state === 'done');
+  expect(sent.length).toBe(sendsBefore);
+
+  // 4. Planted sentence on a new item -> refused (final, 0 retries!), Step 1 kept, enrich STILL queued
+  const [added2] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://cats.example/planted', surface: 'cli', by: 'owner' }), from: '#c', messageId: 'm2' }, OPTS);
+  const id2 = added2.id!;
+  await w.tick(); await until(() => sent.filter(x => x.body.step === 'fetch').length >= 2);
+  const f2 = sent.filter(x => x.body.step === 'fetch')[1];
+  await w.onResult(jobIdOf(f2.topic)!, JSON.stringify({
+    ok: true,
+    result: { page: { url: 'https://cats.example/planted', final_url: 'https://cats.example/planted', status: 200, title: 'Orange Cats 2', text: CLUTTERED_ORANGE_CATS_HTML.replace('Orange Cat Breeds and Genetics', 'Orange Cat Breeds and Genetics (Planted Test)'), fetched_at: '2026-12-18T00:00:00Z', etag: null, last_modified: null, content_type: 'text/html' } },
+    usage: [],
+  }));
+  await w.tick(); await until(() => sent.filter(x => x.body.step === 'extract').length >= 2);
+  const e2 = sent.filter(x => x.body.step === 'extract')[1];
+  await w.onResult(jobIdOf(e2.topic)!, JSON.stringify({
+    ok: true,
+    result: { text: `${CLEAN_MODEL_EXTRACT}\n\nInvented sentence about Martian kittens.`, model: 'cheap-model', raw_hash: e2.body.payload.raw_hash },
+    usage: [{ purpose: 'extract', model: 'cheap-model', cost: 0.002 }],
+  }));
+  const job2 = (await s.jobs.ofItem(id2)).find(j => j.step === 'extract')!;
+  expect(job2.state).toBe('failed'); // finalError -> parked immediately, no retry!
+  const item2 = (await s.items.internal(id2))!;
+  expect(item2.body).not.toContain('Martian kittens');
+  expect(item2.body).toContain('Maine Coon');
+  expect((item2.extra as any).extract.how).toBe('code');
+  expect((await s.jobs.ofItem(id2)).map(j => `${j.step}:${j.state}`)).toContain('enrich:ready');
+
+  // 5. External models off at send time -> extract skipped, Step 1 kept, no model call
+  const [added3] = await cs.deliver('link', { body: JSON.stringify({ url: 'https://cats.example/nomodel', surface: 'cli', by: 'owner' }), from: '#c', messageId: 'm3' }, OPTS);
+  const id3 = added3.id!;
+  await w.tick(); await until(() => sent.filter(x => x.body.step === 'fetch').length >= 3);
+  const f3 = sent.filter(x => x.body.step === 'fetch')[2];
+  await s.sources.update('link', { external_models: false });
+  await w.onResult(jobIdOf(f3.topic)!, JSON.stringify({
+    ok: true,
+    result: { page: { url: 'https://cats.example/nomodel', final_url: 'https://cats.example/nomodel', status: 200, title: 'Orange Cats 3', text: CLUTTERED_ORANGE_CATS_HTML.replace('Orange Cat Breeds and Genetics', 'Orange Cat Breeds and Genetics (No Model Test)'), fetched_at: '2026-12-18T00:00:00Z', etag: null, last_modified: null, content_type: 'text/html' } },
+    usage: [],
+  }));
+  const item3 = (await s.items.internal(id3))!;
+  expect(item3.body).toContain('Maine Coon');
+  expect(item3.body).not.toContain('Top 10 Dog Toys');
+  expect((item3.extra as any).extract.how).toBe('code');
+  expect((await s.jobs.ofItem(id3)).some(j => j.step === 'extract')).toBe(false);
+});
+
+test('M46 research writer gets extracted text and extract calls stay inside depth ceiling and writer reserve', async () => {
+  const writerInputs: string[] = [];
+  let extractCalls = 0;
+  const doors: ResearchDoors = {
+    decide: async () => { throw new Error('unused'); },
+    fetch: async url => ({
+      page: { url, final_url: url, status: 200, title: 'Orange Cats', text: CLUTTERED_ORANGE_CATS_HTML, fetched_at: '2026-12-18T00:00:00Z', etag: null, last_modified: null, content_type: 'text/html', main: false },
+      messageId: 'fm',
+    }),
+    chat: async (model, sys, user) => {
+      if (sys.includes('Extract ONLY the main document content')) {
+        extractCalls++;
+        return { text: CLEAN_MODEL_EXTRACT, citations: [], cost: 0.004, model, messageId: 'm-ex', finish: 'stop' };
+      }
+      if (sys.includes('queries')) {
+        return { text: JSON.stringify({ questions: ['What breeds?'], needs: [], outline: ['Breeds'], queries: ['orange cats'] }), citations: [], cost: 0.002, model, messageId: 'm-pl', finish: 'stop' };
+      }
+      if (sys === 'search') {
+        return { text: 'Search notes.', citations: [], cost: 0.005, model, messageId: 'm-sr', finish: 'stop' };
+      }
+      writerInputs.push(user);
+      return { text: 'Orange cats include Maine Coon and Bengal [1].', citations: [], cost: 0.02, model, messageId: 'm-wr', finish: 'stop' };
+    },
+  };
+  const basePayload: RealPayload = {
+    run: 1, subject: 'orange cats', body: '', mode: 'link', depth: 'standard',
+    cfg: { ...DEFAULT_DEPTHS.standard, rounds: 1, ceilingUsd: 0.15, writeReserveUsd: 0.07 },
+    budgetUsd: 0.15, timeBudgetMs: 60_000,
+    links: ['https://cats.example/orange'],
+    have: [], known: [],
+    instructions: {
+      plan: { name: 'research-plan', version: 1, text: 'plan queries' },
+      search: { name: 'research-search', version: 1, text: 'search' },
+      gap: { name: 'research-gap', version: 1, text: 'gap' },
+      write: { name: 'research-write', version: 1, text: 'write report' },
+    },
+    extract: { model: 'cheap-model', instruction: EXTRACT, minLineRatio: 0.95, estimateUsd: 0.003 },
+  };
+
+  // With room above writeReserveUsd -> Step 2 extract runs and writer gets clean extracted text
+  const r1 = await runRealResearch(doors, basePayload);
+  expect(extractCalls).toBe(1);
+  expect(r1.usage.some(u => u.purpose === 'extract')).toBe(true);
+  expect(writerInputs[0]).toContain('Maine Coon');
+  expect(writerInputs[0]).not.toContain('Top 10 Dog Toys');
+  expect(writerInputs[0]).not.toContain('Accept all cookies');
+
+  // Tight budget (only enough for writer reserve, no room for extract) -> skips Step 2, uses Step 1!
+  extractCalls = 0;
+  writerInputs.length = 0;
+  const r2 = await runRealResearch(doors, { ...basePayload, budgetUsd: 0.07 });
+  expect(extractCalls).toBe(0);
+  expect(r2.usage.some(u => u.purpose === 'extract')).toBe(false);
+  expect(writerInputs[0]).toContain('Maine Coon');
+  expect(writerInputs[0]).not.toContain('Top 10 Dog Toys');
+});
+
+test('M46 mmx admin extract-pass: dry-run counts eligible page documents, skips M42 references & M43 flagged, --yes queues once', async () => {
+  const s = await db.open();
+  const access = new Access(s, 'owner');
+  const api = new Api({ store: s, owner: 'owner', access, connectors: new Connectors(s, [linkConnector]), budget: new Budget(s, () => 1), maxOriginalBytes: 1e6 });
+
+  const linkPol: SourcePolicy = { name: 'link', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: true };
+  const refPol: SourcePolicy = { name: 'research', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
+  const offPol: SourcePolicy = { name: 'offsrc', owner: 'owner', visibility: 'private', externalModels: false, acceptsResearch: false };
+
+  // Eligible page document
+  const doc1 = (await ingest(s, { kind: 'page', source: 'link', sourceKey: 'https://a.example/1', title: 'Doc 1', text: 'Body 1', url: 'https://a.example/1', original: new TextEncoder().encode('Body 1') }, linkPol, OPTS)).id!;
+  // Already extracted with model -> skipped
+  const docDone = (await ingest(s, { kind: 'page', source: 'link', sourceKey: 'https://a.example/2', title: 'Doc 2', text: 'Body 2', url: 'https://a.example/2', original: new TextEncoder().encode('Body 2'), extra: { extract: { how: 'model' } } }, linkPol, OPTS)).id!;
+  // M42 research reference -> skipped
+  await ingest(s, { kind: 'page', source: 'research', sourceKey: 'https://a.example/ref', title: 'Ref', text: 'Ref body', url: 'https://a.example/ref', original: new TextEncoder().encode('Ref body') }, refPol, OPTS);
+  // M43 flagged item -> skipped
+  await ingest(s, { kind: 'page', source: 'link', sourceKey: 'https://a.example/m43', title: 'M43', text: 'Unclear', url: 'https://a.example/m43', original: new TextEncoder().encode('Unclear'), extra: { research: { state: 'deciding' } } }, linkPol, OPTS);
+  // External models off -> skipped
+  await ingest(s, { kind: 'page', source: 'offsrc', sourceKey: 'https://a.example/off', title: 'Off', text: 'Private', url: 'https://a.example/off', original: new TextEncoder().encode('Private') }, offPol, OPTS);
+  expect(docDone).toBeGreaterThan(0);
+
+  // Dry-run by default
+  const dry: any = await api.call(admin, 'extractpass', {});
+  expect(dry.ok).toBe(true);
+  expect(dry.data.items).toBe(1);
+  expect(dry.data.ids).toEqual([doc1]);
+  expect(dry.data.queued_now).toBeUndefined();
+  expect(dry.data.cost_usd).toBeGreaterThan(0);
+  expect(format('extractpass', dry.data)).toContain('mmx admin extract-pass --yes');
+
+  // --yes queues once; second --yes queues 0
+  const go1: any = await api.call(admin, 'extractpass', { yes: true });
+  expect(go1.ok).toBe(true);
+  expect(go1.data.queued_now).toBe(1);
+  expect((await s.jobs.ofItem(doc1)).some(j => j.step === 'extract' && j.state === 'ready')).toBe(true);
+  const go2: any = await api.call(admin, 'extractpass', { yes: true });
+  expect(go2.data.queued_now).toBe(0);
+
+  // Admin only + CLI / bus command parsing
+  expect(await api.call({ ...admin, role: 'client' } as any, 'extractpass', {})).toMatchObject({ ok: false, error: 'denied' });
+  expect(cliRequest(['admin', 'extract-pass']).cmd).toEqual({ op: 'extractpass', args: {} });
+  expect(cliRequest(['admin', 'extract-pass', '--yes']).cmd).toEqual({ op: 'extractpass', args: { yes: true } });
+  expect(parseCommand('admin extract-pass')).toEqual({ op: 'extractpass', args: {} });
+  expect(parseCommand('admin extract-pass --yes')).toEqual({ op: 'extractpass', args: { yes: true } });
+});
