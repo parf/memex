@@ -66,6 +66,54 @@ export function rewriteHint(itemId: number, body: string, est: RewriteEstimate |
   return `<div class="mmx-rewrite-hint text-secondary small mb-2" data-mmx-rewrite-hint>This page looks messy: <a href="/item/${itemId}?rewrite=1">Rewrite…</a></div>`;
 }
 
+export const ADD_TOC_HOW = "Put a short table of contents and a bullet list of the document's main ideas at the top; keep the rest of the text exactly as it is.";
+
+const IMPROVE_PRESETS: readonly { key: string; length: RewriteLength; label: string; tip: string; preset?: string }[] = [
+  { key: 'very-short', length: 'very-short', label: 'Much smaller', tip: 'Rewrite much shorter' },
+  { key: 'shorter', length: 'shorter', label: 'Smaller', tip: 'Rewrite shorter' },
+  { key: 'elaborate', length: 'elaborate', label: 'Elaborate', tip: 'Expand with more detail' },
+  { key: 'add-toc', length: 'same', label: 'Add ToC', tip: 'Add a table of contents and main ideas at the top', preset: 'add-toc' },
+];
+
+/**
+ * M50 "Improve row" (D74): reusable row of one-click M38 rewrite actions (no estimate/confirm step).
+ * Hidden whenever the server's M38 eligibility check (est?.eligible) is false (off-source, research
+ * request/report, noindex/junk, already rewritten, pending, etc.). Built as a standalone function so
+ * it can be placed directly under the item title/meta now or moved into the M50 AI panel later.
+ */
+export function improveRow(itemId: number, est: RewriteEstimate | null, form: () => string): string {
+  if (!est?.eligible) return '';
+  const presets = IMPROVE_PRESETS.map(p =>
+    `<form method=post action="/item/${itemId}/rewrite" class="memex-inline" data-mmx-improve="${esc(p.key)}">` +
+      `${hidden(form())}` +
+      `<input type=hidden name=length value="${esc(p.length)}">` +
+      `<input type=hidden name=lang value="${esc(est.lang)}">` +
+      (p.preset ? `<input type=hidden name=preset value="${esc(p.preset)}">` : '') +
+      `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(p.tip)}" data-tip="${esc(p.tip)}">${esc(p.label)}</button>` +
+    `</form>`,
+  ).join('');
+  const customTip = 'Rewrite with your own instructions';
+  const custom =
+    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">` +
+      `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}">Rewrite</summary>` +
+      `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
+        `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+          `${hidden(form())}` +
+          `<input type=hidden name=length value="same">` +
+          `<input type=hidden name=lang value="${esc(est.lang)}">` +
+          `<label class="form-label small mb-1" for="mmx-improve-how-${itemId}">How to rewrite</label>` +
+          `<textarea id="mmx-improve-how-${itemId}" name="how" class="form-control form-control-sm mb-2" rows="2" maxlength="${MAX_HOW}" placeholder="Your instructions…"></textarea>` +
+          `<div class="d-flex justify-content-end">` +
+            `<button class="btn btn-primary btn-sm">Run</button>` +
+          `</div>` +
+        `</form>` +
+      `</div>` +
+    `</details>`;
+  return `<div class="mmx-improve-row d-flex flex-wrap align-items-center gap-1 mb-3" data-mmx-improve-row>` +
+    `<span class="text-secondary small me-1">Improve:</span>${presets}${custom}` +
+  `</div>`;
+}
+
 function langOptions(selected: string, includeEmpty = false): string {
   const codes: string[] = [...COMMON_LANG_CODES];
   if (selected && !codes.includes(selected)) codes.unshift(selected);
@@ -85,7 +133,6 @@ export function rewriteFormCard(
   const translatedNote = est.translated && est.source_lang
     ? `<span class="text-secondary small ms-2">translate from ${esc(langName(est.source_lang))}</span>`
     : '';
-  const chunksNote = est.chunks > 1 ? ` · ${est.chunks} parts` : '';
   const lastErr = !opts.error && est.last ? `Last rewrite ${est.last.state}: ${est.last.reason}` : '';
   const errHtml = (opts.error || lastErr) ? `<div class="alert alert-danger py-2 mb-3 small" role="alert">${esc(opts.error || lastErr)}</div>` : '';
   return `<div class="card mb-3" data-mmx-rewrite-form><div class="card-body py-3">
@@ -96,6 +143,7 @@ export function rewriteFormCard(
     ${errHtml}
     <form method=post action="/item/${itemId}/rewrite">
       ${hidden(form())}
+      <input type=hidden name=from_form value="1">
       <div class="row g-2 mb-2">
         <div class="col-sm-6">
           <label class="form-label small mb-1" for="mmx-rw-length">Length</label>
@@ -112,8 +160,7 @@ export function rewriteFormCard(
         <label class="form-label small mb-1" for="mmx-rw-how">Extra instructions <span class="text-secondary fw-normal">(optional)</span></label>
         <textarea id="mmx-rw-how" name="how" class="form-control form-control-sm" rows="2" maxlength="${MAX_HOW}" placeholder="Optional instructions for this run…">${esc(opts.how ?? '')}</textarea>
       </div>
-      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <span class="text-secondary small" data-mmx-rewrite-estimate>Estimated cost: <strong>${esc(est.cost_label)}</strong>${esc(chunksNote)}</span>
+      <div class="d-flex flex-wrap align-items-center justify-content-end gap-2">
         <div class="btn-list">
           <a href="/item/${itemId}" class="btn btn-outline-secondary btn-sm">Cancel</a>
           <button class="btn btn-primary btn-sm">Rewrite</button>
@@ -181,7 +228,7 @@ export function rewriteBanners(
     }
     if (rw.stale) {
       const runAgainBtn = opts.canRewrite && opts.est?.eligible
-        ? `<form method=post action="/item/${itemId}/rewrite" class="memex-inline">${hidden(opts.form())}<input type=hidden name=length value="${esc(rw.length)}"><input type=hidden name=lang value="${esc(rw.lang)}">${rw.how ? `<input type=hidden name=how value="${esc(rw.how)}">` : ''}<button class="btn btn-primary btn-sm">Run again (${esc(opts.est.cost_label)})</button></form>`
+        ? `<form method=post action="/item/${itemId}/rewrite" class="memex-inline">${hidden(opts.form())}<input type=hidden name=length value="${esc(rw.length)}"><input type=hidden name=lang value="${esc(rw.lang)}">${rw.how ? `<input type=hidden name=how value="${esc(rw.how)}">` : ''}<button class="btn btn-primary btn-sm">Run again</button></form>`
         : '';
       parts.push(
         `<div class="alert alert-warning mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert" data-mmx-rewrite-stale>` +

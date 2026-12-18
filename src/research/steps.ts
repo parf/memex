@@ -13,7 +13,7 @@ import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import { isPureRequest, type SourcePolicy } from '../core/model.js';
 import type { RealPayload } from './work.js';
-import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
+import { DEFAULT_DEPTHS, DEFAULT_DEEP_CONFIRM_ABOVE_USD, TIME_BUDGET_MS, deepNeedsConfirm, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
 import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
@@ -352,6 +352,26 @@ export async function holdDeepResearch(store: StepContext['store'], it: { id: nu
   await store.items.holdJobs([it.id], 'research', est, 1);
   await store.items.setResearch(it.id, { state: 'waiting', how, by, depth: 'deep', estimate: est, reason: `deep research costs up to ${ceilingUsd.toFixed(2)} USD; confirm estimate ${est} yes` });
   return est;
+}
+
+/**
+ * D74: single server-side decision for deep research: if the estimate exceeds `confirmAboveUsd`
+ * (or `confirmAboveUsd <= 0`), hold behind a pending estimate; otherwise queue immediately.
+ */
+export async function startDeepResearch(
+  store: StepContext['store'],
+  it: { id: number },
+  how: string,
+  by: string,
+  o: { ceilingUsd?: number; confirmAboveUsd?: number } = {},
+): Promise<{ state: 'waiting'; estimate: number } | { state: 'queued' }> {
+  const ceiling = o.ceilingUsd ?? DEFAULT_DEPTHS.deep.ceilingUsd;
+  const above = o.confirmAboveUsd ?? DEFAULT_DEEP_CONFIRM_ABOVE_USD;
+  if (deepNeedsConfirm(ceiling, above)) {
+    return { state: 'waiting', estimate: await holdDeepResearch(store, it, how, by, ceiling) };
+  }
+  await requestResearch({ store }, it.id, how, by, 'deep');
+  return { state: 'queued' };
 }
 
 /** URL carried by a research request: its own url, or the first explicit link in its body/title. */

@@ -16,8 +16,11 @@ const nobus: CoreBus = {
 const db = sharedStore();
 afterAll(() => db.close());
 
-async function setup() {
-  const core = await Core.open(S, nobus, () => {}, await db.open());
+async function setup(cfg: Record<string, unknown> = {}) {
+  const s = Object.keys(cfg).length
+    ? loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ...cfg }) })
+    : S;
+  const core = await Core.open(s, nobus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const ui = new WebUi(relay);
   const h = gateway({ relay, allowedHosts: ['localhost', '127.0.0.1'], ui: ui.handle });
@@ -50,8 +53,8 @@ function csrfFrom(html: string, action: string, marker?: string): string {
   return m![1];
 }
 
-test('M42 web: /add and item Research Standard/Deep choice, Deep estimate confirm & decline', async () => {
-  const { core, req, adminCookie } = await setup();
+test('M42 web: /add and item Research Standard/Deep choice, Deep estimate confirm & decline (above threshold)', async () => {
+  const { core, req, adminCookie } = await setup({ research_deep_ceiling_usd: 2 });
 
   // 1. /add shows quiet Standard (default) | Deep selector
   const addHtml = await (await req('/add', { headers: adminCookie })).text();
@@ -115,7 +118,8 @@ test('M42 web: /add and item Research Standard/Deep choice, Deep estimate confir
   const noteHtml = await (await req(`/item/${note.id}`, { headers: adminCookie })).text();
   expect(noteHtml).toContain('data-mmx-research-control');
   expect(noteHtml).toContain('data-mmx-research-depth-menu');
-  expect(noteHtml).toContain('Deep (asks to confirm)');
+  expect(noteHtml).toContain('<button class="dropdown-item">Deep</button>');
+  expect(noteHtml).not.toContain('Deep (asks to confirm)');
 
   const itemDeepTok = csrfFrom(noteHtml, `/item/${note.id}/research`, 'data-mmx-research-depth-menu');
   const itemDeepRes = await req(`/item/${note.id}/research`, {
@@ -345,4 +349,86 @@ test('M42 web: report Sources card reads research_references when present and en
   expect(clientHtml).not.toContain('Secret passage should stay hidden from client.');
 
   await core.close();
+});
+
+test('D74: deep research threshold ($0.50 immediate, $2 pending, 0 always confirm, budget used up refuses)', async () => {
+  const mkNote = async (core: Core, key: string) => core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: key, contentHash: `h-${key}`,
+    title: `Topic ${key}`, body: `Body for ${key}`,
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode(key), truncated: false },
+  });
+
+  // 1. $0.50 <= default $1 threshold: runs at once without pending estimate
+  {
+    const { core, req, adminCookie } = await setup({ research_deep_ceiling_usd: 0.5 });
+    const note = await mkNote(core, 'd74-low');
+    const html = await (await req(`/item/${note.id}`, { headers: adminCookie })).text();
+    const tok = csrfFrom(html, `/item/${note.id}/research`, 'data-mmx-research-depth-menu');
+    const res = await req(`/item/${note.id}/research`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _f: tok, depth: 'deep' }),
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe(`/item/${note.id}`);
+    const after = await (await req(`/item/${note.id}`, { headers: adminCookie })).text();
+    expect(after).not.toContain('data-mmx-deep-confirm');
+    expect(after).toContain('Deep research queued');
+    expect(await core.store.sources.estimates('waiting')).toHaveLength(0);
+    await core.close();
+  }
+
+  // 2. $2 > default $1 threshold: goes pending behind estimate
+  {
+    const { core, req, adminCookie } = await setup({ research_deep_ceiling_usd: 2 });
+    const note = await mkNote(core, 'd74-high');
+    const html = await (await req(`/item/${note.id}`, { headers: adminCookie })).text();
+    const tok = csrfFrom(html, `/item/${note.id}/research`, 'data-mmx-research-depth-menu');
+    const res = await req(`/item/${note.id}/research`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _f: tok, depth: 'deep' }),
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toMatch(new RegExp(`^/item/${note.id}\\?deep_est=\\d+`));
+    expect(await core.store.sources.estimates('waiting')).toHaveLength(1);
+    await core.close();
+  }
+
+  // 3. deep_confirm_above_usd = 0: always confirms even at $0.50
+  {
+    const { core, req, adminCookie } = await setup({ research_deep_ceiling_usd: 0.5, deep_confirm_above_usd: 0 });
+    const note = await mkNote(core, 'd74-zero');
+    const html = await (await req(`/item/${note.id}`, { headers: adminCookie })).text();
+    const tok = csrfFrom(html, `/item/${note.id}/research`, 'data-mmx-research-depth-menu');
+    const res = await req(`/item/${note.id}/research`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _f: tok, depth: 'deep' }),
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toMatch(new RegExp(`^/item/${note.id}\\?deep_est=\\d+`));
+    expect(await core.store.sources.estimates('waiting')).toHaveLength(1);
+    await core.close();
+  }
+
+  // 4. Daily budget used up: refuses deep research (403) without queuing or creating an estimate
+  {
+    const { core, req, adminCookie } = await setup({ research_deep_ceiling_usd: 0.5, daily_cents: 100 });
+    await core.store.usage.record({ purpose: 'research', model: 'm', cost: 1.0, itemId: null, jobId: null });
+    const note = await mkNote(core, 'd74-budget');
+    const html = await (await req(`/item/${note.id}`, { headers: adminCookie })).text();
+    const tok = csrfFrom(html, `/item/${note.id}/research`, 'data-mmx-research-depth-menu');
+    const res = await req(`/item/${note.id}/research`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _f: tok, depth: 'deep' }),
+    });
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain('daily budget used up');
+    expect(await core.store.jobs.ofItem(note.id)).toHaveLength(0);
+    expect(await core.store.sources.estimates('waiting')).toHaveLength(0);
+    await core.close();
+  }
 });

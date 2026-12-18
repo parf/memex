@@ -6,6 +6,7 @@ import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 import { shouldRenderMarkdown } from './markdown';
+import { ADD_TOC_HOW } from './rewrite';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = {
@@ -119,8 +120,7 @@ test('M38-D: Rewrite menu visibility by role & eligibility, form, translate note
   expect(formHtml).toContain('<option value="elaborate">Elaborate</option>');
   expect(formHtml).toContain('translate from Russian');
   expect(formHtml).toContain('name="how"');
-  expect(formHtml).toContain('data-mmx-rewrite-estimate');
-  expect(formHtml).toMatch(/up to \d+\.\d+ USD/);
+  expect(formHtml).not.toContain('data-mmx-rewrite-estimate');
 
   // 6. Submit go -> redirects to ?rewriting=1, shows pending banner + poll endpoint returns pending
   (core.store as any).rewrites = { create: async () => 999, replace: async () => 999, undo: async () => clean.id };
@@ -217,7 +217,7 @@ test('M38-D: rewrite item banners (clean, check, stale, links both ways), Undo, 
   expect(staleHtml).toContain('<strong>Check this:</strong> new facts not in the original: <code>number 499</code>, <code>name Acme</code>');
   expect(staleHtml).toContain('data-mmx-rewrite-stale');
   expect(staleHtml).toContain('The original changed.');
-  expect(staleHtml).toMatch(/Run again \(up to \d+\.\d+ USD\)/);
+  expect(staleHtml).toContain('>Run again</button>');
 
   // 5. Undo POST calls store.rewrites.undo and redirects to original
   let undoneId = 0;
@@ -284,6 +284,166 @@ test('M38-D: /me Languages settings card reads, saves ordered up to 3, and clear
   });
   expect(cSave.status).toBe(303);
   expect(await core.store.access.languages('guest')).toEqual(['uk']);
+
+  await core.close();
+});
+
+test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing runs before click, hidden on disallowed kinds, undo works after run', async () => {
+  const { core, req, adminCookie, clientCookie } = await setup();
+
+  await core.store.sources.ensure({
+    name: 'off-src', connector: 'folder', settings: {},
+    owner: 'owner', visibility: 'public', external_models: false, accepts_research: false, enrichers: null, priority: 0,
+  });
+
+  const makeItem = (key: string, over: Record<string, unknown> = {}) => core.store.items.store({
+    kind: 'page', source: 'note', sourceKey: key, contentHash: 'h-' + key,
+    title: `Article ${key}`,
+    body: 'A clear article with enough text to be rewritten into shorter or more elaborate versions.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode(key), truncated: false },
+    ...over,
+  } as any);
+
+  const it1 = await makeItem('imp-1');
+  const it2 = await makeItem('imp-2');
+  const it3 = await makeItem('imp-3');
+  const it4 = await makeItem('imp-4');
+  const it5 = await makeItem('imp-5');
+  const offItem = await makeItem('imp-off', { source: 'off-src' });
+  const reqItem = await makeItem('imp-req', { kind: 'note', researchMarker: true, noindex: 'request' });
+  const junkItem = await makeItem('imp-junk', { noindex: 'junk' });
+  const manualNoindex = await makeItem('imp-noix', { noindex: 'manual' });
+
+  // 1. Eligible item shows Improve row: 4 one-click POST buttons + Rewrite textarea popover, NO inline cost/estimate, and Rewrite… menu entry stays
+  const html1 = await (await req(`/item/${it1.id}`, { headers: adminCookie })).text();
+  expect(html1).toContain('data-mmx-improve-row');
+  expect(html1).toContain('Improve:');
+  expect(html1).toContain('<form method=post action="/item/' + it1.id + '/rewrite" class="memex-inline" data-mmx-improve="very-short">');
+  expect(html1).toContain('title="Rewrite much shorter"');
+  expect(html1).toContain('>Much smaller</button>');
+  expect(html1).toContain('data-mmx-improve="shorter"');
+  expect(html1).toContain('title="Rewrite shorter"');
+  expect(html1).toContain('>Smaller</button>');
+  expect(html1).toContain('data-mmx-improve="elaborate"');
+  expect(html1).toContain('title="Expand with more detail"');
+  expect(html1).toContain('>Elaborate</button>');
+  expect(html1).toContain('data-mmx-improve="add-toc"');
+  expect(html1).toContain('title="Add a table of contents and main ideas at the top"');
+  expect(html1).toContain('>Add ToC</button>');
+  expect(html1).toContain('name=preset value="add-toc"');
+  expect(html1).toContain('<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">');
+  expect(html1).toContain('title="Rewrite with your own instructions"');
+  expect(html1).toContain('>Rewrite</summary>');
+  expect(html1).toContain('name="how"');
+  expect(html1).not.toContain('data-mmx-improve-est');
+  expect(html1).not.toContain('data-mmx-rewrite-estimate');
+  expect(html1).toContain('Rewrite…');
+
+  // GET/render never runs a rewrite
+  const jobsBefore = (await core.store.db.query<{ cnt: string }>(`select count(*)::text cnt from jobs where step='rewrite'`)).rows[0].cnt;
+  expect(Number(jobsBefore)).toBe(0);
+
+  // 2. Hidden on the three disallowed kinds (off-source, research request, noindex/junk) + non-admin client
+  for (const disallowed of [offItem, reqItem, junkItem, manualNoindex]) {
+    const h = await (await req(`/item/${disallowed.id}`, { headers: adminCookie })).text();
+    expect(h).not.toContain('data-mmx-improve-row');
+  }
+  const clientHtml = await (await req(`/item/${it1.id}`, { headers: clientCookie })).text();
+  expect(clientHtml).not.toContain('data-mmx-improve-row');
+
+  // Helper: extract csrf + hidden length/lang/preset from a specific Improve popover
+  const submitImprove = async (itemId: number, key: string, how?: string) => {
+    const h = await (await req(`/item/${itemId}`, { headers: adminCookie })).text();
+    const start = h.indexOf(`data-mmx-improve="${key}"`);
+    expect(start).toBeGreaterThan(-1);
+    const end = h.indexOf('</form>', start);
+    const slice = h.slice(start, end);
+    const tok = slice.match(/name=_f value="([^"]+)"/)![1];
+    const length = slice.match(/name=length value="([^"]+)"/)![1];
+    const lang = slice.match(/name=lang value="([^"]+)"/)![1];
+    const preset = slice.match(/name=preset value="([^"]+)"/)?.[1];
+    const body = new URLSearchParams({ _f: tok, length, lang, ...(preset ? { preset } : {}), ...(how ? { how } : {}) });
+    const res = await req(`/item/${itemId}/rewrite`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe(`/item/${itemId}?rewriting=1`);
+    return { length, lang, preset };
+  };
+
+  // 3. Each button sends the right length / how (Add ToC resolves server-side constant, ignoring tampered client how)
+  const r1 = await submitImprove(it1.id, 'very-short');
+  expect(r1.length).toBe('very-short');
+  expect(((await core.store.items.internal(it1.id))?.extra as any)?.rewrite_request?.length).toBe('very-short');
+
+  const r2 = await submitImprove(it2.id, 'shorter');
+  expect(r2.length).toBe('shorter');
+  expect(((await core.store.items.internal(it2.id))?.extra as any)?.rewrite_request?.length).toBe('shorter');
+
+  const r3 = await submitImprove(it3.id, 'elaborate');
+  expect(r3.length).toBe('elaborate');
+  expect(((await core.store.items.internal(it3.id))?.extra as any)?.rewrite_request?.length).toBe('elaborate');
+
+  const r4 = await submitImprove(it4.id, 'rewrite', 'Bullet points only');
+  expect(r4.length).toBe('same');
+  expect(((await core.store.items.internal(it4.id))?.extra as any)?.rewrite_request).toMatchObject({ length: 'same', how: 'Bullet points only' });
+
+  const r5 = await submitImprove(it5.id, 'add-toc', 'Tampered client text must be ignored');
+  expect(r5.preset).toBe('add-toc');
+  expect(r5.length).toBe('same');
+  expect(((await core.store.items.internal(it5.id))?.extra as any)?.rewrite_request).toMatchObject({ length: 'same', how: ADD_TOC_HOW });
+
+  // While rewrite is pending, Improve row is hidden on that item
+  const pendingPage = await (await req(`/item/${it1.id}?rewriting=1`, { headers: adminCookie })).text();
+  expect(pendingPage).not.toContain('data-mmx-improve-row');
+  expect(pendingPage).toContain('data-mmx-rewrite-pending');
+
+  // 4. After rewrite completes (original archived & linked), Undo works from the rewrite page
+  const rwItem = await core.store.items.store({
+    kind: 'page', source: 'note', sourceKey: 'imp-1-rw', contentHash: 'h-imp-1-rw',
+    title: 'Short Article', body: 'Short version.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: {
+      rewrite: { of: it1.id, model: 'test-m', instruction: 'rewrite@1', lang: 'en', length: 'very-short', how: null, check: [], original_hash: 'h-imp-1' },
+    },
+    original: { bytes: new TextEncoder().encode('short'), truncated: false },
+  });
+  await core.store.replacements.takePlace(it1.id, rwItem.id, 'rewrite');
+  const rwPage = await (await req(`/item/${rwItem.id}`, { headers: adminCookie })).text();
+  expect(rwPage).toContain(`Rewritten from: <a href="/item/${it1.id}"`);
+  expect(rwPage).toContain('data-mmx-rewrite-undo');
+  const undoTok = csrfFrom(rwPage, `/item/${rwItem.id}/rewrite/undo`);
+  const undoRes = await req(`/item/${rwItem.id}/rewrite/undo`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: undoTok }),
+  });
+  expect(undoRes.status).toBe(303);
+  expect(undoRes.headers.get('location')).toBe(`/item/${it1.id}`);
+
+  // 5. Daily limit exhausted: one-click POST refuses with "the daily limit is reached" and queues nothing
+  const itBudget = await makeItem('imp-budget');
+  await core.store.usage.record({ purpose: 'test', model: 'test-m', cost: 100 });
+  const bHtml = await (await req(`/item/${itBudget.id}`, { headers: adminCookie })).text();
+  const bStart = bHtml.indexOf('data-mmx-improve="shorter"');
+  const bSlice = bHtml.slice(bStart, bStart + 600);
+  const bTok = bSlice.match(/name=_f value="([^"]+)"/)![1];
+  const bRes = await req(`/item/${itBudget.id}/rewrite`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: bTok, length: 'shorter', lang: 'en' }),
+  });
+  expect(bRes.status).toBe(303);
+  const bLoc = bRes.headers.get('location')!;
+  expect(bLoc).toContain('rewrite_err=');
+  const bErrPage = await (await req(bLoc, { headers: adminCookie })).text();
+  expect(bErrPage).toContain('data-mmx-rewrite-err');
+  expect(bErrPage).toContain('the daily limit is reached');
+  const budgetJobs = (await core.store.db.query<{ cnt: string }>(`select count(*)::text cnt from jobs where item_id=$1 and step='rewrite'`, [itBudget.id])).rows[0].cnt;
+  expect(Number(budgetJobs)).toBe(0);
 
   await core.close();
 });
