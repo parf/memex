@@ -453,33 +453,77 @@ function findInCorpus(norm: string, primaryCorpus: string, rawCorpus: string, fr
   return rawCorpus.indexOf(norm);
 }
 
-/** Check if a line matches the corpus directly, or as a table row / split segments when cells are separated in HTML. */
-function matchLine(rawLine: string, norm: string, primaryCorpus: string, rawCorpus: string, fromPos: number): number {
+const WINDOW_LINES = 3; // same source line or within 3 lines of the first cell/segment match
+
+interface CorpusLines {
+  lines: string[];
+  offsets: number[];
+}
+
+function buildCorpusLines(text: string): CorpusLines {
+  const raw = text.replace(/\r\n?/g, '\n').split('\n');
+  const lines: string[] = [];
+  const offsets: number[] = [];
+  let off = 0;
+  for (const l of raw) {
+    const n = normForMatch(l);
+    lines.push(n);
+    offsets.push(off);
+    if (n) off += n.length + 1;
+  }
+  return { lines, offsets };
+}
+
+/**
+ * Match every non-empty part inside a small window (the anchor line through anchor + WINDOW_LINES).
+ * Returns the anchor's corpus offset when all parts match in one window, else -1.
+ */
+function matchPartsInWindow(parts: string[], cl: CorpusLines, fromPos: number): number {
+  const { lines, offsets } = cl;
+  const first = parts[0];
+  const checkAnchor = (idx: number): boolean => {
+    if (!lines[idx].includes(first)) return false;
+    const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ');
+    return parts.every(p => win.includes(p));
+  };
+  let startIdx = 0;
+  while (startIdx < lines.length && offsets[startIdx] < fromPos) startIdx++;
+  for (let i = startIdx; i < lines.length; i++) {
+    if (checkAnchor(i)) return offsets[i];
+  }
+  for (let i = 0; i < startIdx; i++) {
+    if (checkAnchor(i)) return offsets[i];
+  }
+  return -1;
+}
+
+/** Check if a line matches the corpus directly, or as a table row / split segments within a 3-line window. */
+function matchLine(
+  rawLine: string,
+  norm: string,
+  primaryCorpus: string,
+  rawCorpus: string,
+  primaryLines: CorpusLines,
+  rawLines: CorpusLines,
+  fromPos: number,
+): number {
   const direct = findInCorpus(norm, primaryCorpus, rawCorpus, fromPos);
   if (direct !== -1) return direct;
-  // Markdown table row: every non-empty cell must match in the corpus
+  // F-A: Markdown table row — every non-empty cell must match within 3 lines of the first cell's match
   if (rawLine.includes('|')) {
-    const cells = rawLine.split('|').map(c => normForMatch(c)).filter(c => c.length >= 2);
+    const cells = rawLine.split('|').map(c => normForMatch(c)).filter(c => c.length > 0);
     if (cells.length >= 2) {
-      let first = -1;
-      for (const c of cells) {
-        const p = findInCorpus(c, primaryCorpus, rawCorpus, first === -1 ? fromPos : first);
-        if (p === -1) return -1;
-        if (first === -1) first = p;
-      }
-      return first;
+      const p1 = matchPartsInWindow(cells, primaryLines, fromPos);
+      if (p1 !== -1) return p1;
+      return matchPartsInWindow(cells, rawLines, 0);
     }
   }
-  // Colon/dash/semicolon-joined label + value (e.g. HTML had a badge between label and value)
-  const segs = rawLine.split(/\s*(?:—|–|;|:)\s+/).map(c => normForMatch(c)).filter(c => c.length >= 2);
-  if (segs.length >= 2 && segs.every(s => s.split(' ').length >= 2)) {
-    let first = -1;
-    for (const s of segs) {
-      const p = findInCorpus(s, primaryCorpus, rawCorpus, first === -1 ? fromPos : first);
-      if (p === -1) return -1;
-      if (first === -1) first = p;
-    }
-    return first;
+  // F-B: Colon/dash/semicolon segments — EVERY segment (including numbers & single names) must match in one 3-line window
+  const segs = rawLine.split(/\s*(?:—|–|;|:)\s+|\s+-\s+/).map(c => normForMatch(c)).filter(c => c.length > 0);
+  if (segs.length >= 2) {
+    const p1 = matchPartsInWindow(segs, primaryLines, fromPos);
+    if (p1 !== -1) return p1;
+    return matchPartsInWindow(segs, rawLines, 0);
   }
   return -1;
 }
@@ -516,6 +560,8 @@ export function verifyExtract(
 
   const primaryCorpus = normForMatch(step1Markdown);
   const rawCorpus = normForMatch(rawText);
+  const primaryLines = buildCorpusLines(step1Markdown);
+  const rawLines = buildCorpusLines(rawText);
   const rawLower = decodeEntities(`${rawText}\n${step1Markdown}`).toLowerCase();
 
   let total = 0;
@@ -543,7 +589,7 @@ export function verifyExtract(
 
       total++;
       const urlsOk = urls.every(u => rawLower.includes(u));
-      const pos = urlsOk ? matchLine(l, norm, primaryCorpus, rawCorpus, lastPos) : -1;
+      const pos = urlsOk ? matchLine(l, norm, primaryCorpus, rawCorpus, primaryLines, rawLines, lastPos) : -1;
       if (pos !== -1) {
         matched++;
         blockLinePos.push(pos);

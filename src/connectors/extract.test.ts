@@ -288,6 +288,47 @@ test('M46 verifyExtract hardening: template-heavy paragraph coverage (40 -> 8 re
   // Table header "Metric | Value" is 1 synthetic line (within cap); all content lines match cleanly!
   const vNorm = verifyExtract(noisyInput, noisyInput, cleanMd, { clearArticle: false, minLineRatio: 0.8 });
   expect(vNorm.ok).toBe(true);
+
+  // 7. F-A: table row assembled from scattered fragments (>3 lines apart) -> unmatched
+  const scatteredDoc = [
+    'Line 1 discusses coastal habitat preferences.',
+    'Line 2 filler about ocean currents.',
+    'Line 3 filler about seasonal migration.',
+    'Line 4 filler about acoustic tracking.',
+    'Line 5 filler about vessel traffic.',
+    'Line 6 mentions survey 5 results from last autumn.',
+    'Line 7 filler about water temperature.',
+    'Line 8 filler about prey density.',
+    'Line 9 filler about tagging methods.',
+    'Line 10 filler about satellite relays.',
+    'Line 11 cites the marine biology journal archive.',
+  ].join('\n');
+  const scatteredRowOut = `${scatteredDoc}\n| habitat | survey 5 | marine biology journal |`;
+  const vScattered = verifyExtract(scatteredDoc, scatteredDoc, scatteredRowOut, { clearArticle: false, minLineRatio: 0.99 });
+  expect(vScattered.ok).toBe(false);
+  expect(vScattered.unmatchedSample).toEqual(['| habitat | survey 5 | marine biology journal |']);
+
+  // 8. F-B: colon/dash segment with invented number -> unmatched; real label: value -> matched
+  const orcaDoc = [
+    'Orcas eat salmon in coastal waters during summer.',
+    'Researchers counted 1200 pods across the strait.',
+    'Author\nDr. Elena Vance',
+  ].join('\n');
+  const inventedNumOut = [
+    'Orcas eat salmon in coastal waters during summer.',
+    'Orcas eat salmon - researchers counted: 42500',
+    'Author: Dr. Elena Vance',
+  ].join('\n');
+  const vInventedNum = verifyExtract(orcaDoc, orcaDoc, inventedNumOut, { clearArticle: false, minLineRatio: 0.99 });
+  expect(vInventedNum.ok).toBe(false);
+  expect(vInventedNum.unmatchedSample).toEqual(['Orcas eat salmon - researchers counted: 42500']);
+
+  const realLabelValOut = [
+    'Orcas eat salmon in coastal waters during summer.',
+    'Researchers counted 1200 pods across the strait.',
+    'Author: Dr. Elena Vance',
+  ].join('\n');
+  expect(verifyExtract(orcaDoc, orcaDoc, realLabelValOut, { clearArticle: false, minLineRatio: 1 }).ok).toBe(true);
 });
 
 test('M46 long page extracted in parts (split on headings/paragraphs, verified per part, joined)', async () => {
