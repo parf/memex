@@ -199,11 +199,11 @@ test('pages: #fetch first, its text (never raw HTML) cleaned as Markdown; #tinyf
     } as any;
     return { calls, bus, to: () => calls.map(c => c.to) };
   };
-  // no tinyfish: #fetch; research asks Markdown: #fetch's text cleaned here (the agent's markdown format escapes)
+  // no tinyfish: #fetch with format:markdown, main:true, meta:true (M46)
   let m = make('ok', 'good');
   let r = await busDoors(m.bus, at({})).fetch('https://a.example.org/', { format: 'markdown' });
   expect(m.to()).toEqual(['#fetch@t']);
-  expect(m.calls[0].body).not.toHaveProperty('format');
+  expect(m.calls[0].body).toMatchObject({ method: 'get', format: 'markdown', main: true, meta: true });
   expect(r.page).toMatchObject({ title: 'F', content_type: 'text/markdown', server_content_type: 'text/html; charset=utf-8' });
   expect(r.page.text).toBe(LONG);
   // the link path asks no format: #fetch's text as it came, recorded as Markdown (the core cleans it), with

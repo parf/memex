@@ -8,6 +8,7 @@ import { Budget } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
 import { noteConnector } from '../connectors/note.js';
 import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
+import { extractStep } from '../connectors/extract.js';
 import { mailConnector } from '../connectors/mail.js';
 import { ensureMailSubscriptions, clearAllMailSubErrors } from '../connectors/mail-subscription.js';
 import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
@@ -111,9 +112,11 @@ export class Core {
       ...enrichSteps({ enrichExecutor: s.enrich, nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: s.maxModelChars, textModel: s.textModel, embedModel: s.embedModel }),
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
-        depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage }),
+        depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
+        extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio }),
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
+      extractStep({ enrichExecutor: s.enrich, model: s.extractModel, minLineRatio: s.extractMinLineRatio, minParagraphRatio: s.extractMinParagraphRatio }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
       ...ideaSteps({ executor: s.enrich, settings: runSettings(s) }),
       rewriteStep({ executor: s.enrich, model: s.textModel }),   // M38

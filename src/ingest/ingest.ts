@@ -35,10 +35,12 @@ export interface IngestOptions {
    * and paid work runs again only because the text changed.
    */
   rederive?: boolean;
+  /** M46: skip queuing `enrich` on update so `extract` runs first and chains `enrich` when it ends. */
+  deferEnrich?: boolean;
 }
 
 /** Job names written at ingest (H43): free work always, paid work behind the route. */
-export const STEP = { free: 'free', triage: 'triage', enrich: 'enrich', research: 'research', fetch: 'fetch' } as const;
+export const STEP = { free: 'free', triage: 'triage', enrich: 'enrich', extract: 'extract', research: 'research', fetch: 'fetch' } as const;
 
 export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: IngestOptions): Promise<IngestResult> {
   // 2. size cap and content hash of the source data
@@ -97,7 +99,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     await store.items.update(known, {
       contentHash: hash, title: titleScan.masked.slice(0, 500), body: bodyScan.masked, held: held || undefined,
       patternsVersion: scan.version, original: { bytes: original, truncated, meta: c.originalMeta },
-    }, [{ step: STEP.free }, ...(cur.route && cur.route !== 'ignore' ? enrichJobs : [])]); // H24: only a changed hash re-runs paid work
+    }, [{ step: STEP.free }, ...(!o.deferEnrich && cur.route && cur.route !== 'ignore' ? enrichJobs : [])]); // H24: only a changed hash re-runs paid work
     return { status: 'updated', id: known, held };
   }
 
