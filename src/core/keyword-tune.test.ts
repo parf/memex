@@ -124,7 +124,7 @@ test('the OR fallback (off by default): a long query finds an item with most of 
   expect((await ids(s, 'облачные', or)).sort()).toEqual([all, few].sort());    // one word: nothing to fall back to
   void few;
   // the setting and the sweep entry
-  expect(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ search_keyword_or: 0.5 }) }).keywordWeights).toEqual({ a: 0, b: 0, d: 0, or: 0.5, rrf: 1, ab: false, exact: false, tail: 1, strict: false, tie: false });
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ search_keyword_or: 0.5 }) }).keywordWeights).toEqual({ a: 0, b: 0, d: 0, or: 0.5, rrf: 1, ab: false, exact: false, tail: 1, strict: false, tie: false, orvec: 0, orcap: 0 });
   expect(sweepKeyword('1:0.4:0.1:0.5,1:0.4:0.1:0')).toEqual([{ ...FORMS, or: 0.5 }, FORMS]);
   expect(keywordLabel({ ...FORMS, or: 0.5 })).toBe('1:0.4:0.1/or=0.5');
   expect(() => sweepKeyword('1:0.4:0.1:2')).toThrow('kw_weights');
@@ -194,7 +194,7 @@ test('the sweep syntax: named keys after a:b:d, labels only for keys off their d
   expect(sweepKeyword('1:0.4:0.1/or=0.5')).toEqual(sweepKeyword('1:0.4:0.1:0.5'));
   for (const bad of ['1:0.4:0.1/rrf=2', '1:0.4:0.1/x=1', '1:0.4:0.1/rrf', '1:0.4:0.1/ab=2', '1:0.4/ab', '/ab']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
   const S = (c: object) => loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify(c) }).keywordWeights;
-  expect(S({})).toEqual({ a: 0, b: 0, d: 0, or: 0, rrf: 1, ab: false, exact: false, tail: 1, strict: false, tie: false });
+  expect(S({})).toEqual({ a: 0, b: 0, d: 0, or: 0, rrf: 1, ab: false, exact: false, tail: 1, strict: false, tie: false, orvec: 0, orcap: 0 });
   expect(S({ search_keyword_rrf: 0.25, search_keyword_ab: 'yes' })).toMatchObject({ rrf: 0.25, ab: true });
 });
 
@@ -332,4 +332,71 @@ test('a golden run yields between queries: a concurrent timer (standing for chat
   expect(yieldTurn).toBeDefined();
   void t;
   await s.close();
+});
+
+// ---- round 3, the OR guard (the third live sweep, query 27) ----
+
+/** Query 27's shape: no item has every word; the right one is the vector's confident best (no words); an item with two
+ *  of three words and a weaker vector, in both lists, outranks it ((2/3)/61 + 1/62 > 1/61). */
+async function query27(s: Store) {
+  const right = await add(s, 'q27right', 'Notes', 'Something about it in other words.', [1, 0, 0]);
+  const some = await add(s, 'q27some', 'Alpha and beta', 'Alpha beta, nothing else.', [0.3, 0.954, 0]);
+  await add(s, 'q27far', 'Far', 'Unrelated.', [0, 0, 1]);
+  const sure: EmbedQuery = async () => ({ model: MODEL, vector: [1, 0, 0] });          // the vector's best at distance 0
+  const weak: EmbedQuery = async () => ({ model: MODEL, vector: [0.5, -0.2, -0.84] });  // its best (right) 0.5 away
+  return { right, some, sure, weak, q: 'alpha beta gamma' };
+}
+
+test('orvec: the OR fallback runs only when the vector\'s best is weak; off at 0 (as before)', async () => {
+  const s = await store();
+  const { right, some, sure, weak, q } = await query27(s);
+  const at = async (k: KeywordWeights, e: EmbedQuery) => (await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, e, { ...weightsWith(0), kwWeights: k })).hits;
+  const OR = { ...FORMS, or: 0.5 };
+  expect((await at(OR, sure)).map(h => h.id).slice(0, 2)).toEqual([some, right]);      // the drop the sweep saw
+  const guarded = await at({ ...OR, orvec: 0.45 }, sure);
+  expect(guarded[0].id).toBe(right);
+  expect(guarded.find(h => h.id === some)!.why!.kw).toBeNull();                       // no OR hit: the fallback did not run
+  const w = await at({ ...OR, orvec: 0.45 }, weak);                                   // a weak vector answer: it runs
+  expect(w.find(h => h.id === some)!.why!.kw).toMatchObject({ share: expect.closeTo(2 / 3, 3) });
+  expect((await at({ ...OR, orvec: 0 }, sure)).map(h => [h.id, h.score])).toEqual((await at(OR, sure)).map(h => [h.id, h.score]));
+  // words only (no embedder): no vector answer to trust, the fallback runs
+  const none = (await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, null, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } })).hits;
+  expect(none.map(h => h.id)).toContain(some);
+  // the answer says so (with explain), and golden --explain counts the keyword hits the search used
+  expect((await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, sure, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } })).or_skipped).toBe(true);
+  expect((await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, weak, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } })).or_skipped).toBeUndefined();
+  const set = { name: 'q27', queries: [{ q, expect: ['q27right'] }] };
+  const ex = await runExplain(s, admin, set, sure, undefined, { ...weightsWith(0), kwWeights: OR }, { ...weightsWith(0), kwWeights: { ...OR, orvec: 0.45 } });
+  expect(ex.rows[0]).toMatchObject({ old_rank: 2, new_rank: 1, kw_hits: [1, 0] });
+  await s.close();
+});
+
+test('orcap: OR hits stay below a confident vector best but stay listed; a weak best is not protected; off at 0', async () => {
+  const s = await store();
+  const { right, some, sure, weak, q } = await query27(s);
+  const at = async (k: KeywordWeights, e: EmbedQuery) => (await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, e, { ...weightsWith(0), kwWeights: k })).hits;
+  const OR = { ...FORMS, or: 0.5 };
+  const capped = await at({ ...OR, orcap: 0.45 }, sure);
+  expect(capped.map(h => h.id).slice(0, 2)).toEqual([right, some]);
+  expect(capped[1].score).toBeLessThan(capped[0].score);
+  expect(capped[1].why).toMatchObject({ capped: true, kw: { share: expect.closeTo(2 / 3, 3) } });
+  expect(capped[0].why!.capped).toBeUndefined();
+  expect((await at({ ...OR, orcap: 0.45 }, weak)).every(h => !h.why!.capped)).toBe(true);
+  expect((await at({ ...OR, orcap: 0 }, sure)).map(h => [h.id, h.score])).toEqual((await at(OR, sure)).map(h => [h.id, h.score]));
+  await s.close();
+});
+
+test('orvec, orcap: sweep keys, labels and settings', () => {
+  const [a, b] = sweepKeyword('1:0.4:0.1/or=0.25/strict/exact/tail=0.1/tie/orvec=0.5,1:0.4:0.1/or=0.5/orcap=0.45/orvec=0');
+  expect(a).toMatchObject({ or: 0.25, orvec: 0.5 });
+  expect(b.orcap).toBe(0.45);
+  expect(b.orvec).toBeUndefined();
+  expect(keywordLabel(a)).toBe('1:0.4:0.1/or=0.25/strict/orvec=0.5/exact/tail=0.1/tie');
+  expect(keywordLabel(b)).toBe('1:0.4:0.1/or=0.5/orcap=0.45');
+  expect(keywordLabel({ ...FORMS, orvec: 0.5 })).toBe('1:0.4:0.1');              // without or it does nothing
+  expect(() => sweepKeyword('1:0.4:0.1/orvec=2')).toThrow('kw_weights');
+  expect(() => sweepKeyword('1:0.4:0.1/orvec')).toThrow('kw_weights');
+  const S = (c: object) => loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify(c) } as any).keywordWeights;
+  expect(S({ search_keyword_or_vec_min: 0.5, search_keyword_or_vec_cap: '0.45' })).toMatchObject({ orvec: 0.5, orcap: 0.45 });
+  expect(S({ search_keyword_or_vec_min: 3, search_keyword_or_vec_cap: -1 })).toMatchObject({ orvec: 1, orcap: 0 });   // clamped to 0..1
 });

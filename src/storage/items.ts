@@ -119,6 +119,10 @@ export interface KeywordWeights {
   strict?: boolean;
   /** M47 tune 2: equal scores go to the item in both lists, then to the vector's */
   tie?: boolean;
+  /** M47 round 3: the OR fallback only when the vector's best is weak, its distance above this (0..1; 0 = always) */
+  orvec?: number;
+  /** M47 round 3: an OR-fallback hit never outranks the vector's best when its distance is at most this (0..1; 0 = off) */
+  orcap?: number;
 }
 export const OLD_KEYWORD: KeywordWeights = { a: 0, b: 0, d: 0 };
 export const keywordForms = (k: KeywordWeights) => k.a > 0 || k.b > 0 || k.d > 0;

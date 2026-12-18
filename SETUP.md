@@ -98,6 +98,8 @@ and every agent as a principal with its own scope.
 | `search_keyword_or_strict` | `yes`: the OR fallback only when no item has every word of the query | no |
 | `search_keyword_exact` | `yes`: with keyword weights set, the items with the query's exact words come first in their old order (the keyword search as before), the hits only word forms, the AI title, summary or tags found after them | no |
 | `search_keyword_tail` | with `search_keyword_exact`: the share (0 to 1) in the rank of those later hits; 0 = the keyword search as before exactly | 1 |
+| `search_keyword_or_vec_min` | with `search_keyword_or`: the OR fallback runs only when the vector's best hit is farther than this distance (0 to 1), a weak meaning answer; 0 = always (`--kw-weights …/orvec=x`) | 0 |
+| `search_keyword_or_vec_cap` | with `search_keyword_or`: when the vector's best hit is at most this distance (0 to 1), no OR-fallback hit ranks above it; 0 = off (`--kw-weights …/orcap=x`) | 0 |
 | `search_tie_vector` | `yes`: equal scores go to the item found by both keyword and meaning, then to the one found by meaning | no |
 | `digest_weight` | how much an item's digest (one vector of its title, summary and tags; for the owner's own searches, with the names of their accepted IDEAs too) counts beside its text in search and related items; 0 = the text alone. Set it from a measured `mmx golden search <set> --digest-weights …` run | 0 |
 | `unclear_below`, `junk_days`, `merge_minutes` | folders: triage less sure than this goes to the research planner, which decides document, research request or junk (Unclear is only what a person moves there); Junk is purged after so many days; chat messages of one author this close become one item | 0.6, 30, 5 |

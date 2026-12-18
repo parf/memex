@@ -211,7 +211,7 @@ export function sweepWeights(v: unknown): number[] {
  * share) and `/ab` (only title and summary hits count); `a:b:d:or` is the same as `a:b:d/or=x`.
  */
 export function sweepKeyword(v: unknown): KeywordWeights[] {
-  const bad = () => new Error('kw_weights: 1 to 12 entries, each 0 or a:b:d (0 to 1 each), with /or=x, /strict, /rrf=x, /ab, /exact, /tail=x, /tie after it, e.g. 0,1:0.4:0.1/exact/tail=0.25,1:0.4:0.1/or=0.25/strict/tie');
+  const bad = () => new Error('kw_weights: 1 to 12 entries, each 0 or a:b:d (0 to 1 each), with /or=x, /strict, /orvec=x, /orcap=x, /rrf=x, /ab, /exact, /tail=x, /tie after it, e.g. 0,1:0.4:0.1/exact/tail=0.25,1:0.4:0.1/or=0.25/strict/orvec=0.5/tie');
   const list = (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(x => String(x).trim()).filter(Boolean);
   if (!list.length || list.length > 12) throw bad();
   const unit = (s: string) => { const n = Number(s); if (s.trim() === '' || !Number.isFinite(n) || n < 0 || n > 1) throw bad(); return n; };
@@ -230,6 +230,7 @@ export function sweepKeyword(v: unknown): KeywordWeights[] {
       else if (name === 'or' && val !== undefined) { const n = unit(val); if (n) k.or = n; else delete k.or; }
       else if (name === 'rrf' && val !== undefined) { const n = unit(val); if (n !== 1) k.rrf = n; }
       else if (name === 'tail' && val !== undefined) { const n = unit(val); if (n !== 1) k.tail = n; }
+      else if ((name === 'orvec' || name === 'orcap') && val !== undefined) { const n = unit(val); if (n) k[name] = n; else delete k[name]; }
       else if ((name === 'exact' || name === 'strict' || name === 'tie') && (val === undefined || val === '1')) k[name] = true;
       else throw bad();
     }
@@ -241,6 +242,7 @@ export function sweepKeyword(v: unknown): KeywordWeights[] {
 export const keywordLabel = (k: KeywordWeights) =>
   (keywordForms(k) ? `${k.a}:${k.b}:${k.d}` : 'old')
   + (keywordForms(k) && k.or ? `/or=${k.or}` : '') + (keywordForms(k) && k.or && k.strict ? '/strict' : '')
+  + (keywordForms(k) && k.or && k.orvec ? `/orvec=${k.orvec}` : '') + (keywordForms(k) && k.or && k.orcap ? `/orcap=${k.orcap}` : '')
   + (k.rrf !== undefined && k.rrf !== 1 ? `/rrf=${k.rrf}` : '') + (keywordForms(k) && k.ab ? '/ab' : '')
   + (keywordForms(k) && k.exact ? '/exact' : '') + (keywordForms(k) && k.exact && k.tail !== undefined && k.tail !== 1 ? `/tail=${k.tail}` : '')
   + (k.tie ? '/tie' : '');
@@ -276,16 +278,18 @@ export async function runExplain(store: Store, p: Principal, set: GoldenQuerySet
     ran++;
     const o = { limit: 10, ignoreVotes: true, explain: true };
     await yieldTurn();
-    const a = (await searchWithReason(store, p, g.q, o, cached, base)).hits;
+    const ra = await searchWithReason(store, p, g.q, o, cached, base), a = ra.hits;
     await yieldTurn();
-    const b = (await searchWithReason(store, p, g.q, o, cached, alt)).hits;
+    const rb = await searchWithReason(store, p, g.q, o, cached, alt), b = rb.hits;
     const keyOf = async (id: number) => (await store.items.internal(id))!.source_key;
     const first = async (hits: typeof a) => { for (const [j, h] of hits.entries()) if (g.expect.includes(await keyOf(h.id))) return j; return -1; };
     const ia = await first(a), ib = await first(b);
     mrrOld += ia >= 0 ? 1 / (ia + 1) : 0;
     mrrNew += ib >= 0 ? 1 / (ib + 1) : 0;
     await yieldTurn();
-    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, kwOf(base), { snippets: false })).length, (await store.items.searchText(p, g.q, { limit: 200 }, kwOf(alt), { snippets: false })).length] as [number, number];
+    // the keyword list as the search used it: without the OR fallback when orvec skipped it there
+    const used = (w: SearchWeights, skipped?: boolean) => skipped ? { ...kwOf(w), or: 0 } : kwOf(w);
+    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, used(base, ra.or_skipped), { snippets: false })).length, (await store.items.searchText(p, g.q, { limit: 200 }, used(alt, rb.or_skipped), { snippets: false })).length] as [number, number];
     const row: ExplainRow = { position: i + 1, old_rank: ia >= 0 ? ia + 1 : null, new_rank: ib >= 0 ? ib + 1 : null, kw_hits: kwHits };
     if (ia !== ib) {
       row.expected = { old: ia >= 0 ? a[ia].why ?? null : null, new: ib >= 0 ? b[ib].why ?? null : null };
