@@ -3,6 +3,7 @@
 // run is recorded (storage/golden.ts). Search runs keep positions only: the owner's queries and pages stay
 // in his file, never in the database, the audit or an answer.
 import { createHash } from 'node:crypto';
+import { yieldTurn } from './turn.js';   // M47 tune 2: a golden run gives the event loop a turn between queries
 import type { Store } from '../storage/db.js';
 import type { Principal } from './model.js';
 import type { GoldenKind, GoldenRun } from '../storage/golden.js';
@@ -15,8 +16,7 @@ import { OLD_KEYWORD, keywordForms, type KeywordWeights } from '../storage/items
 /** №Q103: search passes at recall@10 ≥ 0.90 and MRR ≥ 0.75. Route and category have no agreed threshold yet. */
 export const SEARCH_THRESHOLDS = { recallAt10: 0.9, mrr: 0.75 };
 export const NO_THRESHOLD = 'no threshold agreed';
-/** M47 tune 2: a golden search run gives the event loop a turn between queries, so chat, mail and the folders keep being served. */
-export const yieldTurn = () => new Promise<void>(r => setTimeout(r, 0));
+
 /** Golden triage calls at a time: few, so normal triage jobs are not crowded out. */
 export const GOLDEN_PARALLEL = 2;
 export const MAX_CASES = 500;

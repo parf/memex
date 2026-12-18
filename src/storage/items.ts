@@ -1,6 +1,7 @@
 // Storage: items, originals, sightings and per-user state. Every read of items passes the one
 // visibility filter below (H54): nothing reads items around it.
 import { normTag, normTags } from '../core/tags.js';
+import { yieldTurn, turns } from '../core/turn.js';
 import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import { indexableSql, PURE_REQUEST_SQL, type NoindexReason, type Principal } from '../core/model.js';
@@ -970,6 +971,7 @@ export class Items {
     };
     const before = await count();
     if (!o.apply) return before;
+    const turn = turns();
     // stored Unclear (triage's, from before D68): no vectors, and the research planner decides it now
     for (;;) {
       const ids = (await this.db.query<{ id: number }>(`select i.id from items i where ${UNCLEAR_PASS} order by i.id limit $1`, [batch])).rows.map(x => Number(x.id));
@@ -980,7 +982,7 @@ export class Items {
           where i.id = any($1::bigint[])`, [ids]);
         await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
         await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
-        for (const id of ids) await requeue(tx, id, 'decide');
+        for (const id of ids) { await requeue(tx, id, 'decide'); await turn(); }
       });
       if (ids.length < batch) break;
     }
@@ -998,6 +1000,7 @@ export class Items {
         await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
         await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
       });
+      await yieldTurn();
       if (ids.length < batch) break;
     }
     return before;
@@ -1306,8 +1309,10 @@ export class Items {
   /** Queue jobs held by an estimate until the admin confirms (H24). */
   async holdJobs(itemIds: number[], step: string, estimateId: number, priority = -1): Promise<number> {
     if (!itemIds.length) return 0;
+    // one transaction (the run's items are held together); turns inside it keep the other surfaces' non-database work going
+    const turn = turns();
     return this.db.transaction(async tx => {
-      for (const id of itemIds) await requeue(tx, id, step, priority, estimateId);
+      for (const id of itemIds) { await requeue(tx, id, step, priority, estimateId); await turn(); }
       return itemIds.length;
     });
   }

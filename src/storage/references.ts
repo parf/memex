@@ -1,5 +1,6 @@
 // Storage: research references (M42 part 2). Each reference is a source the research run cited.
 import type { PGlite } from '@electric-sql/pglite';
+import { turns } from '../core/turn.js';
 import { purgeItem } from './purge.js';
 
 export interface ResearchReference {
@@ -46,7 +47,9 @@ export class References {
          and not exists (select 1 from research_references rr where rr.run_id = r.id)
        order by r.id`);
     let refCount = 0;
+    const turn = turns();
     for (const run of runs.rows) {
+      await turn();
       const rep = await this.db.query<{ extra: any; body: string | null }>(`select extra, body from items where id=$1`, [run.report_item]);
       const reportBody = rep.rows[0]?.body ?? '';
       const citations: { url?: string; title?: string; read_at?: string | null; passages?: string[]; item_id?: number | null }[]
@@ -71,7 +74,7 @@ export class References {
     }
     const purgeable = await this.db.query<{ id: number }>(
       `select i.id from items i where i.kind='page' and i.source='research' and not (${PERSON_TOUCHED_SQL})`);
-    for (const p of purgeable.rows) await purgeItem(this.db, p.id);
+    for (const p of purgeable.rows) { await purgeItem(this.db, p.id); await turn(); }
     const kept = await this.db.query<{ cnt: string }>(
       `select count(*)::text as cnt from items where kind='page' and source='research'`);
     return { runs: runs.rows.length, refs: refCount, pages: purgeable.rows.length, kept: Number(kept.rows[0]?.cnt ?? 0) };
