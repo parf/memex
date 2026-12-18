@@ -56,6 +56,12 @@ test('status shows parked jobs, sources with their external-models answer; trace
   expect(st.sources[0]).toMatchObject({ name: 'mail', external_models: false });
   const client = { name: 'c', user: 'owner', role: 'client' as const, seesPrivate: false, mayResearch: false };
   expect(Object.keys(await status(s, new Budget(s, () => 1), client))).not.toContain('sources');
+  // the job counts are an admin's only: they move with everyone's activity (M36: an IDEA leaves no trace)
+  expect(st.jobs).toMatchObject({ failed: 1 });
+  expect(Object.keys(await status(s, new Budget(s, () => 1), client))).not.toContain('jobs');
+  const busAdmin = { name: '#ops@t', user: 'owner', role: 'admin' as const, seesPrivate: true, mayResearch: true };
+  expect(Object.keys(await status(s, new Budget(s, () => 1), busAdmin))).not.toContain('jobs');
+  expect((await status(s, new Budget(s, () => 1), adminPrincipal('other-owner')) as any).jobs).toMatchObject({ failed: 0 });   // not the owner's
   const t: any = await trace(s, 'owner', 1);
   expect(t.calls[0]).toMatchObject({ purpose: 'triage', bus_message_id: 'abc123' });
   expect(t.cost_usd).toBe(0.001);
