@@ -83,6 +83,11 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       const sumFresh = sum && (sum.by_person || (sum.input_hash === ctx.item.content_hash && sum.instruction === instrId(SUMMARIZE)));
       const embFresh = emb.some(c => c.model === s.embedModel && c.input_hash === ctx.item.content_hash);
       if (sumFresh && embFresh) return { skip: 'unchanged since the last run' }; // H24: a re-run skips unchanged input
+      // checked again at send time, as categorize does: the worker's gate reads the item's stamp from its arrival,
+      // and a queued job can wait for hours behind the daily limit while the source's switch is turned off.
+      // The source's switch when it has a row; an item with no source row goes by its own flag.
+      const src = await ctx.store.sources.get(ctx.item.source);
+      if (src && !src.external_models) return { skip: 'external models are off for its source' };
       const c = cut(`${ctx.item.title}\n\n${ctx.item.body}`, s.maxModelChars);
       return {
         text: c.text, cut: c.cut, kind: ctx.item.kind, item_title: ctx.item.title,
