@@ -125,22 +125,21 @@ export async function swapTx(tx: Q, originalId: number, oldNewId: number, newNew
 // ---- carry-over: what PEOPLE set ----
 
 async function carryOver(q: Q, fromId: number, toId: number): Promise<void> {
-  // User state: star, read
+  // Replace destination's people-set state with source's: delete first, then copy.
+  // This ensures removals (un-star, un-vote) carry over too.
+  await q.query(`delete from user_state where item_id=$1`, [toId]);
   await q.query(
     `insert into user_state(user_name, item_id, read, starred)
-     select user_name, $2, read, starred from user_state where item_id = $1
-     on conflict(user_name, item_id) do update set
-       starred = excluded.starred, read = excluded.read, updated_at = now()`,
+     select user_name, $2, read, starred from user_state where item_id = $1`,
     [fromId, toId]);
 
-  // Votes
+  await q.query(`delete from votes where item_id=$1`, [toId]);
   await q.query(
     `insert into votes(item_id, user_name, value)
-     select $2, user_name, value from votes where item_id = $1
-     on conflict(item_id, user_name) do update set value = excluded.value, at = now()`,
+     select $2, user_name, value from votes where item_id = $1`,
     [fromId, toId]);
 
-  // IDEA memberships: accepted and rejected pairs
+  await q.query(`delete from idea_items where item_id=$1 and state <> 'suggested'`, [toId]);
   await q.query(
     `insert into idea_items(idea_id, item_id, quote, state, origin, how, score, decided_at, decided_by)
      select idea_id, $2, quote, state, origin, how, score, decided_at, decided_by
@@ -149,11 +148,10 @@ async function carryOver(q: Q, fromId: number, toId: number): Promise<void> {
        state = excluded.state, how = excluded.how, decided_at = excluded.decided_at, decided_by = excluded.decided_by`,
     [fromId, toId]);
 
-  // Item shares (group sharing)
+  await q.query(`delete from item_shares where item_id=$1`, [toId]);
   await q.query(
     `insert into item_shares(item_id, group_name, shared_by)
-     select $2, group_name, shared_by from item_shares where item_id = $1
-     on conflict(item_id, group_name) do nothing`,
+     select $2, group_name, shared_by from item_shares where item_id = $1`,
     [fromId, toId]);
 
   // Person's picked categories and tags: deep-merge into the target's extra

@@ -66,8 +66,8 @@ export class Rewrites {
       const newId = await insertRewrite(tx, orig, input, jobs);
       await applyCarryOver(tx, newId, oldState);
       await tx.query(
-        `update items set extra = jsonb_set(extra, '{replaced_by}', $2::jsonb), updated_at=now() where id=$1`,
-        [originalId, JSON.stringify(newId)]);
+        `update items set extra = extra || jsonb_build_object('replaced_by', $2::int, 'replaced_kind', 'rewrite'), updated_at=now() where id=$1`,
+        [originalId, newId]);
       return newId;
     });
   }
@@ -127,7 +127,7 @@ async function insertRewrite(
        visibility, trust, audience, extra, route, research_marker, held)
      values($1, $2, $3, $4, $5, $6, null, $7, $8, $9, $10, $11, $12::jsonb, $13, false, $14)
      returning id`,
-    [orig.kind, 'rewrite', String(orig.id), hash,
+    [orig.kind, orig.source, `rewrite:${orig.id}`, hash,
      input.title, input.body, orig.author,
      orig.owner, orig.visibility, orig.trust,
      JSON.stringify(orig.audience ?? []),

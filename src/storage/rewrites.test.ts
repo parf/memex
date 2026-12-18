@@ -39,7 +39,7 @@ test('create/undo round trip leaves the DB as before', async () => {
   const rwItem = await s.items.get(admin, rwId);
   expect(rwItem).not.toBeNull();
   expect(rwItem!.kind).toBe('page');
-  expect(rwItem!.source).toBe('rewrite');
+  expect(rwItem!.source).toBe('link');
   expect(rwItem!.owner).toBe('owner');
   expect(rwItem!.visibility).toBe('private');
 
@@ -404,5 +404,120 @@ test('report kind: connector update does NOT mark stale', async () => {
   // the report should NOT have rewrite.stale since it's a report, not a rewrite
   const rptAfter = await s.items.internal(report.id);
   expect((rptAfter!.extra as any)?.rewrite?.stale).toBeUndefined();
+  await s.close();
+});
+
+test('source share: group member sees the rewrite', async () => {
+  const s = await db.open();
+  await s.access.upsertPrincipal({ name: 'reader-tok', user_name: 'reader', role: 'client', sees_private: false, may_research: false });
+  await s.groups.create('readers', 'A test group', 'owner');
+  await s.groups.addMember('readers', 'reader-tok', 'owner');
+  await s.sources.ensure({
+    name: 'link', connector: 'link', settings: {}, owner: 'owner',
+    visibility: 'private', external_models: true, accepts_research: false,
+    enrichers: null, priority: 0,
+  });
+  await s.groups.shareSource('link', 'readers', 'owner');
+
+  const orig = await s.items.store(item('rw-share', 'shared text'));
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean text',
+    rewrite: rw(orig.id, 'h-rw-share'),
+  });
+
+  const member: Principal = { name: 'reader-tok', user: 'reader', role: 'client', seesPrivate: false, mayResearch: false };
+  const rwItem = await s.items.get(member, rwId);
+  expect(rwItem).not.toBeNull();
+
+  const nonMember: Principal = { name: 'nobody-tok', user: 'nobody', role: 'client', seesPrivate: false, mayResearch: false };
+  expect(await s.items.get(nonMember, rwId)).toBeNull();
+  await s.close();
+});
+
+test('replace preserves replaced_kind and of() works after replace', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-rpl-kind', 'old text'));
+  const rw1Id = await s.rewrites.create(orig.id, {
+    title: 'Clean v1', body: 'clean v1',
+    rewrite: rw(orig.id, 'h-rw-rpl-kind'),
+  });
+
+  await s.items.update(orig.id, {
+    contentHash: 'h-rw-rpl-kind-new', title: 'T rw-rpl-kind', body: 'new text',
+    original: { bytes: enc('new text'), truncated: false },
+  });
+
+  const rw2Id = await s.rewrites.replace(rw1Id, {
+    title: 'Clean v2', body: 'clean v2',
+    rewrite: rw(orig.id, 'h-rw-rpl-kind-new'),
+  });
+
+  const origAfter = await s.items.internal(orig.id);
+  expect(origAfter!.extra.replaced_by).toBe(rw2Id);
+  expect(origAfter!.extra.replaced_kind).toBe('rewrite');
+
+  // of() returns the new rewrite, not stale
+  const info = await s.rewrites.of(orig.id);
+  expect(info).not.toBeNull();
+  expect(info!.id).toBe(rw2Id);
+  expect(info!.stale).toBe(false);
+
+  // a second hash change marks rw2 stale
+  await s.items.update(orig.id, {
+    contentHash: 'h-rw-rpl-kind-new2', title: 'T rw-rpl-kind', body: 'newer text',
+    original: { bytes: enc('newer text'), truncated: false },
+  });
+  const info2 = await s.rewrites.of(orig.id);
+  expect(info2!.stale).toBe(true);
+  await s.close();
+});
+
+test('report takePlace carries over star and vote', async () => {
+  const s = await db.open();
+  const req = await s.items.store(item('rpt-carry', 'research question'));
+  await s.items.setUserState('owner', req.id, { starred: true });
+  await s.votes.set('owner', req.id, 'up');
+  await s.items.archive(req.id);
+
+  const report = await s.items.store(item('rpt-carry-rpt', 'research report'));
+  await s.replacements.takePlace(req.id, report.id, 'report');
+
+  const state = await s.items.userState('owner', report.id);
+  expect(state.starred).toBe(true);
+  const tally = await s.votes.tally('owner', report.id);
+  expect(tally.up).toBeGreaterThanOrEqual(1);
+  await s.close();
+});
+
+test('removeKey of a replaced original does not unarchive it', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-rmkey', 'text'));
+  await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-rmkey'),
+  });
+
+  // the original has source='link', key='rw-rmkey' — removeKey on that key
+  const r = await s.items.removeKey('link', 'rw-rmkey');
+  expect(r).not.toBeNull();
+
+  // the original must still be archived (replaced_by is set)
+  const origAfter = await s.items.internal(orig.id);
+  expect(origAfter!.archived_at).not.toBeNull();
+  await s.close();
+});
+
+test('archived original is reachable by id via items.get for the owner', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-reach', 'text'));
+  await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-reach'),
+  });
+
+  // items.get for the admin (owner) returns the archived original
+  const got = await s.items.get(admin, orig.id);
+  expect(got).not.toBeNull();
+  expect(got!.archived_at).not.toBeNull();
   await s.close();
 });
