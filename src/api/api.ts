@@ -195,7 +195,8 @@ export class Api {
       const data = await this.run(p, op, args ?? {}, surface);
       const ideaRead = (op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? '')))
         || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate')   // M38: an estimate is a read
-        || (op === 'noindexpass' && args?.yes !== true);                      // M43: a dry run is a read
+        || (op === 'noindexpass' && args?.yes !== true)                       // M43: a dry run is a read
+        || (op === 'refcleanup' && args?.yes !== true);                      // M42: a dry run is a read
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -897,6 +898,16 @@ export class Api {
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
+      case 'refcleanup': {
+        // M42: one-time backfill of research_references from extra.citations, then delete old reference page items
+        if (!bool(a, 'yes')) {
+          const counts = await store.references.backfillDry();
+          return { ...counts, applied: false, apply: 'mmx admin ref-cleanup --yes' };
+        }
+        const counts = await store.references.backfill();
+        this.d.log?.(`ref-cleanup by ${p.name}: ${JSON.stringify(counts)}`);
+        return { ...counts, applied: true };
+      }
       case 'renamecategory': {
         const raw = a.from;
         const from = (Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : []).map(x => String(x).trim()).filter(Boolean);
@@ -925,7 +936,7 @@ export class Api {
     if (!p.mayResearch) {
       // a finished run stays as it is; only the owner may start it again
       if (state === 'done' || state === 'capped') return { research: state, id: it.id };
-      await this.d.store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
+      await this.d.store.items.setResearch(it.id, { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name });
       return { research: 'suggested', id: it.id };
     }
     if (deep) return this.waiting(it.id, await holdDeepResearch(this.d.store, it, how ?? 'topic', p.name, this.d.deepCeilingUsd));

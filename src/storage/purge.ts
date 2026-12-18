@@ -7,7 +7,7 @@ type Q = PGlite | Transaction;
 
 async function purgeTables(q: Q): Promise<string[]> {
   const r = await q.query<{ table_name: string }>(
-    `select table_name from information_schema.columns where column_name='item_id' and table_schema='public' and table_name not in ('usage') order by table_name`);
+    `select table_name from information_schema.columns where column_name='item_id' and table_schema='public' and table_name not in ('usage','research_references') order by table_name`);
   return r.rows.map(x => x.table_name);
 }
 
