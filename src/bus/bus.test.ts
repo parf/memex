@@ -839,6 +839,28 @@ test('M40: held item in all mode → Not saved; in requests mode → nothing (un
   await core.close();
 });
 
+test('M40: chat message with an already-saved link URL → Already saved', async () => {
+  const { core, f } = await start();
+  // save a link first
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  await core.connectors.deliver('link', { body: JSON.stringify({ url: 'https://example.com/article', title: 'Example Article' }), from: '#api', topic: '', tag: '' },
+    { maxOriginalBytes: 5_000_000, io: { bus: f.bus, log: () => {} }, log: () => {}, wake: () => {} });
+  await Bun.sleep(20);
+  // now send a chat message containing that URL
+  await core.connectors.ensureSource('tg-linkdup', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5800', replies: 'all' });
+  const linkMsg = JSON.stringify({ chat: '5800', user_name: 'parf', message_id: '5001', text: 'check this out https://example.com/article' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5800' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Already saved: /);
+  expect(body.text).toContain('Example Article');
+  expect(body.text).toContain('/item/');
+  expect(body.reply_to).toBe('5001');
+  await core.close();
+});
+
 test('M40: per-message reply state — each message gets its own replies', async () => {
   const { core, f, drain } = await start();
   await core.connectors.ensureSource('tg-permsg', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5500', replies: 'all' }, { external_models: true });

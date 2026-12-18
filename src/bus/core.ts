@@ -36,6 +36,8 @@ import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from 
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
+import { explicitLinks } from '../enrichment/text.js';
+import { canonicalUrl } from '../core/url.js';
 
 function chatFromDelivery(d: Delivery): ChatExtra | null {
   try {
@@ -427,23 +429,41 @@ export class Core {
       const mk = messageKey(chat);
       const replies = (extra.replies ?? {}) as Record<string, ReplyState>;
       const rs1 = replies[mk];
-      const decision = shouldReplyIngest({ mode, status: r.status, held: r.held ?? item.held, research: (r.research as string) ?? null, replyState: rs1, hasEnrich });
       const merge: Record<string, unknown> = {};
-      if (decision.kind !== 'none') {
-        const link = itemLink(this.s.webUrl, r.id);
-        let text: string;
-        switch (decision.kind) {
-          case 'saved': text = savedText(item.title, link); break;
-          case 'already-saved': text = alreadySavedText(item.title, link); break;
-          case 'researching': text = researchingText(item.title); break;
-          case 'not-saved': text = notSavedText(r.held ? 'held for review' : r.reason ?? 'refused'); break;
-          default: continue;
+      // a URL in the message that memex already holds as a link item → Already saved
+      if (r.status === 'stored' && mode === 'all' && !rs1?.saved) {
+        const urls = explicitLinks(item.body ?? item.title).urls;
+        for (const u of urls) {
+          const cu = canonicalUrl(u);
+          if (!cu) continue;
+          const linkId = await this.store.items.findByKey('link', cu);
+          if (linkId === null) continue;
+          const linkItem = await this.store.items.internal(linkId);
+          if (!linkItem) continue;
+          const link = itemLink(this.s.webUrl, linkId);
+          merge.replies = { ...replies, [mk]: { ...rs1, saved: true } };
+          await this.chatReply(src, chat, alreadySavedText(linkItem.title, link));
+          break;
         }
-        const flag = decision.kind === 'not-saved' ? 'not_saved' : decision.kind === 'already-saved' ? 'saved' : decision.kind;
-        merge.replies = { ...replies, [mk]: { ...rs1, [flag]: true } };
-        await this.chatReply(src, chat, text);
-      } else if (mode === 'all' && r.status === 'stored' && hasEnrich && !rs1?.saved) {
-        merge.replies = { ...replies, [mk]: { ...rs1, pending: true } };
+      }
+      if (!merge.replies) {
+        const decision = shouldReplyIngest({ mode, status: r.status, held: r.held ?? item.held, research: (r.research as string) ?? null, replyState: rs1, hasEnrich });
+        if (decision.kind !== 'none') {
+          const link = itemLink(this.s.webUrl, r.id);
+          let text: string;
+          switch (decision.kind) {
+            case 'saved': text = savedText(item.title, link); break;
+            case 'already-saved': text = alreadySavedText(item.title, link); break;
+            case 'researching': text = researchingText(item.title); break;
+            case 'not-saved': text = notSavedText(r.held ? 'held for review' : r.reason ?? 'refused'); break;
+            default: continue;
+          }
+          const flag = decision.kind === 'not-saved' ? 'not_saved' : decision.kind === 'already-saved' ? 'saved' : decision.kind;
+          merge.replies = { ...replies, [mk]: { ...rs1, [flag]: true } };
+          await this.chatReply(src, chat, text);
+        } else if (mode === 'all' && r.status === 'stored' && hasEnrich && !rs1?.saved) {
+          merge.replies = { ...replies, [mk]: { ...rs1, pending: true } };
+        }
       }
       merge.chat = { ...(extra.chat ?? {}), author: chat.author };
       await this.store.items.mergeExtra(r.id, merge);
