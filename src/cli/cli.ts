@@ -1,7 +1,7 @@
 // The memex command (Cli.md): a thin client of #memex over the bus with the caller's own bus identity.
 // It never opens the database. Words become the same commands the bus takes; options that text cannot
 // carry (settings, the external-models answer) are sent as a JSON command.
-import { parseCommand, type Command } from '../bus/commands.js';
+import { parseCommand, researchWordHint, type Command } from '../bus/commands.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { formatHiddenLine } from '../search/search.js';
@@ -120,7 +120,7 @@ export function cliRequest(argv: string[]): CliRequest {
           throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "<topic>" (or run "mmx help")`);
         }
         if (pos.length === 1) {
-          throw new Error(`unknown command "${pos[0]}"; to research it: mmx r ${pos[0]} (or run "mmx help")`);
+          throw new Error(`unknown command "${pos[0]}"; to research it: mmx ${researchWordHint(pos[0])} (or run "mmx help")`);
         }
         throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${pos.join(' ')}" (or run "mmx help")`);
       }

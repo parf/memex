@@ -620,6 +620,19 @@ export class Items {
   }
 
   /**
+   * M43, D68: the research planner read an item as a research request: it becomes one as M39 keeps them (the
+   * marker, archived from now, out of the index, no vectors), so research-runs, dismiss and retry see it.
+   */
+  async markRequest(id: number, by: string): Promise<void> {
+    await this.db.transaction(async tx => {
+      await tx.query(`update items set research_marker=true, archived_at=coalesce(archived_at, now()), noindex='request', updated_at=now(),
+          extra = extra || jsonb_build_object('noindex', jsonb_build_object('reason', 'request', 'by', $2::text, 'at', now()))
+        where id=$1`, [id, by]);
+      await dropIndex(tx, id);
+    });
+  }
+
+  /**
    * M43: a chat message joined onto one the free check called junk ("ok", then what was meant): when the joined
    * text is no longer junk, the flag and the route go, so triage decides it. Only the free check's own flag.
    */

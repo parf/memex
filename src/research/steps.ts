@@ -10,7 +10,7 @@ import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
-import type { SourcePolicy } from '../core/model.js';
+import { isPureRequest, type SourcePolicy } from '../core/model.js';
 import type { RealPayload } from './work.js';
 import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
 import { languageOwner } from '../core/languages.js';
@@ -164,15 +164,17 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       await ctx.store.items.mergeExtra(ctx.item.id, { decided: { as: d.as, why: d.why, ...made } });
       if (d.as === 'document') { await toContent(ctx, 'decided: a document', true); return { as: d.as }; }
       if (d.as === 'junk') { await ctx.store.items.setRoute(ctx.item.id, 'ignore', decidedRoute(ctx, 'decided: junk')); return { as: d.as }; }
-      // a request: researched only where research is allowed today; else a document with the usual suggestion
+      // a request: researched only where research is allowed today, and only what can be a request (M39's pure
+      // request: a note, message or mail with no page); else a document with the usual suggestion
       const src = await ctx.store.sources.get(cur.source);
-      const allowed = Boolean(src?.accepts_research) && Boolean(src?.external_models) && await ctx.store.access.userMayResearch(cur.owner);
+      const allowed = Boolean(src?.accepts_research) && Boolean(src?.external_models) && await ctx.store.access.userMayResearch(cur.owner)
+        && isPureRequest({ researchMarker: true, kind: cur.kind, url: cur.url, extra: cur.extra });
       if (!allowed) {
         await toContent(ctx, 'decided: a request, research not allowed here', true);
         if (!(cur.extra as Extra).research) await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'the planner reads it as a research request' } });
         return { as: d.as, research: 'suggested' };
       }
-      await ctx.store.items.setNoindex(ctx.item.id, 'request', DECIDE_STEP);
+      await ctx.store.items.markRequest(ctx.item.id, DECIDE_STEP);
       const left = s.leftUsd ? await s.leftUsd() : Infinity;
       if (left < depths.standard.ceilingUsd) {
         // the day is short: the run waits behind an estimate of its ceiling ("confirm estimate N yes")

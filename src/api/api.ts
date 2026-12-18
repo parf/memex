@@ -889,10 +889,14 @@ export class Api {
     return { research: 'queued', id: it.id };
   }
 
-  /** M43: an item back in the index gets its enrich behind an estimate (confirmed at once when small). */
+  /**
+   * M43: an item back in the index gets its enrich behind an estimate, confirmed at once when small and the caller
+   * is an admin (who may confirm estimates); a client's waits for the admin's "confirm estimate N yes".
+   */
   private async holdEnrich(it: InternalItem, p: Principal) {
     const left = (await this.d.budget.state()).left_usd;
-    return holdIndexEnrich(this.d.store, it, p.name, { leftUsd: left, confirmAboveUsd: this.d.recategorizeConfirmAboveUsd ?? 1, wake: this.d.wake });
+    const above = p.role === 'admin' ? this.d.recategorizeConfirmAboveUsd ?? 1 : -1;
+    return holdIndexEnrich(this.d.store, it, p.name, { leftUsd: left, confirmAboveUsd: above, wake: this.d.wake });
   }
 
   /** M42: a deep run asks first: its estimate and the words that confirm it. */

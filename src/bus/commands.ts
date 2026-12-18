@@ -55,6 +55,11 @@ function agentCommand(parts: string[]): Command {
   return { op: 'agent', args };
 }
 
+/** M43: how to research one word: "research <word>", or for a word that reads as a command, a note with the marker. */
+export function researchWordHint(w: string): string {
+  return RESEARCH_NOT_TOPICS.has(w.toLowerCase()) ? `add "research: ${w}"` : `r ${w}`;
+}
+
 /** M43: one word after "research" that reads as a command someone expected (item 479, "research list"), not a topic. */
 const RESEARCH_NOT_TOPICS = new Set(['list', 'ls', 'runs', 'status', 'show', 'help', 'stop', 'cancel', 'dismiss', 'retry', 'history', 'queue']);
 
@@ -91,7 +96,7 @@ export function parseCommand(body: string): Command {
       const d = deep ? { deep: true } : {};
       if (!r) throw new Error('usage: research [--deep] <id|url|topic>');
       // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
-      if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: research "${r}"`);
+      if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: ${researchWordHint(r)}`);
       if (/^(["'«“]).+(["'»”])$/u.test(r)) r = r.slice(1, -1).trim();
       if (/^\d+$/.test(r)) return { op: 'research', args: { id: Number(r), ...d } };
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };

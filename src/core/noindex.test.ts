@@ -321,6 +321,11 @@ test('noindex and index: the item\'s owner or an admin; a client that does not o
   expect((await s.items.internal(r.id!))!.noindex).toBeNull();
   const own: Principal = { name: 'tok-1', user: 'owner', role: 'client', seesPrivate: true, mayResearch: false };
   expect(await api.call(own, 'noindex', { id: r.id! })).toMatchObject({ ok: true, data: { noindex: 'manual' } });
+  // a client may bring it back, but may not confirm estimates: its enrich waits for the admin
+  const back = await api.call(own, 'index', { id: r.id! });
+  expect(back).toMatchObject({ ok: true, data: { noindex: null, enrich: 'held' } });
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'held' });
+  await api.call(own, 'noindex', { id: r.id! });
   const agent: Principal = { name: '#bot', user: 'owner', role: 'agent', seesPrivate: true, mayResearch: false, grant: { groups: [], add: false, research: false } } as any;
   expect((await api.call(agent, 'index', { id: r.id! })).ok).toBe(false);
   expect((await s.db.query<{ op: string }>(`select op from audit where principal='tok-1'`)).rows.map(x => x.op)).toContain('noindex');
@@ -330,7 +335,11 @@ test('noindex and index: the item\'s owner or an admin; a client that does not o
 test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes); the CLI says what happened', () => {
   // item 479: "mmx research list" is refused, not stored as the note "list"; the word in quotes is researched
   expect(() => parseCommand('research list')).toThrow('research list is not a command');
-  expect(() => cliRequest(['research', 'list'])).toThrow('to research the word itself: research "list"');
+  expect(() => cliRequest(['research', 'list'])).toThrow('to research the word itself: add "research: list"');
+  expect(() => cliRequest(['list'])).toThrow('to research it: mmx add "research: list"');
+  expect(() => cliRequest(['orca'])).toThrow('to research it: mmx r orca');
+  // the hint works from a shell: mmx add "research: list" arrives as argv ['add', 'research: list']
+  expect(cliRequest(['add', 'research: list']).cmd).toEqual({ op: 'add', args: { text: 'research: list', surface: 'cli' } });
   expect(() => cliRequest(['r', 'status'])).toThrow('research status is not a command');
   expect(parseCommand('research "list"')).toEqual({ op: 'add', args: { text: 'list', research: true } });
   expect(parseCommand('research Orca')).toEqual({ op: 'add', args: { text: 'Orca', research: true } });
@@ -422,6 +431,12 @@ test('D68: an owner note triage is unsure of (0.58) goes to the planner: a reque
   const it = (await s.items.internal(r.id!))!;
   expect(it.route).toBeNull();                                              // never unclear
   expect(it.noindex).toBe('request');
+  // a request as M39 keeps them: the marker, archived, in research-runs; a failed run can be retried
+  expect(it.research_marker).toBe(true);
+  expect(it.archived_at).not.toBeNull();
+  expect((await s.requests.active('owner')).map(x => x.id)).toEqual([r.id!]);
+  await s.items.mergeExtra(r.id!, { research: { ...(it.extra as any).research, state: 'failed' } });
+  expect(await s.requests.retry(r.id!)).toBe(true);
   expect(await decided(s, r.id!)).toMatchObject({ as: 'request', model: DEFAULT_DEPTHS.standard.planModel, instruction: 'research-decide@1' });
   expect((it.extra as any).research).toMatchObject({ state: 'running', depth: 'standard', how: 'decided' });   // sent, its answer held back here
   expect(t.sent.filter(m => m.body.step === 'research').length).toBe(1);   // one run sent
@@ -537,5 +552,46 @@ test('golden search unchanged: on a base with no flags the new filter changes no
     expect(a.hits.map(h => [h.id, h.score])).toEqual(b.hits.map(h => [h.id, h.score]));
     expect(a.hits.length).toBeGreaterThan(0);
   }
+  await s.close();
+});
+
+test('D68: a failed decide call is content with no run and no retry', async () => {
+  const { s, t, w } = await decideSetup();
+  const r = await add(s, 'fd', 'some unsure few words');
+  await pass(s, w, t, 'note', { p: 0.5, stop: ['decide'] });
+  const m = t.sent.find(x => x.body.step === 'decide')!;
+  expect(m).toBeDefined();
+  await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: false, error: 'model timeout' }));
+  expect((await s.items.internal(r.id!))!).toMatchObject({ route: 'content', noindex: null });
+  expect((await s.jobs.ofItem(r.id!)).filter(j => j.step === 'decide').map(j => j.state)).toEqual(['failed']);   // parked at once (final): no retry; the parked hook made it content
+  expect(await stepsOf(s, r.id!)).not.toContain('research');
+  t.sent.length = 0;
+  await w.tick(); await Bun.sleep(10);
+  expect(t.sent.filter(x => x.body.step === 'decide')).toEqual([]);   // not sent again
+  await s.close();
+});
+
+test('the gate: every step that indexes or enriches is marked; research, fetch and the free step are not', async () => {
+  const { categorizeStep } = await import('./recategorize');
+  const { ideaSteps, runSettings } = await import('./idea-run');
+  const { rewriteStep } = await import('./rewrite');
+  const { fetchStep, refetchStep } = await import('../connectors/link');
+  const steps = [...enrichSteps(ENRICH), ...researchSteps(RS), categorizeStep({ executor: '#t', model: 'm', maxModelChars: 8000, pack: 1 }),
+    ...ideaSteps({ executor: '#e', settings: runSettings({ ideaTopicModel: 'm', ideaJoinModel: 'm', ideaRunMaxDocs: 10, maxModelChars: 8000, ideaOwnNotes: [], ideaExclude: [], ideaJoinTimeoutMs: 1000 }) }),
+    rewriteStep({ executor: '#e', model: 'm' }), fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 })];
+  const marked = Object.fromEntries(steps.map(x => [x.name, Boolean(x.indexes)]));
+  expect(marked).toEqual({ free: false, enrich: true, link: true, triage: true, research: false, decide: true, categorize: true,
+    'idea-topics': true, 'idea-check': true, rewrite: true, fetch: false, refetch: false });
+});
+
+test('category counts for suggestions leave out what is not indexed', async () => {
+  const s = await db.open();
+  for (const [k, flag] of [['a', null], ['b', 'manual']] as const) {
+    const r = await add(s, 'cc' + k, `category count item ${k}`, { route: 'content' } as any);
+    await s.items.mergeExtra(r.id!, { enrich: { categorize: { category: 'ai', list: [{ category: 'ai', weight: 1 }] } } });
+    if (flag) await s.items.setNoindex(r.id!, flag, 'owner');
+  }
+  await s.db.query(`update items set extra = jsonb_set(extra, '{enrich,categorize,list}', '[{"category":"ai","weight":1}]')`);
+  expect((await s.categories.mainCategoryCounts()).find(x => x.name === 'ai')?.n).toBe(1);
   await s.close();
 });
