@@ -342,14 +342,16 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - **Settled by the CEO, 2026-12-17 (parf may change it):** only the owner and admins can run it in the first version; any item kind with a text body (page, link, mail, note, file) can be rewritten, research reports excluded.
   - Done when: item 454 rewritten shows Key points first and none of its menu and button labels, every number and link of the original is in it, the original is archived unchanged and one click away; undo brings it back; a planted invented number is flagged; a page fetched again marks its rewrite stale; with the list English, Russian a Russian page stays Russian, with English alone it becomes English; a research request on a Russian page gives an English report; smoke passes.
 
-- [ ] M39 A finished research report takes the place of its request <a id="M39"></a>
-  parf, 2026-12-17, on item 319 (a Telegram message "research orca", report #320): "original research query should be archived; new document should take its place - keep link to original". [№D61](DECISIONS.md#D61).
-  - **When a run ends with a report** (done or capped), the request item is archived and the report shows in its place in the feed and search, with a visible link "Request: …" to the original; the original links to its report. The same shape as №M38: the report takes over what people set on the request (picked categories and tags, IDEAs, star, votes); undo unarchives the request.
-  - **Only request items** (💡 CEO, parf may change it): an item whose content is the request itself (a note, a chat or mail message routed to research). A researched page, link, file or mail with its own content is not archived; it stays next to its report as today (for those, №M38's Rewrite). A failed run with no report archives nothing.
-  - **Research again:** a new report takes the place of the previous one, which stays linked from the request as an earlier report; nothing is deleted.
-  - **Items already stored** (💡 CEO): a one-time command lists the requests that have a report, with the count, and archives them only after the owner's go; nothing changes by itself at the deploy.
-  - **Archived is final for connectors:** a connector update of the archived request must not unarchive it (the same fix as in №M38).
-  - Done when: a new "research X" message ends archived with its report in its place and the link both ways; undo brings it back; a researched page is not archived; the one-time command shows the count first; smoke passes.
+- [ ] M39 A research request is not a document; its report takes its place <a id="M39"></a>
+  parf, 2026-12-17, on item 319 (a Telegram message "research orca", report #320): "original research query should be archived; new document should take its place - keep link to original", and "this research tasks are not a real documents - they have 0-value to end users". [№D61](DECISIONS.md#D61).
+  - **A request is never a document:** it gets no summary, tags, categories, rank or IDEA matching, spends nothing on enrichment, and is not in the feed, search, the panel's counts, IDEA suggestions or golden sets. It is kept, archived, only as the record of what was asked: its text, who asked and when.
+  - **While the run works,** the feed shows one quiet line "Researching: <subject>" in the request's place; when the report arrives the report stands there, with a small link "Request" to the original; the original links to its report. The report takes over what people set on the request (a star, a vote, a picked category or tag). Undo is not needed: the request has nothing to restore.
+  - **A failed run** shows once in that place as "Research failed: <reason>" with Retry; dismissing it archives the request.
+  - **Only request items** (💡 CEO, parf may change it): an item whose content is the request itself (a note, a chat or mail message, an `mmx research` topic routed to research). A researched page, link, file or mail with its own content stays a document next to its report (for those, №M38's Rewrite).
+  - **Research again:** the new report takes the place of the previous one, which stays linked from the request as an earlier report; nothing is deleted.
+  - **Items already stored:** at the deploy, every stored request is archived and stripped from counts and search, and the CEO reports the number (parf, "0-value": no separate go). Their summaries and tags are dropped from the feed with them.
+  - **Archived is final for connectors:** a connector update of an archived request must not unarchive it (the same fix as in №M38).
+  - Done when: a new "research X" message never appears as a document: first "Researching: X", then its report with the link both ways; no tag, category or IDEA counts it; a failed run offers Retry; a researched page stays a document; after the deploy item 319 is archived and #320 stands in its place; smoke passes.
 
 ## Folders and asking the owner
 
