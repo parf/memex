@@ -585,6 +585,12 @@ test('M39 F1: takePlace carries stars/votes to the report; swap carries them to 
   const rpt1Tally = await s.votes.tally('owner', rpt1Id);
   expect(rpt1Tally.mine).toBe('up');
 
+  // M42: references are stored in the research_references table
+  const refs1 = await s.references.ofRun(runs1[0].id);
+  expect(refs1).toHaveLength(2);
+  expect(refs1[0].url).toBe('https://a.example.org/w');
+  expect(refs1[1].url).toBe('https://b.example.org/w');
+
   const reqAfter1 = await s.items.internal(req.id!);
   expect(reqAfter1!.extra.replaced_by).toBe(rpt1Id);
 
