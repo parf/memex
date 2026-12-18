@@ -18,9 +18,11 @@ export interface ChatExtra {
   name: string;
   message: string;
   thread: string | null;
+  author?: string;
 }
 
 export interface ReplyState {
+  pending?: boolean;
   saved?: boolean;
   researching?: boolean;
   report?: boolean;
