@@ -12,6 +12,7 @@ import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noi
 import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
 import type { ListOptions } from '../storage/items.js';
+import type { ResearchReference } from '../storage/references.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
@@ -36,6 +37,52 @@ import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
+
+export interface MaskedReference {
+  n: number;
+  url: string | null;
+  title: string | null;
+  read_at: string | null;
+  passages: string[];
+  item_id: number | null;
+  hidden?: true;
+}
+
+export async function maskReferences(
+  store: Pick<Store, 'items'>,
+  p: Principal,
+  refs: readonly ResearchReference[],
+): Promise<MaskedReference[]> {
+  if (!refs.length) return [];
+  const idsToCheck = new Set<number>();
+  for (const ref of refs) {
+    const m = /^memex:item\/(\d+)$/.exec(ref.url);
+    if (m) idsToCheck.add(Number(m[1]));
+    if (ref.item_id !== null) idsToCheck.add(ref.item_id);
+  }
+  const visible = new Set<number>();
+  if (idsToCheck.size) {
+    const checks = await Promise.all([...idsToCheck].map(async id => [id, await store.items.get(p, id)] as const));
+    for (const [id, vis] of checks) if (vis) visible.add(id);
+  }
+  return refs.map(ref => {
+    const m = /^memex:item\/(\d+)$/.exec(ref.url);
+    if (m) {
+      const cid = Number(m[1]);
+      if (!visible.has(cid)) {
+        return { n: ref.n, url: null, title: null, read_at: null, passages: [], item_id: null, hidden: true };
+      }
+      if (ref.item_id !== null && !visible.has(ref.item_id)) {
+        return { ...ref, item_id: null };
+      }
+      return ref;
+    }
+    if (ref.item_id !== null && !visible.has(ref.item_id)) {
+      return { ...ref, item_id: null, title: ref.url };
+    }
+    return ref;
+  });
+}
 
 export interface ApiDeps {
   store: Store;
@@ -309,13 +356,7 @@ export class Api {
           store.jobs.researchForItems([it.id]),
           it.kind === 'report' ? store.references.ofReport(it.id) : Promise.resolve([]),
         ]);
-        const refItemIds = [...new Set(rawRefs.map(r => r.item_id).filter((x): x is number => x !== null))];
-        const visibleRefItems = new Set<number>();
-        if (refItemIds.length) {
-          const checks = await Promise.all(refItemIds.map(async rid => [rid, await store.items.get(p, rid)] as const));
-          for (const [rid, vis] of checks) if (vis) visibleRefItems.add(rid);
-        }
-        const references = rawRefs.map(ref => (ref.item_id !== null && !visibleRefItems.has(ref.item_id) ? { ...ref, item_id: null } : ref));
+        const references = await maskReferences(store, p, rawRefs);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         const rj = rJobs.get(it.id);
         const research_job = rj

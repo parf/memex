@@ -319,14 +319,18 @@ test('M42 web: report Sources card reads research_references when present and en
   expect(adminHtml).toContain(`href="/item/${privNote.id}"`);
   expect(adminHtml).toContain('Secret QUIC benchmark');
 
-  // Non-admin client: public item_id links "in memex", private item_id omits "in memex", private memex:item/N stays "#N (not visible)"
+  // Non-admin client: public item_id links "in memex", private item_id omits "in memex" & replaces title with url,
+  // private memex:item/N stays "#3 (not visible)" from n without disclosing privNote.id, title, or passages
   const clientHtml = await (await req(`/item/${report.id}`, { headers: clientCookie })).text();
   expect(clientHtml).not.toContain('https://stale.example.org/ignored');
   expect(clientHtml).toContain(`href="/item/${pubSaved.id}" class="badge bg-secondary-lt text-reset text-decoration-none">in memex</a>`);
   expect(clientHtml).toContain('href="https://example.org/quic-tuning"');
   expect(clientHtml).toContain('Increase UDP receive buffer sizes.');
+  expect(clientHtml).not.toContain('QUIC Tuning Guide');
   expect(clientHtml).not.toContain(`href="/item/${privSaved.id}"`);
-  expect(clientHtml).toContain(`#${privNote.id} (not visible)`);
+  expect(clientHtml).toContain('#3 (not visible)');
+  expect(clientHtml).not.toContain(`#${privNote.id} (not visible)`);
+  expect(clientHtml).not.toContain('Secret QUIC benchmark');
   expect(clientHtml).not.toContain('Confidential latency numbers.');
   expect(clientHtml).not.toContain('Secret passage should stay hidden from client.');
 

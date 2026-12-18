@@ -2488,7 +2488,7 @@ function itemView(
   };
   const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn', title = '', shortcut = '') =>
     `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}"${title ? ` title="${esc(title)}"` : ''}${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${label}</button></form>`;
-  const cites: { n?: number; url: string; title?: string; read_at?: string | null; passages?: string[]; item_id?: number | null; picked_from?: string }[] =
+  const cites: { n?: number; url: string | null; title?: string | null; read_at?: string | null; passages?: string[]; item_id?: number | null; picked_from?: string; hidden?: boolean }[] =
     Array.isArray(it.references) && it.references.length
       ? it.references
       : (Array.isArray(e.citations) ? e.citations : []);
@@ -2527,12 +2527,17 @@ function itemView(
   };
   const sources = cites.length ? `<div class="card mb-3" data-mmx-sources><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map((c, idx) => {
     const cidAttr = `id="cite-${idx + 1}"`;
-    const m = /^memex:item\/(\d+)$/.exec(c.url);
+    if (c.hidden) {
+      const num = Number.isSafeInteger(Number(c.n)) && Number(c.n) > 0 ? Number(c.n) : idx + 1;
+      return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${num} (not visible)</span></li>`;
+    }
+    const urlStr = typeof c.url === 'string' ? c.url : '';
+    const m = /^memex:item\/(\d+)$/.exec(urlStr);
     if (m) {
       const cid = Number(m[1]);
       const resolved = citedItems.get(cid);
       if (!resolved) return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
-      const title = resolved.title || c.title || c.url;
+      const title = resolved.title || c.title || urlStr;
       const excerpt = resolved.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
       return `<li ${cidAttr} class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}${renderPassages(c.passages)}</li>`;
     }
@@ -2544,11 +2549,11 @@ function itemView(
       : '';
     const readDate = c.read_at ? (shortMonthDay(c.read_at) || String(c.read_at).slice(0, 10)) : null;
     const readHtml = readDate ? ` <span class="text-secondary small" title="${esc(c.read_at)}">· read ${esc(readDate)}</span>` : '';
-    const safeUrl = safeHttpUrl(c.url);
+    const safeUrl = safeHttpUrl(urlStr);
     const titleHtml = safeUrl
-      ? `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(c.title || c.url)}</a>`
-      : `<span>${esc(c.title || c.url)}</span>`;
-    return `<li ${cidAttr} class="mb-2">${titleHtml}${picked}${savedLink}${readHtml} <span class="text-secondary small">${esc(c.url)}</span>${renderPassages(c.passages)}</li>`;
+      ? `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(c.title || urlStr)}</a>`
+      : `<span>${esc(c.title || urlStr)}</span>`;
+    return `<li ${cidAttr} class="mb-2">${titleHtml}${picked}${savedLink}${readHtml} <span class="text-secondary small">${esc(urlStr)}</span>${renderPassages(c.passages)}</li>`;
   }).join('')}</ol></div></div>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
