@@ -25,11 +25,17 @@ export interface RewriteMeta {
 
 /** Storage of rewrites: track B (w4). Passed in, so the engine is tested without it and does not wait for it. */
 export interface RewriteStore {
-  create(originalId: number, r: { title: string; body: string; rewrite: RewriteMeta }): Promise<number>;
+  create(originalId: number, r: { title: string; body: string; rewrite: RewriteMeta }, jobs?: { step: string; priority?: number }[]): Promise<number>;
   /** a stale rewrite made again: the new one replaces the old in one transaction (what people set carries over) */
-  replace(oldRewriteId: number, r: { title: string; body: string; rewrite: RewriteMeta }): Promise<number>;
+  replace(oldRewriteId: number, r: { title: string; body: string; rewrite: RewriteMeta }, jobs?: { step: string; priority?: number }[]): Promise<number>;
   undo(rewriteId: number): Promise<number>;
 }
+
+/**
+ * The new item's own jobs, written with it: the free steps, its summary, tags and vectors (enrich), and its categories
+ * from the clean text (categorize; skipped where people's picks were carried over). No triage: the route is the original's.
+ */
+export const REWRITE_JOBS = [{ step: 'free' }, { step: 'enrich' }, { step: 'categorize' }];
 
 /** store.rewrites when track B is there. */
 export function rewritesOf(store: Store): RewriteStore | null {
@@ -277,9 +283,9 @@ export async function applyJob(store: Store, item: InternalItem, result: Rewrite
   const r = { title: rewriteTitle(item.title), body, rewrite: meta };
   if (old && rewriteOfExtra(old.extra)?.of === item.id) {
     if (!rewriteOfExtra(old.extra)?.stale) throw new RewriteRefused('it already has a current rewrite');
-    return { rewrite: await rs.replace(old.id, r), check: meta.check.length, replaced: old.id };
+    return { rewrite: await rs.replace(old.id, r, REWRITE_JOBS), check: meta.check.length, replaced: old.id };
   }
-  return { rewrite: await rs.create(item.id, r), check: meta.check.length };
+  return { rewrite: await rs.create(item.id, r, REWRITE_JOBS), check: meta.check.length };
 }
 
 /** The step on the enrich executor: every call of one rewrite in one job. */

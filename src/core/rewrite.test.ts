@@ -14,7 +14,7 @@ import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
 import { handleExecutorMessage, type Doors } from '../bus/executor';
 import { cliRequest, format as cliText } from '../cli/cli';
 import { parseCommand } from '../bus/commands';
-import { rewriteStep, type RewriteStore, type RewriteMeta } from './rewrite';
+import { rewriteStep, REWRITE_JOBS, type RewriteStore, type RewriteMeta } from './rewrite';
 import {
   assemble, inventedFacts, parts, plan, pickLang, detectLang, messyCrawl, langList, rewriteTitle, RewriteRefused, PART_CHARS,
   maxTokensFor, MAX_OUTPUT_TOKENS, KEY_POINTS_TOKENS, MAX_PARTS,
@@ -135,9 +135,11 @@ test('messy crawl: many short lines and repeated labels show the hint; prose doe
 // ---- the flow ----
 
 /** Track B's store, made up: a new item with the rewrite, the original archived and linked. */
-function fakeRewrites(store: any): RewriteStore & { made: { id: number; of: number; body: string; rewrite: RewriteMeta }[] } {
+function fakeRewrites(store: any): RewriteStore & { made: { id: number; of: number; body: string; rewrite: RewriteMeta }[]; jobsAsked: unknown[] } {
   const made: { id: number; of: number; body: string; rewrite: RewriteMeta }[] = [];
-  const make = async (of: number, r: { title: string; body: string; rewrite: RewriteMeta }) => {
+  const jobsAsked: unknown[] = [];
+  const make = async (of: number, r: { title: string; body: string; rewrite: RewriteMeta }, jobs?: unknown) => {
+    jobsAsked.push(jobs);
     const id = (await ingest(store, { kind: 'note', source: 'note', sourceKey: `rw-${of}-${made.length}`, title: r.title, text: r.body, original: enc(r.body) }, pol('note'), O)).id!;
     await store.items.mergeExtra(id, { rewrite: r.rewrite });
     await store.items.mergeExtra(of, { replaced_by: id, replaced_kind: 'rewrite' });
@@ -146,9 +148,9 @@ function fakeRewrites(store: any): RewriteStore & { made: { id: number; of: numb
     return id;
   };
   return {
-    made,
+    made, jobsAsked,
     create: make,
-    async replace(oldId, r) { const id = await make(r.rewrite.of, r); await store.items.archive(oldId); return id; },
+    async replace(oldId, r, jobs) { const id = await make(r.rewrite.of, r, jobs); await store.items.archive(oldId); return id; },
     async undo(id) {
       const of = Number((await store.items.internal(id)).extra.rewrite.of);
       await store.items.archive(id);
@@ -220,6 +222,7 @@ test('estimate, go through the worker and the executor, the check, go again, und
   const made = x.rw.made[0];
   expect(made.of).toBe(id);
   expect(made.body.startsWith('## Key points')).toBe(true);
+  expect(x.rw.jobsAsked[0]).toEqual(REWRITE_JOBS);
   expect(made.rewrite).toMatchObject({ of: id, model: 'm1', instruction: 'rewrite@1', lang: 'en', length: 'shorter', how: 'keep it plain', check: ['number 30'] });
   const job = (await x.store.jobs.ofItem(id)).find(j => j.step === 'rewrite')!;
   expect(job.state).toBe('done');
