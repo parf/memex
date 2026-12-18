@@ -2195,7 +2195,7 @@ const WEBMCP_JS = `(function () {
       name: 'chat_item',
       naturalLanguageProperties: {
         description: 'Send a message or action to an item\\'s document chat. Paid.',
-        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, text: { type: 'string', description: 'Free-text message' }, action: { type: 'string', description: 'One-click action: summarize, related, tasks, reply, wiki' } } },
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, text: { type: 'string', description: 'Free-text message' }, action: { type: 'string', description: 'One-click action: summarize, related, tasks, reply, wiki' } }, required: ['id'] },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
@@ -2279,7 +2279,7 @@ const CHAT_PANEL_JS = `(function () {
         cost.textContent = '$' + Number(t.cost_usd).toFixed(4);
         bubble.appendChild(cost);
       }
-      if (!t.items || !t.items.length) {
+      if (t.action !== 'related') {
         var acts = document.createElement('div');
         acts.className = 'mmx-chat-turn-actions';
         var saveBtn = document.createElement('button');
@@ -2341,21 +2341,17 @@ const CHAT_PANEL_JS = `(function () {
     var body = {};
     if (text) body.text = text;
     if (action) body.action = action;
-    if (text && !action) {
-      if (history) history.appendChild(renderTurn({ id: 0, role: 'user', text: text }));
-      scrollBottom();
-    }
     if (input) input.value = '';
     setLoading(true);
     post('/api/items/' + itemId + '/chat', body).then(function (r) {
       setLoading(false);
-      if (!r.ok) { showRefused(r.error || r.message || 'error'); return; }
+      if (!r.ok) { showRefused(r.message || r.error || 'error'); return; }
       var d = r.data;
       if (d.refused) { showRefused(d.refused); return; }
       if (d.user_turn && history) history.appendChild(renderTurn(d.user_turn));
       if (d.turn && history) history.appendChild(renderTurn(d.turn));
       scrollBottom();
-    }).catch(function () { setLoading(false); });
+    }).catch(function (e) { setLoading(false); showRefused('Network error'); });
   }
 
   function loadHistory() {
@@ -2369,7 +2365,7 @@ const CHAT_PANEL_JS = `(function () {
         if (history) history.appendChild(renderTurn(r.data.turns[i]));
       }
       scrollBottom();
-    });
+    }).catch(function () {});
   }
 
   function clearHistory() {
@@ -2379,7 +2375,7 @@ const CHAT_PANEL_JS = `(function () {
       headers: { accept: 'application/json' },
     }).then(function (r) { return r.json(); }).then(function (r) {
       if (r.ok && history) history.innerHTML = '';
-    });
+    }).catch(function () {});
   }
 
   function saveTurn(turnId) {

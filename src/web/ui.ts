@@ -1741,12 +1741,32 @@ export class WebUi {
     const op = String(body.op ?? '');
     if (!WEBMCP_OPS.has(op)) return jsonResponse(400, { ok: false, error: 'bad-request', message: `unknown op: ${op}` });
     const args = webmcpArgs(op, raw);
+    // D74: ask is two-step in core (estimate → go); chain them server-side
+    if (op === 'ask') {
+      const est = await call('ask', { question: args.question });
+      if (!est.ok) return jsonResponse(est.error === 'denied' ? 403 : est.error === 'not-found' ? 404 : 400, { ok: false, error: est.error, message: est.message });
+      const ed = est.data as Record<string, unknown>;
+      if (!ed.pending_id) return jsonResponse(200, { ok: true, data: webmcpOutput(op, ed) });
+      const go = await call('ask', { action: 'go', pending_id: ed.pending_id });
+      if (!go.ok) return jsonResponse(go.error === 'denied' ? 403 : 400, { ok: false, error: go.error, message: go.message });
+      return jsonResponse(200, { ok: true, data: webmcpOutput(op, go.data) });
+    }
+    // D74: rewrite is two-step in core (estimate → go); chain them server-side
+    if (op === 'rewrite') {
+      const est = await call('rewrite', { id: args.id, action: 'estimate' });
+      if (!est.ok) return jsonResponse(est.error === 'not-found' ? 404 : 400, { ok: false, error: est.error, message: est.message });
+      const ed = est.data as Record<string, unknown>;
+      if (!ed.eligible) return jsonResponse(200, { ok: true, state: 'ineligible', reason: ed.reason, id: ed.id });
+      const go = await call('rewrite', { id: args.id, action: 'go' });
+      if (!go.ok) return jsonResponse(go.error === 'not-found' ? 404 : 400, { ok: false, error: go.error, message: go.message });
+      return jsonResponse(200, { ok: true, data: webmcpOutput(op, go.data) });
+    }
     if (op === 'research' && args.deep) {
       // deep research: server may return pending — keep page-click confirm
       const r = await call(op, args);
       if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : r.error === 'denied' ? 403 : 400, { ok: false, error: r.error, message: r.message });
       const d = r.data as Record<string, unknown>;
-      if (d.pending_id) {
+      if (d.pending_id || d.estimate || d.confirm) {
         const p = this.createWebmcpPending(sid, 'research', { id: args.id, deep: true }, `Item #${args.id}`, 'Deep research · uses AI budget', form());
         return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, op, id: args.id, deep: true });
       }
@@ -1764,6 +1784,21 @@ export class WebUi {
     itemId: number,
     turnSave: number | null,
   ): Promise<Response> {
+    // CSRF checks for state-changing requests
+    if (req.method === 'POST' || req.method === 'DELETE') {
+      const fetchSite = req.headers.get('sec-fetch-site');
+      if (fetchSite && fetchSite !== 'same-origin') return jsonResponse(403, { ok: false, error: 'denied', message: 'cross-origin request refused' });
+      const origin = req.headers.get('origin');
+      if (origin) {
+        const u = URL.parse(origin);
+        const reqHost = req.headers.get('host');
+        if (u && reqHost && u.host !== reqHost) return jsonResponse(403, { ok: false, error: 'denied', message: 'origin mismatch' });
+      }
+    }
+    if (req.method === 'POST') {
+      const ct = req.headers.get('content-type');
+      if (!ct || !ct.includes('application/json')) return jsonResponse(400, { ok: false, error: 'bad-request', message: 'content-type must be application/json' });
+    }
     if (turnSave !== null) {
       if (req.method !== 'POST') return jsonResponse(405, { ok: false, error: 'bad-request', message: 'use POST' });
       const r = await call('chatsave', { id: itemId, turn: turnSave });

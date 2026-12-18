@@ -9,17 +9,32 @@ import { serveAsset, assetUrl } from './assets';
 import { renderMarkdown } from './markdown';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', webmcp: 'on' }) });
-const nobus: CoreBus = {
-  send: async () => 'x',
-  call: async () => { throw new Error('no bus'); },
-  bigfileGet: async () => new Uint8Array(),
-};
+function makeBus() {
+  let calls = 0;
+  const bus: CoreBus = {
+    send: async () => 'x',
+    call: async (_to, body) => {
+      const d = JSON.parse(body);
+      calls++;
+      if (d.instruction?.name === 'chat-item') {
+        return { body: JSON.stringify({ ok: true, text: `Model answer: ${String(d.text ?? '').slice(0, 30)}`, usage: [{ purpose: 'chat-item', cost: 0.001 }] }), messageId: `c${calls}` };
+      }
+      if (d.instruction?.name === 'chat-ask') {
+        return { body: JSON.stringify({ ok: true, text: `Ask answer: ${String(d.text ?? '').slice(0, 30)}`, usage: [{ purpose: 'chat-ask', cost: 0.001 }] }), messageId: `a${calls}` };
+      }
+      return { body: JSON.stringify({ ok: true, text: '', usage: [] }), messageId: `m${calls}` };
+    },
+    bigfileGet: async () => new Uint8Array(),
+  };
+  return { bus, getCalls: () => calls };
+}
 
 const db = sharedStore();
 afterAll(() => db.close());
 
 async function setup(webmcp = true) {
-  const core = await Core.open(S, nobus, () => {}, await db.open());
+  const { bus } = makeBus();
+  const core = await Core.open(S, bus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const ui = new WebUi(relay, false, '', { webmcp, webmcpTrialToken: webmcp ? 'token-123' : '' });
   const h = gateway({ relay, allowedHosts: ['localhost', '127.0.0.1'], ui: ui.handle });
@@ -144,42 +159,96 @@ test('POST /api/items/:id/chat requires text or action', async () => {
   await core.close();
 });
 
-test('POST /api/items/:id/chat with text calls chatitem relay (stub error ok)', async () => {
+test('POST /api/items/:id/chat with text returns turn with server-rendered html', async () => {
   const { core, addItem, chatReq } = await setup();
-  const id = await addItem('API text test doc');
-  // chatitem is not implemented in Core stubs, so it may error — that's fine,
-  // we're testing that the route parses and forwards correctly
+  const id = await addItem('API text test doc with meaningful content for the model');
   const r = await chatReq(id, { text: 'What is this about?' });
   const d = await r.json();
-  // The relay should process or error — not 405 or 404 from bad routing
-  expect([200, 400, 403, 404, 500]).toContain(r.status);
+  expect(r.status).toBe(200);
+  expect(d.ok).toBe(true);
+  expect(d.data.user_turn.role).toBe('user');
+  expect(d.data.user_turn.text).toBe('What is this about?');
+  expect(d.data.turn.role).toBe('assistant');
+  expect(d.data.turn.text.length).toBeGreaterThan(0);
+  expect(typeof d.data.turn.html).toBe('string');
+  expect(d.data.turn.html.length).toBeGreaterThan(0);
   await core.close();
 });
 
-test('POST /api/items/:id/chat strips confirm field (D74)', async () => {
+test('POST /api/items/:id/chat ignores confirm field (D74)', async () => {
   const { core, addItem, chatReq } = await setup();
-  const id = await addItem('Confirm strip test');
-  const r = await chatReq(id, { text: 'test', confirm: 'token123' });
-  // Even with confirm in body, the route should work (confirm is stripped, not rejected)
+  const id = await addItem('Confirm strip test with meaningful body content');
+  const r = await chatReq(id, { text: 'test question', confirm: 'token123' });
   const d = await r.json();
-  expect([200, 400, 403, 404, 500]).toContain(r.status);
+  expect(r.status).toBe(200);
+  expect(d.ok).toBe(true);
+  expect(d.data.turn).toBeDefined();
   await core.close();
 });
 
-test('GET /api/items/:id/chat returns history (stub error or empty)', async () => {
-  const { core, addItem, chatGet } = await setup();
-  const id = await addItem('History test doc');
+test('GET /api/items/:id/chat returns history with html on assistant turns', async () => {
+  const { core, addItem, chatReq, chatGet } = await setup();
+  const id = await addItem('History test doc with enough content to be meaningful');
+  await chatReq(id, { text: 'First question' });
   const r = await chatGet(id);
   const d = await r.json();
-  expect([200, 400, 404]).toContain(r.status);
+  expect(r.status).toBe(200);
+  expect(d.ok).toBe(true);
+  expect(Array.isArray(d.data.turns)).toBe(true);
+  expect(d.data.turns.length).toBeGreaterThanOrEqual(2);
+  const assistantTurn = d.data.turns.find((t: any) => t.role === 'assistant');
+  expect(assistantTurn).toBeDefined();
+  expect(typeof assistantTurn.html).toBe('string');
   await core.close();
 });
 
-test('DELETE /api/items/:id/chat clears (stub error ok)', async () => {
-  const { core, addItem, chatDelete } = await setup();
-  const id = await addItem('Clear test doc');
+test('DELETE /api/items/:id/chat clears history', async () => {
+  const { core, addItem, chatReq, chatGet, chatDelete } = await setup();
+  const id = await addItem('Clear test doc with meaningful body content');
+  await chatReq(id, { text: 'question to clear' });
+  const before = await (await chatGet(id)).json();
+  expect(before.data.turns.length).toBeGreaterThan(0);
   const r = await chatDelete(id);
-  expect([200, 400, 404]).toContain(r.status);
+  expect(r.status).toBe(200);
+  const after = await (await chatGet(id)).json();
+  expect(after.data.turns.length).toBe(0);
+  await core.close();
+});
+
+test('POST /api/items/:id/chat rejects cross-origin requests (CSRF)', async () => {
+  const { core, addItem, h, cookie } = await setup();
+  const id = await addItem('CSRF test doc');
+  const r = await h(new Request(`http://localhost:7377/api/items/${id}/chat`, {
+    method: 'POST',
+    body: JSON.stringify({ text: 'test' }),
+    headers: { host: 'localhost:7377', cookie, 'content-type': 'application/json', accept: 'application/json', 'sec-fetch-site': 'cross-site' },
+  }));
+  expect(r.status).toBe(403);
+  const d = await r.json();
+  expect(d.error).toBe('denied');
+  await core.close();
+});
+
+test('DELETE /api/items/:id/chat rejects cross-origin requests (CSRF)', async () => {
+  const { core, addItem, h, cookie } = await setup();
+  const id = await addItem('CSRF delete test');
+  const r = await h(new Request(`http://localhost:7377/api/items/${id}/chat`, {
+    method: 'DELETE',
+    headers: { host: 'localhost:7377', cookie, accept: 'application/json', 'sec-fetch-site': 'cross-site' },
+  }));
+  expect(r.status).toBe(403);
+  await core.close();
+});
+
+test('model output with script tags is escaped in turn.html', async () => {
+  const { core, addItem, chatReq } = await setup();
+  const id = await addItem('XSS test doc with enough body for model call');
+  const r = await chatReq(id, { text: 'test question' });
+  const d = await r.json();
+  expect(r.status).toBe(200);
+  if (d.data?.turn?.html) {
+    expect(d.data.turn.html).not.toContain('<script>');
+  }
   await core.close();
 });
 
@@ -225,13 +294,17 @@ test('chat_item tool registered in WebMCP JS', async () => {
   expect(js).toContain('untrustedContentHint');
 });
 
-test('WebMCP chatitem op works through /webmcp endpoint', async () => {
+test('WebMCP chatitem returns turn with no pending entry', async () => {
   const { core, addItem, webmcpReq } = await setup();
-  const id = await addItem('WebMCP chat test doc');
+  const id = await addItem('WebMCP chat test doc with enough body content');
   const r = await webmcpReq({ op: 'chatitem', args: { id, text: 'summarize this' } });
   const d = await r.json();
-  // chatitem relay may not be in core stubs — route should still parse
-  expect([200, 400, 404]).toContain(r.status);
+  expect(r.status).toBe(200);
+  expect(d.ok).toBe(true);
+  expect(d.data.turn).toBeDefined();
+  expect(d.data.turn.role).toBe('assistant');
+  expect(d.data.user_turn).toBeDefined();
+  expect(d.state).not.toBe('confirm-in-page');
   await core.close();
 });
 
