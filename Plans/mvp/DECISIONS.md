@@ -231,7 +231,7 @@ Plans/MVP
 - 📌 D65 Only documents are indexed and enriched; junk and requests carry a flag <a id="D65"></a>
   parf, 2026-12-17, through CEO: research requests and junk notes must be told apart from documents and "mark all these junk records with a flag that they must not go to context indexing". One `indexable` flag with a reason (request, junk, manual) gates embeddings, AI enrichment, search, related items and counts; a free check flags obvious junk before any paid call; research reports stay documents. The work: [№M43](TODO.md#M43).
 - 📌 D66 Two vector sets per item: body chunks and a digest of title, summary and tags <a id="D66"></a>
-  parf, 2026-12-17, through CEO: "two sets of vectors per item … the second is the most important, it is the quintessence". Besides `title + body` chunks, each summarized item gets one digest vector from its title, summary and tags; search and related items weight the digest higher, with the weight chosen on the golden search set. Categories are not in the digest (CEO). The work: [№M44](TODO.md#M44).
+  parf, 2026-12-17, through CEO: "two sets of vectors per item … the second is the most important, it is the quintessence". Besides `title + body` chunks, each summarized item gets one digest vector from its title, summary and tags; search and related items weight the digest higher, with the weight chosen on the golden search set. Categories are not in the digest (CEO; parf agreed). The work: [№M44](TODO.md#M44).
 
 ## Decided by the Agent Bus team
 
