@@ -841,11 +841,15 @@ test('M40: held item in all mode → Not saved; in requests mode → nothing (un
 
 test('M40: chat message with an already-saved link URL → Already saved', async () => {
   const { core, f } = await start();
-  // save a link first
+  // save a link item directly
   await core.connectors.ensureSource('link', 'link', 'owner');
-  await core.connectors.deliver('link', { body: JSON.stringify({ url: 'https://example.com/article', title: 'Example Article' }), from: '#api', topic: '', tag: '' },
-    { maxOriginalBytes: 5_000_000, io: { bus: f.bus, log: () => {} }, log: () => {}, wake: () => {} });
-  await Bun.sleep(20);
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/article',
+    contentHash: 'h-link-1', title: 'Example Article', body: 'body',
+    url: 'https://example.com/article', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
   // now send a chat message containing that URL
   await core.connectors.ensureSource('tg-linkdup', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5800', replies: 'all' });
   const linkMsg = JSON.stringify({ chat: '5800', user_name: 'parf', message_id: '5001', text: 'check this out https://example.com/article' });
@@ -892,6 +896,27 @@ test('M40: Saved deferred to after enrich when external_models is on', async () 
   expect(JSON.parse(afterEnrich[0].body).text).toMatch(/^Saved: /);
   expect(JSON.parse(afterEnrich[0].body).text).toContain('/item/');
   expect(JSON.parse(afterEnrich[0].body).reply_to).toBe('3001');
+  await core.close();
+});
+
+test('M40: concurrent claimReplySaved → exactly one wins', async () => {
+  const { core } = await start();
+  const enc = new TextEncoder();
+  const { id } = await core.store.items.store({
+    kind: 'message', source: 'chat', sourceKey: 'race-item',
+    contentHash: 'h-race', title: 'race title', body: 'race body',
+    original: { bytes: enc.encode('{}'), truncated: false }, owner: 'owner', visibility: 'private', trust: 'own',
+    extra: { replies: { 'telegram:5900:6001': { pending: true } } },
+  });
+  const results = await Promise.all([
+    core.store.items.claimReplySaved(id, 'telegram:5900:6001'),
+    core.store.items.claimReplySaved(id, 'telegram:5900:6001'),
+  ]);
+  expect(results.filter(Boolean).length).toBe(1);
+  const item = await core.store.items.internal(id);
+  const rs = (item!.extra as any).replies['telegram:5900:6001'];
+  expect(rs.saved).toBe(true);
+  expect(rs.pending).toBe(false);
   await core.close();
 });
 

@@ -517,9 +517,10 @@ export class Core {
     for (const [mk, rs1] of Object.entries(replies)) {
       if (!rs1.pending || rs1.saved) continue;
       if (replyCount(rs1) >= 2) continue;
+      const claimed = await this.store.items.claimReplySaved(itemId, mk);
+      if (!claimed) continue;
       const link = itemLink(this.s.webUrl, itemId);
       const chatForKey = { ...chat, message: mk.split(':').slice(2).join(':') };
-      await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, saved: true, pending: false } } });
       await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
     }
   }
