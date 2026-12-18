@@ -395,7 +395,7 @@ function wordRatio(source: string, kept: string): number {
 }
 
 const URL_RE = /https?:\/\/[^\s<>()"'\]\[`]+/gi;
-const normUrl = (u: string) => u.replace(/[.,;:!?)\]]+$/, '').replace(/\/+$/, '').toLowerCase();
+const normUrl = (u: string) => u.replace(/[.,;:!?)\]]+$/, '').replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/+$/, '').toLowerCase();
 
 export const MAX_UNMATCHED_SAMPLE = 5;
 const MIN_ORDER_RATIO = 0.9;
@@ -444,17 +444,44 @@ function paragraphCoverage(step1Markdown: string, modelOutput: string): { kept: 
   return { kept, total: paras.length, ratio: Number((kept / paras.length).toFixed(4)) };
 }
 
-/** Match a normalized string in primaryCorpus (preferring >= fromPos) or rawCorpus; returns index or -1. */
-function findInCorpus(norm: string, primaryCorpus: string, rawCorpus: string, fromPos: number): number {
+/**
+ * Strip spaces for glued-word matching EXCEPT spaces between two digits, so "120 026" on the page
+ * never joins into "120026" while "PublishedDec 1, 2026" still matches "Published Dec 1, 2026".
+ */
+const compactSafe = (s: string) => s.replace(/(?<=\d) (?=\d)/g, '\u0000').replace(/ /g, '').replace(/\u0000/g, ' ');
+
+/** Match a normalized string in primaryCorpus (preferring >= fromPos), compact (glued-word) corpus, or rawCorpus; returns index or -1. */
+function findInCorpus(
+  norm: string,
+  primaryCorpus: string,
+  rawCorpus: string,
+  compactPrimary: string,
+  compactRaw: string,
+  fromPos: number,
+): number {
   if (!norm) return fromPos;
   let pos = primaryCorpus.indexOf(norm, fromPos);
   if (pos !== -1) return pos;
   pos = primaryCorpus.indexOf(norm);
   if (pos !== -1) return pos;
-  return rawCorpus.indexOf(norm);
+  const rp = rawCorpus.indexOf(norm);
+  if (rp !== -1) return rp;
+  // Glued-word fallback (e.g. "PublishedDec 1, 2026" -> "Published Dec 1, 2026"): require >= 6 non-space chars, never join digits
+  const cn = compactSafe(norm);
+  if (cn.replace(/ /g, '').length >= 6) {
+    const scale = compactPrimary.length > 0 ? primaryCorpus.length / compactPrimary.length : 1;
+    const fromCompact = Math.max(0, Math.floor(fromPos / scale) - 4);
+    let cp = compactPrimary.indexOf(cn, fromCompact);
+    if (cp === -1) cp = compactPrimary.indexOf(cn);
+    if (cp !== -1) return Math.min(primaryCorpus.length, Math.round(cp * scale));
+    const crp = compactRaw.indexOf(cn);
+    if (crp !== -1) return Math.min(rawCorpus.length, Math.round(crp * (compactRaw.length > 0 ? rawCorpus.length / compactRaw.length : 1)));
+  }
+  return -1;
 }
 
 const WINDOW_LINES = 3; // same source line or within 3 lines of the first cell/segment match
+const WINDOW_CHARS = 600; // also bound character span so 1-line flattened pages still enforce locality
 
 interface CorpusLines {
   lines: string[];
@@ -476,41 +503,73 @@ function buildCorpusLines(text: string): CorpusLines {
 }
 
 /**
- * Match every non-empty part inside a small window (the anchor line through anchor + WINDOW_LINES).
- * Returns the anchor's corpus offset when all parts match in one window, else -1.
+ * Match every non-empty part inside a small window (anchor line through anchor + WINDOW_LINES,
+ * and within WINDOW_CHARS of the first part's match). Returns the exact corpus offset of the
+ * first part when all parts match in one window, else -1.
  */
 function matchPartsInWindow(parts: string[], cl: CorpusLines, fromPos: number): number {
   const { lines, offsets } = cl;
   const first = parts[0];
-  const checkAnchor = (idx: number): boolean => {
-    if (!lines[idx].includes(first)) return false;
-    const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ');
-    return parts.every(p => win.includes(p));
+  const firstCompact = compactSafe(first);
+  const partMatches = (win: string, winCompact: string, p: string): boolean => {
+    if (win.includes(p)) return true;
+    const pc = compactSafe(p);
+    return pc.replace(/ /g, '').length >= 6 && winCompact.includes(pc);
+  };
+  const checkLine = (idx: number, minLocal: number): number => {
+    const line = lines[idx];
+    if (!line) return -1;
+    let searchAt = Math.max(0, minLocal);
+    while (searchAt < line.length) {
+      const at = line.indexOf(first, searchAt);
+      if (at === -1) break;
+      const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ').slice(at, at + WINDOW_CHARS);
+      const winCompact = compactSafe(win);
+      if (parts.every(p => partMatches(win, winCompact, p))) return offsets[idx] + at;
+      searchAt = at + 1;
+    }
+    // Glued-word anchor fallback when the first cell itself was glued in flattened HTML
+    if (firstCompact.replace(/ /g, '').length >= 6) {
+      const lineCompact = compactSafe(line);
+      const cat = lineCompact.indexOf(firstCompact);
+      if (cat !== -1) {
+        const approxAt = Math.round(cat * (line.length / Math.max(1, lineCompact.length)));
+        const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ').slice(Math.max(0, approxAt - 20), approxAt + WINDOW_CHARS);
+        const winCompact = compactSafe(win);
+        if (parts.every(p => partMatches(win, winCompact, p))) return offsets[idx] + approxAt;
+      }
+    }
+    return -1;
   };
   let startIdx = 0;
-  while (startIdx < lines.length && offsets[startIdx] < fromPos) startIdx++;
+  while (startIdx + 1 < lines.length && offsets[startIdx + 1] <= fromPos) startIdx++;
   for (let i = startIdx; i < lines.length; i++) {
-    if (checkAnchor(i)) return offsets[i];
+    const minLocal = i === startIdx ? Math.max(0, fromPos - offsets[i]) : 0;
+    const hit = checkLine(i, minLocal);
+    if (hit !== -1) return hit;
   }
-  for (let i = 0; i < startIdx; i++) {
-    if (checkAnchor(i)) return offsets[i];
+  for (let i = 0; i <= startIdx; i++) {
+    const hit = checkLine(i, 0);
+    if (hit !== -1) return hit;
   }
   return -1;
 }
 
-/** Check if a line matches the corpus directly, or as a table row / split segments within a 3-line window. */
+/** Check if a line matches the corpus directly, or as a table row / split segments within a 3-line / 600-char window. */
 function matchLine(
   rawLine: string,
   norm: string,
   primaryCorpus: string,
   rawCorpus: string,
+  compactPrimary: string,
+  compactRaw: string,
   primaryLines: CorpusLines,
   rawLines: CorpusLines,
   fromPos: number,
 ): number {
-  const direct = findInCorpus(norm, primaryCorpus, rawCorpus, fromPos);
+  const direct = findInCorpus(norm, primaryCorpus, rawCorpus, compactPrimary, compactRaw, fromPos);
   if (direct !== -1) return direct;
-  // F-A: Markdown table row — every non-empty cell must match within 3 lines of the first cell's match
+  // F-A: Markdown table row — every non-empty cell must match within 3 lines / 600 chars of the first cell's match
   if (rawLine.includes('|')) {
     const cells = rawLine.split('|').map(c => normForMatch(c)).filter(c => c.length > 0);
     if (cells.length >= 2) {
@@ -519,7 +578,7 @@ function matchLine(
       return matchPartsInWindow(cells, rawLines, 0);
     }
   }
-  // F-B: Colon/dash/semicolon segments — EVERY segment (including numbers & single names) must match in one 3-line window
+  // F-B: Colon/dash/semicolon segments — EVERY segment (including numbers & single names) must match in one 3-line / 600-char window
   const segs = rawLine.split(/\s*(?:—|–|;|:)\s+|\s+-\s+/).map(c => normForMatch(c)).filter(c => c.length > 0);
   if (segs.length >= 2) {
     const p1 = matchPartsInWindow(segs, primaryLines, fromPos);
@@ -561,6 +620,8 @@ export function verifyExtract(
 
   const primaryCorpus = normForMatch(step1Markdown);
   const rawCorpus = normForMatch(rawText);
+  const compactPrimary = compactSafe(primaryCorpus);
+  const compactRaw = compactSafe(rawCorpus);
   const primaryLines = buildCorpusLines(step1Markdown);
   const rawLines = buildCorpusLines(rawText);
   const rawLower = decodeEntities(`${rawText}\n${step1Markdown}`).toLowerCase();
@@ -590,7 +651,7 @@ export function verifyExtract(
 
       total++;
       const urlsOk = urls.every(u => rawLower.includes(u));
-      const pos = urlsOk ? matchLine(l, norm, primaryCorpus, rawCorpus, primaryLines, rawLines, lastPos) : -1;
+      const pos = urlsOk ? matchLine(l, norm, primaryCorpus, rawCorpus, compactPrimary, compactRaw, primaryLines, rawLines, lastPos) : -1;
       if (pos !== -1) {
         matched++;
         blockLinePos.push(pos);
