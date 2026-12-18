@@ -21,11 +21,6 @@ async function setup(opts?: { extraRuns?: any[] }) {
   const core = await Core.open(S, nobus, () => {}, await db.open());
   const relay: Relay = async (token_hash, surface, op, args) => {
     const raw = await core.relay(JSON.stringify({ token_hash, surface, op, args }));
-    // Until w4's review fix adds 'research-runs' to OPS, fall back to store.requests.active when denied
-    if (op === 'research-runs' && !raw.ok) {
-      const rows = await core.store.requests.active('owner', Number(args.limit ?? 20));
-      return { ok: true, data: [...rows, ...(opts?.extraRuns ?? [])] };
-    }
     if (op === 'research-runs' && raw.ok && opts?.extraRuns?.length) {
       return { ok: true, data: [...(raw.data as any[]), ...opts.extraRuns] };
     }
@@ -34,6 +29,8 @@ async function setup(opts?: { extraRuns?: any[] }) {
   const ui = new WebUi(relay);
   const h = gateway({ relay, allowedHosts: ['localhost', '127.0.0.1'], ui: ui.handle });
   const admin = JSON.parse((await core.command({ from: 'parf', body: 'token issue boss admin', message_id: '1' }))!).token as string;
+  const alice = JSON.parse((await core.command({ from: 'parf', body: 'token issue alice client', message_id: '2' }))!).token as string;
+  await core.store.db.query(`update principals set user_name = 'alice' where name = 'alice'`);
   const req = (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     headers.set('host', 'localhost:7377');
@@ -48,7 +45,7 @@ async function setup(opts?: { extraRuns?: any[] }) {
     });
     return { cookie: r.headers.get('set-cookie')!.split(';')[0] };
   };
-  return { core, req, adminCookie: await login(admin) };
+  return { core, req, adminCookie: await login(admin), aliceCookie: await login(alice) };
 }
 
 function formCsrf(html: string, nearText: string): string {
@@ -60,8 +57,8 @@ function formCsrf(html: string, nearText: string): string {
   return m![1];
 }
 
-test('M39 web: feed shows quiet Researching / Deep waiting / Research failed entries, Retry & Dismiss, and nothing when empty', async () => {
-  const { core, req, adminCookie } = await setup();
+test('M39 web: feed shows quiet Researching / Deep waiting / Research failed entries, Retry & Dismiss (admin and non-admin owner), and nothing when empty', async () => {
+  const { core, req, adminCookie, aliceCookie } = await setup();
 
   // 1. No active/failed runs -> strip is completely absent
   const emptyFeed = await (await req('/', { headers: adminCookie })).text();
@@ -140,6 +137,31 @@ test('M39 web: feed shows quiet Researching / Deep waiting / Research failed ent
   const feed4 = await (await req('/', { headers: adminCookie })).text();
   expect(feed4).not.toContain('Research failed:');
   expect(feed4).toContain(`Researching: <a href="/item/${cappedReq.id}"`);
+
+  // 5. Non-admin owner (alice) sees her own failed request with Retry & Dismiss and can dismiss it via real op
+  const aliceFail = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm39-af1', contentHash: 'hm39-af1',
+    title: 'research: alice topic', body: 'research: alice topic',
+    owner: 'alice', visibility: 'public', trust: 'trusted',
+    researchMarker: true,
+    extra: { research: { state: 'failed', reason: 'search error' } },
+    original: { bytes: new TextEncoder().encode('af1'), truncated: false },
+  });
+  await core.store.items.archive(aliceFail.id);
+  const aliceFeed1 = await (await req('/', { headers: aliceCookie })).text();
+  expect(aliceFeed1).toContain('alice topic');
+  expect(aliceFeed1).toContain('Research failed:');
+  expect(aliceFeed1).toContain('value="retry"');
+  expect(aliceFeed1).toContain('value="dismiss"');
+  const aliceDismissTok = formCsrf(aliceFeed1, 'value="dismiss"');
+  const aliceDismissRes = await req('/confirm', {
+    method: 'POST',
+    headers: { ...aliceCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: aliceDismissTok, item: String(aliceFail.id), action: 'dismiss', back: '/' }),
+  });
+  expect(aliceDismissRes.status).toBe(303);
+  const aliceFeed2 = await (await req('/', { headers: aliceCookie })).text();
+  expect(aliceFeed2).not.toContain('alice topic');
 
   await core.close();
 });

@@ -378,7 +378,11 @@ export class WebUi {
       }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
-        for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
+        for (const k of ['estimate', 'job', 'item', 'suggestion'] as const) {
+          const val = v(k);
+          if (val !== undefined) { const n = Number(val); args[k] = Number.isFinite(n) ? n : val; }
+        }
+        for (const k of ['action', 'yes'] as const) if (v(k) !== undefined) args[k] = v(k);
         const r = await call('confirm', args);
         return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
       }
