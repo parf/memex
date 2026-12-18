@@ -303,10 +303,11 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        const [votes, src, rJobs] = await Promise.all([
+        const [votes, src, rJobs, references] = await Promise.all([
           store.votes.tally(p.user, it.id),
           store.sources.get(it.source),
           store.jobs.researchForItems([it.id]),
+          it.kind === 'report' ? store.references.ofReport(it.id) : Promise.resolve([]),
         ]);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         const rj = rJobs.get(it.id);
@@ -317,6 +318,7 @@ export class Api {
           ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize),
           state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes),
           originals: await store.items.originals(p, it.id),
+          ...(references.length ? { references } : {}),
           ...(research_job ? { research_job } : {}),
           ...(await this.itemIdeas(p, it.id)),
         };

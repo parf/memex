@@ -1120,7 +1120,9 @@ export class WebUi {
       const r = await call('get', { id });
       if (!r.ok) return err(r);
       const item = r.data as any;
-      const rawCites: any[] = Array.isArray(item.extra?.citations) ? item.extra.citations : [];
+      const rawCites: any[] = Array.isArray(item.references) && item.references.length
+        ? item.references
+        : (Array.isArray(item.extra?.citations) ? item.extra.citations : []);
       const citeIds: number[] = [...new Set(
         rawCites
           .flatMap(c => {
@@ -1132,7 +1134,7 @@ export class WebUi {
             if (Number.isSafeInteger(Number(c?.item_id)) && Number(c?.item_id) > 0) ids.push(Number(c.item_id));
             return ids;
           }),
-      )].slice(0, 30);
+      )].slice(0, 50);
       const rwMeta = rewriteMetaOf(item.extra);
       const replacedBy = replacedByRewriteId(item.extra);
       const replacedByReport = item.extra?.replaced_kind === 'report' && Number.isSafeInteger(Number(item.extra?.replaced_by)) && Number(item.extra?.replaced_by) > 0
@@ -2486,7 +2488,10 @@ function itemView(
   };
   const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn', title = '', shortcut = '') =>
     `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}"${title ? ` title="${esc(title)}"` : ''}${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${label}</button></form>`;
-  const cites: { url: string; title?: string; read_at?: string; passages?: string[]; item_id?: number | null; picked_from?: string }[] = Array.isArray(e.citations) ? e.citations : [];
+  const cites: { n?: number; url: string; title?: string; read_at?: string | null; passages?: string[]; item_id?: number | null; picked_from?: string }[] =
+    Array.isArray(it.references) && it.references.length
+      ? it.references
+      : (Array.isArray(e.citations) ? e.citations : []);
   const citeTitleByUrl = new Map<string, string>();
   for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
   const rs = e.research_settings as { depth?: string; plan_model?: string; search_model?: string; write_model?: string; refs?: number; rounds?: number; ceiling_usd?: number } | undefined;
@@ -2526,15 +2531,15 @@ function itemView(
     if (m) {
       const cid = Number(m[1]);
       const resolved = citedItems.get(cid);
-      if (resolved === null) return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
-      const title = resolved?.title || c.title || c.url;
-      const excerpt = resolved?.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
+      if (!resolved) return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
+      const title = resolved.title || c.title || c.url;
+      const excerpt = resolved.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
       return `<li ${cidAttr} class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}${renderPassages(c.passages)}</li>`;
     }
     const pickedFromLabel = c.picked_from ? (citeTitleByUrl.get(c.picked_from) || c.picked_from) : '';
     const picked = pickedFromLabel ? ` <span class="badge bg-azure-lt">picked from ${esc(pickedFromLabel)}</span>` : '';
     const savedId = Number.isSafeInteger(Number(c.item_id)) && Number(c.item_id) > 0 ? Number(c.item_id) : null;
-    const savedLink = savedId && citedItems.get(savedId) !== null
+    const savedLink = savedId && citedItems.get(savedId)
       ? ` <a href="/item/${savedId}" class="badge bg-secondary-lt text-reset text-decoration-none">in memex</a>`
       : '';
     const readDate = c.read_at ? (shortMonthDay(c.read_at) || String(c.read_at).slice(0, 10)) : null;
