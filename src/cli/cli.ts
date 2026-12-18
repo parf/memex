@@ -1,7 +1,7 @@
 // The memex command (Cli.md): a thin client of #memex over the bus with the caller's own bus identity.
 // It never opens the database. Words become the same commands the bus takes; options that text cannot
 // carry (settings, the external-models answer) are sent as a JSON command.
-import { parseCommand, type Command } from '../bus/commands.js';
+import { parseCommand, researchWordHint, type Command } from '../bus/commands.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { formatHiddenLine } from '../search/search.js';
@@ -20,6 +20,8 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   show <id> | original <id> | related <id> | similar <id> | runs <id> | trace <id>
   mark <id> read|unread|star|unstar       vote <id> up|down|none
   route <id> <route>    archive <id>    unarchive <id>    purge <id>
+  noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, enrich behind an estimate
+  admin noindex-pass [--dry-run|--yes]    once: stored requests and junk out of the index; a dry run (the counts) unless --yes
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
@@ -33,6 +35,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   categories recategorize [all|uncategorized|low] [--source s|--category c|--filter '<feed query>' --limit N] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
+  admin extract-pass [--yes]        count stored page documents to extract; --yes queues them
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   settings [languages [<code>,<code>,...]]  view or set your language preferences (ISO 639-1)
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
@@ -64,7 +67,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang']);
-const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes']);
+const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -118,7 +121,7 @@ export function cliRequest(argv: string[]): CliRequest {
           throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "<topic>" (or run "mmx help")`);
         }
         if (pos.length === 1) {
-          throw new Error(`unknown command "${pos[0]}"; to research it: mmx r ${pos[0]} (or run "mmx help")`);
+          throw new Error(`unknown command "${pos[0]}"; to research it: mmx ${researchWordHint(pos[0])} (or run "mmx help")`);
         }
         throw new Error(`unknown command "${pos[0]}"; to research a topic, quote it: mmx "${pos.join(' ')}" (or run "mmx help")`);
       }
@@ -188,7 +191,10 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  if (cmd.op === 'extractpass' && (flags.yes || flags.go)) a.yes = true;
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass']);
+  if (ADMIN_PASS_YES.has(cmd.op)) {
+    if (flags.yes) a.yes = true;
+  } else if (flags.yes) throw new Error('--yes is for the admin passes');
   if (cmd.op === 'idea' && a.action === 'create') {
     if (typeof flags.item === 'string') {
       const n = Number(flags.item);
@@ -228,6 +234,10 @@ export function cliRequest(argv: string[]): CliRequest {
     delete a.file;
     if (flags.go) a.go = true;
   } else if (flags.go && cmd.op !== 'rewrite') throw new Error('--go is for golden items|search and rewrite');
+  if (cmd.op === 'noindexpass') {
+    if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
+    if (flags.yes) a.yes = true; else delete a.yes;
+  } else if (flags['dry-run']) throw new Error('--yes is for the admin passes; --dry-run for noindex-pass');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
@@ -369,6 +379,18 @@ export function format(op: string, data: any): string {
   if (op === 'ideas') return formatIdeas(data);
   if (op === 'idea') return formatIdea(data);
   if (op === 'rewrite') return formatRewrite(data);
+  if (op === 'noindexpass') {
+    const n = `requests ${data.requests}, junk (ignore) ${data.ignore}, unclear to decide ${data.unclear ?? 0} (~${Number(data.decide_usd ?? 0).toFixed(4)} USD), vector rows ${data.chunks}, AI summaries ${data.summaries}, AI tag lists ${data.tags}, model categories ${data.categories}`;
+    return data.applied ? `noindex pass done: ${n}` : `noindex pass (dry run): ${n}
+to apply: mmx admin noindex-pass --yes`;
+  }
+  if (op === 'noindex') return data.note ? `item ${data.id}: ${data.note} (${data.noindex})` : `item ${data.id} is out of the index: ${data.chunks_deleted} vector rows deleted`;
+  if (op === 'index') {
+    if (data.note) return `item ${data.id}: ${data.note}`;
+    const e = data.enrich === 'queued' ? `enrich queued (estimate ${data.estimate}, ~${Number(data.cost_usd).toFixed(4)} USD)`
+      : data.enrich === 'held' ? `enrich waits: ${data.confirm}` : `no enrich (${data.reason}); found by its words`;
+    return `item ${data.id} is back in the index; ${e}`;
+  }
   if (op === 'repairpages') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;

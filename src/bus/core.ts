@@ -113,7 +113,8 @@ export class Core {
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
         depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
-        extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio }),
+        extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio,
+        leftUsd: async () => (await this.budget.state()).left_usd }),   // M43, D68
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       extractStep({ enrichExecutor: s.enrich, model: s.extractModel, minLineRatio: s.extractMinLineRatio, minParagraphRatio: s.extractMinParagraphRatio }),
@@ -175,6 +176,8 @@ export class Core {
     if (rb.runs || rb.reports || rb.requests || rb.urls) {
       this.log(`research backfill: ${rb.runs} runs, ${rb.reports} reports, ${rb.requests} requests, ${rb.urls} report urls`);
     }
+    const archived = await this.store.requests.archiveStored();
+    if (archived) this.log(`requests: ${archived} pure requests archived`);
     const n = await rescan(this.store, PATTERNS_VERSION);
     if (n) this.log(`re-scan: ${n} items queued after a secret-pattern change`);
     if (this.s.backupDir) {
@@ -705,7 +708,8 @@ export class Core {
   /** A schedule firing (Ops.md). */
   async schedule(name: string): Promise<void> {
     try {
-      if (name === 'ask') { const n = await this.askUnclear(); if (n) this.log(`asked about ${n} unclear items`); return; }
+      // M43, D68: memex no longer asks "What is it?": what triage cannot place goes to the research planner
+      if (name === 'ask') return;
       if (name === 'digest') { await this.digest(); return; }
       if (name === 'filescan-status') { await this.watchFolders(); return; }
       if (name === 'junk-purge') { const n = await this.purgeJunk(this.s.junkDays); if (n) this.log(`junk purged: ${n}`); return; }

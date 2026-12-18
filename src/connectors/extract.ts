@@ -10,8 +10,9 @@ import { sha256 } from '../access/access.js';
 import type { StepSpec } from '../enrichment/worker.js';
 import { EXTRACT, id as instrId, type Instruction } from '../models/instructions.js';
 import { mayCallModel } from '../models/guard.js';
+import { isIndexable } from '../core/model.js';
 import type { Store } from '../storage/db.js';
-import { cleanMarkdown, htmlToMarkdown, markdownInHtml, pageText, tidy } from './pagetext.js';
+import { cleanMarkdown, decodeEntities, htmlToMarkdown, markdownInHtml, pageText, tidy } from './pagetext.js';
 
 // ---- Shared chrome / junk stripping (M38 + M42 folded into one place) ----
 
@@ -296,19 +297,86 @@ export async function extractStep1(
 export const MAX_EXTRACT_TOKENS = 8000;
 const MIN_EXTRACT_TOKENS = 512;
 const CHARS_PER_TOKEN = 2.5;
+export const EXTRACT_PART_CHARS = 10_000;
+export const EXTRACT_MAX_PARTS = 12;
 
 /** Size max_tokens from input length, bounded within [512, 8000]. */
 export function extractMaxTokens(inputChars: number): number {
   return Math.max(MIN_EXTRACT_TOKENS, Math.min(MAX_EXTRACT_TOKENS, Math.ceil((inputChars / CHARS_PER_TOKEN) * 1.25) + 400));
 }
 
+/**
+ * Split a long Step 1 document into parts of at most `maxChars` characters, preferring heading and
+ * paragraph boundaries (keeping code fences intact) so each model call fits well within MAX_EXTRACT_TOKENS.
+ */
+export function splitExtractParts(markdown: string, maxChars = EXTRACT_PART_CHARS): string[] {
+  const t = markdown.replace(/\r\n?/g, '\n').trim();
+  if (!t) return [];
+  if (t.length <= maxChars) return [t];
+
+  // Group lines into atomic blocks: headings start a new block; code fences stay one block; blank lines separate blocks
+  const blocks: string[] = [];
+  let cur: string[] = [];
+  let inFence = false;
+  const flush = () => { if (cur.length) { blocks.push(cur.join('\n').trim()); cur = []; } };
+  for (const line of t.split('\n')) {
+    if (FENCE_RE.test(line)) {
+      if (!inFence && cur.length) flush();
+      cur.push(line);
+      inFence = !inFence;
+      if (!inFence) flush();
+      continue;
+    }
+    if (inFence) { cur.push(line); continue; }
+    if (!line.trim()) { flush(); continue; }
+    if (/^#{1,6}\s+/.test(line.trim()) && cur.length) flush();
+    cur.push(line);
+  }
+  flush();
+
+  const out: string[] = [];
+  let acc = '';
+  const pushAcc = () => { if (acc) { out.push(acc); acc = ''; } };
+  for (const b of blocks) {
+    if (!b) continue;
+    // Prefer starting a new part at a heading once the current part is past half the cap
+    const isHeading = /^#{1,6}\s+/.test(b);
+    if (acc && isHeading && acc.length >= maxChars * 0.5) pushAcc();
+    const joined = acc ? `${acc}\n\n${b}` : b;
+    if (joined.length <= maxChars) {
+      acc = joined;
+      continue;
+    }
+    if (acc) pushAcc();
+    if (b.length <= maxChars) {
+      acc = b;
+      continue;
+    }
+    // Single oversized block: split on line breaks or character slices
+    const lines = b.split('\n');
+    let chunk = '';
+    for (const l of lines) {
+      const next = chunk ? `${chunk}\n${l}` : l;
+      if (next.length <= maxChars) { chunk = next; continue; }
+      if (chunk) { out.push(chunk); chunk = ''; }
+      if (l.length <= maxChars) { chunk = l; continue; }
+      for (let i = 0; i < l.length; i += maxChars) out.push(l.slice(i, i + maxChars));
+    }
+    if (chunk) acc = chunk;
+  }
+  pushAcc();
+  return out;
+}
+
 function normForMatch(s: string): string {
-  return s
+  return decodeEntities(s)
     .normalize('NFKC')
+    .replace(/\\([*_#[\]()!`>|.+\-~{}])/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/[^\s<>()"'\]\[`]+/gi, ' ')
+    .replace(/https?:\/\/(?:www\.)?/gi, '')
     .replace(/[`*_~#>|]+/g, ' ')
-    .replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)/gm, ' ')
+    .replace(/^\s*(?:[-*+•▪▸→]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -329,12 +397,12 @@ function wordRatio(source: string, kept: string): number {
 const URL_RE = /https?:\/\/[^\s<>()"'\]\[`]+/gi;
 const normUrl = (u: string) => u.replace(/[.,;:!?)\]]+$/, '').replace(/\/+$/, '').toLowerCase();
 
-export const MAX_UNMATCHED_LINES = 3;
+export const MAX_UNMATCHED_SAMPLE = 5;
 const MIN_ORDER_RATIO = 0.9;
 const MIN_PARAGRAPH_WORDS = 8;
 const MIN_PARAGRAPH_WORD_MATCH = 0.6;
 
-/** Length of the longest non-decreasing subsequence (for checking line order). */
+/** Length of the longest non-decreasing subsequence (for checking block order). */
 function longestNonDecreasing(nums: number[]): number {
   const tails: number[] = [];
   for (const x of nums) {
@@ -376,21 +444,107 @@ function paragraphCoverage(step1Markdown: string, modelOutput: string): { kept: 
   return { kept, total: paras.length, ratio: Number((kept / paras.length).toFixed(4)) };
 }
 
+/** Match a normalized string in primaryCorpus (preferring >= fromPos) or rawCorpus; returns index or -1. */
+function findInCorpus(norm: string, primaryCorpus: string, rawCorpus: string, fromPos: number): number {
+  if (!norm) return fromPos;
+  let pos = primaryCorpus.indexOf(norm, fromPos);
+  if (pos !== -1) return pos;
+  pos = primaryCorpus.indexOf(norm);
+  if (pos !== -1) return pos;
+  return rawCorpus.indexOf(norm);
+}
+
+const WINDOW_LINES = 3; // same source line or within 3 lines of the first cell/segment match
+
+interface CorpusLines {
+  lines: string[];
+  offsets: number[];
+}
+
+function buildCorpusLines(text: string): CorpusLines {
+  const raw = text.replace(/\r\n?/g, '\n').split('\n');
+  const lines: string[] = [];
+  const offsets: number[] = [];
+  let off = 0;
+  for (const l of raw) {
+    const n = normForMatch(l);
+    lines.push(n);
+    offsets.push(off);
+    if (n) off += n.length + 1;
+  }
+  return { lines, offsets };
+}
+
+/**
+ * Match every non-empty part inside a small window (the anchor line through anchor + WINDOW_LINES).
+ * Returns the anchor's corpus offset when all parts match in one window, else -1.
+ */
+function matchPartsInWindow(parts: string[], cl: CorpusLines, fromPos: number): number {
+  const { lines, offsets } = cl;
+  const first = parts[0];
+  const checkAnchor = (idx: number): boolean => {
+    if (!lines[idx].includes(first)) return false;
+    const win = lines.slice(idx, Math.min(lines.length, idx + WINDOW_LINES + 1)).join(' ');
+    return parts.every(p => win.includes(p));
+  };
+  let startIdx = 0;
+  while (startIdx < lines.length && offsets[startIdx] < fromPos) startIdx++;
+  for (let i = startIdx; i < lines.length; i++) {
+    if (checkAnchor(i)) return offsets[i];
+  }
+  for (let i = 0; i < startIdx; i++) {
+    if (checkAnchor(i)) return offsets[i];
+  }
+  return -1;
+}
+
+/** Check if a line matches the corpus directly, or as a table row / split segments within a 3-line window. */
+function matchLine(
+  rawLine: string,
+  norm: string,
+  primaryCorpus: string,
+  rawCorpus: string,
+  primaryLines: CorpusLines,
+  rawLines: CorpusLines,
+  fromPos: number,
+): number {
+  const direct = findInCorpus(norm, primaryCorpus, rawCorpus, fromPos);
+  if (direct !== -1) return direct;
+  // F-A: Markdown table row — every non-empty cell must match within 3 lines of the first cell's match
+  if (rawLine.includes('|')) {
+    const cells = rawLine.split('|').map(c => normForMatch(c)).filter(c => c.length > 0);
+    if (cells.length >= 2) {
+      const p1 = matchPartsInWindow(cells, primaryLines, fromPos);
+      if (p1 !== -1) return p1;
+      return matchPartsInWindow(cells, rawLines, 0);
+    }
+  }
+  // F-B: Colon/dash/semicolon segments — EVERY segment (including numbers & single names) must match in one 3-line window
+  const segs = rawLine.split(/\s*(?:—|–|;|:)\s+|\s+-\s+/).map(c => normForMatch(c)).filter(c => c.length > 0);
+  if (segs.length >= 2) {
+    const p1 = matchPartsInWindow(segs, primaryLines, fromPos);
+    if (p1 !== -1) return p1;
+    return matchPartsInWindow(segs, rawLines, 0);
+  }
+  return -1;
+}
+
 export interface VerifyResult {
   ok: boolean;
   reason?: string;
   matchedRatio: number;
   keptRatio: number;
   orderRatio: number;
+  unmatchedSample: string[];
 }
 
 /**
  * Code verification of Step 2 model output (M46 / D69):
  * 1. Line grounding: >= minLineRatio (default 0.95) of non-empty output lines must appear in the
- *    input text, with an absolute cap of at most 3 unmatched lines regardless of page length, and
- *    every URL must appear in the input.
- * 2. Order: matched output lines' positions in the input must be mostly in order
- *    (longest non-decreasing subsequence >= 0.9 of matched lines).
+ *    input text, with an absolute cap of unmatched <= max(3, 2% of lines), and every URL must
+ *    appear in the input.
+ * 2. Block order: matched output blocks' (paragraphs') positions in the input must be mostly in
+ *    order (longest non-decreasing subsequence >= 0.9 of matched blocks).
  * 3. Paragraph coverage: when Step 1 has article paragraphs (>= 8 words) and a clear article block,
  *    at least minParagraphRatio (default 0.5) of paragraphs must be kept (>= 0.6 distinct words).
  */
@@ -403,62 +557,71 @@ export function verifyExtract(
   const minLineRatio = opts.minLineRatio ?? 0.95;
   const minParagraphRatio = opts.minParagraphRatio ?? 0.5;
   const trimmed = modelOutput.trim();
-  if (!trimmed) return { ok: false, reason: 'empty extract answer', matchedRatio: 0, keptRatio: 0, orderRatio: 0 };
+  if (!trimmed) return { ok: false, reason: 'empty extract answer', matchedRatio: 0, keptRatio: 0, orderRatio: 0, unmatchedSample: [] };
 
   const primaryCorpus = normForMatch(step1Markdown);
   const rawCorpus = normForMatch(rawText);
-  const rawLower = `${rawText}\n${step1Markdown}`.toLowerCase();
+  const primaryLines = buildCorpusLines(step1Markdown);
+  const rawLines = buildCorpusLines(rawText);
+  const rawLower = decodeEntities(`${rawText}\n${step1Markdown}`).toLowerCase();
 
   let total = 0;
   let matched = 0;
   let lastPos = 0;
-  const positions: number[] = [];
+  const unmatchedSample: string[] = [];
+  const blockPositions: number[] = [];
+
+  // Process output in blocks (separated by blank lines) so order is measured over blocks, not single lines
+  const blocks = trimmed.replace(/\r\n?/g, '\n').split(/\n{2,}/);
   let inFence = false;
-  for (const rawLine of trimmed.replace(/\r\n?/g, '\n').split('\n')) {
-    const l = rawLine.trim();
-    if (!l) continue;
-    if (FENCE_RE.test(l)) { inFence = !inFence; continue; }
-    if (!inFence && /^[-*_]{3,}$/.test(l)) continue;
-    if (!inFence && /^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(l)) continue; // markdown table divider
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    const blockLinePos: number[] = [];
+    for (const rawLine of lines) {
+      const l = rawLine.trim();
+      if (!l) continue;
+      if (FENCE_RE.test(l)) { inFence = !inFence; continue; }
+      if (!inFence && /^[-*_]{3,}$/.test(l)) continue;
+      if (!inFence && /^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(l)) continue; // markdown table divider
 
-    const norm = normForMatch(l);
-    const urls = [...l.matchAll(URL_RE)].map(m => normUrl(m[0]));
-    if (!norm && !urls.length) continue;
+      const norm = normForMatch(l);
+      const urls = [...l.matchAll(URL_RE)].map(m => normUrl(m[0]));
+      if (!norm && !urls.length) continue;
 
-    total++;
-    const urlsOk = urls.every(u => rawLower.includes(u));
-    let pos = -1;
-    if (!norm) {
-      pos = lastPos;
-    } else {
-      pos = primaryCorpus.indexOf(norm, lastPos);
-      if (pos === -1) pos = primaryCorpus.indexOf(norm);
-      if (pos === -1) {
-        const rp = rawCorpus.indexOf(norm);
-        if (rp !== -1) pos = rp;
+      total++;
+      const urlsOk = urls.every(u => rawLower.includes(u));
+      const pos = urlsOk ? matchLine(l, norm, primaryCorpus, rawCorpus, primaryLines, rawLines, lastPos) : -1;
+      if (pos !== -1) {
+        matched++;
+        blockLinePos.push(pos);
+        if (pos >= lastPos) lastPos = pos;
+      } else if (unmatchedSample.length < MAX_UNMATCHED_SAMPLE) {
+        unmatchedSample.push(l.slice(0, 120));
       }
     }
-    if (pos !== -1 && urlsOk) {
-      matched++;
-      positions.push(pos);
-      if (pos >= lastPos) lastPos = pos;
+    if (blockLinePos.length) {
+      // Use the median matched-line position of this block so one moved table row/list item doesn't skew block order
+      const sorted = [...blockLinePos].sort((a, b) => a - b);
+      blockPositions.push(sorted[sorted.length >>> 1]);
     }
   }
 
   const matchedRatio = total > 0 ? Number((matched / total).toFixed(4)) : 0;
   const unmatched = total - matched;
-  const orderRatio = positions.length >= 3 ? Number((longestNonDecreasing(positions) / positions.length).toFixed(4)) : 1;
+  const maxUnmatched = Math.max(3, Math.floor(total * 0.02));
+  const orderRatio = blockPositions.length >= 3 ? Number((longestNonDecreasing(blockPositions) / blockPositions.length).toFixed(4)) : 1;
   const para = paragraphCoverage(step1Markdown, trimmed);
   const keptRatio = para.total > 0 ? para.ratio : wordRatio(step1Markdown, trimmed);
 
-  if (total === 0) return { ok: false, reason: 'extract answer had no content lines', matchedRatio: 0, keptRatio: 0, orderRatio: 0 };
-  if (unmatched > MAX_UNMATCHED_LINES) {
+  if (total === 0) return { ok: false, reason: 'extract answer had no content lines', matchedRatio: 0, keptRatio: 0, orderRatio: 0, unmatchedSample };
+  if (unmatched > maxUnmatched) {
     return {
       ok: false,
-      reason: `extract exceeded unmatched line cap (${unmatched} unmatched lines, max ${MAX_UNMATCHED_LINES})`,
+      reason: `extract exceeded unmatched line cap (${unmatched} unmatched lines, max ${maxUnmatched})`,
       matchedRatio,
       keptRatio,
       orderRatio,
+      unmatchedSample,
     };
   }
   if (matchedRatio < minLineRatio) {
@@ -468,15 +631,17 @@ export function verifyExtract(
       matchedRatio,
       keptRatio,
       orderRatio,
+      unmatchedSample,
     };
   }
-  if (positions.length >= 3 && orderRatio < MIN_ORDER_RATIO) {
+  if (blockPositions.length >= 3 && orderRatio < MIN_ORDER_RATIO) {
     return {
       ok: false,
-      reason: `extract reordered content (order ratio ${Math.round(orderRatio * 100)}%, need >= ${Math.round(MIN_ORDER_RATIO * 100)}%)`,
+      reason: `extract reordered content (block order ratio ${Math.round(orderRatio * 100)}%, need >= ${Math.round(MIN_ORDER_RATIO * 100)}%)`,
       matchedRatio,
       keptRatio,
       orderRatio,
+      unmatchedSample,
     };
   }
   if (opts.clearArticle && para.total > 0 && para.ratio < minParagraphRatio) {
@@ -486,9 +651,10 @@ export function verifyExtract(
       matchedRatio,
       keptRatio,
       orderRatio,
+      unmatchedSample,
     };
   }
-  return { ok: true, matchedRatio, keptRatio, orderRatio };
+  return { ok: true, matchedRatio, keptRatio, orderRatio, unmatchedSample };
 }
 
 // ---- Unified extractMain(input, url, opts?) ----
@@ -522,12 +688,14 @@ export interface ExtractResult {
   clear_article: boolean;
   fetch_main: boolean;
   refused_reason?: string;
+  unmatched_sample?: string[];
 }
 
 /**
  * Extract main content of a fetched page as Markdown.
- * Step 1 (free) always runs; Step 2 (paid) runs when `opts.callModel` is given and is verified in code.
- * Refused or cut Step 2 output falls back to Step 1.
+ * Step 1 (free) always runs; Step 2 (paid) runs when `opts.callModel` is given (splitting long
+ * pages into parts as M38 does) and verifies each part in code. Refused or cut output falls back
+ * quietly to Step 1.
  */
 export async function extractMain(input: string, url: string, opts: ExtractOptions = {}): Promise<ExtractResult> {
   const s1 = await extractStep1(input, url, { contentType: opts.contentType, fetchMain: opts.fetchMain });
@@ -542,48 +710,71 @@ export async function extractMain(input: string, url: string, opts: ExtractOptio
       fetch_main: s1.fetch_main,
     };
   }
+  const parts = splitExtractParts(s1.markdown);
+  if (parts.length > EXTRACT_MAX_PARTS) {
+    return {
+      markdown: s1.markdown,
+      how: 'code',
+      title: s1.title,
+      input_hash: s1.input_hash,
+      kept_ratio: s1.kept_ratio,
+      clear_article: s1.clear_article,
+      fetch_main: s1.fetch_main,
+      refused_reason: `page too long for model extraction (${parts.length} parts, max ${EXTRACT_MAX_PARTS})`,
+    };
+  }
   const instr = opts.instruction ?? EXTRACT;
-  const maxTokens = extractMaxTokens(s1.markdown.length);
-  const user = `<page url="${url}">\n${s1.markdown}\n</page>`;
-  const out = await opts.callModel({ system: instr.text, user, maxTokens, inputChars: s1.markdown.length });
-  const tokens = out.outTokens ?? out.text.length / 4;
-  if (out.finish === 'length' || (!out.finish && tokens >= maxTokens * 0.95)) {
-    return {
-      markdown: s1.markdown,
-      how: 'code',
-      title: s1.title,
-      input_hash: s1.input_hash,
-      kept_ratio: s1.kept_ratio,
-      clear_article: s1.clear_article,
-      fetch_main: s1.fetch_main,
-      refused_reason: 'the extract was cut at the output limit',
-    };
+  const cleanedParts: string[] = [];
+  let modelUsed = '';
+  for (const part of parts) {
+    const maxTokens = extractMaxTokens(part.length);
+    const user = `<page url="${url}">\n${part}\n</page>`;
+    const out = await opts.callModel({ system: instr.text, user, maxTokens, inputChars: part.length });
+    modelUsed = out.model;
+    const tokens = out.outTokens ?? out.text.length / 4;
+    if (out.finish === 'length' || (!out.finish && tokens >= maxTokens * 0.95)) {
+      return {
+        markdown: s1.markdown,
+        how: 'code',
+        title: s1.title,
+        input_hash: s1.input_hash,
+        kept_ratio: s1.kept_ratio,
+        clear_article: s1.clear_article,
+        fetch_main: s1.fetch_main,
+        refused_reason: 'the extract was cut at the output limit',
+      };
+    }
+    const v = verifyExtract(parts.length === 1 ? s1.rawText : part, part, out.text, {
+      minLineRatio: opts.minLineRatio,
+      minParagraphRatio: opts.minParagraphRatio,
+      clearArticle: s1.clear_article,
+    });
+    if (!v.ok) {
+      return {
+        markdown: s1.markdown,
+        how: 'code',
+        title: s1.title,
+        input_hash: s1.input_hash,
+        kept_ratio: s1.kept_ratio,
+        clear_article: s1.clear_article,
+        fetch_main: s1.fetch_main,
+        refused_reason: v.reason,
+        ...(v.unmatchedSample.length ? { unmatched_sample: v.unmatchedSample } : {}),
+      };
+    }
+    cleanedParts.push(cleanMarkdown(out.text));
   }
-  const v = verifyExtract(s1.rawText, s1.markdown, out.text, {
-    minLineRatio: opts.minLineRatio,
-    minParagraphRatio: opts.minParagraphRatio,
-    clearArticle: s1.clear_article,
-  });
-  if (!v.ok) {
-    return {
-      markdown: s1.markdown,
-      how: 'code',
-      title: s1.title,
-      input_hash: s1.input_hash,
-      kept_ratio: s1.kept_ratio,
-      clear_article: s1.clear_article,
-      fetch_main: s1.fetch_main,
-      refused_reason: v.reason,
-    };
-  }
+  const joined = cleanedParts.join('\n\n');
+  const para = paragraphCoverage(s1.markdown, joined);
+  const keptRatio = para.total > 0 ? para.ratio : wordRatio(s1.markdown, joined);
   return {
-    markdown: cleanMarkdown(out.text),
+    markdown: joined,
     how: 'model',
     title: s1.title,
-    model: out.model,
+    model: modelUsed,
     instruction: instrId(instr),
     input_hash: s1.input_hash,
-    kept_ratio: v.keptRatio,
+    kept_ratio: keptRatio,
     clear_article: s1.clear_article,
     fetch_main: s1.fetch_main,
   };
@@ -598,7 +789,7 @@ export class ExtractRefused extends Error {
 /** Queue `enrich` after `extract` ends in any state, when the item is still eligible. */
 export async function queueEnrichAfterExtract(store: Store, itemId: number): Promise<void> {
   const it = await store.items.internal(itemId);
-  if (!it || it.archived_at || it.route === 'ignore') return;
+  if (!it || it.archived_at || it.route === 'ignore' || !isIndexable(it)) return;
   if (!mayCallModel(it).ok) return;
   const src = await store.sources.get(it.source);
   if (src && !src.external_models) return;
@@ -618,6 +809,7 @@ export function extractStep(o: ExtractStepOptions): StepSpec {
   return {
     name: 'extract',
     paid: true,
+    indexes: true,   // M43: a flagged item gets no paid extract
     executor: o.enrichExecutor,
     leaseSec: 300,
     finalError: e => e instanceof ExtractRefused,
@@ -636,14 +828,20 @@ export function extractStep(o: ExtractStepOptions): StepSpec {
         return { skip: 'already extracted with the same input' };
       }
       if (!s1.markdown.trim()) return { skip: 'no readable text to extract' };
+      const parts = splitExtractParts(s1.markdown);
+      if (parts.length > EXTRACT_MAX_PARTS) {
+        await storeStep1Fallback(ctx.store, ctx.item, s1, `page too long for model extraction (${parts.length} parts, max ${EXTRACT_MAX_PARTS})`, []);
+        return { skip: 'page too long for model extraction' };
+      }
       return {
         url,
         text: s1.markdown,
+        parts: parts.map(text => ({ text, max_tokens: extractMaxTokens(text.length) })),
         raw_hash: s1.input_hash,
         clear_article: s1.clear_article,
         model: o.model,
         instruction: EXTRACT,
-        max_tokens: extractMaxTokens(s1.markdown.length),
+        max_tokens: extractMaxTokens(parts[0].length),
       };
     },
     async apply(ctx, r) {
@@ -657,25 +855,40 @@ export function extractStep(o: ExtractStepOptions): StepSpec {
       const fetchMain = orig?.meta?.fetch_main === true;
       const url = ctx.item.url ?? ctx.item.source_key;
       const s1 = await extractStep1(rawText, url, { contentType, fetchMain });
-      const v = verifyExtract(s1.rawText, s1.markdown, String(r?.text ?? ''), {
-        minLineRatio,
-        minParagraphRatio,
-        clearArticle: s1.clear_article,
-      });
-      if (!v.ok) {
-        await ctx.store.items.mergeExtra(ctx.item.id, {
-          extract: {
-            how: 'code',
-            model: r?.model ?? o.model,
-            instruction: instrId(EXTRACT),
-            input_hash: s1.input_hash,
-            kept_ratio: s1.kept_ratio,
-            refused: v.reason,
-          },
-        });
-        throw new ExtractRefused(v.reason ?? 'extract refused');
+
+      // Cut or empty answer from executor: store Step 1 quietly, finish done (no park, no alert, no paid retry)
+      if (r?.cut) {
+        const reason = String(r.reason ?? 'the extract was cut at the output limit');
+        await storeStep1Fallback(ctx.store, ctx.item, s1, reason, [], r?.model ?? o.model);
+        return { how: 'code', refused: reason };
       }
-      const cleaned = cleanMarkdown(String(r.text));
+
+      const step1Parts = splitExtractParts(s1.markdown);
+      const outParts: string[] = Array.isArray(r?.texts) && r.texts.length ? r.texts.map(String) : [String(r?.text ?? '')];
+      if (outParts.length !== step1Parts.length) {
+        const reason = `extract part count mismatch (got ${outParts.length}, expected ${step1Parts.length})`;
+        await storeStep1Fallback(ctx.store, ctx.item, s1, reason, [], r?.model ?? o.model);
+        return { how: 'code', refused: reason };
+      }
+
+      const cleanedParts: string[] = [];
+      for (let i = 0; i < step1Parts.length; i++) {
+        const v = verifyExtract(step1Parts.length === 1 ? s1.rawText : step1Parts[i], step1Parts[i], outParts[i], {
+          minLineRatio,
+          minParagraphRatio,
+          clearArticle: s1.clear_article,
+        });
+        if (!v.ok) {
+          const reason = v.reason ?? 'extract refused';
+          await storeStep1Fallback(ctx.store, ctx.item, s1, reason, v.unmatchedSample, r?.model ?? o.model);
+          return { how: 'code', refused: reason, ...(v.unmatchedSample.length ? { unmatched_sample: v.unmatchedSample } : {}) };
+        }
+        cleanedParts.push(cleanMarkdown(outParts[i]));
+      }
+
+      const cleaned = cleanedParts.join('\n\n');
+      const para = paragraphCoverage(s1.markdown, cleaned);
+      const keptRatio = para.total > 0 ? para.ratio : wordRatio(s1.markdown, cleaned);
       const linkNote = (ctx.item.extra as any)?.link?.note;
       const body = [linkNote, cleaned].filter(Boolean).join('\n\n');
       const contentHash = sha256(`${ctx.item.title}\n${body}`);
@@ -684,22 +897,48 @@ export function extractStep(o: ExtractStepOptions): StepSpec {
         model: String(r.model ?? o.model),
         instruction: instrId(EXTRACT),
         input_hash: s1.input_hash,
-        kept_ratio: v.keptRatio,
+        kept_ratio: keptRatio,
       });
       await ctx.store.jobs.add(ctx.item.id, 'free');
       await queueEnrichAfterExtract(ctx.store, ctx.item.id);
+      return { how: 'model', kept_ratio: keptRatio };
     },
     async refused(ctx) {
       await queueEnrichAfterExtract(ctx.store, ctx.item.id);
     },
     async parked(ctx, error) {
-      const prev = (ctx.item.extra as any)?.extract ?? {};
-      if (prev.how !== 'model') {
-        await ctx.store.items.mergeExtra(ctx.item.id, {
-          extract: { ...prev, how: 'code', refused: error.slice(0, 200) },
-        });
-      }
-      await queueEnrichAfterExtract(ctx.store, ctx.item.id);
+      const orig = await ctx.store.items.latestOriginal(ctx.item.id);
+      const rawText = orig ? new TextDecoder().decode(orig.bytes) : ctx.item.body;
+      const contentType = typeof orig?.meta?.content_type === 'string' ? orig.meta.content_type : null;
+      const fetchMain = orig?.meta?.fetch_main === true;
+      const url = ctx.item.url ?? ctx.item.source_key;
+      const s1 = await extractStep1(rawText, url, { contentType, fetchMain });
+      await storeStep1Fallback(ctx.store, ctx.item, s1, error.slice(0, 200), []);
     },
   };
+}
+
+/** Store Step 1 text as body, record extra.extract with refusal + unmatched_sample, and queue free + enrich. */
+async function storeStep1Fallback(
+  store: Store,
+  item: { id: number; title: string; extra: Record<string, unknown> },
+  s1: ExtractStep1Result,
+  reason: string,
+  unmatchedSample: string[],
+  model?: string,
+): Promise<void> {
+  const linkNote = (item.extra as any)?.link?.note;
+  const body = [linkNote, s1.markdown].filter(Boolean).join('\n\n');
+  const contentHash = sha256(`${item.title}\n${body}`);
+  await store.items.setExtractedBody(item.id, body, contentHash, {
+    how: 'code',
+    ...(model ? { model } : {}),
+    instruction: instrId(EXTRACT),
+    input_hash: s1.input_hash,
+    kept_ratio: s1.kept_ratio,
+    refused: reason.slice(0, 240),
+    ...(unmatchedSample.length ? { unmatched_sample: unmatchedSample.slice(0, MAX_UNMATCHED_SAMPLE) } : {}),
+  });
+  await store.jobs.add(item.id, 'free');
+  await queueEnrichAfterExtract(store, item.id);
 }

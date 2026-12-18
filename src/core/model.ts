@@ -1,5 +1,29 @@
 // Core: the shared model every other subsystem speaks (Core.md). Definitions only, no I/O.
 
+/**
+ * M43 (D65): an item is indexed and enriched only when it carries no noindex reason. `request`: a research
+ * request (its report is the document); `junk`: the free check or triage's `ignore`; `manual`: a person's choice.
+ * Every step and every read checks it when it runs, as the external-models gate is checked, so a flag set later holds.
+ */
+export const NOINDEX_REASONS = ['request', 'junk', 'manual'] as const;
+export type NoindexReason = typeof NOINDEX_REASONS[number];
+export function isIndexable(it: { noindex?: string | null }): boolean {
+  return it.noindex === null || it.noindex === undefined;
+}
+/** The SQL twin of isIndexable for an items alias. */
+export const indexableSql = (alias = 'i') => `${alias}.noindex is null`;
+
+/**
+ * M39: a pure request is an item whose content IS the request (a note, chat message or mail),
+ * not a document being researched (a page, link or file). Only pure requests are archived from
+ * arrival and skip enrichment.
+ */
+export const PURE_REQUEST_KINDS = new Set<string>(['note', 'message', 'mail']);
+export function isPureRequest(c: { researchMarker: boolean; kind: string; url?: string | null; extra?: Record<string, unknown> }): boolean {
+  return c.researchMarker && PURE_REQUEST_KINDS.has(c.kind) && !c.url && !(c.extra as any)?.link;
+}
+export const PURE_REQUEST_SQL = `research_marker and kind in ('note','message','mail') and url is null and not extra ? 'link'`;
+
 /** Item kinds (Core.md). A research request is not a kind: it is an item with a research run attached. */
 export const ITEM_KINDS = ['mail', 'message', 'file', 'page', 'note', 'report'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];

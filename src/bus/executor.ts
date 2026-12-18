@@ -5,7 +5,7 @@ import { pageText, cleanMarkdown } from '../connectors/pagetext.js';
 import type { Bus } from 'ai-agent-bus-sdk';
 import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
-import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
+import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, runDecide, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
 import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
@@ -20,7 +20,7 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize', 'categorize_pack'],
   enrich: ['enrich', 'extract', 'idea-topics', 'idea-check', 'rewrite'],
-  research: ['research', 'fetch', 'refetch'],
+  research: ['research', 'fetch', 'refetch', 'decide'],
 };
 
 const HELP: Record<ExecutorRole, string> = {
@@ -108,6 +108,7 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
     case 'categorize_pack': return runCategorizePack(d, p);
     case 'fetch': case 'refetch': return runFetch(d, p);
     case 'research': return runResearch(d, p);
+    case 'decide': return runDecide(d, p);   // M43, D68
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
     case 'extract': return runExtract(d, p);
     case 'idea-topics': case 'idea-check': { const r = await ideaChat(d, step, p); return { result: { text: r.text }, usage: r.usage }; }
@@ -164,19 +165,38 @@ async function runRewrite(d: Doors, p: any): Promise<{ result: unknown; usage: u
 }
 
 async function runExtract(d: Doors, p: any): Promise<{ result: unknown; usage: unknown[] }> {
-  if (typeof p?.text !== 'string' || !p.instruction?.text) throw new Error('extract needs text and an instruction');
+  if (!p?.instruction?.text) throw new Error('extract needs an instruction');
+  const rawParts: { text: string; max_tokens?: number }[] = Array.isArray(p.parts) && p.parts.length
+    ? p.parts
+    : typeof p.text === 'string'
+      ? [{ text: p.text, max_tokens: p.max_tokens }]
+      : [];
+  if (!rawParts.length) throw new Error('extract needs text or parts');
   const model = typeof p.model === 'string' && p.model ? p.model : 'default';
-  const maxTokens = Number.isFinite(p.max_tokens) && Number(p.max_tokens) > 0 ? Math.min(Math.floor(Number(p.max_tokens)), 16000) : undefined;
-  const user = `<page url="${String(p.url ?? '')}">\n${p.text}\n</page>`;
-  const r = await d.chat(model, String(p.instruction.text), user, 180_000, maxTokens);
   const instr = `${p.instruction.name ?? 'extract'}@${p.instruction.version ?? 1}`;
-  const usage = [{ purpose: 'extract', model: r.model, cost: r.cost, inputChars: p.text.length, cut: false, messageId: r.messageId, instruction: instr }];
-  if (!r.text.trim()) throw Object.assign(new Error('the model gave an empty extract'), { usage, final: true });
-  const tokens = r.outTokens ?? r.text.length / 4;
-  if (r.finish === 'length' || (!r.finish && maxTokens && tokens >= maxTokens * 0.95)) {
-    throw Object.assign(new Error('the extract was cut at the output limit'), { usage, final: true });
+  const usage: unknown[] = [];
+  const texts: string[] = [];
+  let usedModel = model;
+  try {
+    for (const part of rawParts) {
+      const maxTokens = Number.isFinite(part.max_tokens) && Number(part.max_tokens) > 0 ? Math.min(Math.floor(Number(part.max_tokens)), 16000) : undefined;
+      const user = `<page url="${String(p.url ?? '')}">\n${part.text}\n</page>`;
+      const r = await d.chat(model, String(p.instruction.text), user, 180_000, maxTokens);
+      usedModel = r.model;
+      usage.push({ purpose: 'extract', model: r.model, cost: r.cost, inputChars: part.text.length, cut: false, messageId: r.messageId, instruction: instr });
+      if (!r.text.trim()) {
+        return { result: { cut: true, reason: 'the model gave an empty extract', model: usedModel, raw_hash: p.raw_hash ?? null }, usage };
+      }
+      const tokens = r.outTokens ?? r.text.length / 4;
+      if (r.finish === 'length' || (!r.finish && maxTokens && tokens >= maxTokens * 0.95)) {
+        return { result: { cut: true, reason: 'the extract was cut at the output limit', model: usedModel, raw_hash: p.raw_hash ?? null }, usage };
+      }
+      texts.push(r.text);
+    }
+    return { result: { texts, text: texts.join('\n\n'), model: usedModel, raw_hash: p.raw_hash ?? null }, usage };
+  } catch (e) {
+    throw Object.assign(e as Error, { usage });
   }
-  return { result: { text: r.text, model: r.model, raw_hash: p.raw_hash ?? null }, usage };
 }
 
 const short = (e: unknown) => String((e as Error)?.message ?? e).replace(/\s+/g, ' ').slice(0, 300);

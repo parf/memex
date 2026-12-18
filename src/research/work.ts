@@ -268,6 +268,16 @@ function langHeader(languages: string[] | undefined): string {
   return `Report language: ${eff[0]}\nReader's languages: ${eff.join(', ')}\n`;
 }
 
+/** M43, D68: one planner call on an item triage could not place; the answer goes back as text, the core checks it. */
+export async function runDecide(d: ResearchDoors, p: { text: string; cut: boolean; kind: string; model: string; instruction: { name: string; version: number; text: string } }) {
+  if (typeof p?.text !== 'string' || !p.instruction?.text) throw new Error('decide needs a text and an instruction');
+  const r = await d.chat(p.model, p.instruction.text, `<item kind="${String(p.kind).replace(/[^a-z]/g, '')}">\n${p.text}\n</item>`);
+  return {
+    result: { text: r.text, model: r.model },
+    usage: [{ purpose: 'research-decide', model: r.model, cost: r.cost, inputChars: p.text.length, cut: p.cut, messageId: r.messageId, instruction: `${p.instruction.name}@${p.instruction.version}` }] as UsageOut[],
+  };
+}
+
 export async function runResearch(d: ResearchDoors, p: ResearchPayload | RealPayload): Promise<{ result: any; usage: UsageOut[] }> {
   if ('depth' in p && p.depth) return runRealResearch(d, p as RealPayload);   // M42: every new run
   return runLegacyResearch(d, p as ResearchPayload);

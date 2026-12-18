@@ -102,7 +102,7 @@ test('M38-D: Rewrite menu visibility by role & eligibility, form, translate note
 
   // 3. Ineligible item (research report): NO menu entry (quietest)
   const repHtml = await (await req(`/item/${report.id}`, { headers: adminCookie })).text();
-  expect(repHtml).not.toContain('data-mmx-item-menu');
+  expect(repHtml).not.toContain('data-mmx-rewrite-open');   // M43: the menu itself may hold "Leave out of the index"
   expect(repHtml).not.toContain('Rewrite…');
 
   // 4. Messy crawl item: quiet one-line hint shown ONLY when messy and eligible

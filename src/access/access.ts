@@ -23,6 +23,7 @@ export const OPS: Record<string, Role[]> = {
   facets: ['admin', 'client', 'agent'],
   tags: ['admin', 'client', 'agent'],
   runs: ['admin', 'client', 'agent'],
+  'research-runs': ['admin', 'client'],
   status: ['admin', 'client', 'agent'],
   mark: ['admin'],
   vote: ['admin', 'client'],   // M29: thumbs up or down, kept on the document
@@ -65,6 +66,9 @@ export const OPS: Record<string, Role[]> = {
   categorysuggest: ['admin'],
   categoryproposals: ['admin'],
   rewrite: ['admin'],    // M38: the owner or an admin (v1, CEO 2026-12-17); the core checks the owner as well
+  noindex: ['admin', 'client'],   // M43: the item's owner or an admin, checked in the API
+  index: ['admin', 'client'],
+  noindexpass: ['admin'],         // M43: the one-time pass; without yes the counts only
 };
 
 /**
@@ -90,7 +94,7 @@ export function grantRefusal(p: Principal, op: string, args: Record<string, unkn
 }
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'extractpass', 'idea', 'rewrite']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'extractpass', 'idea', 'rewrite', 'noindex', 'index', 'noindexpass']);
 // 'agent' writes its own lines (grant, revoke, migrate go, with before and after); a listing writes none
 
 export function may(p: Principal, op: string): boolean {

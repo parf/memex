@@ -54,7 +54,7 @@ export async function checkBackup(store: Store): Promise<{ ok: boolean; items: n
 
 export async function status(store: Store, budget: Budget, p: Principal) {
   const admin = p.role === 'admin';
-  const base = { items: await store.items.count(p, { includeArchived: false, includeJunk: true }), jobs: await store.jobs.counts(), ...(await budget.state()) };
+  const base = { items: await store.items.count(p, { includeArchived: false, includeJunk: true, includeNoindex: true }), jobs: await store.jobs.counts(), ...(await budget.state()) };
   if (!admin) return base;
   const [heldCounts, stuckCounts] = await Promise.all([store.sources.heldCounts(), store.sources.heldStuckCounts()]);
   const sources = await Promise.all((await store.sources.list()).map(async s => {

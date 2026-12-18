@@ -3,7 +3,7 @@
 import { normTag, normTags } from '../core/tags.js';
 import { listOf, pin, categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { PGlite, Transaction } from '@electric-sql/pglite';
-import type { Principal } from '../core/model.js';
+import { indexableSql, PURE_REQUEST_SQL, type NoindexReason, type Principal } from '../core/model.js';
 import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import { scopeDays } from '../core/scope.js';
 import { demotedSql } from './votes.js';
@@ -45,6 +45,7 @@ export interface NewItem {
   owner: string; visibility: string; trust: string; surface?: string | null;
   audience?: string[]; researchMarker?: boolean; held?: boolean; patternsVersion?: number;
   route?: string | null;
+  noindex?: NoindexReason | null;   // M43
   original: { bytes: Uint8Array; truncated: boolean; meta?: Record<string, unknown> };
 }
 
@@ -54,6 +55,7 @@ export interface ItemRow {
   route: string | null; extra: Record<string, unknown>; owner: string; visibility: string;
   trust: string; surface: string | null; held: boolean; archived_at: string | null;
   research_marker: boolean; created_at: string; updated_at: string;
+  noindex: string | null;   // M43: null = indexable; request, junk or manual when not
 }
 
 export interface ListOptions {
@@ -63,10 +65,11 @@ export interface ListOptions {
   category?: string; tags?: string[]; minImportance?: number;
   includeJunk?: boolean;   // Junk (route ignore) is left out unless asked for or a route is named
   idea?: number;           // M36: accepted documents of the caller's own IDEA (its children and joined IDEAs too)
+  includeNoindex?: boolean; // M43: items with a noindex reason are left out unless asked for (the Junk view, route ignore, shows its junk)
 }
 
 const COLS = `i.id,i.kind,i.source,i.source_key,i.title,i.body,i.url,i.author,i.sent_at,i.parent_id,i.route,i.extra,
-  i.owner,i.visibility,i.trust,i.surface,i.held,i.archived_at,i.research_marker,i.created_at,i.updated_at`;
+  i.owner,i.visibility,i.trust,i.surface,i.held,i.archived_at,i.research_marker,i.created_at,i.updated_at,i.noindex`;
 
 /**
  * The visibility filter (Access.md, M28): a principal sees its user's items (private ones only with a
@@ -111,6 +114,8 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.source) add(`${alias}.source = ?`, o.source);
   if (o.route) add(`${alias}.route = ?`, o.route);
   else if (!o.includeJunk) w.push(`coalesce(${alias}.route, '') <> 'ignore'`);
+  // M43: not indexed = not in the feed, search, counts or IDEA selection; Junk (route ignore) still lists its junk
+  if (!o.includeNoindex && o.route !== 'ignore') w.push(indexableSql(alias));
   if (o.trust) add(`${alias}.trust = ?`, o.trust);
   if (o.since && o.since !== 'all') {
     const days = scopeDays(o.since);
@@ -159,12 +164,12 @@ export class Items {
       if (known) return { id: known, created: false };
       const r = await tx.query<{ id: number }>(
         `insert into items(kind,source,source_key,content_hash,title,body,url,author,sent_at,parent_id,extra,owner,visibility,
-           trust,surface,audience,research_marker,held,patterns_version,route)
-         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) returning id`,
+           trust,surface,audience,research_marker,held,patterns_version,route,noindex)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) returning id`,
         [it.kind, it.source, it.sourceKey, it.contentHash, it.title, it.body, it.url ?? null, it.author ?? null,
           it.sentAt ?? null, it.parentId ?? null, JSON.stringify(withCatList(it.extra ?? {})), it.owner, it.visibility, it.trust,
           it.surface ?? null, JSON.stringify(it.audience ?? []), it.researchMarker ?? false, it.held ?? false,
-          it.patternsVersion ?? 0, it.route ?? null]);
+          it.patternsVersion ?? 0, it.route ?? null, it.noindex ?? null]);
       const id = Number(r.rows[0].id);
       await insertOriginal(tx, id, it.contentHash, it.original);
       for (const j of jobs) await tx.query(`insert into jobs(item_id,step,priority,state,estimate_id) values($1,$2,$3,$4,$5) on conflict do nothing`, [id, j.step, j.priority ?? 0, j.heldBy ? 'held' : 'ready', j.heldBy ?? null]);
@@ -179,7 +184,7 @@ export class Items {
       await insertOriginal(tx, id, u.contentHash, u.original);
       await tx.query(`update items set content_hash=$2, title=$3, body=$4, held=coalesce($5, held), patterns_version=coalesce($6, patterns_version),
         extra = (extra || $7::jsonb) - 'removed_upstream',
-        archived_at = case when extra ? 'replaced_by' then archived_at else null end,
+        archived_at = case when extra ? 'replaced_by' or research_marker then archived_at else null end,
         updated_at=now() where id=$1`,
         [id, u.contentHash, u.title, u.body, u.held ?? null, u.patternsVersion ?? null, JSON.stringify(u.extra ?? {})]);
       // M38: a connector update of a replaced original marks its REWRITE stale when the hash changed
@@ -208,8 +213,8 @@ export class Items {
   /** Facts about an item that ingest needs without a principal (internal). */
   async internal(id: number): Promise<{ id: number; content_hash: string; trust: string; owner: string; visibility: string;
     held: boolean; archived_at: string | null; source: string; kind: string; title: string; body: string; route: string | null; research_marker: boolean;
-    author: string | null; url: string | null; parent_id: number | null; extra: Record<string, unknown>; created_at: string; source_key: string } | null> {
-    const r = await this.db.query<any>(`select id,content_hash,trust,owner,visibility,held,archived_at,source,source_key,kind,title,body,route,research_marker,author,url,parent_id,extra,created_at from items where id=$1`, [id]);
+    author: string | null; url: string | null; parent_id: number | null; extra: Record<string, unknown>; created_at: string; source_key: string; noindex: string | null } | null> {
+    const r = await this.db.query<any>(`select id,content_hash,trust,owner,visibility,held,archived_at,source,source_key,kind,title,body,route,research_marker,author,url,parent_id,extra,created_at,noindex from items where id=$1`, [id]);
     return r.rows[0] ? { ...r.rows[0], id: Number(r.rows[0].id), parent_id: r.rows[0].parent_id === null ? null : Number(r.rows[0].parent_id) } : null;
   }
 
@@ -287,6 +292,8 @@ export class Items {
   /** Unclear items not asked about yet, oldest first; and how many were asked today. */
   async toAsk(limit: number): Promise<{ id: number; title: string; source: string; author: string | null }[]> {
     const r = await this.db.query<any>(`select id, title, source, author from items where route = 'unclear' and archived_at is null and not held
+      and not research_marker and not extra ? 'replaced_by'
+      and not exists (select 1 from research_runs rr where rr.item_id = items.id)
       and extra->'ask' is null order by id limit $1`, [limit]);
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
   }
@@ -296,9 +303,10 @@ export class Items {
   }
 
   /** The last item of one chat author, for joining short messages into one (merge window in minutes relative to arrival time). */
-  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number, at?: string | null): Promise<{ id: number; source_key: string; title: string; body: string } | null> {
-    const r = await this.db.query<any>(`select id, source_key, title, body from items where source = $1 and extra->'chat'->>'id' = $2
-      and author is not distinct from $3 and archived_at is null and not held
+  async lastChatItem(source: string, chatId: string, author: string | null, minutes: number, at?: string | null): Promise<{ id: number; source_key: string; title: string; body: string; was_archived?: boolean } | null> {
+    const r = await this.db.query<any>(`select id, source_key, title, body, archived_at is not null as was_archived from items where source = $1 and extra->'chat'->>'id' = $2
+      and author is not distinct from $3 and not held
+      and (archived_at is null or (coalesce((extra->>'short_request')::boolean, false) and not extra ? 'replaced_by'))
       and not (research_marker and coalesce((extra->>'short_request')::boolean, false) = false)
       and coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) >= coalesce($5::timestamptz, now()) - make_interval(mins => $4)
       and coalesce((extra->'chat'->>'last_at')::timestamptz, sent_at, updated_at) <= coalesce($5::timestamptz, now()) + interval '5 seconds'
@@ -438,7 +446,7 @@ export class Items {
     const r = await this.db.query<{ name: string; count: number; first_seen: string; total: number }>(
       `select t as name, count(*)::int as count, min(i.created_at) as first_seen, count(*) over ()::int as total
        from items i, jsonb_array_elements_text(case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array' then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) t
-       where i.archived_at is null and ${vis} ${pre}
+       where i.archived_at is null and ${indexableSql('i')} and coalesce(i.route, '') <> 'ignore' and ${vis} ${pre}
        group by t order by ${order} limit $${params.length - 1} offset $${params.length}`, params);
     const total = r.rows[0]?.total ?? (offset ? (await this.tags(p, { ...o, limit: 1, offset: 0 })).total : 0);
     return { tags: r.rows.map(x => ({ name: x.name, count: Number(x.count), first_seen: new Date(x.first_seen).toISOString() })), total: Number(total) };
@@ -575,7 +583,7 @@ export class Items {
          and coalesce(i.route, 'content') <> 'ignore'
          and coalesce(i.extra->>'replaced_kind', '') = ''
          and coalesce(i.extra->'research'->>'state', '') <> 'deciding'
-         and coalesce((i.extra->>'m43_skip')::boolean, false) = false
+         and ${indexableSql('i')}
          and coalesce(i.extra->'extract'->>'how', '') <> 'model'
          and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) = true
          and coalesce(s.external_models, true) = true
@@ -640,12 +648,135 @@ export class Items {
   // ---- changes ----
 
   async setRoute(id: number, route: string, detail: unknown, byPerson = false): Promise<boolean> {
-    // a person's correction sticks (H50): a model never overwrites it
-    const r = await this.db.query(
-      `update items set route=$2, extra = extra || jsonb_build_object('route', $3::jsonb), updated_at=now()
-       where id=$1 and ($4 or coalesce((extra->'route'->>'by_person')::boolean, false) = false)`,
-      [id, route, JSON.stringify({ ...(detail as object), by_person: byPerson }), byPerson]);
+    // a person's correction sticks (H50): a model never overwrites it. M43: `ignore` is junk (noindex junk, its
+    // vectors gone); leaving `ignore` clears a junk flag only, never a request's or a person's.
+    return this.db.transaction(async tx => {
+      const r = await tx.query<{ noindex: string | null }>(
+        `update items set route=$2, extra = extra || jsonb_build_object('route', $3::jsonb), updated_at=now(),
+           noindex = case when $2 = 'ignore' then coalesce(noindex, 'junk') when noindex = 'junk' then null else noindex end
+         where id=$1 and ($4 or coalesce((extra->'route'->>'by_person')::boolean, false) = false) returning noindex`,
+        [id, route, JSON.stringify({ ...(detail as object), by_person: byPerson }), byPerson]);
+      if (!r.rows.length) return false;
+      if (r.rows[0].noindex) await dropIndex(tx, id);
+      return true;
+    });
+  }
+
+  /**
+   * M43, D68: a request the planner decided (not typed) back to a document: no marker, live, indexed, route
+   * content (a person's). Its run stops when no paid call was made yet (its job not running or done); otherwise
+   * the report stays, as a normal report. Returns whether the run was stopped.
+   */
+  async undoDecidedRequest(id: number, by: string): Promise<{ stopped: boolean }> {
+    return this.db.transaction(async tx => {
+      const j = await tx.query(`update jobs set state='dropped', updated_at=now() where item_id=$1 and step='research' and state in ('ready','waiting','held') returning id`, [id]);
+      const stopped = (j.affectedRows ?? 0) > 0;
+      await tx.query(`update items set research_marker=false, archived_at=null, noindex=null, route='content', updated_at=now(),
+          extra = (extra - 'noindex') || jsonb_build_object('route', jsonb_build_object('by', $2::text, 'by_person', true, 'reason', 'not a request'),
+            'decided', coalesce(extra->'decided', '{}'::jsonb) || jsonb_build_object('undone_by', $2::text, 'undone_at', now()))
+            || case when $3 then jsonb_build_object('research', coalesce(extra->'research', '{}'::jsonb) || '{"state": "stopped"}'::jsonb) else '{}'::jsonb end
+        where id=$1`, [id, by, stopped]);
+      return { stopped };
+    });
+  }
+
+  /**
+   * M43, D68: the research planner read an item as a research request: it becomes one as M39 keeps them (the
+   * marker, archived from now, out of the index, no vectors), so research-runs, dismiss and retry see it.
+   */
+  async markRequest(id: number, by: string): Promise<void> {
+    await this.db.transaction(async tx => {
+      await tx.query(`update items set research_marker=true, archived_at=coalesce(archived_at, now()), noindex='request', updated_at=now(),
+          extra = extra || jsonb_build_object('noindex', jsonb_build_object('reason', 'request', 'by', $2::text, 'at', now()))
+        where id=$1`, [id, by]);
+      await dropIndex(tx, id);
+    });
+  }
+
+  /**
+   * M43: a chat message joined onto one the free check called junk ("ok", then what was meant): when the joined
+   * text is no longer junk, the flag and the route go, so triage decides it. Only the free check's own flag.
+   */
+  async clearFreeJunk(id: number): Promise<boolean> {
+    const r = await this.db.query(`update items set noindex=null, route=null, extra = extra - 'noindex' - 'route', updated_at=now()
+      where id=$1 and noindex='junk' and extra #>> '{route,by}' = 'free check'`, [id]);
     return (r.affectedRows ?? 0) > 0;
+  }
+
+  /**
+   * M43: set or clear an item's noindex reason. A reason deletes its vectors at once (chunks and the related
+   * items made from them); clearing it does not enrich: the caller queues enrich behind an estimate.
+   * Returns the reason before, or undefined when there is no such item.
+   */
+  async setNoindex(id: number, reason: NoindexReason | null, by: string | null = null): Promise<{ before: string | null; chunks: number } | undefined> {
+    return this.db.transaction(async tx => {
+      const before = await tx.query<{ noindex: string | null }>(`select noindex from items where id=$1 for update`, [id]);
+      if (!before.rows.length) return undefined;
+      await tx.query(`update items set noindex=$2, updated_at=now(),
+          extra = case when $2::text is null then extra - 'noindex' else extra || jsonb_build_object('noindex', jsonb_build_object('reason', $2::text, 'by', $3::text, 'at', now())) end
+        where id=$1`, [id, reason, by]);
+      const chunks = reason ? await dropIndex(tx, id) : 0;
+      return { before: before.rows[0].noindex, chunks };
+    });
+  }
+
+  /**
+   * M43, once: stored requests and items routed to ignore are flagged out of the index; their vectors, the
+   * model's summary and tags and the model's categories go (a person's own picks stay; the original and the
+   * text stay). Nothing is paid. Without apply: the counts only. Idempotent; in batches.
+   */
+  async noindexPass(o: { apply: boolean; batch?: number }): Promise<NoindexPassCounts> {
+    const batch = Math.max(1, Math.min(o.batch ?? 500, 5000));
+    const target = NOINDEX_PASS.map(t => `(${t.where})`).join(' or ');
+    // a person's mark is true or their name; anything but absent, null or false keeps it
+    const AI_SUM = `(i.extra #> '{enrich,summarize}') is not null and coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'`;
+    const AI_CAT = `(i.extra #> '{enrich,categorize}') is not null and (i.extra #> '{enrich,categorize,by_person}') is null`;
+    const reasonCase = `case ${NOINDEX_PASS.map(t => `when ${t.where} then '${t.reason}'`).join(' ')} end`;
+    const count = async (): Promise<NoindexPassCounts> => {
+      const r = (await this.db.query<any>(
+        `select ${NOINDEX_PASS.map(t => `count(*) filter (where (${t.where}) and i.noindex is null)::int "${t.key}"`).join(', ')},
+           count(*) filter (where (${AI_SUM}) and nullif(i.extra #>> '{enrich,summarize,summary}', '') is not null)::int summaries,
+           count(*) filter (where (${AI_SUM}) and jsonb_array_length(case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array' then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) > 0)::int tags,
+           count(*) filter (where ${AI_CAT})::int categories,
+           coalesce(sum((select count(*) from chunks c where c.item_id = i.id)), 0)::int chunks
+         from items i where ${target}`)).rows[0];
+      const u = (await this.db.query<{ n: number; chunks: number }>(
+        `select count(*)::int n, coalesce(sum((select count(*) from chunks c where c.item_id = i.id)), 0)::int chunks from items i where ${UNCLEAR_PASS}`)).rows[0];
+      return { requests: r.requests ?? 0, ignore: r.ignore ?? 0, unclear: u.n, chunks: r.chunks + u.chunks, summaries: r.summaries, tags: r.tags, categories: r.categories };
+    };
+    const before = await count();
+    if (!o.apply) return before;
+    // stored Unclear (triage's, from before D68): no vectors, and the research planner decides it now
+    for (;;) {
+      const ids = (await this.db.query<{ id: number }>(`select i.id from items i where ${UNCLEAR_PASS} order by i.id limit $1`, [batch])).rows.map(x => Number(x.id));
+      if (!ids.length) break;
+      await this.db.transaction(async tx => {
+        await tx.query(`update items i set route = null, updated_at = now(),
+            extra = jsonb_set(i.extra, '{route}', coalesce(i.extra->'route', '{}'::jsonb) || '{"unsure": true, "by_pass": "noindex-pass"}'::jsonb)
+          where i.id = any($1::bigint[])`, [ids]);
+        await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
+        await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
+        for (const id of ids) await requeue(tx, id, 'decide');
+      });
+      if (ids.length < batch) break;
+    }
+    // one item at a time inside a batch, so a failure part way leaves every finished item whole
+    for (;;) {
+      const ids = (await this.db.query<{ id: number }>(
+        `select i.id from items i where (${target}) and (i.noindex is null or (${AI_SUM}) or (${AI_CAT})
+           or exists (select 1 from chunks c where c.item_id = i.id)) order by i.id limit $1`, [batch])).rows.map(x => Number(x.id));
+      if (!ids.length) break;
+      await this.db.transaction(async tx => {
+        await tx.query(`update items i set noindex = coalesce(i.noindex, ${reasonCase}), updated_at = now(),
+            extra = case when ${AI_SUM} then i.extra #- '{enrich,summarize}' else i.extra end
+          where i.id = any($1::bigint[])`, [ids]);
+        await tx.query(`update items i set extra = i.extra #- '{enrich,categorize}' where i.id = any($1::bigint[]) and ${AI_CAT}`, [ids]);
+        await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
+        await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
+      });
+      if (ids.length < batch) break;
+    }
+    return before;
   }
 
   /**
@@ -818,13 +949,22 @@ export class Items {
       `update items set archived_at=null, updated_at=now(), source_key=coalesce($4, source_key),
          extra = (extra - 'removed_upstream') || jsonb_build_object('restored_upstream', now())
        where id=$1 and content_hash=$2 and archived_at is not null and extra->>'removed_upstream' is not null
-         and not (extra ? 'replaced_by')
+         and not (extra ? 'replaced_by') and not research_marker
          and ($3::text is null or source=$3) returning id`, [id, hash, key?.source ?? null, key?.key ?? null]);
     return r.rows.length > 0;
   }
 
   async archive(id: number): Promise<void> {
     await this.db.query(`update items set archived_at=coalesce(archived_at, now()), updated_at=now() where id=$1`, [id]);
+  }
+
+  /** M39: a short-request item joined by a follow-up becomes a conversation — unarchive, clear the marker, cancel queued research. */
+  async clearResearchMarker(id: number): Promise<void> {
+    // M43: a conversation is a document again: the request flag goes with the marker
+    const r = await this.db.query(`update items set research_marker=false, archived_at=null, route=coalesce(route, 'content'),
+      noindex = case when noindex = 'request' then null else noindex end,
+      extra = extra - 'short_request' - 'research', updated_at=now() where id=$1 and research_marker returning id`, [id]);
+    if (r.rows.length) await this.db.query(`update jobs set state='dropped', updated_at=now() where item_id=$1 and step='research' and state in ('ready','waiting')`, [id]);
   }
 
   /** Restore an archived item; also clears any upstream-removal mark on manual unarchive. */
@@ -880,6 +1020,7 @@ export class Items {
       `select i.* from items i
        left join sources s on s.name = i.source
        where i.archived_at is null
+         and i.noindex is null and coalesce(i.route, '') not in ('ignore', 'unclear')
          and i.held = false
          and i.trust = 'trusted'
          and coalesce(s.external_models, true) = true
@@ -914,6 +1055,24 @@ export class Items {
 
   /** Purge also reaches into the tables later subsystems add; they name the item column item_id. */
   async tablesWithItemId(): Promise<string[]> { return purgeTables(this.db); }
+}
+
+/** M43: what the one-time pass flags, first match wins (a request routed to ignore is a request). */
+const NOINDEX_PASS: { key: 'requests' | 'ignore'; reason: NoindexReason; where: string }[] = [
+  { key: 'requests', reason: 'request', where: PURE_REQUEST_SQL.replace(/\b(research_marker|kind|url|extra)\b/g, 'i.$1') },
+  { key: 'ignore', reason: 'junk', where: `i.route = 'ignore'` },
+];
+
+export interface NoindexPassCounts { requests: number; ignore: number; unclear: number; chunks: number; summaries: number; tags: number; categories: number }
+
+/** M43, D68: stored Unclear items triage left (a person's own Unclear stays): the pass sends them to decide. */
+const UNCLEAR_PASS = `i.route = 'unclear' and i.noindex is null and i.archived_at is null and coalesce(i.extra #>> '{route,by_person}', 'false') = 'false'`;
+
+/** M43: an item out of the index keeps no vectors: its chunks and the related items made from them. */
+export async function dropIndex(q: Q, id: number): Promise<number> {
+  const r = await q.query(`delete from chunks where item_id=$1`, [id]);
+  await q.query(`delete from related where (item_id=$1 or other_id=$1) and how = 'vector'`, [id]);
+  return r.affectedRows ?? 0;
 }
 
 async function findKey(q: Q, source: string, key: string): Promise<number | null> {
