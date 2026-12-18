@@ -1,18 +1,18 @@
 // AI Research Assistant, core side (Research.md): the triage and research steps of the worker, and how
 // their results are stored. References and the report enter through the generic ingest (D38) as the
 // internal research source, with the request's owner, visibility and trust (H26).
-import { pageText } from '../connectors/pagetext.js';
 import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, id as instrId } from '../models/instructions.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, id as instrId } from '../models/instructions.js';
 import { loadCategories } from '../core/categories.js';
-import { cut, checkChoice } from '../models/guard.js';
+import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import type { SourcePolicy } from '../core/model.js';
-import type { FetchedPage } from './work.js';
+import type { RealPayload } from './work.js';
+import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
 import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
@@ -20,6 +20,10 @@ export interface ResearchSettings {
   triageModel: string; searchModel: string; textModel: string;
   maxModelChars: number; maxOriginalBytes: number;
   refsCap: number;
+  /** M42: the depths' settings (D64); the defaults when absent */
+  depths?: Record<Depth, DepthSettings>;
+  /** M42: a keyword-found memex item is a source only with this share of the question's words */
+  memexMinCoverage?: number;
   unclearBelow?: number;   // a label less sure than this goes to Unclear (default 0.6)
   labels?: { route: Record<string, string>; category: Record<string, string> };
 }
@@ -94,106 +98,105 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     },
   };
 
+  const depths = s.depths ?? DEFAULT_DEPTHS;
+  const CEILING_SPENT = "the run's ceiling is spent";
   const research: StepSpec = {
-    name: 'research', paid: true, executor: s.researchExecutor, leaseSec: 900,
+    // the lease outlasts the deep run's time budget, so a long run is not swept and sent twice
+    name: 'research', paid: true, executor: s.researchExecutor, leaseSec: Math.ceil(TIME_BUDGET_MS.deep / 1000) + 600,
     async build(ctx) {
       const it = ctx.item;
       const extra = it.extra as Extra;
-      const subject = researchSubject(it.title, it.kind === 'note' ? it.body : '') || it.title;
-      const links = [...new Set([...(it.url ? [it.url] : []), ...explicitLinks(it.body).urls].map(u => canonicalUrl(u)).filter((u): u is string => Boolean(u)))].slice(0, s.refsCap);
-      // pages memex already holds are linked, not fetched again (H45)
+      const depth = depthOf(extra);
+      const cfg = depths[depth];
+      const subject = stripDeep(researchSubject(it.title, it.kind === 'note' ? it.body : '') || it.title) || it.title;
+      const links = [...new Set([...(it.url ? [it.url] : []), ...explicitLinks(it.body).urls].map(u => canonicalUrl(u)).filter((u): u is string => Boolean(u)))].slice(0, cfg.refs);
+      // pages memex already holds are linked, not fetched again (H45); only those a model may read
       const have: { url: string; item_id: number; title: string; text: string }[] = [];
       for (const url of links) {
         const known = (await ctx.store.items.findByKey('link', url)) ?? (await ctx.store.items.findByKey('research', url));
         if (known && known !== it.id) {
           const k = await ctx.store.items.internal(known);
-          if (k && k.body && !k.archived_at) have.push({ url, item_id: known, title: k.title, text: k.body.slice(0, 20000) });
+          if (k && k.body && !k.archived_at && await modelMayRead(ctx.store, k)) have.push({ url, item_id: known, title: k.title, text: k.body.slice(0, 20000) });
         }
         if (known === it.id && it.body && it.kind === 'page') have.push({ url, item_id: it.id, title: it.title, text: it.body.slice(0, 20000) });
       }
       // pages of the same folder the request links to ([[name]]): memex's own knowledge comes first
-      for (const name of ((extra.wikilinks as string[] | undefined) ?? []).slice(0, s.refsCap)) {
+      for (const name of ((extra.wikilinks as string[] | undefined) ?? []).slice(0, cfg.refs)) {
         const id = await ctx.store.items.byWikilink(it.source, name);
         if (id === null || id === it.id || have.some(h => h.item_id === id)) continue;
         const k = await ctx.store.items.internal(id);
-        if (k && k.body) have.push({ url: `memex:item/${id}`, item_id: id, title: k.title, text: k.body.slice(0, 20000) });
+        if (k && k.body && await modelMayRead(ctx.store, k)) have.push({ url: `memex:item/${id}`, item_id: id, title: k.title, text: k.body.slice(0, 20000) });
       }
       const mode = links.length || have.length ? 'link' : 'topic';
       const run = (await ctx.store.runs.running(it.id))?.id
         ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
-      // what memex already holds on the subject, as the request's owner; never sent to a fetching/picking model (D51)
-      const asOwner = { name: 'research', user: it.owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
-      const words = subject.replace(/\b[A-Z]+-\d+\b|[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(w => w.length >= 3 && !/^(research|linear|issue|ticket|task|try|check)$/i.test(w)).slice(0, 6).join(' or ');
-      const known: { id: number; title: string; text: string }[] = [];
-      if (words) {
-        let budget = 6000;
-        for (const k of await ctx.store.items.searchText(asOwner, words, { limit: 8 })) {
-          if (k.id === it.id || k.parent_id === it.id || have.some(h => h.item_id === k.id) || !k.body?.trim()) continue;
-          const text = k.body.slice(0, Math.min(2000, budget));
-          if (!text) break;
-          known.push({ id: k.id, title: k.title, text });
-          budget -= text.length;
-          if (known.length >= 5 || budget <= 0) break;
-        }
-      }
+      // a retried run (the same run row) gets only the rest of its ceiling; when that cannot pay the writer, it ends here
+      const budgetUsd = Number((cfg.ceilingUsd - await ctx.store.runs.cost(run)).toFixed(6));
+      if (budgetUsd < cfg.writeReserveUsd) return { skip: `${CEILING_SPENT} (${cfg.ceilingUsd} USD)` };
+      const known = await memexSources(ctx.store, it, subject, have, s.memexMinCoverage ?? 0.6);
       const requester = extra.research?.by ?? extra.ingest?.by;
-      const langPrincipal = await languageOwner(ctx.store, requester, it.owner);
-      const languages = await ctx.store.access.languages(langPrincipal);
-      return {
-        run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(it.body, 4000).text : '', mode, links, have, known,
-        caps: { refs: s.refsCap, chars: s.maxModelChars }, searchModel: s.searchModel, textModel: s.textModel,
-        instruction: RESEARCH, linkInstruction: RESEARCH_LINK, pickInstruction: RESEARCH_PICK, languages,
+      const languages = await ctx.store.access.languages(await languageOwner(ctx.store, requester, it.owner));
+      // the reservation (Budget) is what this attempt may spend; the depth and its settings go on the request
+      await ctx.store.items.mergeExtra(it.id, { research: { ...(extra.research ?? {}), state: 'running', depth, reserve_usd: budgetUsd } });
+      const payload: RealPayload = {
+        run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(stripDeep(it.body), 4000).text : '', mode, depth, cfg, budgetUsd,
+        timeBudgetMs: TIME_BUDGET_MS[depth], links, have, known, languages,
+        instructions: { plan: RESEARCH_PLAN, search: RESEARCH_SEARCH, gap: RESEARCH_GAP, write: RESEARCH_WRITE, pick: RESEARCH_PICK },
       };
+      return payload;
     },
     async refused(ctx, reason) {
-      await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'not-allowed', reason } });
+      // a retried run whose ceiling is spent failed; anything else was not allowed
+      const spent = reason.startsWith(CEILING_SPENT);
+      const run = spent ? await ctx.store.runs.running(ctx.item.id) : null;
+      if (run) await ctx.store.runs.finish(run.id, 'failed', null, [], reason);
+      await ctx.store.items.mergeExtra(ctx.item.id, { research: { ...((ctx.item.extra as Extra).research ?? {}), state: spent ? 'failed' : 'not-allowed', reason } });
     },
     async apply(ctx, r) {
       const it = ctx.item;
       const run = (await ctx.store.runs.running(it.id))!;
-      const policy: SourcePolicy = { name: 'research', owner: it.owner, visibility: it.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: false };
-      const opts = { maxOriginalBytes: s.maxOriginalBytes };
       if (!r.report) {
         await ctx.store.runs.finish(run.id, 'failed', null, [], (r.notes ?? []).join('; '));
-        await ctx.store.items.mergeExtra(it.id, { research: { state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id } });
+        await ctx.store.items.mergeExtra(it.id, { research: { ...((it.extra as Extra).research ?? {}), state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id } });
         return;
       }
-      const cites = (r.citations as { url: string; title: string; picked_from?: string }[]) ?? [];
+      const depth: Depth = isDepth(r.depth) ? r.depth : 'standard';
+      const cfg = depths[depth];
+      const settings = { depth, plan_model: cfg.planModel, search_model: cfg.searchModel, write_model: cfg.writeModel, refs: cfg.refs, rounds: cfg.rounds, ceiling_usd: cfg.ceilingUsd };
+      const raw = (r.citations as { url: string; title: string; picked_from?: string; read_at?: string | null; passages?: string[]; item_id?: number | null }[]) ?? [];
+      // a cited URL the user saved himself is his document, linked (H45)
+      const refsOf: ResearchReference[] = [];
+      for (const [i, c] of raw.entries()) {
+        let itemId = c.item_id ?? null;
+        if (itemId === null && /^https?:/.test(c.url)) {
+          // the requester's own saved link only: never another user's item
+          const k = await ctx.store.items.findByKey('link', canonicalUrl(c.url) ?? c.url);
+          const ki = k === null ? null : await ctx.store.items.internal(k);
+          if (ki && ki.owner === it.owner) itemId = k;
+        }
+        refsOf.push({ n: i + 1, url: c.url, title: c.title ?? '', read_at: c.read_at ?? null, passages: (c.passages ?? []).slice(0, 3).map(x => String(x).slice(0, 400)), item_id: itemId });
+      }
+      const cites = raw.map((c, i) => ({ ...c, read_at: refsOf[i].read_at, passages: refsOf[i].passages, item_id: refsOf[i].item_id }));
       const sources = cites.map((c, i) => `[${i + 1}] ${c.title ? c.title + ' — ' : ''}${c.url}`).join('\n');
       const failed = (r.failed as { url: string; reason: string }[] | undefined) ?? [];
       const failedBlock = failed.length ? `\n\n## Failed to open\n${failed.map(f => `- ${f.url} — ${f.reason}`).join('\n')}` : '';
       const notes = (r.notes as string[] ?? []).length ? `\n\n## Notes from the run\n${(r.notes as string[]).map(n => `- ${n}`).join('\n')}` : '';
       const body = `${r.report}\n\n## Sources\n${sources}${failedBlock}${notes}`;
-      const instructions = (r.instructions as { search?: string; pick?: string; write: string } | undefined)
+      const instructions = (r.instructions as Record<string, string> | undefined)
         ?? { write: r.mode === 'link' ? instrId(RESEARCH_LINK) : instrId(RESEARCH) };
       const reqUrl = requestUrl(it);
+      const policy: SourcePolicy = { name: 'research', owner: it.owner, visibility: it.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: false };
       const rep = await ingest(ctx.store, {
         kind: 'report', source: 'research', sourceKey: `run:${run.id}:report`, title: `Research: ${run.subject}`.slice(0, 200), text: body,
         url: reqUrl ?? undefined,
         original: new TextEncoder().encode(body), parentId: it.id, inheritFrom: it.id,
-        extra: { research_run: run.id, request_item: it.id, citations: cites, failed, mode: r.mode, instruction: instructions.write, instructions },
-      }, policy, opts);
-      const refs: { item_id: number; url: string }[] = [];
-      for (const p of (r.pages as FetchedPage[]) ?? []) {
-        const url = canonicalUrl(p.final_url || p.url) ?? p.final_url;
-        const bytes = new TextEncoder().encode(p.text);
-        const page = await pageText(p.text, p.content_type);
-        const ref = await ingest(ctx.store, {
-          kind: 'page', source: 'research', sourceKey: url, title: (p.title || page.title || url).slice(0, 300), text: page.text.slice(0, 200000), url,
-          original: bytes, parentId: rep.id, inheritFrom: it.id,
-          originalMeta: { fetched_at: p.fetched_at, etag: p.etag, last_modified: p.last_modified, content_type: p.content_type, server_content_type: p.server_content_type ?? null, status: p.status, requested_url: p.url },
-          extra: { cited_by_report: rep.id, research_run: run.id },
-        }, policy, opts);
-        if (ref.id !== null) refs.push({ item_id: ref.id, url });
-      }
-      // pages memex already held (a folder page the request links to) are references too, not copied
-      for (const c of cites) {
-        const m = /^memex:item\/(\d+)$/.exec(c.url);
-        if (m && !refs.some(x => x.item_id === Number(m[1]))) refs.push({ item_id: Number(m[1]), url: c.url });
-      }
+        extra: { research_run: run.id, request_item: it.id, citations: cites, failed, mode: r.mode, depth, research_settings: settings,
+          ...(typeof r.spent_usd === 'number' ? { spent_usd: r.spent_usd } : {}), ...(r.plan ? { plan: r.plan } : {}), instruction: instructions.write, instructions },
+      }, policy, { maxOriginalBytes: s.maxOriginalBytes });
+      const refs = await storeReferences(ctx.store, run.id, rep.id!, refsOf);
       const state = r.capped ? 'capped' : 'done';
       await ctx.store.runs.finish(run.id, state, rep.id, refs, [...(r.notes ?? []), ...failed.map(f => `failed: ${f.url}`)].join('; ') || undefined);
-      await ctx.store.items.mergeExtra(it.id, { research: { state, run: run.id, report: rep.id, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) } });
+      await ctx.store.items.mergeExtra(it.id, { research: { ...((it.extra as Extra).research ?? {}), state, run: run.id, report: rep.id, depth, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) } });
     },
   };
 
@@ -201,9 +204,23 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
 }
 
 /** Start research on an item now (a confirmed suggestion, or "research this"): writes the job. */
-export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: number, how: string, by: string): Promise<void> {
-  await ctx.store.items.mergeExtra(itemId, { research: { state: 'queued', how, by } });
+export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: number, how: string, by: string, depth: Depth = 'standard'): Promise<void> {
+  await ctx.store.items.mergeExtra(itemId, { research: { state: 'queued', how, by, depth } });
   await ctx.store.jobs.add(itemId, 'research', 1);
+}
+
+/**
+ * M42: a deep run asks first (D64). Its job waits behind an estimate of its ceiling, one estimate per item, until the
+ * admin answers "confirm estimate N yes"; a decline drops it. Returns the estimate's number.
+ */
+export async function holdDeepResearch(store: StepContext['store'], it: { id: number }, how: string, by: string, ceilingUsd = DEFAULT_DEPTHS.deep.ceilingUsd): Promise<number> {
+  // estimates of their own source: a waiting one must not hold the request's source as a backlog (sources.burst)
+  const est = await store.sources.openEstimate(DEEP_ESTIMATE_SOURCE, `deep research of item ${it.id}`);
+  const fresh = (await store.sources.estimates('waiting')).find(e => e.id === est);
+  if (fresh && !fresh.items) await store.sources.addToEstimate(est, 1, 1, ceilingUsd);
+  await store.items.holdJobs([it.id], 'research', est, 1);
+  await store.items.mergeExtra(it.id, { research: { state: 'waiting', how, by, depth: 'deep', estimate: est, reason: `deep research costs up to ${ceilingUsd.toFixed(2)} USD; confirm estimate ${est} yes` } });
+  return est;
 }
 
 /** URL carried by a research request: its own url, or the first explicit link in its body/title. */
@@ -214,4 +231,69 @@ export function requestUrl(it: { url?: string | null; body?: string | null; titl
   const fromTitle = explicitLinks(it.title ?? '').urls[0];
   if (fromTitle) return canonicalUrl(fromTitle) ?? fromTitle;
   return null;
+}
+
+/** May a model read this item (the rule for every model call): trusted, not held, its source's external models on. */
+async function modelMayRead(store: StepContext['store'], k: { trust: string; held: boolean; extra: Record<string, unknown>; source: string }): Promise<boolean> {
+  if (!mayCallModel(k).ok) return false;
+  const src = await store.sources.get(k.source);
+  return !(src && !src.external_models);
+}
+
+/**
+ * memex's own items as sources, only when they are about the question (D64; item 462 cited two unrelated reviews): the
+ * request's related items (vectors, thresholded at enrich), and keyword hits holding enough of the question's words.
+ * Never an item a model may not read; never sent to the plan, gap or search calls, only to the writer.
+ */
+async function memexSources(store: StepContext['store'], it: { id: number; owner: string }, subject: string, have: { item_id: number }[], minCoverage: number) {
+  const asOwner = { name: 'research', user: it.owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
+  subject = subject.replace(/https?:\/\/\S+/g, ' ');
+  const qTerms = terms(subject);
+  const ids: number[] = [];
+  for (const r of await store.vectors.related(asOwner, it.id, 8)) ids.push(r.id);
+  const words = subject.replace(/\b[A-Z]+-\d+\b|[^\p{L}\p{N}\s-]/gu, ' ').split(/\s+/).filter(w => w.length >= 3 && !/^(research|deep|linear|issue|ticket|task|try|check)$/i.test(w)).slice(0, 6).join(' or ');
+  const hits = words ? await store.items.searchText(asOwner, words, { limit: 8 }) : [];
+  for (const k of hits) if (coverage(qTerms, `${k.title}\n${(k.body ?? '').slice(0, 4000)}`) >= minCoverage) ids.push(k.id);
+  const out: { id: number; title: string; text: string }[] = [];
+  let budget = 6000;
+  for (const id of [...new Set(ids)]) {
+    if (id === it.id || have.some(h => h.item_id === id)) continue;
+    const k = await store.items.internal(id);
+    if (!k || k.parent_id === it.id || k.archived_at || !k.body?.trim() || !(await modelMayRead(store, k))) continue;
+    const text = k.body.slice(0, Math.min(2000, budget));
+    out.push({ id: k.id, title: k.title, text });
+    budget -= text.length;
+    if (out.length >= 5 || budget <= 0) break;
+  }
+  return out;
+}
+
+/** Deep runs' estimates are kept under this name, never the request's source (a waiting estimate holds its source). */
+export const DEEP_ESTIMATE_SOURCE = 'research';
+
+/** One reference of a run (M42 part 2, D64): its URL, title, read time and the passages the report rests on. */
+export interface ResearchReference {
+  n: number;               // its number in the report ([n])
+  url: string;             // canonical; memex:item/N for a memex item
+  title: string;
+  read_at: string | null;  // when the page was read; null for a memex item
+  passages: string[];      // at most 3, each at most 400 characters
+  item_id: number | null;  // the user's own item for it (a page he saved, a memex item); else null
+}
+/** Where references live (track: w4's storage after M39). Until it lands, the report's extra holds them. */
+export interface ReferenceStore {
+  save(runId: number, reportId: number, refs: ResearchReference[]): Promise<void>;
+  ofRun(runId: number): Promise<ResearchReference[]>;
+}
+
+/**
+ * THE place a run's references are kept (part 2 decided: no page becomes an item, no body, no enrichment; a URL the
+ * user saved himself stays his document and is linked). Returns the run's refs: the user's own items only.
+ */
+export async function storeReferences(store: StepContext['store'], runId: number, reportId: number, refs: ResearchReference[]): Promise<{ item_id: number; url: string }[]> {
+  const rs = (store as unknown as { references?: ReferenceStore }).references;
+  if (rs) await rs.save(runId, reportId, refs);
+  const out: { item_id: number; url: string }[] = [];
+  for (const r of refs) if (r.item_id !== null && !out.some(x => x.item_id === r.item_id)) out.push({ item_id: r.item_id, url: r.url });
+  return out;
 }

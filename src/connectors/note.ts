@@ -3,9 +3,9 @@
 // same text added again on purpose is a new one.
 import type { Connector } from './contract.js';
 import type { Surface } from '../core/model.js';
-import { hasResearchMarker } from '../research/marker.js';
+import { hasResearchMarker, hasDeepMarker, researchSubject } from '../research/marker.js';
 
-export interface NoteAdd { text: string; title?: string; note?: string; research?: boolean; surface: Surface; addId: string; by: string }
+export interface NoteAdd { text: string; title?: string; note?: string; research?: boolean; deep?: boolean; surface: Surface; addId: string; by: string }
 
 export const noteConnector: Connector = {
   info: {
@@ -21,10 +21,13 @@ export const noteConnector: Connector = {
     const text = note ? `${rawText}\n\n${note}` : rawText;
     const typedTitle = a.title?.trim() || '';
     const baseTitle = (typedTitle || rawText.split('\n')[0]).slice(0, 200);
-    const marker = Boolean(a.research) || hasResearchMarker(baseTitle, rawText);
+    const marker = Boolean(a.research || a.deep) || hasResearchMarker(baseTitle, rawText);
+    // M42: a deep ask is the deep words in the title (ingest holds it behind an estimate)
+    const asked = a.deep ? (hasDeepMarker(baseTitle) ? baseTitle : `research deep: ${hasResearchMarker(baseTitle) ? researchSubject(baseTitle) : baseTitle}`)
+      : a.research && !hasResearchMarker(baseTitle) ? `research: ${baseTitle}` : baseTitle;
     return [{ kind: 'candidate', candidate: {
       kind: 'note', source: 'note', sourceKey: `${a.surface}:${a.addId}`,
-      title: a.research && !hasResearchMarker(baseTitle) ? `research: ${baseTitle}` : baseTitle,
+      title: asked,
       text, original: new TextEncoder().encode(text), surface: a.surface, researchMarker: marker,
       extra: { added_by: a.by, ...(note ? { note } : {}), ...(typedTitle ? { title_by_person: true } : {}) },
     } }];

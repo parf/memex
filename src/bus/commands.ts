@@ -7,6 +7,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   add <text>                 keep a note; a note starting with "research:" asks for research
   link <url> [note]          keep a web page (fetched once)
   research <id|url|topic>    research an item, a link or a topic (paid, within the daily limit)
+  research --deep <…>        a deep run (more sources, stronger models); asks first with its estimate
   search [--all] <words>     search everything you may see (--all includes downvoted & archived)
   recent [n] | important [n] the newest or most important items
   get <id> | original <id> | similar <id> | related <id> | runs <id>
@@ -76,10 +77,16 @@ export function parseCommand(body: string): Command {
     case 'add': if (!rest) throw new Error('usage: add <text>'); return { op: 'add', args: { text: rest } };
     case 'link': need(1, 'link <url> [note]'); return { op: 'link', args: { url: parts[0], ...(parts.length > 1 ? { note: rest.slice(parts[0].length).trim() } : {}) } };
     case 'research': {
-      if (!rest) throw new Error('usage: research <id|url|topic>');
-      if (/^\d+$/.test(rest)) return { op: 'research', args: { id: Number(rest) } };
-      if (/^https?:\/\/\S+$/i.test(parts[0])) return { op: 'research', args: { url: parts[0], ...(parts.length > 1 ? { note: rest.slice(parts[0].length).trim() } : {}) } };
-      return { op: 'add', args: { text: rest, research: true } };
+      // M42: "research --deep <…>" or "research deep: <…>" asks for a deep run ("research deep learning" is a topic)
+      const deepWord = /^deep\s*:\s*/i.test(rest);
+      const deep = deepWord || parts.includes('--deep');
+      const ps = deepWord ? rest.replace(/^deep\s*:\s*/i, '').split(/\s+/).filter(Boolean) : parts.filter(p => p !== '--deep');
+      const r = ps.join(' ').trim();
+      const d = deep ? { deep: true } : {};
+      if (!r) throw new Error('usage: research [--deep] <id|url|topic>');
+      if (/^\d+$/.test(r)) return { op: 'research', args: { id: Number(r), ...d } };
+      if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
+      return { op: 'add', args: { text: r, research: true, ...d } };
     }
     case 'search': {
       const all = parts.includes('--all');

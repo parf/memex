@@ -47,7 +47,7 @@ test('clause 1: tools/list gives exactly the five tools, each with a description
   }
   const props = Object.fromEntries(tools.map(t => [t.name, Object.keys(t.inputSchema.properties).sort()]));
   expect(props).toEqual({
-    mmx_add: ['note', 'research', 'text', 'url'], mmx_research: ['id', 'topic', 'url'],
+    mmx_add: ['deep', 'note', 'research', 'text', 'url'], mmx_research: ['deep', 'id', 'topic', 'url'],   // M42: deep
     mmx_search: ['all', 'kind', 'limit', 'query', 'source'], mmx_get: ['id'], mmx_status: [],
   });
   expect(tools.find(t => t.name === 'mmx_search').inputSchema.required).toEqual(['query']);

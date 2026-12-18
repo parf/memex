@@ -2,6 +2,8 @@
 // the check for invented facts, and the "messy crawl" hint the web shows. The steps around them: rewrite.ts.
 import { REWRITE, REWRITE_PART, REWRITE_KEY_POINTS, type Instruction } from '../models/instructions.js';
 
+import { pickLanguage } from './languages.js';
+
 export const LENGTHS = ['very-short', 'shorter', 'same', 'elaborate'] as const;
 export type RewriteLength = (typeof LENGTHS)[number];
 export const isLength = (x: unknown): x is RewriteLength => typeof x === 'string' && (LENGTHS as readonly string[]).includes(x);
@@ -104,8 +106,7 @@ export function detectLang(text: string): string | null {
 export function pickLang(list: readonly string[], source: string | null, explicit?: string | null): { lang: string; source: string | null; translated: boolean } {
   const l = langList(list);
   if (explicit && isLangCode(explicit)) return { lang: explicit, source, translated: source !== explicit };
-  const keep = source !== null && l.includes(source);
-  const lang = keep ? source! : l[0];
+  const lang = pickLanguage(l, source);   // track C's rule: a listed language stays, any other becomes the preferred
   return { lang, source, translated: source !== lang };
 }
 

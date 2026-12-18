@@ -24,6 +24,11 @@ export class Budget {
       if (r === 'capped') await this.store.ideaRuns.stop(c.run, 'capped', 'memex');
       return r;
     }
+    if (step === 'research' && itemId !== null) {                  // M42: what the run may spend (its ceiling, less earlier attempts)
+      const it = await this.store.items.internal(itemId);
+      const amount = Number((it?.extra as { research?: { reserve_usd?: unknown } } | undefined)?.research?.reserve_usd);
+      if (Number.isFinite(amount) && amount > 0) return this.store.usage.reserve(jobId, itemId, step, amount, this.limitUsd());
+    }
     if (step === REWRITE_STEP) {                                    // M38: the estimate shown at go, kept with the request
       return this.store.usage.reserve(jobId, itemId, step, itemId === null ? this.estimate(step) : await reserveAmount(this.store, itemId), this.limitUsd());
     }
