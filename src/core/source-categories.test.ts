@@ -11,8 +11,8 @@ import { Api } from '../api/api';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport, type StepSpec } from '../enrichment/worker';
 import { researchSteps } from '../research/steps';
-import { categorizeStep } from './recategorize';
-import { loadCategories, CATEGORIES_META_KEY } from './categories';
+import { categorizeStep, renameCategories } from './recategorize';
+import { loadCategories, formatCategoriesYaml, CATEGORIES_META_KEY } from './categories';
 import { cliRequest } from '../cli/cli';
 import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from './source-categories';
 
@@ -309,4 +309,159 @@ test('CLI: source set --category parses correctly, --yes accepted', () => {
 
   const r4 = cliRequest(['source', 'set', 'realty-doc', '--category', 'a', '--category-rule', 'docs/=ref,guide']);
   expect(r4.cmd.args.category_rules).toEqual({ 'docs/': ['ref', 'guide'] });
+
+  // gap 3: drop a rule with prefix=
+  const r5 = cliRequest(['source', 'set', 'realty-doc', '--category', 'a', '--category-rule', 'docs/=']);
+  expect(r5.cmd.args.category_rules).toEqual({ 'docs/': [] });
+});
+
+// --- gap 1: recategorize estimate skips fixed-source items ---
+
+test('recategorize eligibleIds excludes fixed-source items', async () => {
+  const store = await db.open();
+  const connectors = new Connectors(store, [noteConnector]);
+  await connectors.ensureSource('fixed-src', 'note', 'owner');
+  await connectors.ensureSource('open-src', 'note', 'owner');
+  const budget = new Budget(store, () => 1);
+  const api = new Api({ store, owner: 'owner', access: new Access(store, 'owner'), connectors, budget, maxOriginalBytes: 1 << 20 });
+
+  // set fixed categories on one source
+  await api.call(admin, 'source', { action: 'set', name: 'fixed-src', categories: ['real-estate'], yes: true }, 'cli');
+
+  // ingest items into both sources (mark triage done so they're eligible)
+  for (const src of ['fixed-src', 'open-src']) {
+    const { id } = await ingest(store, { kind: 'note', source: src, sourceKey: `elig-${src}`, title: src, text: src, original: enc(src) }, pol(src), { maxOriginalBytes: 1e6, by: admin });
+    await store.db.query(`update jobs set state='done' where item_id=$1 and step='triage'`, [id]);
+    // give them a model categorize so they appear as categorized
+    await store.items.setCategorizeUnlessPerson(id!, { category: 'other', list: [{ category: 'other', weight: 0.5 }], scores: { other: 0.5 }, at: new Date().toISOString() });
+  }
+
+  const ids = await store.categories.eligibleIds({ kind: 'all' });
+  const fixedId = await store.items.findByKey('fixed-src', 'elig-fixed-src');
+  const openId = await store.items.findByKey('open-src', 'elig-open-src');
+
+  expect(ids).not.toContain(fixedId!);
+  expect(ids).toContain(openId!);
+
+  await store.close();
+});
+
+// --- gap 2: removing source categories strips by:'source' entries ---
+
+test('removing source category: dry-run count, --yes strips by:source entries', async () => {
+  const { store, api, w, sent, triageAnswer } = await setup();
+
+  // set source category and apply
+  await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['real-estate'], yes: true }, 'cli');
+  await ingest(store, { kind: 'note', source: 'realty-doc', sourceKey: 'rm-test', title: 'RM', text: 'Remove', original: enc('rm') }, pol('realty-doc'), { maxOriginalBytes: 1e6, by: admin });
+  for (let i = 0; i < 4; i++) { await w.tick(); await Bun.sleep(5); }
+  for (const j of sent.filter(x => x.step === 'triage' && !x.answered)) { j.answered = true; await w.onResult(j.id, triageAnswer()); }
+
+  const id = await store.items.findByKey('realty-doc', 'rm-test');
+  const before = ((await store.items.internal(id!))!.extra as any).enrich.categorize;
+  expect(before.by).toBe('source');
+
+  // dry-run removal
+  const dry = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: [] }, 'cli');
+  expect(dry.ok).toBe(true);
+  expect((dry as any).data.items).toBe(1);
+  expect((dry as any).data.applied).toBe(false);
+
+  // apply removal
+  const rm = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: [], yes: true }, 'cli');
+  expect(rm.ok).toBe(true);
+  expect((rm as any).data.applied).toBe(true);
+
+  // source settings cleared
+  const src = await store.sources.get('realty-doc');
+  expect((src!.settings as any).categories).toBeUndefined();
+
+  // by:'source' entries stripped; item falls back to model's (empty list since fixed mode nulled scores)
+  const after = ((await store.items.internal(id!))!.extra as any).enrich.categorize;
+  expect(after.by).toBeUndefined();
+  expect(after.list.every((e: any) => e.by !== 'source')).toBe(true);
+
+  await store.close();
+});
+
+// --- gap 3: drop a single rule ---
+
+test('dropping a single rule with --category-rule prefix=', async () => {
+  const { store, api } = await setup();
+  await api.call(admin, 'source', {
+    action: 'set', name: 'realty-doc',
+    categories: ['real-estate'],
+    category_rules: { 'docs/': ['ref'], 'contracts/': ['legal'] },
+  }, 'cli');
+  let src = await store.sources.get('realty-doc');
+  expect((src!.settings as any).category_rules).toEqual({ 'docs/': ['ref'], 'contracts/': ['legal'] });
+
+  // remove one rule
+  await api.call(admin, 'source', { action: 'set', name: 'realty-doc', category_rules: { 'docs/': [] } }, 'cli');
+  src = await store.sources.get('realty-doc');
+  expect((src!.settings as any).category_rules).toEqual({ 'contracts/': ['legal'] });
+
+  await store.close();
+});
+
+// --- gap 4: rename/merge rewrites source settings; removal refused ---
+
+test('renaming a category rewrites source settings', async () => {
+  const { store, api } = await setup();
+  await api.call(admin, 'source', {
+    action: 'set', name: 'realty-doc',
+    categories: ['real-estate'],
+    category_rules: { 'contracts/': ['real-estate'] },
+  }, 'cli');
+
+  // rename real-estate → property
+  await renameCategories(store, ['real-estate'], 'property');
+  const src = await store.sources.get('realty-doc');
+  expect((src!.settings as any).categories).toEqual(['property']);
+  expect((src!.settings as any).category_rules).toEqual({ 'contracts/': ['property'] });
+
+  await store.close();
+});
+
+test('removing a category is refused while a source names it', async () => {
+  const { store, api } = await setup();
+  await api.call(admin, 'source', {
+    action: 'set', name: 'realty-doc',
+    categories: ['real-estate'],
+  }, 'cli');
+  const cats = await loadCategories(store);
+  const without = { ...cats };
+  delete without['real-estate'];
+  const yaml = formatCategoriesYaml(without);
+
+  const r = await api.call(admin, 'setcategories', { yaml }, 'cli');
+  expect(r.ok).toBe(false);
+  expect((r as any).message).toContain('realty-doc');
+
+  await store.close();
+});
+
+// --- gap 5: feed filter and facets ---
+
+test('feed filter by source category returns items and facets include them', async () => {
+  const { store, api, w, sent, triageAnswer } = await setup();
+  await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['real-estate'], yes: true }, 'cli');
+
+  for (let i = 1; i <= 2; i++) {
+    await ingest(store, { kind: 'note', source: 'realty-doc', sourceKey: `feed-${i}`, title: `Feed ${i}`, text: `Feed item ${i}`, original: enc(`feed${i}`) }, pol('realty-doc'), { maxOriginalBytes: 1e6, by: admin });
+  }
+  for (let i = 0; i < 6; i++) { await w.tick(); await Bun.sleep(5); }
+  for (const j of sent.filter(x => x.step === 'triage' && !x.answered)) { j.answered = true; await w.onResult(j.id, triageAnswer()); }
+
+  // the feed filtered by real-estate returns both items
+  const feed = await api.call(admin, 'feed', { category: 'real-estate' }, 'cli');
+  expect(feed.ok).toBe(true);
+  const items = (feed as any).data;
+  expect(Array.isArray(items)).toBe(true);
+  expect(items.length).toBe(2);
+  for (const it of items) {
+    expect(it.categories?.[0]?.category ?? (it.extra as any)?.enrich?.categorize?.category).toBe('real-estate');
+  }
+
+  await store.close();
 });

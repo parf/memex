@@ -875,6 +875,26 @@ export class Items {
     return Number(r.rows[0]?.n ?? 0);
   }
 
+  /** M48: count items with by:'source' in their categorize (for removal dry-run). */
+  async countSourceCatMarked(source: string): Promise<number> {
+    const r = await this.db.query<{ n: number }>(
+      `select count(*)::int n from items where source=$1 and archived_at is null
+       and (extra #>> '{enrich,categorize,by}') = 'source'
+       and coalesce((extra #>> '{enrich,categorize,by_person}'), '') = ''`, [source]);
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  /** M48: fetch a batch of source-marked items (by:'source', no person's pick) for removal, keyset-paged. */
+  async sourceCatMarkedBatch(source: string, afterId: number, limit: number): Promise<{ id: number; extra: any }[]> {
+    const r = await this.db.query<{ id: number; extra: any }>(
+      `select id, extra from items where source=$1 and archived_at is null
+       and (extra #>> '{enrich,categorize,by}') = 'source'
+       and coalesce((extra #>> '{enrich,categorize,by_person}'), '') = ''
+       and id > $3
+       order by id limit $2`, [source, limit, afterId]);
+    return r.rows;
+  }
+
   /** M48: fetch a batch of source-category-eligible items (not archived, no person's pick), keyset-paged by id. */
   async sourceCatBatch(source: string, afterId: number, limit: number): Promise<{ id: number; extra: any }[]> {
     const r = await this.db.query<{ id: number; extra: any }>(

@@ -34,7 +34,9 @@ export const ELIGIBLE_SQL = `i.trust = 'trusted' and not i.held and i.archived_a
   and i.route is distinct from 'ignore'
   and i.noindex is null
   and not exists (${TRIAGE_DUE})
-  and not ${PERSON_SQL}`;
+  and not ${PERSON_SQL}
+  and not (jsonb_array_length(coalesce(s.settings->'categories', '[]'::jsonb)) > 0
+           and coalesce(s.settings->>'category_mode', 'fixed') = 'fixed')`;
 
 /** Job states of a run that are not finished (waiting = for the daily limit). */
 const OPEN = `('held','ready','running','waiting')`;
@@ -81,6 +83,8 @@ export class Categories {
          when (i.extra ? 'link') and coalesce(i.extra #>> '{link,state}', '') <> 'fetched' then 'link page not fetched'
          when exists (${TRIAGE_DUE}) then 'its own triage is about to run'
          when ${PERSON_SQL} then 'a person chose its category'
+         when jsonb_array_length(coalesce(s.settings->'categories', '[]'::jsonb)) > 0
+              and coalesce(s.settings->>'category_mode', 'fixed') = 'fixed' then 'source has fixed categories'
          else null end r, count(*)::int n
        from items i left join sources s on s.name = i.source
        where i.archived_at is null and ${scopeWhere(scope, params)}

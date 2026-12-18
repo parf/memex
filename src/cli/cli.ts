@@ -150,11 +150,10 @@ export function cliRequest(argv: string[]): CliRequest {
     }
     if (typeof flags['category-rule'] === 'string') {
       const eq = flags['category-rule'].indexOf('=');
-      if (eq < 1) throw new Error('--category-rule needs prefix=cat[,cat]');
+      if (eq < 1) throw new Error('--category-rule needs prefix=cat[,cat] or prefix= to remove');
       const prefix = flags['category-rule'].slice(0, eq);
       const cats = flags['category-rule'].slice(eq + 1).split(',').map((s: string) => s.trim()).filter(Boolean);
-      if (!cats.length) throw new Error('--category-rule needs at least one category');
-      a.category_rules = { ...(a.category_rules ?? {}), [prefix]: cats };
+      a.category_rules = { ...(a.category_rules ?? {}), [prefix]: cats.length ? cats : [] };
     }
     if (typeof flags.yes === 'boolean' && flags.yes) a.yes = true;
     // the add-a-source flow asks both questions explicitly (H34)

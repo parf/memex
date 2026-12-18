@@ -728,9 +728,21 @@ export class Api {
         const yaml = str(a, 'yaml')!;
         const parsed = parseCategoriesYaml(yaml);
         if (!parsed.ok) throw new Bad('bad-request', parsed.error);
+        // M48: refuse removal if a source names the category
+        const current = await loadCategories(store);
+        const removed = Object.keys(current).filter(k => !(k in parsed.categories));
+        if (removed.length) {
+          const sources = await store.sources.list();
+          for (const src of sources) {
+            const s = src.settings as Record<string, unknown> | null;
+            if (!s) continue;
+            const srcCats = new Set([...(Array.isArray(s.categories) ? s.categories as string[] : []),
+              ...Object.values((s.category_rules ?? {}) as Record<string, string[]>).flat()]);
+            const blocked = removed.filter(c => srcCats.has(c));
+            if (blocked.length) throw new Bad('bad-request', `cannot remove ${blocked.join(', ')}: used by source "${src.name}". Rename or change the source first.`);
+          }
+        }
         const preview = await previewCategoryImpact(store, p, parsed.categories);
-        // M30: the settings and the lists change together: no item keeps a category that no longer exists
-        // (hidden and archived items too), and a failure leaves both as they were
         await store.tx(async tx => {
           await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(parsed.categories), tx);
           await store.items.keepOnlyCategories(Object.keys(parsed.categories), tx);
@@ -1120,9 +1132,12 @@ export class Api {
           }
           if (catMode !== undefined && merged.categories) merged.category_mode = catMode;
           if (catRules !== undefined && merged.categories) {
-            const allRuleCats = Object.values(catRules).flat();
-            await this.ensureCategories(store, allRuleCats);
-            merged.category_rules = { ...((merged.category_rules ?? {}) as Record<string, string[]>), ...catRules };
+            const allRuleCats = Object.values(catRules).flat().filter(Boolean);
+            if (allRuleCats.length) await this.ensureCategories(store, allRuleCats);
+            const cur = { ...((merged.category_rules ?? {}) as Record<string, string[]>), ...catRules };
+            for (const [k, v] of Object.entries(cur)) { if (!v.length) delete cur[k]; }
+            merged.category_rules = Object.keys(cur).length ? cur : undefined;
+            if (!merged.category_rules) delete merged.category_rules;
           }
           settingsChanged = true;
         }
@@ -1136,6 +1151,11 @@ export class Api {
         // apply source categories to stored items
         if (catInput?.length) {
           const result = await this.applySourceCategories(store, name, merged, bool(a, 'yes') ?? false);
+          return { ...(await store.sources.get(name))!, ...result };
+        }
+        // removal: strip by:'source' entries from items
+        if (catInput !== undefined && !catInput.length) {
+          const result = await this.removeSourceCategories(store, name, bool(a, 'yes') ?? false);
           return { ...(await store.sources.get(name))!, ...result };
         }
         return store.sources.get(name);
@@ -1627,6 +1647,29 @@ export class Api {
           list = mergeSourceAndModel(sc.categories, curList);
         }
         const val = { ...(cur ?? {}), category: list[0]?.category ?? null, list, by: 'source', at: new Date().toISOString() };
+        await store.items.setCategorizeUnlessPerson(row.id, val);
+      }
+      afterId = rows[rows.length - 1].id;
+      if (rows.length < BATCH) break;
+    }
+    return { items: total, applied: true };
+  }
+
+  /** M48: remove source categories from stored items. Strips by:'source' entries, leaving the model's. */
+  private async removeSourceCategories(store: Store, source: string, yes: boolean): Promise<{ items: number; applied: boolean }> {
+    const BATCH = 200;
+    const total = await store.items.countSourceCatMarked(source);
+    if (!yes) return { items: total, applied: false };
+    let afterId = 0;
+    for (;;) {
+      const rows = await store.items.sourceCatMarkedBatch(source, afterId, BATCH);
+      if (!rows.length) break;
+      for (const row of rows) {
+        const cur = row.extra?.enrich?.categorize;
+        if (!cur) continue;
+        const list = (Array.isArray(cur.list) ? cur.list : []).filter((e: any) => e.by !== 'source');
+        const val = { ...cur, category: list[0]?.category ?? null, list, at: new Date().toISOString() };
+        delete val.by;
         await store.items.setCategorizeUnlessPerson(row.id, val);
       }
       afterId = rows[rows.length - 1].id;

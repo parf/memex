@@ -216,5 +216,31 @@ export async function renameCategories(store: Store, from: string[], to: string,
     const category = list[0]?.category ?? (moved.has(c.category) ? to : c.category ?? null);
     return { ...c, category, list, scores };
   });
+  // M48: rewrite source settings that name the renamed categories
+  await rewriteSourceCategorySettings(store, from, to);
   return { categories: parsed.categories, items };
+}
+
+/** M48: rewrite renamed category ids in every source's settings.categories and category_rules. */
+async function rewriteSourceCategorySettings(store: Store, from: string[], to: string): Promise<void> {
+  const moved = new Set(from);
+  const sources = await store.sources.list();
+  for (const src of sources) {
+    const s = src.settings as Record<string, unknown> | null;
+    if (!s) continue;
+    let changed = false;
+    if (Array.isArray(s.categories)) {
+      const cats = (s.categories as string[]).map(c => moved.has(c) ? to : c);
+      const deduped = [...new Set(cats)];
+      if (JSON.stringify(deduped) !== JSON.stringify(s.categories)) { s.categories = deduped; changed = true; }
+    }
+    if (s.category_rules && typeof s.category_rules === 'object') {
+      for (const [prefix, cats] of Object.entries(s.category_rules as Record<string, string[]>)) {
+        if (!Array.isArray(cats)) continue;
+        const updated = [...new Set(cats.map(c => moved.has(c) ? to : c))];
+        if (JSON.stringify(updated) !== JSON.stringify(cats)) { (s.category_rules as Record<string, string[]>)[prefix] = updated; changed = true; }
+      }
+    }
+    if (changed) await store.sources.update(src.name, { settings: s });
+  }
 }
