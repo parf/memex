@@ -471,7 +471,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - Home: [Connectors.md](Connectors.md), [Enrichment.md](Enrichment.md)
   - Done when: after `mmx source set realty-doc --category real-estate` the category exists, all items of `realty-doc` are in it (count reported), a new file there arrives in it without a model category, a person's pick on one item is kept, the feed's "real-estate" filter shows them; smoke passes.
 
-  - Status (CTO, 2026-12-18): live (dev a4cdf66, reviewed). realty-doc is set to real-estate: 125 items applied. In review: rules-only settings on a source with no categories (W3), and `mmx categories describe <id> <text>` so the new category gets the description "Real estate, property and listings".
+  - Status (CTO, 2026-12-18): live (dev a4cdf66, reviewed). realty-doc is set to real-estate: 125 items applied. The follow-ups are live too (dev 9142ae3, reviewed): rules-only settings on a source with no categories, and `mmx categories describe <id> <text>` (for the description "Real estate, property and listings"). Items that arrived while a source had external models off are re-enriched with `mmx admin enrich-missing` (dev b54c7fc, e60fe78).
 - [ ] M49 The web page offers memex's actions to browser agents (WebMCP) <a id="M49"></a>
   parf, 2026-12-18: yes to the CEO's proposal after "do you know what web MCP is?". [№D72](DECISIONS.md#D72).
   - **What WebMCP is (checked 2026-12-18):** a W3C Community Group draft; a page registers tools with `document.modelContext.registerTool(tool, { signal })` (name, description, JSON Schema input, optional `outputSchema`, `annotations`, an `execute` callback run in the user's own session); a browser agent in the same tab calls them. Chrome and Edge run it as an origin trial (Chrome to 162, ending 2027-03-30), Firefox has an off-by-default prototype. The API changed often in 2026 (`navigator.modelContext`, `unregisterTool`, `provideContext` and the declarative form attributes are gone).
@@ -480,6 +480,8 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - **Open to check:** whether the origin trial or a Chrome flag works on `http://localhost:7377`; until it does, the tools are tested with Chrome's Model Context Tool Inspector or a polyfill.
   - Home: [Web.md](Web.md)
   - Done when: in a Chrome with WebMCP on, the memex tab lists the tools; an agent finds "orca" through `search`, saves a link, and a `research` call shows its estimate and runs only after confirmation; a page without WebMCP behaves as today; smoke passes.
+
+  - Status (CTO, 2026-12-18): built, reviewed, merged and live (dev eaf7dbc). Paid tools (ask, research, rewrite) start only after a click in the memex page; an agent can only poll their status. Still to check: a real Chrome with WebMCP on localhost.
 
 - [ ] M50 "Work with document": an AI panel on the item page <a id="M50"></a>
   parf, 2026-12-18: asked for a "work with document" button on the item page; settled №Q33 and №Q34 as proposed. [№D73](DECISIONS.md#D73). Brings [future web-1](future/Web.md#web-1) into the MVP.
