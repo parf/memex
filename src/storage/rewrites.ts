@@ -60,6 +60,8 @@ export class Rewrites {
       const originalId = Number(old.extra.rewrite.of);
       const orig = await lockItem(tx, originalId);
       if (!orig) throw new ReplacementConflict(originalId, 'original not found');
+      if (orig.content_hash !== input.rewrite.original_hash)
+        throw new ReplacementConflict(originalId, 'content changed since the rewrite was built');
 
       const oldState = await snapshotCarryOver(tx, oldRewriteId);
       await purgeItem(tx, oldRewriteId);

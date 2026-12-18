@@ -521,3 +521,175 @@ test('archived original is reachable by id via items.get for the owner', async (
   expect(got!.archived_at).not.toBeNull();
   await s.close();
 });
+
+test('swap carries over state and updates replaced_by', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-swap', 'text'));
+  const rw1 = await s.items.store(item('rw-swap-rw1', 'clean'));
+  await s.replacements.takePlace(orig.id, rw1.id, 'rewrite');
+  await s.items.setUserState('owner', rw1.id, { starred: true });
+  await s.votes.set('owner', rw1.id, 'up');
+
+  const rw2 = await s.items.store(item('rw-swap-rw2', 'clean v2'));
+  await s.replacements.swap(orig.id, rw1.id, rw2.id);
+
+  const origAfter = await s.items.internal(orig.id);
+  expect(origAfter!.extra.replaced_by).toBe(rw2.id);
+  expect(origAfter!.extra.replaced_kind).toBe('rewrite');
+
+  const state = await s.items.userState('owner', rw2.id);
+  expect(state.starred).toBe(true);
+  const tally = await s.votes.tally('owner', rw2.id);
+  expect(tally.up).toBeGreaterThanOrEqual(1);
+  await s.close();
+});
+
+test('swap refuses when replaced_by does not match oldNewId', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-swap-bad', 'text'));
+  const rw1 = await s.items.store(item('rw-swap-bad-rw1', 'clean'));
+  await s.replacements.takePlace(orig.id, rw1.id, 'rewrite');
+
+  const rw2 = await s.items.store(item('rw-swap-bad-rw2', 'clean v2'));
+  const wrongOld = await s.items.store(item('rw-swap-bad-wrong', 'wrong'));
+  await expect(s.replacements.swap(orig.id, wrongOld.id, rw2.id)).rejects.toThrow('replaced_by does not match');
+  await s.close();
+});
+
+test('replace refuses on hash mismatch', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-rpl-hash', 'text'));
+  const rw1Id = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-rpl-hash'),
+  });
+
+  await s.items.update(orig.id, {
+    contentHash: 'h-rw-rpl-hash-new', title: 'T rw-rpl-hash', body: 'new text',
+    original: { bytes: enc('new text'), truncated: false },
+  });
+
+  // try to replace with wrong hash (stale rewrite, but bad hash)
+  await expect(s.rewrites.replace(rw1Id, {
+    title: 'Clean v2', body: 'clean v2',
+    rewrite: rw(orig.id, 'wrong-hash'),
+  })).rejects.toThrow('content changed since the rewrite was built');
+  await s.close();
+});
+
+test('undo restores extra.enrich deep-equal', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-undo-deep', 'text'));
+  // set summarize FIRST, then category — setCategory uses jsonb_set so it doesn't clobber summarize
+  await s.items.mergeExtra(orig.id, { enrich: { summarize: { title: 'Sum', summary: 's', tags: ['money'], by_person: true } } });
+  await s.items.setCategory(orig.id, 'finance', {}, 'owner');
+  const origBefore = await s.items.internal(orig.id);
+  const enrichBefore = (origBefore!.extra as any).enrich;
+
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-undo-deep'),
+  });
+
+  await s.rewrites.undo(rwId);
+  const origAfter = await s.items.internal(orig.id);
+  const enrichAfter = (origAfter!.extra as any).enrich;
+  expect(enrichAfter.categorize.by_person).toBe(enrichBefore.categorize.by_person);
+  expect(enrichAfter.categorize.category).toBe(enrichBefore.categorize.category);
+  expect(enrichAfter.summarize.tags).toEqual(enrichBefore.summarize.tags);
+  expect(enrichAfter.summarize.by_person).toBe(true);
+  await s.close();
+});
+
+test('removeKey then same key arriving stays archived (replaced)', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-rearrive', 'text'));
+  await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-rearrive'),
+  });
+
+  // upstream removes the key
+  await s.items.removeKey('link', 'rw-rearrive');
+
+  // upstream sends the same key again — it's found by findKey, then update() fires
+  const found = await s.items.store(item('rw-rearrive', 'text'));
+  expect(found.id).toBe(orig.id);
+  expect(found.created).toBe(false);
+
+  // simulate connector update (same content hash → no change)
+  await s.items.update(orig.id, {
+    contentHash: 'h-rw-rearrive', title: 'T rw-rearrive', body: 'text',
+    original: { bytes: enc('text'), truncated: false },
+  });
+
+  // the original must still be archived
+  const after = await s.items.internal(orig.id);
+  expect(after!.archived_at).not.toBeNull();
+  expect(after!.extra.replaced_by).toBeDefined();
+  await s.close();
+});
+
+test('source removeWithCleanup preserves both items and materializes shares', async () => {
+  const s = await db.open();
+  await s.sources.ensure({
+    name: 'removable', connector: 'link', settings: {}, owner: 'owner',
+    visibility: 'private', external_models: false, accepts_research: false,
+    enrichers: null, priority: 0,
+  });
+  await s.access.upsertPrincipal({ name: 'grp-tok', user_name: 'grp-user', role: 'client', sees_private: false, may_research: false });
+  await s.groups.create('src-grp', 'Group for source test', 'owner');
+  await s.groups.addMember('src-grp', 'grp-tok', 'owner');
+  await s.groups.shareSource('removable', 'src-grp', 'owner');
+
+  const orig = await s.items.store(item('rw-src-rm', 'text', { source: 'removable' }));
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-src-rm'),
+  });
+
+  // remove the source
+  const result = await s.sources.removeWithCleanup('removable', 'owner');
+  expect(result.removed).toBe(true);
+
+  // both items survive
+  const origAfter = await s.items.internal(orig.id);
+  expect(origAfter).not.toBeNull();
+  const rwAfter = await s.items.internal(rwId);
+  expect(rwAfter).not.toBeNull();
+
+  // source_shares → item_shares materialized for both
+  const origShares = await s.db.query<any>(`select group_name from item_shares where item_id=$1`, [orig.id]);
+  expect(origShares.rows.length).toBeGreaterThanOrEqual(1);
+  const rwShares = await s.db.query<any>(`select group_name from item_shares where item_id=$1`, [rwId]);
+  expect(rwShares.rows.length).toBeGreaterThanOrEqual(1);
+
+  // external_models=false stamped on both
+  expect((origAfter!.extra as any)?.ingest?.external_models).toBe(false);
+  expect((rwAfter!.extra as any)?.ingest?.external_models).toBe(false);
+  await s.close();
+});
+
+test('external_models=false source: resummarize skips the rewrite', async () => {
+  const s = await db.open();
+  await s.sources.ensure({
+    name: 'noext', connector: 'link', settings: {}, owner: 'owner',
+    visibility: 'private', external_models: false, accepts_research: false,
+    enrichers: null, priority: 0,
+  });
+
+  const orig = await s.items.store(item('rw-noext', 'text', { source: 'noext' }));
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-noext'),
+  });
+
+  // set a summary so it's eligible for staleSummaries
+  await s.items.mergeExtra(rwId, { enrich: { summarize: { title: 'Old', summary: 's', tags: [], instruction: 'summarize@1' } } });
+
+  // staleSummaries checks s.external_models via join — with false it must return nothing
+  const eligible = await s.items.staleSummaries('summarize@2', { source: 'noext' });
+  const rwEligible = eligible.find(e => Number(e.id) === rwId);
+  expect(rwEligible).toBeUndefined();
+  await s.close();
+});

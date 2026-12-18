@@ -113,8 +113,12 @@ export async function undoTx(tx: Q, newId: number): Promise<number> {
 }
 
 export async function swapTx(tx: Q, originalId: number, oldNewId: number, newNewId: number): Promise<void> {
-  // Lock original
-  await tx.query(`select 1 from items where id=$1 for update`, [originalId]);
+  const orig = await tx.query<{ extra: any }>(
+    `select extra from items where id=$1 for update`, [originalId]);
+  if (!orig.rows.length) throw new ReplacementConflict(originalId, 'original not found');
+  const ex = orig.rows[0].extra;
+  if (Number(ex?.replaced_by) !== oldNewId)
+    throw new ReplacementConflict(originalId, 'replaced_by does not match oldNewId');
 
   await carryOver(tx, oldNewId, newNewId);
   await tx.query(
