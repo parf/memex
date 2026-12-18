@@ -616,3 +616,89 @@ test('M6: resume does not grant admin rights to drained chat messages; restart d
 
   await core2.close();
 });
+
+// ---- M40: chat replies ----
+
+function chatMsg(text: string, messageId = '100') {
+  return JSON.stringify({ chat: '999', user_name: 'parf', message_id: messageId, text });
+}
+
+test('M40: chat reply Saved in all mode, with link', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-owner', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('hello world', '200'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.method).toBe('post');
+  expect(body.channel).toBe('999');
+  expect(body.reply_to).toBe('200');
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).toContain('/item/');
+  await core.close();
+});
+
+test('M40: chat reply not sent in requests mode for non-research', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-group', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'requests' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('just a note', '301'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: chat reply Researching for a research request in requests mode', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-req', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'requests' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('research: green tea benefits', '401'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Researching: /);
+  expect(body.reply_to).toBe('401');
+  await core.close();
+});
+
+test('M40: chat reply off → no replies', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-off', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'off' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('note', '501'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: Slack reply uses thread_ts', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('sl-owner', 'chat', 'owner', { agent: '#slack@t', channel: 'C123', replies: 'all' });
+  const slackMsg = JSON.stringify({ channel: 'C123', ts: '1700000.001', user_name: 'parf', text: 'hello slack' });
+  await core.inbox('chat', msg('#slack@t', slackMsg, { topic: 'slack', tag: 'C123' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.thread_ts).toBe('1700000.001');
+  expect(body.channel).toBe('C123');
+  await core.close();
+});
+
+test('M40: receipt on memex-reply topic is swallowed by the main inbox', async () => {
+  const { core } = await start();
+  const r = await core.command(msg('#telegram/o@t', 'abc123 message 456', { topic: 'memex-reply' }));
+  expect(r).toBeNull();
+  await core.close();
+});
+
+test('M40: echo prevention — own reply text is not re-replied', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-echo', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('Saved: Some Item http://localhost:7377/item/42', '601'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
