@@ -212,7 +212,7 @@ export function assemble(answers: string[], keyPoints?: string | null): string {
 /** A short title for the rewrite: the original's, without page-chrome tails like " | Site" when the head stays clear. */
 export function rewriteTitle(original: string): string {
   const t = original.replace(/\s+/g, ' ').trim();
-  const head = t.split(/\s+[|·–—-]\s+/)[0];
+  const head = t.replace(/\s+[|·]\s+[^|·]*$/u, '');
   return (head.length >= 8 ? head : t).slice(0, 200) || 'Rewrite';
 }
 

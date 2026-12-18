@@ -68,6 +68,7 @@ type Target = Pick<InternalItem, 'id' | 'kind' | 'source' | 'title' | 'body' | '
 /** Why an item gets no rewrite (any caller): null when it may have one. Not the "who": see `eligible`. */
 export async function itemRefusal(store: Store, it: Target): Promise<string | null> {
   if (it.source === 'research' || it.kind === 'report') return 'research reports are not rewritten';
+  if ((it.extra as { replaced_kind?: unknown }).replaced_kind === 'report') return 'a research report took its place';
   if (!REWRITE_KINDS.includes(it.kind)) return `a ${it.kind} item is not rewritten (only ${REWRITE_KINDS.join(', ')})`;
   const g = mayCallModel(it);
   if (!g.ok) return g.reason;
@@ -80,8 +81,11 @@ export async function itemRefusal(store: Store, it: Target): Promise<string | nu
 }
 
 const rewriteOfExtra = (extra: Record<string, unknown>) => (extra as { rewrite?: Partial<RewriteMeta> }).rewrite;
+/** The original's link to its rewrite (B: extra.replaced_by with replaced_kind 'rewrite'; M39 uses 'report' for research). */
 const rewrittenBy = (extra: Record<string, unknown>) => {
-  const v = Number((extra as { rewritten_by?: unknown }).rewritten_by);
+  const x = extra as { replaced_by?: unknown; replaced_kind?: unknown };
+  if (x.replaced_kind !== 'rewrite') return null;
+  const v = Number(x.replaced_by);
   return Number.isSafeInteger(v) && v > 0 ? v : null;
 };
 
@@ -178,6 +182,7 @@ export async function go(store: Store, p: Principal, id: number, a: RewriteArgs,
   if (current && !current.stale) return { rewrite_id: current.id, state: 'done' };
   const refused = await itemRefusal(store, it);
   if (refused) throw new RewriteBad('bad-request', `no rewrite: ${refused}`);
+  if (!rewritesOf(store)) throw new RewriteBad('failed', 'rewrites are not stored on this version yet');   // never a paid call whose answer cannot be kept
   if (it.archived_at && !current) throw new RewriteBad('bad-request', 'no rewrite: archived: unarchive it first');
   const est = await estimate(store, p, it.id, o);
   const req: RewriteRequest = { length: o.length, lang: o.lang ?? est.lang, how: o.how, by: p.name, user: p.user, at: new Date().toISOString(), hash: it.content_hash, cost_usd: est.cost_usd };

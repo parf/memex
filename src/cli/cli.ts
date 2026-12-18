@@ -220,7 +220,7 @@ export function cliRequest(argv: string[]): CliRequest {
     a.set = Array.isArray(set) ? { name: basename(file).replace(/\.json$/i, ''), queries: set } : set;
     delete a.file;
     if (flags.go) a.go = true;
-  } else if (flags.go) throw new Error('--go is for golden items|search');
+  } else if (flags.go && cmd.op !== 'rewrite') throw new Error('--go is for golden items|search and rewrite');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
