@@ -54,6 +54,8 @@ on a shared server and let you choose who can see each item.
 
 ## Development status
 
+Pre-release: [v0.1.0-pre.1](https://github.com/parf/memex/releases). It runs from source ([SETUP.md](SETUP.md)); expect changes.
+
 AI assistants use MCP, a standard way to connect to tools. The Memex tools (`mmx_*`)
 let them add material, search it and retrieve results with sources.
 
