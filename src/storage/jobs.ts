@@ -126,8 +126,11 @@ export class Jobs {
     await this.db.query(`update jobs set state='dropped', error='the run reached its estimate', updated_at=now() where id=$1`, [id]);
   }
 
-  async counts(): Promise<Record<string, number>> {
-    const r = await this.db.query<{ state: string; n: number }>(`select state, count(*)::int n from jobs group by state`);
+  /** Jobs by state: all of them, or with `owner` only those of that user's own items (no side channel on others). */
+  async counts(owner?: string): Promise<Record<string, number>> {
+    const r = owner === undefined
+      ? await this.db.query<{ state: string; n: number }>(`select state, count(*)::int n from jobs group by state`)
+      : await this.db.query<{ state: string; n: number }>(`select j.state, count(*)::int n from jobs j join items i on i.id = j.item_id where i.owner = $1 group by j.state`, [owner]);
     const out: Record<string, number> = { ready: 0, running: 0, waiting: 0, failed: 0, done: 0 };
     for (const x of r.rows) out[x.state] = x.n;
     return out;

@@ -36,6 +36,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
   admin extract-pass [--yes]        count stored page documents to extract; --yes queues them
+  admin digest-backfill [--yes]     count summarized items with no digest vector and the cost; --yes queues them
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   settings [languages [<code>,<code>,...]]  view or set your language preferences (ISO 639-1)
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
@@ -66,7 +67,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang']);
+const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights']);
 const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -191,7 +192,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup']);
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
   } else if (flags.yes) throw new Error('--yes is for the admin passes');
@@ -233,7 +234,13 @@ export function cliRequest(argv: string[]): CliRequest {
     a.set = Array.isArray(set) ? { name: basename(file).replace(/\.json$/i, ''), queries: set } : set;
     delete a.file;
     if (flags.go) a.go = true;
+    // M44: score the search set at several digest weights (each query embedded once)
+    if (flags['digest-weights'] !== undefined) {
+      if (a.kind !== 'search' || typeof flags['digest-weights'] !== 'string') throw new Error('--digest-weights takes a list, e.g. 0,1,1.2,1.5, for golden search');
+      a.digest_weights = flags['digest-weights'];
+    }
   } else if (flags.go && cmd.op !== 'rewrite') throw new Error('--go is for golden items|search and rewrite');
+  else if (flags['digest-weights'] !== undefined) throw new Error('--digest-weights is for golden search');
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
@@ -300,7 +307,8 @@ function goldenScores(r: any): string {
   if (r.kind === 'search') {
     const verdict = s.pass === true ? 'pass' : s.pass === false ? 'fail' : r.state === 'complete' ? 'no verdict' : '';
     return `recall@10 ${s.recallAt10 ?? 'n/a'}, MRR ${s.mrr ?? 'n/a'} over ${s.queries ?? 0} queries (needs ≥ ${s.threshold?.recallAt10} and ≥ ${s.threshold?.mrr})${r.state === 'complete' && verdict ? `: ${verdict}` : ''}`
-      + (s.note ? `\n  ${s.note}` : '') + (r.misses?.length ? `\n  missed at positions ${r.misses.map((m: any) => `${m.position} (${m.found}/${m.of})`).join(', ')}` : '');
+      + (s.note ? `\n  ${s.note}` : '') + (r.misses?.length ? `\n  missed at positions ${r.misses.map((m: any) => `${m.position} (${m.found}/${m.of})`).join(', ')}` : '')
+      + (Array.isArray(s.sweep) ? `\n  digest weight sweep (as the owner${s.sweep[0]?.viewer ? '; another viewer' : ''}):\n${s.sweep.map((x: any) => `    ${String(x.digest_weight).padEnd(5)} recall@10 ${x.recallAt10 ?? 'n/a'}, MRR ${x.mrr ?? 'n/a'}${x.viewer ? `; viewer recall@10 ${x.viewer.recallAt10 ?? 'n/a'}, MRR ${x.viewer.mrr ?? 'n/a'}` : ''}${x.words_only ? ` (${x.words_only} on words only)` : ''}`).join('\n')}` : '');
   }
   const lines = [
     `route ${pct(s.route?.correct)} of ${s.route?.cases ?? 0} cases${s.route?.unclear ? ` (${s.route.unclear} misses were unclear: the threshold, not the model)` : ''} — ${s.route?.threshold ?? ''}`,
@@ -395,6 +403,10 @@ to apply: mmx admin noindex-pass --yes`;
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
     const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx pages repair go"' : ''}`;
+  }
+  if (op === 'digestbackfill') {
+    const head = `${data.items} summarized items lack digest vectors (${data.vectors ?? data.items} to make, ${data.model}): up to ~${Number(data.cost_usd).toFixed(4)} USD`;
+    return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin digest-backfill --yes"' : ''}`;
   }
   if (op === 'extractpass') {
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');

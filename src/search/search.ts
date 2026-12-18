@@ -15,8 +15,11 @@ export type WordsOnlyReason = 'daily budget used up' | 'the model call failed' |
 /** A query vector; `principal` names who searched, so its cost is shown per principal (D57). */
 export type EmbedQuery = (q: string, principal?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => Promise<QueryVector | null>;
 
-export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number }
-export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75 };
+/** `digestWeight` (M44): how much an item's digest counts beside its body; 0 reads the body alone, as before M44. */
+export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number }
+export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75, digestWeight: 0 };
+/** The weights with the configured digest weight. */
+export const weightsWith = (digestWeight = 0): SearchWeights => ({ ...DEFAULT_WEIGHTS, digestWeight: Math.max(0, digestWeight) });
 
 /**
  * Votes in the rank (M29): each net effective upvote (ups minus downs, a star counting as its
@@ -148,7 +151,7 @@ export async function searchWithReason(
     let reported: WordsOnlyReason | undefined;
     const qv = await embed(q, undefined, r => { reported = r; }).catch(() => null);
     if (qv) {
-      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit)).filter(v => v.distance <= w.maxVectorDistance);
+      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit, w.digestWeight ?? 0)).filter(v => v.distance <= w.maxVectorDistance);
     } else {
       wordsOnly = reported ?? 'the model call failed';
     }
@@ -246,10 +249,10 @@ export async function feed(store: Store, p: Principal, o: ListOptions & { order?
   return rows.map(r => toHit(r, summary(r), importance(r), [], states.get(r.id), tallies.get(r.id), sourceTitles, rJobs.get(r.id)));
 }
 
-export async function similar(store: Store, p: Principal, id: number, k = 10): Promise<Hit[]> {
+export async function similar(store: Store, p: Principal, id: number, k = 10, digestWeight = 0): Promise<Hit[]> {
   if (!(await store.items.get(p, id))) return [];
   const out: Hit[] = [];
-  for (const n of await store.vectors.similar(p, id, k)) {
+  for (const n of await store.vectors.similar(p, id, k, { digest: digestWeight > 0 })) {
     const r = await store.items.get(p, n.id);
     if (r) {
       const e = ex(r).enrich?.summarize;

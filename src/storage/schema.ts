@@ -463,6 +463,13 @@ create index if not exists chat_posts_at on chat_posts(at);`,
   primary key (run_id, n)
 );
 create index if not exists research_references_item on research_references(item_id) where item_id is not null;`,
+
+  // v21 (M44, D66; after M45's v19 and M42 part 2's v20): vector sets per item. 'body' chunks of title + body as before;
+  // 'digest', one vector of title, AI title, summary and tags (every viewer's search, related items); 'digest_owner', the
+  // same with the owner's accepted IDEA names (the owner's own search only: a private name never moves anyone else's).
+  `alter table chunks add column if not exists vset text not null default 'body' check (vset in ('body','digest','digest_owner'));
+alter table chunks drop constraint if exists chunks_item_id_model_ord_key;
+create unique index if not exists chunks_item_model_vset_ord on chunks(item_id, model, vset, ord);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

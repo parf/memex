@@ -54,8 +54,12 @@ export async function checkBackup(store: Store): Promise<{ ok: boolean; items: n
 
 export async function status(store: Store, budget: Budget, p: Principal) {
   const admin = p.role === 'admin';
-  const base = { items: await store.items.count(p, { includeArchived: false, includeJunk: true, includeNoindex: true }), jobs: await store.jobs.counts(), ...(await budget.state()) };
+  const base = { items: await store.items.count(p, { includeArchived: false, includeJunk: true, includeNoindex: true }), ...(await budget.state()) };
   if (!admin) return base;
+  // the job counts are a person's only (an admin, not a bus agent, as for IDEAs), of their own items: global counts
+  // move with everyone's activity, an IDEA accepted on a private item included (M36: no other role sees a trace)
+  const person = !p.name.startsWith('#');
+  const jobs = person ? await store.jobs.counts(p.user) : {};
   const [heldCounts, stuckCounts] = await Promise.all([store.sources.heldCounts(), store.sources.heldStuckCounts()]);
   const sources = await Promise.all((await store.sources.list()).map(async s => {
     const subErr = s.connector === 'mail' ? await getMailSubError(store, s.name) : null;
@@ -79,7 +83,8 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const estimates = await store.sources.estimates();
   const held_items = await store.items.heldCount();
   const suggestions = await store.items.suggestedResearchCount();
-  const parked_count = Number((base.jobs as any)?.failed ?? parked.length);
+  // the parked count is the whole queue's (the list is global too), whoever reads the counts above
+  const parked_count = Number((await store.jobs.counts()).failed ?? parked.length);
   let backup_error: { at: string; error: string } | null = null;
   const rawBkErr = await store.getMeta(BACKUP_ERROR_META_KEY);
   if (rawBkErr) {
@@ -89,7 +94,7 @@ export async function status(store: Store, budget: Budget, p: Principal) {
     } catch { backup_error = { at: '', error: rawBkErr }; }
   }
   return {
-    ...base, sources, parked, estimates, held_items,
+    ...base, ...(person ? { jobs } : {}), sources, parked, estimates, held_items,
     suggestions_count: suggestions,
     confirm_count: suggestions + estimates.length + parked_count + held_items,
     could_not_ingest_24h: failedIngest,

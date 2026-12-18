@@ -5,7 +5,7 @@
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
 import { filterSql } from './items.js';
-import { normIdeaName } from './ideas.js';
+import { normIdeaName, touchIdeaDigests } from './ideas.js';
 
 type Q = PGlite | Transaction;
 
@@ -435,6 +435,7 @@ export class IdeaRunsReview {
           [d.id, owner, by, d.meaning !== undefined, d.meaning ?? null, d.parent !== undefined, d.parent ?? null, d.verdict === 'join' ? d.into : null]);
         for (const [items, state] of [[d.accept, 'accepted'], [d.reject, 'rejected']] as const) if (items.length)
           await tx.query(`update idea_items set state=$3, decided_at=now(), decided_by=$4 where idea_id=$1 and item_id = any($2::bigint[]) and state='suggested'`, [d.id, items, state, by]);
+        await touchIdeaDigests(tx, [d.id, ...(d.verdict === 'join' && d.into ? [d.into] : [])]);   // M44: a final IDEA names its documents now
       }
     });
   }

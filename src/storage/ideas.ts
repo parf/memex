@@ -2,7 +2,7 @@
 // owner is the same as no row. Counts and documents go through the items filter (filterSql) of the caller.
 import type { PGlite, Transaction } from '@electric-sql/pglite';
 import type { Principal } from '../core/model.js';
-import { filterSql, type ListOptions } from './items.js';
+import { filterSql, queueDigest, type ListOptions } from './items.js';
 
 type Q = PGlite | Transaction;
 
@@ -36,6 +36,16 @@ const COLS = `id::int id, owner, name, meaning, state, origin, parent::int paren
  * decided rows (accepted, rejected) take part: a suggestion never hides or adds a document.
  * Returns a CTE body ending in `mem(h, item_id, via, via_kind)`: accepted documents only, one row per head and item.
  */
+/** M44: re-queue the digests of the documents accepted on these IDEAs and their family (joined, children, parents). */
+export async function touchIdeaDigests(q: Q, ids: number[]): Promise<number> {
+  if (!ids.length) return 0;
+  const r = await q.query<{ item_id: number }>(
+    `with recursive up(id) as (select unnest($1::bigint[]) union select i.parent from ideas i join up on i.id = up.id where i.parent is not null),
+       fam(id) as (select id from up union select i.id from ideas i join fam on i.merged_into = fam.id or i.parent = fam.id)
+     select distinct ii.item_id::int item_id from idea_items ii join fam on fam.id = ii.idea_id where ii.state = 'accepted'`, [ids]);
+  return queueDigest(q, r.rows.map(x => x.item_id));
+}
+
 function membershipCte(headsSql: string): string {
   return `recursive
   heads(h) as (${headsSql}),
@@ -105,6 +115,14 @@ export class Ideas {
     return r.rows[0]?.id ?? null;
   }
 
+  /**
+   * M44: an IDEA's name or place changed: the digests of the documents accepted on it and on its family (joined into
+   * it, its children, its parents) are made again. A digest whose text did not change is not embedded again.
+   */
+  async touchDigests(ids: number[], q: Q = this.db): Promise<number> {
+    return touchIdeaDigests(q, ids);
+  }
+
   async rename(owner: string, id: number, name: string, keepOld: boolean): Promise<void> {
     await this.tx(owner, [name], id, async tx => {
       const live = await this.liveOf(tx, id);
@@ -115,6 +133,7 @@ export class Ideas {
       if (old && keepOld && old === normIdeaName(name)) await tx.query(`delete from idea_names where idea_id=$1 and norm=$2`, [id, old]);
       await this.putName(tx, id, owner, name, true, live);
       await tx.query(`update ideas set name=$2 where id=$1`, [id, name]);
+      await this.touchDigests([id], tx);
     });
   }
 
@@ -138,7 +157,11 @@ export class Ideas {
   }
 
   async setParent(id: number, parent: number | null): Promise<void> {
-    await this.db.query(`update ideas set parent=$2 where id=$1`, [id, parent]);
+    await this.db.transaction(async tx => {
+      await this.touchDigests([id], tx);                 // under its old parents
+      await tx.query(`update ideas set parent=$2 where id=$1`, [id, parent]);
+      await this.touchDigests([id], tx);                 // and its new ones
+    });
   }
 
   /** The IDEAs joined into `id`, recursively (not `id` itself). */
@@ -155,15 +178,20 @@ export class Ideas {
   }
 
   async join(into: number, from: number): Promise<void> {
-    await this.db.query(`update ideas set merged_into=$1 where id=$2`, [into, from]);
+    await this.db.transaction(async tx => {
+      await tx.query(`update ideas set merged_into=$1 where id=$2`, [into, from]);
+      await this.touchDigests([into], tx);               // `from` and its documents are part of `into` now
+    });
   }
 
   /** Undo a join; the names of `from` and of the IDEAs joined into it are checked again. Throws IdeaNameTaken. */
   async unjoin(owner: string, from: number): Promise<void> {
     await this.tx(owner, [], from, async tx => {
+      const was = (await tx.query<{ m: number | null }>(`select merged_into::int m from ideas where id=$1`, [from])).rows[0]?.m ?? null;
       await tx.query(`update ideas set merged_into=null where id=$1`, [from]);
       const members = [from, ...(await this.joinedInto(from, tx))];
       await this.relive(tx, owner, members);
+      await this.touchDigests([from, ...(was ? [was] : [])], tx);
     });
   }
 
@@ -174,6 +202,7 @@ export class Ideas {
       await tx.query(`update ideas set state=$2, decided_at=now(), decided_by=$3 where id=$1`, [id, archived ? 'archived' : 'final', by]);
       if (archived) await tx.query(`update idea_names set live=false where idea_id = any($1::bigint[])`, [members]);
       else await this.relive(tx, owner, members);
+      await this.touchDigests([id], tx);
     });
   }
 
@@ -238,6 +267,7 @@ export class Ideas {
       on conflict (idea_id, item_id) do ${decided ? `update set state=excluded.state, quote=coalesce(excluded.quote, idea_items.quote),
         decided_at=coalesce(excluded.decided_at, idea_items.decided_at), decided_by=coalesce(excluded.decided_by, idea_items.decided_by)` : 'nothing'}`,
       [o.idea, o.item, o.quote ?? null, o.state, o.origin, o.how, o.score ?? null, decided, o.by ?? null]);
+    if (decided) await queueDigest(this.db, [o.item]);   // M44: a suggestion waiting for review changes no digest
   }
 
   /**
@@ -257,6 +287,7 @@ export class Ideas {
           values($1,$2,$3,$4,'person',$5,$6,now(),$7)
           on conflict (idea_id, item_id) do update set state=excluded.state, decided_at=now(), decided_by=excluded.decided_by`,
           [p.idea, p.item, w.quote, state, w.how, w.score, by]);
+        await queueDigest(tx, [p.item]);                   // M44
         n++;
       }
       return n;
