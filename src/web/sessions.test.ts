@@ -66,6 +66,12 @@ test('a session survives a restart; the cookie and the session last a fixed 30 d
   await core.close();
 });
 
+const tokenSecret = (tok: string): string => {
+  const m = tok.match(/^(?:mmx|mx)_[0-9a-f]{8}_(.+)$/);
+  expect(m).toBeTruthy();
+  return m![1];
+};
+
 test('the file holds only hashes, is 0600, and is written atomically', async () => {
   const { core, file, start, issue, login } = await setup();
   const { token } = await issue('boss');
@@ -73,12 +79,25 @@ test('the file holds only hashes, is 0600, and is written atomically', async () 
   const raw = readFileSync(file, 'utf8');
   expect(raw).not.toContain(sid);
   expect(raw).not.toContain(token);
-  expect(raw).not.toContain(token.split('_')[2]);
+  expect(raw).not.toContain(tokenSecret(token));
   const d = JSON.parse(raw);
   expect(Object.keys(d.sessions)).toEqual([sha256(sid)]);
   expect(d.sessions[sha256(sid)]).toMatchObject({ hash: sha256(token), who: { name: 'boss', role: 'admin' } });
   expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(readdirSync(join(file, '..'))).toEqual(['web-sessions.json']);   // no temporary file left
+  await core.close();
+});
+
+test('a token whose base64url secret starts with "_" signs in cleanly and keeps only hashes on disk', async () => {
+  const { core, file, start, issue, login, signedIn } = await setup();
+  const { id } = await issue('underscore-boss');
+  const tok = `mmx_${id}__leading_underscore_secret_123456`;
+  await core.store.db.query(`update tokens set hash=$2 where id=$1`, [id, sha256(tok)]);
+  const { sid } = await login(start(), tok);
+  expect(await signedIn(start(), sid)).toBe(true);
+  const raw = readFileSync(file, 'utf8');
+  expect(raw).not.toContain(tok);
+  expect(raw).not.toContain(tokenSecret(tok));
   await core.close();
 });
 
