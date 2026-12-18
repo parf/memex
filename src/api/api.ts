@@ -7,7 +7,9 @@ import { proposals as ideaProposals, decide as decideIdeas } from '../core/idea-
 import { REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
-import { ROUTES, ROLES, type Role } from '../core/model.js';
+import { ROUTES, ROLES, isIndexable, type Role } from '../core/model.js';
+import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
+import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
 import type { ListOptions } from '../storage/items.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
@@ -22,7 +24,7 @@ import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
 import { validateLanguages } from '../core/languages.js';
-import { requestResearch, holdDeepResearch } from '../research/steps.js';
+import { requestResearch, holdDeepResearch, DECIDE_STEP } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
@@ -192,7 +194,8 @@ export class Api {
     try {
       const data = await this.run(p, op, args ?? {}, surface);
       const ideaRead = (op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? '')))
-        || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate');   // M38: an estimate is a read
+        || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate')   // M38: an estimate is a read
+        || (op === 'noindexpass' && args?.yes !== true);                      // M43: a dry run is a read
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -410,14 +413,53 @@ export class Api {
         const it = await this.item(p, a);
         const route = str(a, 'route')!;
         if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
+        const before = await store.items.internal(it.id);
         await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
+        // M43: junk or unclear decided as content comes into the index: its enrich waits behind an estimate
+        const now = await store.items.internal(it.id);
+        if (before && now && (before.route === 'ignore' || before.route === 'unclear') && (route === 'content' || route === 'research-suggested') && isIndexable(now)) {
+          return { id: it.id, route, ...(await this.holdEnrich(now, p)) };
+        }
         const extra = it.extra as Record<string, unknown>;
         const reportId = typeof extra?.replaced_by === 'number' ? extra.replaced_by : null;
         const hasRun = (await store.runs.ofItem(it.id)).length > 0;
         const note = route === 'research-suggested' && (reportId || hasRun)
           ? `route set; it already has ${reportId ? `a report (#${reportId})` : 'a research run'}; use "research again" to run it again`
           : undefined;
-        return { id: it.id, route, ...(note ? { note } : {}) };
+        return { id: it.id, route, ...(note ? { note } : {}), ...(now?.noindex ? { noindex: now.noindex } : {}) };
+      }
+      // ---- M43: out of the index and back, by the item's owner or an admin ----
+      case 'noindex': case 'index': {
+        const it = await this.item(p, a);
+        if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', `only its owner or an admin can ${op} an item`);
+        const cur = (await store.items.internal(it.id))!;
+        if (op === 'noindex') {
+          if (cur.noindex) return { id: it.id, noindex: cur.noindex, chunks_deleted: 0, note: 'not indexed already' };
+          const r = await store.items.setNoindex(it.id, 'manual', p.name);
+          return { id: it.id, noindex: 'manual', chunks_deleted: r?.chunks ?? 0 };
+        }
+        if (cur.noindex === 'request') {
+          // D68: the planner's reading is undone by a person; a request someone typed stays a request
+          const ex = cur.extra as { decided?: { as?: string }; noindex?: { by?: string } };
+          if (ex.decided?.as !== 'request' || ex.noindex?.by !== DECIDE_STEP) throw new Bad('bad-request', REQUEST_NOT_DOCUMENT);
+          const { stopped } = await store.items.undoDecidedRequest(it.id, p.name);
+          const now = (await store.items.internal(it.id))!;
+          return { id: it.id, noindex: null, was: 'decided request', run: stopped ? 'stopped' : 'kept', ...(await this.holdEnrich(now, p)) };
+        }
+        if (!cur.noindex && cur.route !== 'ignore') return { id: it.id, noindex: null, note: 'indexed already' };
+        // junk becomes content by this choice (a person's route sticks); a person's own flag simply goes
+        if (cur.route === 'ignore' || cur.route === 'unclear') await store.items.setRoute(it.id, 'content', { by: p.name }, true);
+        if (cur.noindex) await store.items.setNoindex(it.id, null, p.name);
+        const now = (await store.items.internal(it.id))!;
+        return { id: it.id, noindex: null, ...(await this.holdEnrich(now, p)) };
+      }
+      // M43, once: stored requests and junk out of the index; without yes the counts only (a dry run). Nothing paid.
+      case 'noindexpass': {
+        const apply = bool(a, 'yes') === true;
+        const counts = await store.items.noindexPass({ apply });
+        if (apply) this.d.log?.(`noindex-pass by ${p.name}: ${JSON.stringify(counts)}`);
+        const decideUsd = Number((counts.unclear * (ESTIMATE_USD.decide ?? 0.002)).toFixed(4));   // stored Unclear goes to decide
+        return { applied: apply, ...counts, decide_usd: decideUsd, ...(apply ? { decide_queued: counts.unclear } : { apply: 'mmx admin noindex-pass --yes' }) };
       }
       case 'category': {
         const it = await this.item(p, a);
@@ -876,6 +918,16 @@ export class Api {
     await requestResearch({ store: this.d.store }, it.id, how ?? 'topic', p.name);
     this.d.wake?.();
     return { research: 'queued', id: it.id };
+  }
+
+  /**
+   * M43: an item back in the index gets its enrich behind an estimate, confirmed at once when small and the caller
+   * is an admin (who may confirm estimates); a client's waits for the admin's "confirm estimate N yes".
+   */
+  private async holdEnrich(it: InternalItem, p: Principal) {
+    const left = (await this.d.budget.state()).left_usd;
+    const above = p.role === 'admin' ? this.d.recategorizeConfirmAboveUsd ?? 1 : -1;
+    return holdIndexEnrich(this.d.store, it, p.name, { leftUsd: left, confirmAboveUsd: above, wake: this.d.wake });
   }
 
   /** M42: a deep run asks first: its estimate and the words that confirm it. */

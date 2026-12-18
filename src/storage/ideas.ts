@@ -372,7 +372,7 @@ export class Ideas {
   /** Is the item visible to the caller (the feed's rule, archived and junk aside)? Its title and text when it is. */
   async visibleItem(p: Principal, id: number): Promise<{ id: number; title: string; body: string; kind: string; source_key: string; held: boolean } | null> {
     const params: unknown[] = [id];
-    const w = filterSql(p, { includeArchived: true, includeJunk: true }, params);
+    const w = filterSql(p, { includeArchived: true, includeJunk: true, includeNoindex: true }, params);   // a visibility check, as get()
     return (await this.db.query<any>(`select i.id::int id, i.title, i.body, i.kind, i.source_key, i.held from items i where i.id = $1 and ${w}`, params)).rows[0] ?? null;
   }
 

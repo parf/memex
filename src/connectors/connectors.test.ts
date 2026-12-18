@@ -59,7 +59,7 @@ describe('the connector contract, for every connector', () => {
       await cs.deliver(c.info.name, d1, OPTS);
       const b = await cs.deliver(c.info.name, d2, OPTS);
       expect(['unchanged', 'duplicate', 'updated']).toContain(b[b.length - 1].status);
-      expect(await s.items.count(admin, { includeArchived: true })).toBe(1);
+      expect(await s.items.count(admin, { includeArchived: true, includeNoindex: true })).toBe(1);   // M43: a chat request is not indexed, still one item
       // the defaults decide the paid work (H34): off for mail, chat and folder
       const jobs = (await s.jobs.ofItem(a[0].id!)).map(j => j.step);
       if (!c.info.defaults.externalModels) expect(jobs).not.toContain('triage');
@@ -252,8 +252,9 @@ test('chat: short messages of one author in a row are one item; a resend changes
   expect(r3.id).not.toBe(r1.id);
   const [r4] = await cs.deliver('chat', tg(4, 'hello', '@b'), O);
   expect(r4.id).not.toBe(r1.id);
-  // r3 (explicit marker) is archived; r1 (joined conversation) and r4 (small talk) are live
-  expect(await s.items.count(admin)).toBe(2);
+  // r3 (explicit marker) is archived; r1 (joined conversation) is live; M43: r4 "hello" is small talk, junk by the free check
+  expect(await s.items.get(admin, r4.id!)).toMatchObject({ route: 'ignore', noindex: 'junk' });
+  expect(await s.items.count(admin)).toBe(1);
   expect(await s.items.get(admin, r1.id!)).toMatchObject({ research_marker: false });
   expect(await s.items.get(admin, r4.id!)).toMatchObject({ research_marker: false });
   const [r5] = await cs.deliver('chat', tg(5, 'https://example.org/tool', '@c'), O);

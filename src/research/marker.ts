@@ -38,5 +38,10 @@ export function isShortRequest(text: string): boolean {
   if (/^<?https?:\/\/\S+>?$/i.test(t)) return true;
   const words = t.split(/\s+/);
   if (words.length > 6 || t.length > 80 || !/\p{L}/u.test(t)) return false;
-  return !SMALL_TALK.test(t.replace(/[!.…,)(\s]+$/u, '').replace(/^[!.…,(\s]+/u, ''));
+  return !isSmallTalk(t);
+}
+
+/** M43: small talk alone ("ok", "спасибо", "+"), its punctuation aside: junk at ingest, never a request. */
+export function isSmallTalk(text: string): boolean {
+  return SMALL_TALK.test(text.trim().replace(/[!.…,)(\s]+$/u, '').replace(/^[!.…,(\s]+/u, ''));
 }

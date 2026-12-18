@@ -4,7 +4,7 @@
 import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH_DECIDE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { loadCategories } from '../core/categories.js';
 import { cut, checkChoice, mayCallModel } from '../models/guard.js';
 import { explicitLinks } from '../enrichment/text.js';
@@ -30,9 +30,26 @@ export interface ResearchSettings {
   extractMinParagraphRatio?: number;
   unclearBelow?: number;   // a label less sure than this goes to Unclear (default 0.6)
   labels?: { route: Record<string, string>; category: Record<string, string> };
+  /** M43, D68: today's remaining budget; a request the planner found waits behind an estimate when the day is short */
+  leftUsd?: () => Promise<number>;
+}
+
+/** M43, D68: the planner's answer about an item triage could not place, checked by code; null when broken. */
+export function checkDecide(text: unknown): { as: 'document' | 'request' | 'junk'; why: string } | null {
+  if (typeof text !== 'string') return null;
+  const m = text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '').match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    const j = JSON.parse(m[0]);
+    if (!['document', 'request', 'junk'].includes(j?.as)) return null;
+    return { as: j.as, why: typeof j.why === 'string' ? j.why.slice(0, 300) : '' };
+  } catch { return null; }
 }
 
 type Extra = Record<string, any>;
+
+/** M43, D68: the step that decides what triage could not place (on the research executor). */
+export const DECIDE_STEP = 'decide';
 
 /** What triage sends for one item: the same text, cut, model, instruction and labels everywhere (the golden set too, H49). */
 export function triagePayload(item: { kind: string; author?: string | null; title: string; body: string }, s: Pick<ResearchSettings, 'maxModelChars' | 'triageModel' | 'labels'>,
@@ -64,7 +81,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
   const labels = s.labels ?? DEFAULT_LABELS;
 
   const triage: StepSpec = {
-    name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180,
+    name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180, indexes: true,
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
       if (ctx.item.research_marker) return { skip: 'research-marked item is never triaged' };
@@ -86,7 +103,10 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const categoryOnly = Boolean((ctx.item.extra as any)?.link);
       const { label, route, category, list, scores } = triageDecision(r, labels.route, s.labels?.category ?? await loadCategories(ctx.store), s.unclearBelow ?? 0.6);
       const made = { model: r.model, instruction: instrId(TRIAGE), input_hash: ctx.item.content_hash };
-      if (!categoryOnly) await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
+      // M43, D68: not sure what it is: the research planner decides with the whole text (triage never routes unclear)
+      const unsure = route === 'unclear';
+      if (!categoryOnly && !unsure) await ctx.store.items.setRoute(ctx.item.id, route, { label, scores: r.scores?.route ?? null, ...made });
+      if (!categoryOnly && unsure) await ctx.store.items.mergeExtra(ctx.item.id, { route: { label, scores: r.scores?.route ?? null, ...made, unsure: true, by_person: false } });
       const extra = ctx.item.extra as Extra;
       const cur = extra.enrich?.categorize;
       if (!cur?.by_person) {
@@ -96,15 +116,85 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         await ctx.store.items.inheritCategories(ctx.item.id);
       }
       if (categoryOnly) return;
+      if (unsure) { await ctx.store.jobs.add(ctx.item.id, DECIDE_STEP); return; }
       // a label alone never starts research (H25): it leaves a suggestion for the owner
       if (route === 'research-suggested' && !extra.research) {
         await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'pre-classification suggests research' } });
       }
+      // M43: junk is out of the index (setRoute flags it)
       if (route !== 'ignore') await ctx.store.jobs.add(ctx.item.id, 'enrich');
     },
   };
 
   const depths = s.depths ?? DEFAULT_DEPTHS;
+
+  /** M43, D68: an unsure item becomes a document (content, enriched), a request (flag + a standard run) or junk. */
+  // the route keeps triage's label and scores beside why it was decided
+  const decidedRoute = (ctx: StepContext, reason: string) => ({ ...((ctx.item.extra as Extra).route ?? {}), reason, by: DECIDE_STEP });
+  const toContent = async (ctx: StepContext, reason: string, enrich: boolean) => {
+    await ctx.store.items.setRoute(ctx.item.id, 'content', decidedRoute(ctx, reason));
+    if (enrich) await ctx.store.jobs.add(ctx.item.id, 'enrich');
+  };
+  const decide: StepSpec = {
+    name: DECIDE_STEP, paid: true, executor: s.researchExecutor, leaseSec: 180, indexes: true,
+    async build(ctx) {
+      if (ctx.item.route) return { skip: `routed already (${ctx.item.route})` };   // a person decided meanwhile
+      // it sends the item's text: the live source switch too, as triage and enrich check it (never sent: content)
+      const src = await ctx.store.sources.get(ctx.item.source);
+      if (src && !src.external_models) {
+        const reason = 'external models are off for its source';
+        await toContent(ctx, reason, false);
+        return { skip: reason };
+      }
+      const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, s.maxModelChars);
+      return { text: c.text, cut: c.cut, kind: ctx.item.kind, model: depths.standard.planModel, instruction: RESEARCH_DECIDE };
+    },
+    // held, untrusted or models off: never sent, the item is a document found by its words
+    async refused(ctx, reason) { if (!ctx.item.route) await toContent(ctx, reason, false); },
+    // failed for good (no retry loop beyond the worker's attempts): a document
+    async parked(ctx, error) { if (!ctx.item.route) await toContent(ctx, `the decide call failed: ${error.slice(0, 120)}`, true); },
+    finalError: () => true,
+    async apply(ctx, r) {
+      if (r?.skipped) return;
+      const cur = await ctx.store.items.internal(ctx.item.id);
+      if (!cur || cur.route) return { ignored: 'routed meanwhile' };
+      const d = checkDecide(r?.text);
+      const made = { model: r?.model ?? null, instruction: instrId(RESEARCH_DECIDE), at: new Date().toISOString() };
+      if (!d) {
+        await ctx.store.items.mergeExtra(ctx.item.id, { decided: { as: 'document', ...made, fallback: 'answer not understood' } });
+        await toContent(ctx, 'the decide answer was not understood', true);
+        return { as: 'document', fallback: true };
+      }
+      await ctx.store.items.mergeExtra(ctx.item.id, { decided: { as: d.as, why: d.why, ...made } });
+      if (d.as === 'document') { await toContent(ctx, 'decided: a document', true); return { as: d.as }; }
+      if (d.as === 'junk') { await ctx.store.items.setRoute(ctx.item.id, 'ignore', decidedRoute(ctx, 'decided: junk')); return { as: d.as }; }
+      // a request: researched only where research is allowed today, and only what can be a request (M39's pure
+      // request: a note, message or mail with no page); else a document with the usual suggestion
+      const src = await ctx.store.sources.get(cur.source);
+      const allowed = Boolean(src?.accepts_research) && Boolean(src?.external_models) && await ctx.store.access.userMayResearch(cur.owner)
+        && isPureRequest({ researchMarker: true, kind: cur.kind, url: cur.url, extra: cur.extra });
+      if (!allowed) {
+        await toContent(ctx, 'decided: a request, research not allowed here', true);
+        if (!(cur.extra as Extra).research) await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'the planner reads it as a research request' } });
+        return { as: d.as, research: 'suggested' };
+      }
+      await ctx.store.items.markRequest(ctx.item.id, DECIDE_STEP);
+      const left = s.leftUsd ? await s.leftUsd() : Infinity;
+      if (left < depths.standard.ceilingUsd) {
+        // the day is short: the run waits behind an estimate of its ceiling ("confirm estimate N yes")
+        const est = await ctx.store.sources.openEstimate(DEEP_ESTIMATE_SOURCE, `research of item ${ctx.item.id}`);
+        const fresh = (await ctx.store.sources.estimates('waiting')).find(e => e.id === est);
+        if (fresh && !fresh.items) await ctx.store.sources.addToEstimate(est, 1, 1, depths.standard.ceilingUsd);
+        await ctx.store.items.holdJobs([ctx.item.id], 'research', est, 1);
+        await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'waiting', how: 'decided', by: DECIDE_STEP, depth: 'standard', estimate: est,
+          reason: `research costs up to ${depths.standard.ceilingUsd.toFixed(2)} USD and today's budget is short; confirm estimate ${est} yes` } });
+        return { as: d.as, research: 'waiting', estimate: est };
+      }
+      await requestResearch(ctx, ctx.item.id, 'decided', DECIDE_STEP, 'standard');
+      return { as: d.as, research: 'queued' };
+    },
+  };
+
   const CEILING_SPENT = "the run's ceiling is spent";
   const research: StepSpec = {
     // the lease outlasts the deep run's time budget, so a long run is not swept and sent twice
@@ -212,7 +302,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     },
   };
 
-  return [triage, research];
+  return [triage, research, decide];
 }
 
 /** Start research on an item now (a confirmed suggestion, or "research this"): writes the job. */

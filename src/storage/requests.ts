@@ -61,13 +61,20 @@ export class Requests {
       await this.db.query(
         `update items set research_marker=false, extra = extra - 'short_request' - 'research', updated_at=now()
          where research_marker and archived_at is null and extra->'chat' ? 'joined'`);
+      // M43: a request is out of the index too (noindex=request) and keeps no vectors
       const r = await this.db.query<{ id: number }>(
         `update items set
            archived_at = coalesce(archived_at, now()),
+           noindex = coalesce(noindex, 'request'),
            extra = extra #- '{enrich,summarize}' #- '{enrich,categorize}',
            updated_at = now()
-         where id in (select id from items where ${PURE_REQUEST_SQL} and archived_at is null limit $1)
+         where id in (select id from items where ${PURE_REQUEST_SQL} and (archived_at is null or noindex is null) limit $1)
          returning id`, [batch]);
+      if (r.rows.length) {
+        const ids = r.rows.map(x => Number(x.id));
+        await this.db.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
+        await this.db.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
+      }
       total += r.rows.length;
       if (r.rows.length < batch) break;
     }

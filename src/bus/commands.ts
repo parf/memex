@@ -25,6 +25,8 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
   idea <name>, ideas,
   rewrite <id> [go|undo] (clean Markdown as a new item, the original archived; the owner or an admin; without go: the estimate),
+  noindex <id> (out of search, the feed and AI enrichment; its vectors go), index <id> (back in; its enrich waits behind an estimate),
+  admin noindex-pass [yes] (once: stored requests and junk out of the index; without yes the counts only),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -52,6 +54,14 @@ function agentCommand(parts: string[]): Command {
   }
   return { op: 'agent', args };
 }
+
+/** M43: how to research one word: "research <word>", or for a word that reads as a command, a note with the marker. */
+export function researchWordHint(w: string): string {
+  return RESEARCH_NOT_TOPICS.has(w.toLowerCase()) ? `add "research: ${w}"` : `r ${w}`;
+}
+
+/** M43: one word after "research" that reads as a command someone expected (item 479, "research list"), not a topic. */
+const RESEARCH_NOT_TOPICS = new Set(['list', 'ls', 'runs', 'status', 'show', 'help', 'stop', 'cancel', 'dismiss', 'retry', 'history', 'queue']);
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
@@ -82,9 +92,12 @@ export function parseCommand(body: string): Command {
       const deepWord = /^deep\s*:\s*/i.test(rest);
       const deep = deepWord || parts.includes('--deep');
       const ps = deepWord ? rest.replace(/^deep\s*:\s*/i, '').split(/\s+/).filter(Boolean) : parts.filter(p => p !== '--deep');
-      const r = ps.join(' ').trim();
+      let r = ps.join(' ').trim();
       const d = deep ? { deep: true } : {};
       if (!r) throw new Error('usage: research [--deep] <id|url|topic>');
+      // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
+      if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: ${researchWordHint(r)}`);
+      if (/^(["'«“]).+(["'»”])$/u.test(r)) r = r.slice(1, -1).trim();
       if (/^\d+$/.test(r)) return { op: 'research', args: { id: Number(r), ...d } };
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };
@@ -178,6 +191,10 @@ export function parseCommand(body: string): Command {
       if ((parts[0] !== 'items' && parts[0] !== 'search') || parts.length !== 2) throw new Error(usage);
       return { op: 'golden', args: { action: 'run', kind: parts[0], file: parts[1] } };
     }
+    case 'noindex': case 'index': {
+      if (parts.length !== 1 || !/^\d+$/.test(parts[0])) throw new Error(`usage: ${cmd} <id>`);
+      return { op: cmd, args: { id: Number(parts[0]) } };
+    }
     case 'rewrite': {
       // M38: estimate first; go runs it, undo brings the original back (length, lang and how: JSON or the mmx flags)
       const usage = 'usage: rewrite <id> [go|undo]';
@@ -196,7 +213,12 @@ export function parseCommand(body: string): Command {
       return { op: 'repairpages', args };
     }
     case 'admin': {
-      const usage = 'usage: admin extract-pass [--yes]';
+      // one-time passes, a dry run (the counts) unless yes: M43 noindex-pass, M46 extract-pass
+      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes]';
+      if (parts[0] === 'noindex-pass') {
+        if (parts.length > 2 || (parts[1] && !['yes', '--yes', '--dry-run', 'dry-run'].includes(parts[1]))) throw new Error(usage);
+        return { op: 'noindexpass', args: parts[1] === 'yes' || parts[1] === '--yes' ? { yes: true } : {} };
+      }
       if (parts[0] !== 'extract-pass') throw new Error(usage);
       const rest = parts.slice(1);
       if (rest.some(w => w !== '--yes' && w !== 'yes' && w !== 'go')) throw new Error(usage);

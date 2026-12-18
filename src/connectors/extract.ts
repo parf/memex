@@ -10,6 +10,7 @@ import { sha256 } from '../access/access.js';
 import type { StepSpec } from '../enrichment/worker.js';
 import { EXTRACT, id as instrId, type Instruction } from '../models/instructions.js';
 import { mayCallModel } from '../models/guard.js';
+import { isIndexable } from '../core/model.js';
 import type { Store } from '../storage/db.js';
 import { cleanMarkdown, htmlToMarkdown, markdownInHtml, pageText, tidy } from './pagetext.js';
 
@@ -598,7 +599,7 @@ export class ExtractRefused extends Error {
 /** Queue `enrich` after `extract` ends in any state, when the item is still eligible. */
 export async function queueEnrichAfterExtract(store: Store, itemId: number): Promise<void> {
   const it = await store.items.internal(itemId);
-  if (!it || it.archived_at || it.route === 'ignore') return;
+  if (!it || it.archived_at || it.route === 'ignore' || !isIndexable(it)) return;
   if (!mayCallModel(it).ok) return;
   const src = await store.sources.get(it.source);
   if (src && !src.external_models) return;
@@ -618,6 +619,7 @@ export function extractStep(o: ExtractStepOptions): StepSpec {
   return {
     name: 'extract',
     paid: true,
+    indexes: true,   // M43: a flagged item gets no paid extract
     executor: o.enrichExecutor,
     leaseSec: 300,
     finalError: e => e instanceof ExtractRefused,

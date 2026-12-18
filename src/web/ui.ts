@@ -304,7 +304,7 @@ export class WebUi {
         const back = v('back');
         return redirect(safeLocalBack(back, '/'));
       }
-      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive|unarchive|vote)$/);
+      const im = path.match(/^\/item\/(\d+)\/(mark|research|route|category|archive|unarchive|vote|noindex|index)$/);
       if (im) {
         const id = Number(im[1]);
         const op = im[2];
@@ -2593,7 +2593,7 @@ function itemView(
     form,
   });
   const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
-  const rwMenuHtml = itemMoreMenu(it.id, rwEst);
+  const rwMenuHtml = itemMoreMenu(it.id, rwEst, perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null);
   const rwFormHtml = rewriteCtx?.formOpen && rwEst?.eligible
     ? rewriteFormCard(it.id, rwEst, form, {
         length: rwMeta?.length,
@@ -2613,6 +2613,7 @@ function itemView(
     ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
     ${it.demoted ? '<span class="badge bg-warning-lt" title="Demoted" aria-label="Demoted">demoted</span>' : ''}
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
+    ${(it as { noindex?: string | null }).noindex ? '<span class="badge bg-secondary-lt" title="Not in search, the feed or AI enrichment">not indexed</span>' : ''}
   </div>
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}

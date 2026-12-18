@@ -432,6 +432,11 @@ alter table reservations add column if not exists run bigint;`,
   // v17: M38, per-user language settings. Up to 3 ISO 639-1 codes, ordered, first = preferred.
   `alter table principals add column if not exists languages text[] not null default '{}';
 alter table principals add constraint languages_max3 check (cardinality(languages) <= 3);`,
+
+  // v18: M43 (D65), only documents are indexed and enriched. NULL = indexable; a reason when not: a research
+  // request, junk (the free check or triage's ignore), or a person's choice. Every step and read checks it.
+  `alter table items add column if not exists noindex text check (noindex in ('request','junk','manual'));
+create index if not exists items_noindex on items(noindex) where noindex is not null;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
