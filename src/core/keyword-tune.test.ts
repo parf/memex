@@ -3,7 +3,7 @@
 import { test, expect, afterAll, afterEach } from 'bun:test';
 import { sharedStore } from '../test/db';
 import type { Store } from '../storage/db';
-import { OLD_KEYWORD, type KeywordWeights } from '../storage/items';
+import { OLD_KEYWORD, KW_OR_CANDIDATES, type KeywordWeights } from '../storage/items';
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -13,7 +13,7 @@ import { adminPrincipal, type SourcePolicy } from './model';
 import { ingest } from '../ingest/ingest';
 import { cliRequest, format as cliText, explainText } from '../cli/cli';
 import { searchWithReason, weightsWith, type EmbedQuery } from '../search/search';
-import { runExplain, sweepKeyword, keywordLabel } from './golden';
+import { runExplain, runSearch, sweepKeyword, keywordLabel, yieldTurn } from './golden';
 import { loadSettings } from './config';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -282,4 +282,53 @@ test('round 2 settings and sweep keys: exact, tail, strict, tie; labels', () => 
   for (const bad of ['1:0.4:0.1/exact=2', '1:0.4:0.1/tail', '1:0.4:0.1/tail=3']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
   const S = (c: object) => loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify(c) }).keywordWeights;
   expect(S({ search_keyword_exact: 'yes', search_keyword_tail: 0.25, search_keyword_or_strict: true, search_tie_vector: 'yes' })).toMatchObject({ exact: true, tail: 0.25, strict: true, tie: true });
+});
+
+// ---- round 2, the live stall ----
+
+async function crowd(s: Store, n: number) {
+  const words = 'система анализ данные проект статья и в на про search the and of model'.split(' ');
+  let seed = 3; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const text = (len: number) => { let t = ''; while (t.length < len) t += words[Math.floor(rnd() * words.length)] + ' '; return t; };
+  for (let i = 0; i < n; i++) await add(s, `crowd${i}`, text(40), text(4000));
+}
+
+test('bounded: snippets are made only for the rows returned (in batches), the query\'s tsqueries once, the OR candidates capped', async () => {
+  const s = await store();
+  await crowd(s, 60);
+  const seen: { sql: string; ids?: number }[] = [];
+  const q0 = s.db.query.bind(s.db);
+  (s.db as any).query = (sql: string, params?: unknown[]) => { seen.push({ sql, ids: Array.isArray(params?.[1]) ? (params![1] as unknown[]).length : undefined }); return q0(sql, params as any); };
+  try {
+    const rows = await s.items.searchText(admin, 'анализ данные проект Bedrock OpenRouter', { limit: 15 }, { ...FORMS, or: 0.25 });
+    expect(rows.length).toBe(15);
+    const heads = seen.filter(x => x.sql.includes('mmx_kwheadline(body') || x.sql.includes("ts_headline('simple', body"));
+    expect(heads.reduce((n, x) => n + (x.ids ?? 0), 0)).toBe(15);               // 15 rows, not every candidate
+    expect(heads.every(x => (x.ids ?? 0) <= 10)).toBe(true);
+    expect(seen.filter(x => /mmx_kwq\(\$1\)/.test(x.sql) && !x.sql.includes('::text q')).length).toBe(0);   // never per row
+    expect(seen.some(x => x.sql.includes(`limit ${KW_OR_CANDIDATES})`))).toBe(true);
+    seen.length = 0;
+    const bare = await s.items.searchText(admin, 'анализ данные', { limit: 50 }, FORMS, { snippets: false });
+    expect(bare.every(r => r.snippet === '')).toBe(true);
+    expect(seen.some(x => x.sql.includes('headline'))).toBe(false);
+  } finally { (s.db as any).query = q0; }
+  await s.close();
+});
+
+test('a golden run yields between queries: a concurrent timer (standing for chat, mail, the folders) is never held a second', async () => {
+  const s = await store();
+  await crowd(s, 80);
+  const set = { name: 'x', queries: Array.from({ length: 24 }, (_, i) => ({ q: ['анализ данные проект Bedrock', 'search model of the system', 'статья про данные Azure'][i % 3], expect: ['crowd1'] })) };
+  let maxGap = 0, last = performance.now(), ticks = 0;
+  const iv = setInterval(() => { const n = performance.now(); maxGap = Math.max(maxGap, n - last); last = n; ticks++; }, 5);
+  const t = performance.now();
+  try {
+    await runSearch(s, admin, set, null, undefined, { ...weightsWith(0), kwWeights: { ...FORMS, or: 0.25 } });
+  } finally { clearInterval(iv); }
+  maxGap = Math.max(maxGap, performance.now() - last);
+  expect(ticks).toBeGreaterThan(5);                                            // before: 0 ticks for the whole run
+  expect(maxGap).toBeLessThan(1000);
+  expect(yieldTurn).toBeDefined();
+  void t;
+  await s.close();
 });

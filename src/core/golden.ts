@@ -15,6 +15,8 @@ import { OLD_KEYWORD, keywordForms, type KeywordWeights } from '../storage/items
 /** №Q103: search passes at recall@10 ≥ 0.90 and MRR ≥ 0.75. Route and category have no agreed threshold yet. */
 export const SEARCH_THRESHOLDS = { recallAt10: 0.9, mrr: 0.75 };
 export const NO_THRESHOLD = 'no threshold agreed';
+/** M47 tune 2: a golden search run gives the event loop a turn between queries, so chat, mail and the folders keep being served. */
+export const yieldTurn = () => new Promise<void>(r => setTimeout(r, 0));
 /** Golden triage calls at a time: few, so normal triage jobs are not crowded out. */
 export const GOLDEN_PARALLEL = 2;
 export const MAX_CASES = 500;
@@ -165,6 +167,7 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     if (!g.expect.length) { unscored.push(i + 1); continue; }
     // the daily limit is checked before each query: past it a query would run on words only, so the run stops
     if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
+    await yieldTurn();
     ran++;
     let vector = false;
     const wrapped: EmbedQuery | null = embed ? async (q, who) => { const v = await embed(q, who); if (v) { vector = true; model = v.model; } return v; } : null;
@@ -272,14 +275,17 @@ export async function runExplain(store: Store, p: Principal, set: GoldenQuerySet
     if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
     ran++;
     const o = { limit: 10, ignoreVotes: true, explain: true };
+    await yieldTurn();
     const a = (await searchWithReason(store, p, g.q, o, cached, base)).hits;
+    await yieldTurn();
     const b = (await searchWithReason(store, p, g.q, o, cached, alt)).hits;
     const keyOf = async (id: number) => (await store.items.internal(id))!.source_key;
     const first = async (hits: typeof a) => { for (const [j, h] of hits.entries()) if (g.expect.includes(await keyOf(h.id))) return j; return -1; };
     const ia = await first(a), ib = await first(b);
     mrrOld += ia >= 0 ? 1 / (ia + 1) : 0;
     mrrNew += ib >= 0 ? 1 / (ib + 1) : 0;
-    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, kwOf(base))).length, (await store.items.searchText(p, g.q, { limit: 200 }, kwOf(alt))).length] as [number, number];
+    await yieldTurn();
+    const kwHits = [(await store.items.searchText(p, g.q, { limit: 200 }, kwOf(base), { snippets: false })).length, (await store.items.searchText(p, g.q, { limit: 200 }, kwOf(alt), { snippets: false })).length] as [number, number];
     const row: ExplainRow = { position: i + 1, old_rank: ia >= 0 ? ia + 1 : null, new_rank: ib >= 0 ? ib + 1 : null, kw_hits: kwHits };
     if (ia !== ib) {
       row.expected = { old: ia >= 0 ? a[ia].why ?? null : null, new: ib >= 0 ? b[ib].why ?? null : null };

@@ -18,7 +18,7 @@ import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
-import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, runExplain, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, runExplain, yieldTurn, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
@@ -963,6 +963,7 @@ export class Api {
           const r = await store.items.keywordRebuild(after, 200, true);
           if (r.last === null) break;
           after = r.last; done += r.done;
+          await yieldTurn();   // the other surfaces get a turn between batches
         }
         const ms = Date.now() - t0;
         this.d.log?.(`reindex by ${p.name}: ${done} items in ${ms} ms`);
