@@ -437,6 +437,18 @@ alter table principals add constraint languages_max3 check (cardinality(language
   // request, junk (the free check or triage's ignore), or a person's choice. Every step and read checks it.
   `alter table items add column if not exists noindex text check (noindex in ('request','junk','manual'));
 create index if not exists items_noindex on items(noindex) where noindex is not null;`,
+
+  // v19: M45, chat command replies → item mapping. Maps posted message ids back to items for reply commands.
+  `create table if not exists chat_posts(
+  network text not null,
+  chat text not null,
+  posted_id text not null,
+  item_id bigint references items(id) on delete cascade,
+  kind text not null default 'saved',
+  at timestamptz not null default now(),
+  primary key (network, chat, posted_id)
+);
+create index if not exists chat_posts_at on chat_posts(at);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
