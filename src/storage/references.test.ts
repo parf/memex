@@ -98,6 +98,56 @@ test('cascade: deleting a run removes its references', async () => {
   await s.close();
 });
 
+test('backfill extracts citations from report extra and deletes old reference pages', async () => {
+  const s = await db.open();
+  const req = await s.items.store(item('ref-req-bf', { researchMarker: true }));
+  const report = await s.items.store({
+    ...item('ref-rpt-bf', { kind: 'report' as any, source: 'research' }),
+    extra: { citations: [
+      { url: 'https://example.org/bf1', title: 'BF1', read_at: '2026-12-01T00:00:00Z', passages: ['p1', 'p2'] },
+      { url: 'https://example.org/bf2', title: 'BF2', read_at: null, passages: [] },
+    ] },
+  });
+  await s.db.query(
+    `insert into research_runs(item_id, started_by, how, subject, mode, state, report_item, created_at, finished_at)
+     values($1,'owner','auto','backfill','standard','done',$2,now(),now())`, [req.id, report.id]);
+  const runId = Number((await s.db.query<{ id: number }>(`select id from research_runs where item_id=$1`, [req.id])).rows[0].id);
+
+  // create an old reference page item (the kind M42 part 2 replaces)
+  await s.items.store({ ...item('ref-page-old', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/bf1' });
+
+  // dry run
+  const dry = await s.references.backfillDry();
+  expect(dry.runs).toBe(1);
+  expect(dry.refs).toBe(2);
+  expect(dry.pages).toBe(1);
+  expect(await s.references.ofRun(runId)).toHaveLength(0);
+
+  // real run
+  const result = await s.references.backfill();
+  expect(result.runs).toBe(1);
+  expect(result.refs).toBe(2);
+  expect(result.pages).toBe(1);
+
+  const refs = await s.references.ofRun(runId);
+  expect(refs).toHaveLength(2);
+  expect(refs[0].url).toBe('https://example.org/bf1');
+  expect(refs[0].passages).toEqual(['p1', 'p2']);
+  expect(refs[1].url).toBe('https://example.org/bf2');
+
+  // old page item is gone
+  const pages = (await s.db.query(`select id from items where kind='page' and source='research'`)).rows;
+  expect(pages).toHaveLength(0);
+
+  // idempotent: second run finds nothing
+  const result2 = await s.references.backfill();
+  expect(result2.runs).toBe(0);
+  expect(result2.refs).toBe(0);
+  expect(result2.pages).toBe(0);
+
+  await s.close();
+});
+
 test('item_id set null on item delete', async () => {
   const s = await db.open();
   const req = await s.items.store(item('ref-req-4', { researchMarker: true }));

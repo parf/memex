@@ -195,7 +195,8 @@ export class Api {
       const data = await this.run(p, op, args ?? {}, surface);
       const ideaRead = (op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? '')))
         || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate')   // M38: an estimate is a read
-        || (op === 'noindexpass' && args?.yes !== true);                      // M43: a dry run is a read
+        || (op === 'noindexpass' && args?.yes !== true)                       // M43: a dry run is a read
+        || (op === 'refcleanup' && args?.yes !== true);                      // M42: a dry run is a read
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -882,6 +883,16 @@ export class Api {
         for (const id of ids) await store.jobs.add(id, 'extract');
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
+      }
+      case 'refcleanup': {
+        // M42: one-time backfill of research_references from extra.citations, then delete old reference page items
+        if (!bool(a, 'yes')) {
+          const counts = await store.references.backfillDry();
+          return { ...counts, applied: false, apply: 'mmx admin ref-cleanup --yes' };
+        }
+        const counts = await store.references.backfill();
+        this.d.log?.(`ref-cleanup by ${p.name}: ${JSON.stringify(counts)}`);
+        return { ...counts, applied: true };
       }
       case 'renamecategory': {
         const raw = a.from;
