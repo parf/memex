@@ -54,15 +54,15 @@ test('same key twice: one item; same content under another key: a duplicate, no 
 
 test('an update adds an original; unchanged content starts nothing; a different sender is refused', async () => {
   const s = await db.open();
-  const a = await ingest(s, cand('f', 'version one', { author: 'p@x' }), note, opts);
+  const a = await ingest(s, cand('f', 'v1', { author: 'p@x' }), note, opts);
   const j = await s.jobs.lease(60); await s.jobs.finish(j!.id, {});
   const j2 = await s.jobs.lease(60); await s.jobs.finish(j2!.id, {});
   await s.items.setRoute(a.id!, 'content', {});
-  const u = await ingest(s, cand('f', 'version two', { author: 'p@x' }), note, opts);
+  const u = await ingest(s, cand('f', 'v2', { author: 'p@x' }), note, opts);
   expect(u.status).toBe('updated');
   expect((await s.items.originals(admin, a.id!)).length).toBe(2);
   expect((await s.jobs.counts()).ready).toBe(2); // free + enrich re-run
-  expect((await ingest(s, cand('f', 'version three', { author: 'other@y' }), note, opts)).status).toBe('refused');
+  expect((await ingest(s, cand('f', 'v3', { author: 'other@y' }), note, opts)).status).toBe('refused');
   await s.close();
 });
 

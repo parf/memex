@@ -113,7 +113,7 @@ test('triage at send time: a source switched off after arrival sends nothing and
 
 test('triage: a label outside the configured set is rejected, retried, then parked', async () => {
   const { s, t, w } = await setup();
-  await ingest(s, { kind: 'note', source: 'note', sourceKey: 'b', title: 'a note', text: 'a note to triage', original: enc('b') }, note, { maxOriginalBytes: 1e6 });
+  await ingest(s, { kind: 'note', source: 'note', sourceKey: 'b', title: 'x', text: 'x', original: enc('b') }, note, { maxOriginalBytes: 1e6 });
   await run(s, w, t, makeDoors({ route: 'banana' }).doors);
   expect((await s.jobs.parked()).map(j => j.step)).toEqual(['triage']);
   await s.close();

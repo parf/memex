@@ -11,7 +11,7 @@ import { Api } from '../api/api';
 import { adminPrincipal, isIndexable, type Principal, type SourcePolicy } from './model';
 import { ingest } from '../ingest/ingest';
 import { freeJunkReason } from '../ingest/junk';
-import { isCommandWord, parseCommand } from '../bus/commands';
+import { parseCommand } from '../bus/commands';
 import { cliRequest, format as cliText } from '../cli/cli';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
 import { enrichSteps } from '../enrichment/enrichers';
@@ -81,37 +81,32 @@ async function apiSetup() {
 
 // ---- the free check ----
 
-test('free check: one word, a command word, a typed command or memex\'s own echo is junk; whole text only', () => {
+test('free check: only small talk and memex\'s own echo are junk; a word or a short message is not', () => {
   const j = (text: string, o: Record<string, unknown> = {}) => freeJunkReason({ kind: 'note', title: text.split('\n')[0], text, ...o });
-  expect(j('list')).toBe('a single word');
-  expect(j('search')).toBe('a command word');
-  expect(j('recent 10')).toBe('a command');
-  expect(j('show 479')).toBe('a command');
-  expect(j('mmx search cats and dogs')).toBe('a command');
+  expect(j('ok')).toBe('small talk');
+  expect(j('спасибо!')).toBe('small talk');
+  expect(j('+')).toBe('small talk');
+  expect(freeJunkReason({ kind: 'message', title: 'Thanks', text: 'thanks.' })).toBe('small talk');
   expect(j('Saved: Stalwart notes https://memex.example/item/12')).toBe("memex's own reply");
   expect(j('Researching: widgets')).toBe("memex's own reply");
-  // not junk: real notes that start with a command word, a research request, a URL, a sentence without spaces, a mail
+  // not junk: a single word, a short message, a command word, a note, a research request, a URL, a mail
+  expect(j('list')).toBeNull();
+  expect(j('Orca')).toBeNull();
+  expect(j('search')).toBeNull();
   expect(j('add milk to list')).toBeNull();
-  expect(j('link between sleep and memory')).toBeNull();
   expect(j('research list', { researchMarker: true })).toBeNull();
-  expect(j('https://example.org/a')).toBeNull();
-  expect(j('see www.example.org now')).toBeNull();
-  expect(j('今日は会議があります')).toBeNull();
-  expect(freeJunkReason({ kind: 'mail', title: 'hi', text: 'hi' })).toBeNull();
-  expect(j('hi', { url: 'https://example.org' })).toBeNull();
-  // a title of its own with a one-word text is a document
-  expect(freeJunkReason({ kind: 'note', title: 'Shopping', text: 'milk' })).toBeNull();
-  // the words come from the parser the CLI uses, not a copy: its short words too
-  expect(isCommandWord('rewrite')).toBe(true);
-  expect(isCommandWord('show')).toBe(true);
-  expect(isCommandWord('noindex')).toBe(true);
-  expect(isCommandWord('milk')).toBe(false);
+  expect(j('ok https://example.org/a')).toBeNull();
+  expect(j('ok', { url: 'https://example.org' })).toBeNull();
+  expect(j('ok\nand then the meeting moved to friday')).toBeNull();
+  expect(freeJunkReason({ kind: 'mail', title: 'ok', text: 'ok' })).toBeNull();
+  // a title of its own with small-talk text is a document
+  expect(freeJunkReason({ kind: 'note', title: 'Shopping', text: 'ok' })).toBeNull();
 });
 
-test('done when: a new "list" note costs nothing, is in Junk and has no vectors', async () => {
+test('done when: a new small-talk note costs nothing, is in Junk and has no vectors; "list" is not junk', async () => {
   const s = await db.open();
   const t = new Loop(); const w = worker(s, t);
-  const r = await add(s, 'list', 'list');
+  const r = await add(s, 'okk', 'ok');
   expect(r.status).toBe('stored');
   expect(await stepsOf(s, r.id!)).toEqual(['free']);                       // no triage, no enrich
   await pass(s, w, t);
@@ -122,10 +117,12 @@ test('done when: a new "list" note costs nothing, is in Junk and has no vectors'
   expect((await s.items.folder(admin, 'junk')).map(x => x.id)).toEqual([r.id!]);
   expect(await chunkRows(s, r.id!)).toBe(0);
   expect((await s.items.list(admin)).map(x => x.id)).not.toContain(r.id!);
-  // "add milk to list" and "research list" stay as they are
-  const milk = await add(s, 'milk', 'add milk to list');
-  expect((await s.items.internal(milk.id!))!.noindex).toBeNull();
-  expect(await stepsOf(s, milk.id!)).toContain('triage');
+  // "list", "add milk to list" and "research list" stay as they are
+  for (const [k, text] of [['list', 'list'], ['milk', 'add milk to list']]) {
+    const x = await add(s, k, text);
+    expect((await s.items.internal(x.id!))!.noindex).toBeNull();
+    expect(await stepsOf(s, x.id!)).toContain('triage');
+  }
   const rq = await add(s, 'rl', 'research list', { researchMarker: true });
   expect((await s.items.internal(rq.id!))!.route).not.toBe('ignore');
   await s.close();

@@ -1,7 +1,7 @@
 // The memex command (Cli.md): a thin client of #memex over the bus with the caller's own bus identity.
 // It never opens the database. Words become the same commands the bus takes; options that text cannot
 // carry (settings, the external-models answer) are sent as a JSON command.
-import { parseCommand, CLI_ALIASES, type Command } from '../bus/commands.js';
+import { parseCommand, type Command } from '../bus/commands.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { formatHiddenLine } from '../search/search.js';
@@ -108,7 +108,9 @@ export function cliRequest(argv: string[]): CliRequest {
     cmd = { op: 'research', args: { url: pos[0], ...(pos.length > 1 ? { note: pos.slice(1).join(' ') } : {}) } };
   } else {
     const first = pos[0].toLowerCase();
-    if (CLI_ALIASES[first]) pos[0] = CLI_ALIASES[first];
+    if (first === 'show') pos[0] = 'get';
+    else if (first === 'r') pos[0] = 'research';
+    else if (first === 's') pos[0] = 'search';
     try {
       cmd = parseCommand(pos.join(' '));
     } catch (e) {

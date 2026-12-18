@@ -54,20 +54,6 @@ function agentCommand(parts: string[]): Command {
   return { op: 'agent', args };
 }
 
-/** The CLI's short words for commands (mmx show 12, mmx r <topic>, mmx s <words>). */
-export const CLI_ALIASES: Readonly<Record<string, string>> = { show: 'get', r: 'research', s: 'search' };
-
-/**
- * M43: is this word one of the commands (the CLI's, which are the bus's, plus its short words)? Asked of the
- * parser itself, so the list is never a copy: an unknown word is the parser's "unknown command".
- */
-export function isCommandWord(w: string): boolean {
-  const word = w.trim().toLowerCase();
-  if (!/^[a-z][a-z-]*$/.test(word)) return false;
-  try { parseCommand(CLI_ALIASES[word] ?? word); return true; }
-  catch (e) { return !(e as Error).message.startsWith('unknown command'); }
-}
-
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
   const text = body.trim();
