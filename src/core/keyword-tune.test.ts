@@ -3,7 +3,7 @@
 import { test, expect, afterAll, afterEach } from 'bun:test';
 import { sharedStore } from '../test/db';
 import type { Store } from '../storage/db';
-import { OLD_KEYWORD, type KeywordWeights } from '../storage/items';
+import { OLD_KEYWORD, KW_OR_CANDIDATES, type KeywordWeights } from '../storage/items';
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
 import { noteConnector } from '../connectors/note';
@@ -13,7 +13,7 @@ import { adminPrincipal, type SourcePolicy } from './model';
 import { ingest } from '../ingest/ingest';
 import { cliRequest, format as cliText, explainText } from '../cli/cli';
 import { searchWithReason, weightsWith, type EmbedQuery } from '../search/search';
-import { runExplain, sweepKeyword, keywordLabel } from './golden';
+import { runExplain, runSearch, sweepKeyword, keywordLabel, yieldTurn } from './golden';
 import { loadSettings } from './config';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -116,12 +116,14 @@ test('the OR fallback (off by default): a long query finds an item with most of 
   expect(hits.map(h => h.id)).toEqual([all, most]);                            // `few` has less than half
   expect(hits[1].share).toBe(0.6);
   expect(hits[0].share).toBeUndefined();
-  expect(await ids(s, q, { ...FORMS, or: 0.1 })).toEqual([all, most]);         // more than two words: at least two of them
+  const one = await add(s, 'o4', 'Ремонт', 'Стоимость ремонта.');                                     // 1 of 5
+  expect(await ids(s, q, { ...FORMS, or: 0.1 })).toEqual([all, most, one]);    // 0.1 of five words: one word does
+  expect(await ids(s, q, { ...FORMS, or: 0.25 })).toEqual([all, most]);        // 0.25: two of them
   expect(await ids(s, q, OLD_KEYWORD)).toEqual([all]);                         // the old half has no fallback
   expect((await ids(s, 'облачные', or)).sort()).toEqual([all, few].sort());    // one word: nothing to fall back to
   void few;
   // the setting and the sweep entry
-  expect(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ search_keyword_or: 0.5 }) }).keywordWeights).toEqual({ a: 0, b: 0, d: 0, or: 0.5, rrf: 1, ab: false });
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ search_keyword_or: 0.5 }) }).keywordWeights).toEqual({ a: 0, b: 0, d: 0, or: 0.5, rrf: 1, ab: false, exact: false, tail: 1, strict: false, tie: false });
   expect(sweepKeyword('1:0.4:0.1:0.5,1:0.4:0.1:0')).toEqual([{ ...FORMS, or: 0.5 }, FORMS]);
   expect(keywordLabel({ ...FORMS, or: 0.5 })).toBe('1:0.4:0.1/or=0.5');
   expect(() => sweepKeyword('1:0.4:0.1:2')).toThrow('kw_weights');
@@ -170,7 +172,7 @@ test('the keyword RRF share (rrf) and title-and-summary hits only (ab): each fli
   // ab: the wrong item's words are all in its body, none in its title or summary: its keyword hit adds nothing
   const ab = await top({ ...FORMS, ab: true });
   expect(ab.map(h => h.id).slice(0, 2)).toEqual([right, wrong]);
-  expect(ab[1].why).toMatchObject({ kw: { rank: 1, ab: false, counted: false }, rrf_kw: 0 });
+  expect(ab[1].why).toMatchObject({ kw: null, rrf_kw: 0, vec: { rank: 2 } });   // its body-only hit is no keyword hit
   // a hit in the summary still counts under ab
   await s.items.mergeExtra(wrong, { enrich: { summarize: { title: '', summary: 'Статьи про сбор грибов.', tags: [] } } });
   const ab2 = await top({ ...FORMS, ab: true });
@@ -191,6 +193,142 @@ test('the sweep syntax: named keys after a:b:d, labels only for keys off their d
   expect(sweepKeyword('1:0.4:0.1/or=0.5')).toEqual(sweepKeyword('1:0.4:0.1:0.5'));
   for (const bad of ['1:0.4:0.1/rrf=2', '1:0.4:0.1/x=1', '1:0.4:0.1/rrf', '1:0.4:0.1/ab=2', '1:0.4/ab', '/ab']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
   const S = (c: object) => loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify(c) }).keywordWeights;
-  expect(S({})).toEqual({ a: 0, b: 0, d: 0, or: 0, rrf: 1, ab: false });
+  expect(S({})).toEqual({ a: 0, b: 0, d: 0, or: 0, rrf: 1, ab: false, exact: false, tail: 1, strict: false, tie: false });
   expect(S({ search_keyword_rrf: 0.25, search_keyword_ab: 'yes' })).toMatchObject({ rrf: 0.25, ab: true });
+});
+
+// ---- round 2 ----
+
+test('why rrf=0.01 is not "old": it scales the exact-word hits too, so an item only the old keyword half found drops out of the top 10', async () => {
+  const s = await store();
+  const only = await add(s, 'k0', 'Inventory', 'The part number QX-77 is in the back room.');   // no vector chunk: keyword only
+  for (let i = 0; i < 12; i++) await add(s, `v${i}`, `Note ${i}`, `Unrelated text ${i}.`, [1, i * 0.01, 0]);
+  const embed: EmbedQuery = async () => ({ model: MODEL, vector: [1, 0, 0] });
+  const at = async (k: KeywordWeights) => (await searchWithReason(s, admin, 'QX-77', { ignoreVotes: true, limit: 10 }, embed, { ...weightsWith(0), kwWeights: k })).hits.map(h => h.id);
+  expect((await at(OLD_KEYWORD)).slice(0, 2)).toContain(only);                // old: kw 1 (1/61) ties the vector's 1
+  expect(await at({ ...FORMS, rrf: 0.01 })).not.toContain(only);               // ten vector hits outrank 0.01/61
+  expect(await at({ ...FORMS, exact: true, tail: 0 })).toEqual(await at(OLD_KEYWORD));   // exact first, full share: as old
+  await s.close();
+});
+
+test('the candidate pool: word forms can push the old exact-word hit out of the keyword list; exact first keeps it at the head', async () => {
+  const s = await store();
+  const exact = await add(s, 'p0', 'Hangar log', 'An old zeppelin was seen here.');               // the exact word, in the body (D)
+  for (let i = 0; i < 35; i++) await add(s, `p${i + 1}`, `Zeppelins ${i}`, `Notes ${i}.`);         // its form, in titles (A)
+  const kw = async (k: KeywordWeights) => (await searchWithReason(s, admin, 'zeppelin', { ignoreVotes: true, limit: 10 }, null, { ...weightsWith(0), kwWeights: k })).hits.map(h => h.id);
+  expect((await kw(OLD_KEYWORD))[0]).toBe(exact);
+  const forms = await s.items.searchText(admin, 'zeppelin', { limit: 30 }, FORMS);              // search's pool for 10 hits
+  expect(forms.map(r => r.id)).not.toContain(exact);                           // 35 title hits rank above it, the pool ends at 30
+  expect(await kw(FORMS)).not.toContain(exact);
+  expect((await kw({ ...FORMS, exact: true }))[0]).toBe(exact);
+  const ex = await s.items.searchText(admin, 'zeppelin', { limit: 30 }, { ...FORMS, exact: true });
+  expect(ex[0]).toMatchObject({ id: exact, exact: true });
+  expect(ex[1].exact).toBe(false);
+  await s.close();
+});
+
+test('exact first with tail 0 = the old ranking exactly; tail in between counts the word-form hits at its share', async () => {
+  const s = await store();
+  const { right, wrong, embed, set } = await droppingCase(s);
+  await add(s, 'z1', 'Zeppelin notes', 'The zeppelin and the zeppelins of old.', [0, 1, 0]);
+  await add(s, 'z2', 'Hangar', 'A zeppelin hangar, and cats.', [0.5, 0.5, 0]);
+  const run = async (q: string, k: KeywordWeights) => searchWithReason(s, admin, q, { ignoreVotes: true }, embed, { ...weightsWith(0), kwWeights: k });
+  for (const q of [set.queries[0].q, 'zeppelin', 'zeppelins hangar', 'cats']) {
+    const old = await run(q, OLD_KEYWORD), now = await run(q, { ...FORMS, exact: true, tail: 0 });
+    expect(now.hits.map(h => [h.id, h.score, h.snippet, h.via])).toEqual(old.hits.map(h => [h.id, h.score, h.snippet, h.via]));
+  }
+  // the wrong-AND-hit case: its word-form hit counts at the tail's share
+  const tailAt = async (t: number) => (await searchWithReason(s, admin, set.queries[0].q, { ignoreVotes: true, explain: true }, embed, { ...weightsWith(0), kwWeights: { ...FORMS, exact: true, tail: t } })).hits;
+  const w = await tailAt(0.25);
+  expect(w.find(h => h.id === wrong)!.why).toMatchObject({ kw: { rank: 1, exact: false }, rrf_kw: expect.closeTo(0.25 / 61, 8) });
+  expect(w[0].id).toBe(wrong);                                                 // 0.25/61 + 1/62 = 0.0202 > 1/61: in both lists still wins
+  expect((await tailAt(0.01))[0].id).toBe(right);                              // below 0.016 the vector's order stands
+  await s.close();
+});
+
+test('ties: by default the newer id; with tie, the item in both lists, then the vector\'s', async () => {
+  const s = await store();
+  const vecOnly = await add(s, 't1', 'Mushrooms', 'Подосиновики.', [1, 0, 0]);
+  const kwOnly = await add(s, 't2', 'Codes', 'Code QZ-1 here.');                // a newer id, keyword only
+  const embed: EmbedQuery = async () => ({ model: MODEL, vector: [1, 0, 0] });
+  const at = async (k: KeywordWeights) => (await searchWithReason(s, admin, 'QZ-1', { ignoreVotes: true }, embed, { ...weightsWith(0), kwWeights: k })).hits;
+  const def = await at(FORMS);
+  expect(def[0].score).toBe(def[1].score);                                     // 1/61 each: a tie
+  expect(def.map(h => h.id)).toEqual([kwOnly, vecOnly]);
+  expect((await at({ ...FORMS, tie: true })).map(h => h.id)).toEqual([vecOnly, kwOnly]);
+  await s.close();
+});
+
+test('the OR fallback, strict: only when no item has every word; its hits keep their places and count at their share of words (the ab/or bug)', async () => {
+  const s = await store();
+  const all = await add(s, 'o1', 'Notes', 'Сравнение стоимости облачных моделей Bedrock и OpenRouter.');
+  const most = await add(s, 'o2', 'Цены', 'Стоимость моделей в OpenRouter за месяц.', [1, 0, 0]);
+  const q = 'сравнение стоимости моделей Bedrock OpenRouter';
+  expect(await ids(s, q, { ...FORMS, or: 0.5, strict: true })).toEqual([all]);  // the AND query found one: no fallback
+  expect(await ids(s, q + ' Azure', { ...FORMS, or: 0.5, strict: true })).toEqual([all, most]);   // none has all six
+  // ab with or: the AND hit is body-only (uncounted); the OR hit must not move up into its place at full share
+  const embed: EmbedQuery = async () => ({ model: MODEL, vector: [1, 0, 0] });
+  await s.items.mergeExtra(most, { enrich: { summarize: { title: '', summary: 'Стоимость моделей OpenRouter.', tags: [] } } });
+  const h = (await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, embed, { ...weightsWith(0), kwWeights: { ...FORMS, or: 0.5, ab: true } })).hits;
+  const m = h.find(x => x.id === most)!;
+  expect(m.why).toMatchObject({ kw: { rank: 2, share: 0.6, ab: true, counted: true } });
+  expect(m.why!.rrf_kw).toBeCloseTo(0.6 / 62, 8);                             // its place (2) and its share (0.6)
+  await s.close();
+});
+
+test('round 2 settings and sweep keys: exact, tail, strict, tie; labels', () => {
+  expect(sweepKeyword('1:0.4:0.1/exact,1:0.4:0.1/exact/tail=0.25,1:0.4:0.1/or=0.25/strict,1:0.4:0.1/tie,0/tie,1:0.4:0.1/tail=0.5').map(keywordLabel))
+    .toEqual(['1:0.4:0.1/exact', '1:0.4:0.1/exact/tail=0.25', '1:0.4:0.1/or=0.25/strict', '1:0.4:0.1/tie', 'old/tie', '1:0.4:0.1']);
+  for (const bad of ['1:0.4:0.1/exact=2', '1:0.4:0.1/tail', '1:0.4:0.1/tail=3']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
+  const S = (c: object) => loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify(c) }).keywordWeights;
+  expect(S({ search_keyword_exact: 'yes', search_keyword_tail: 0.25, search_keyword_or_strict: true, search_tie_vector: 'yes' })).toMatchObject({ exact: true, tail: 0.25, strict: true, tie: true });
+});
+
+// ---- round 2, the live stall ----
+
+async function crowd(s: Store, n: number) {
+  const words = 'система анализ данные проект статья и в на про search the and of model'.split(' ');
+  let seed = 3; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const text = (len: number) => { let t = ''; while (t.length < len) t += words[Math.floor(rnd() * words.length)] + ' '; return t; };
+  for (let i = 0; i < n; i++) await add(s, `crowd${i}`, text(40), text(4000));
+}
+
+test('bounded: snippets are made only for the rows returned (in batches), the query\'s tsqueries once, the OR candidates capped', async () => {
+  const s = await store();
+  await crowd(s, 60);
+  const seen: { sql: string; ids?: number }[] = [];
+  const q0 = s.db.query.bind(s.db);
+  (s.db as any).query = (sql: string, params?: unknown[]) => { seen.push({ sql, ids: Array.isArray(params?.[1]) ? (params![1] as unknown[]).length : undefined }); return q0(sql, params as any); };
+  try {
+    const rows = await s.items.searchText(admin, 'анализ данные проект Bedrock OpenRouter', { limit: 15 }, { ...FORMS, or: 0.25 });
+    expect(rows.length).toBe(15);
+    const heads = seen.filter(x => x.sql.includes('mmx_kwheadline(body') || x.sql.includes("ts_headline('simple', body"));
+    expect(heads.reduce((n, x) => n + (x.ids ?? 0), 0)).toBe(15);               // 15 rows, not every candidate
+    expect(heads.every(x => (x.ids ?? 0) <= 10)).toBe(true);
+    expect(seen.filter(x => /mmx_kwq\(\$1\)/.test(x.sql) && !x.sql.includes('::text q')).length).toBe(0);   // never per row
+    expect(seen.some(x => x.sql.includes(`limit ${KW_OR_CANDIDATES})`))).toBe(true);
+    seen.length = 0;
+    const bare = await s.items.searchText(admin, 'анализ данные', { limit: 50 }, FORMS, { snippets: false });
+    expect(bare.every(r => r.snippet === '')).toBe(true);
+    expect(seen.some(x => x.sql.includes('headline'))).toBe(false);
+  } finally { (s.db as any).query = q0; }
+  await s.close();
+});
+
+test('a golden run yields between queries: a concurrent timer (standing for chat, mail, the folders) is never held a second', async () => {
+  const s = await store();
+  await crowd(s, 80);
+  const set = { name: 'x', queries: Array.from({ length: 24 }, (_, i) => ({ q: ['анализ данные проект Bedrock', 'search model of the system', 'статья про данные Azure'][i % 3], expect: ['crowd1'] })) };
+  let maxGap = 0, last = performance.now(), ticks = 0;
+  const iv = setInterval(() => { const n = performance.now(); maxGap = Math.max(maxGap, n - last); last = n; ticks++; }, 5);
+  const t = performance.now();
+  try {
+    await runSearch(s, admin, set, null, undefined, { ...weightsWith(0), kwWeights: { ...FORMS, or: 0.25 } });
+  } finally { clearInterval(iv); }
+  maxGap = Math.max(maxGap, performance.now() - last);
+  expect(ticks).toBeGreaterThan(5);                                            // before: 0 ticks for the whole run
+  expect(maxGap).toBeLessThan(1000);
+  expect(yieldTurn).toBeDefined();
+  void t;
+  await s.close();
 });

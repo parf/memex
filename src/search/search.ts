@@ -49,7 +49,7 @@ export function hnScore(createdAt: string, tally?: Pick<Tally, 'up' | 'down'>, n
 }
 
 /** M47 tune: why a hit ranks where it does (golden --explain): each half's rank and its RRF share, the stored signals. */
-export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number; ab?: boolean; counted?: boolean } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number }
+export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number; ab?: boolean; counted?: boolean; exact?: boolean } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number }
 export interface Hit {
   why?: HitWhy;
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; source_title?: string | null; created_at: string;
@@ -117,6 +117,9 @@ function toHit(
 
 /** Demoted hits after the others, then by score, then newest. */
 const byRank = (a: Hit, b: Hit) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.score - a.score || b.id - a.id;
+/** M47 tune 2: equal scores go to the item in both lists, then to the vector's, before the newer id. */
+const byRankTie = (a: Hit, b: Hit) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.score - a.score
+  || b.via.length - a.via.length || Number(b.via.includes('vector')) - Number(a.via.includes('vector')) || b.id - a.id;
 
 export interface HiddenCounts { downvoted: number; archived: number }
 export interface SearchOptions extends ListOptions {
@@ -168,12 +171,16 @@ export async function searchWithReason(
     }
   }
   const scores = new Map<number, { score: number; via: string[]; snippet: string; why: HitWhy }>();
-  let counted = 0;
+  // a hit's rank is its place in the whole keyword list (an uncounted ab hit keeps its place: none moves up into it);
+  // the tail (hits the exact words did not find) counts at its share; an OR-fallback hit at the share of words it has
+  const tail = Number.isFinite(kwW.tail) ? Math.min(Math.max(kwW.tail!, 0), 1) : 1;
   kw.forEach((r, i) => {
     const counts = !(kwW.ab && r.ab === false);
-    const rrf = counts ? kwShare / (w.rrfK + counted++ + 1) : 0;
+    const part = (r.exact === false ? tail : 1) * (r.share !== undefined ? r.share : 1);
+    const rrf = counts ? (kwShare * part) / (w.rrfK + i + 1) : 0;
+    if (rrf === 0 && (kwW.ab || part === 0)) return;   // it adds nothing: not a keyword hit at all (the vector half may still find it)
     scores.set(r.id, { score: rrf, via: ['keyword'], snippet: r.snippet,
-      why: { kw: { rank: i + 1, ts_rank: r.score, ...(r.share !== undefined ? { share: r.share } : {}), ...(r.ab !== undefined ? { ab: r.ab, counted: counts } : {}) }, vec: null, rrf_kw: rrf, rrf_vec: 0, signals: 0 } });
+      why: { kw: { rank: i + 1, ts_rank: r.score, ...(r.share !== undefined ? { share: r.share } : {}), ...(r.ab !== undefined ? { ab: r.ab, counted: counts } : {}), ...(r.exact !== undefined ? { exact: r.exact } : {}) }, vec: null, rrf_kw: rrf, rrf_vec: 0, signals: 0 } });
   });
   vec.forEach((v, i) => {
     const rrf = w.vector / (w.rrfK + i + 1);
@@ -221,7 +228,7 @@ export async function searchWithReason(
     const imp = (h: Hit) => hnScore(rows.get(h.id)!.created_at, tallies.get(h.id), nowMs);
     hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || imp(b) - imp(a) || b.id - a.id);
   } else {
-    hits.sort(byRank);
+    hits.sort(kwW.tie ? byRankTie : byRank);
   }
   return {
     hits: hits.slice(offset, offset + limit),
