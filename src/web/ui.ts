@@ -1437,7 +1437,7 @@ export class WebUi {
         const r = await call('ask', { question: args.question });
         if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : r.error === 'denied' ? 403 : 400, { ok: false, error: r.error, message: r.message });
         const d = r.data as Record<string, unknown>;
-        const tok = mintConfirmToken(sid, op, { question: args.question, action: 'go', rid: d.rid, readable: d.readable });
+        const tok = mintConfirmToken(sid, op, { action: 'go', pending_id: d.pending_id });
         return jsonResponse(200, { ok: true, state: 'estimate', confirm: tok, items_found: d.items_found, budget_left_usd: d.budget_left_usd });
       }
       const deep = !!args.deep;

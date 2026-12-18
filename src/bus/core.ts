@@ -2,6 +2,7 @@
 // JSON, through the API with the sender as principal), job results from the executors (answers on
 // topic job:<id>) and schedule firings from #bus. The connector inboxes (mail.in, folder.in, chat.in)
 // go through their sources. The core itself never calls #ai or #fetch: the executors do.
+import { randomBytes } from 'node:crypto';
 import type { Settings } from '../core/config.js';
 import { Store } from '../storage/db.js';
 import { Budget } from '../models/budget.js';
@@ -89,7 +90,7 @@ export class Core {
   private readonly dispatched = new Map<number, string>();
   private readonly eventlog: string;
   private readonly searchState = new Map<string, { query: string; offset: number }>();
-  private readonly pendingActions = new Map<string, { kind: string; itemId: number; expiresAt: number; askCtx?: { src: string; chat: ChatExtra; question: string; readable: { id: number; title: string; body: string }[]; p: Principal; rid: number } }>();
+  private readonly pendingActions = new Map<string, { kind: string; itemId: number; expiresAt: number; askCtx?: { src: string; chat: ChatExtra; p: Principal; pending_id: string } }>();
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
     this.limitUsd = s.dailyUsd;
@@ -363,6 +364,8 @@ export class Core {
     return this.api.call(p, r.op, r.args && typeof r.args === 'object' ? r.args : {}, surface);
   }
 
+  private pendingAsks = new Map<string, { principal: string; question: string; readable: { id: number; title: string; body: string }[]; rid: number; expiresAt: number }>();
+
   async askEstimate(p: Principal, question: string): Promise<ApiResult> {
     if (!question || typeof question !== 'string') return { ok: false, error: 'bad-request', message: 'question is required' };
     const rid = await this.budget.reserveCommand('chat-ask');
@@ -382,11 +385,21 @@ export class Core {
       await this.budget.settleCommand(rid, []);
       return { ok: false, error: 'not-found', message: 'no items found that can answer this question' };
     }
+    const pendingId = randomBytes(16).toString('hex');
+    this.pendingAsks.set(pendingId, { principal: p.name, question, readable, rid, expiresAt: Date.now() + 300_000 });
+    if (this.pendingAsks.size > 500) { const it = this.pendingAsks.keys().next(); if (!it.done) this.pendingAsks.delete(it.value); }
     const budget = await this.budget.state();
-    return { ok: true, data: { state: 'estimate', items_found: readable.length, budget_left_usd: budget.left_usd, rid, readable, question } };
+    return { ok: true, data: { state: 'estimate', items_found: readable.length, budget_left_usd: budget.left_usd, pending_id: pendingId } };
   }
 
-  async askGo(p: Principal, question: string, readable: { id: number; title: string; body: string }[], rid: number): Promise<ApiResult> {
+  async askGo(p: Principal, pendingId: string): Promise<ApiResult> {
+    const ask = this.pendingAsks.get(pendingId);
+    if (!ask || ask.principal !== p.name || Date.now() > ask.expiresAt) {
+      if (ask) this.pendingAsks.delete(pendingId);
+      return { ok: false, error: 'denied', message: 'invalid or expired ask token' };
+    }
+    this.pendingAsks.delete(pendingId);
+    const { question, readable, rid } = ask;
     const context = readable.map(r => `[${r.id}] ${r.title}\n${r.body}`).join('\n\n---\n\n');
     const instruction = {
       name: 'chat-ask', version: 1,
@@ -413,14 +426,13 @@ export class Core {
   }
 
   private async askRelay(p: Principal, args: Record<string, unknown>): Promise<ApiResult> {
+    if (args.action === 'go') {
+      const pendingId = typeof args.pending_id === 'string' ? args.pending_id : '';
+      if (!pendingId) return { ok: false, error: 'bad-request', message: 'pending_id is required for go' };
+      return this.askGo(p, pendingId);
+    }
     const question = typeof args.question === 'string' ? args.question.trim() : '';
     if (!question) return { ok: false, error: 'bad-request', message: 'question is required' };
-    if (args.action === 'go') {
-      const rid = typeof args.rid === 'number' ? args.rid : NaN;
-      const readable = Array.isArray(args.readable) ? args.readable as { id: number; title: string; body: string }[] : [];
-      if (!Number.isFinite(rid) || readable.length === 0) return { ok: false, error: 'bad-request', message: 'rid and readable are required for go' };
-      return this.askGo(p, question, readable, rid);
-    }
     return this.askEstimate(p, question);
   }
 
@@ -664,14 +676,14 @@ export class Core {
   private async chatAsk(src: string, chat: ChatExtra, question: string, p: Principal): Promise<void> {
     const r = await this.askEstimate(p, question);
     if (!r.ok) { await this.chatReply(src, chat, r.message === 'daily budget used up' ? 'Daily budget used up.' : 'No items found that can answer this question.'); return; }
-    const d = r.data as { items_found: number; budget_left_usd: number; rid: number; readable: { id: number; title: string; body: string }[]; question: string };
+    const d = r.data as { items_found: number; budget_left_usd: number; pending_id: string };
     const chatKey = `${chat.network}:${chat.id}`;
-    this.pendingActions.set(chatKey, { kind: 'ask', itemId: 0, expiresAt: Date.now() + 600_000, askCtx: { src, chat, question, readable: d.readable, p, rid: d.rid } });
+    this.pendingActions.set(chatKey, { kind: 'ask', itemId: 0, expiresAt: Date.now() + 600_000, askCtx: { src, chat, p, pending_id: d.pending_id } });
     await this.chatReply(src, chat, `Found ${d.items_found} item(s). Answering will use budget. Left: $${d.budget_left_usd.toFixed(2)}. Reply yes to confirm.`);
   }
 
-  private async chatAskConfirm(ctx: { src: string; chat: ChatExtra; question: string; readable: { id: number; title: string; body: string }[]; p: Principal; rid: number }): Promise<string> {
-    const r = await this.askGo(ctx.p, ctx.question, ctx.readable, ctx.rid);
+  private async chatAskConfirm(ctx: { src: string; chat: ChatExtra; p: Principal; pending_id: string }): Promise<string> {
+    const r = await this.askGo(ctx.p, ctx.pending_id);
     if (!r.ok) return `Could not answer: ${r.message}`;
     const d = r.data as { answer: string; sources: { id: number; title: string; url: string }[]; cost_usd: number };
     return askAnswerText(d.answer, d.sources.map(s => ({ id: s.id, title: s.title })), this.s.webUrl, d.cost_usd);

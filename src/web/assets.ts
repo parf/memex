@@ -1733,8 +1733,9 @@ const WEBMCP_JS = `(function () {
   var opts = { signal: signal };
   for (var i = 0; i < tools.length; i++) {
     try { reg(tools[i], opts); } catch (e) {
-      if (e && e.name !== 'NotSupportedError') {
+      if (e && e.name === 'NotSupportedError') {
         var t2 = Object.assign({}, tools[i]);
+        t2.naturalLanguageProperties = Object.assign({}, t2.naturalLanguageProperties);
         delete t2.naturalLanguageProperties.outputSchema;
         try { reg(t2, opts); } catch (e2) { /* skip */ }
       }

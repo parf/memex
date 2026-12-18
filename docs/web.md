@@ -6,8 +6,8 @@ Sign in with an admin token; sessions are cookie-based.
 ## WebMCP Tools
 
 When the setting `webmcp` is on (default), memex-web registers its actions as
-[WebMCP](https://nicolo-ribaudo.github.io/tc39-proposal-webmcp/) tools so an
-in-browser AI agent can search, save and research items through the page session.
+WebMCP tools so an in-browser AI agent can search, save and research items
+through the page session.
 
 ### Tools
 

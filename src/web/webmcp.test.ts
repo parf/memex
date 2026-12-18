@@ -13,11 +13,19 @@ const nobus: CoreBus = {
   call: async () => { throw new Error('no bus'); },
   bigfileGet: async () => new Uint8Array(),
 };
+const enrichBus: CoreBus = {
+  send: async () => 'x',
+  call: async (_to, body) => {
+    const d = JSON.parse(body);
+    return { body: JSON.stringify({ ok: true, text: `Answer based on context: ${d.text.slice(0, 50)}`, usage: [{ purpose: 'chat-ask', cost: 0.001 }] }), messageId: 'e1' };
+  },
+  bigfileGet: async () => new Uint8Array(),
+};
 const db = sharedStore();
 afterAll(() => db.close());
 
-async function setup(webmcp = true) {
-  const core = await Core.open(S, nobus, () => {}, await db.open());
+async function setup(webmcp = true, bus: CoreBus = nobus) {
+  const core = await Core.open(S, bus, () => {}, await db.open());
   const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
   const ui = new WebUi(relay, false, '', { webmcp, webmcpTrialToken: webmcp ? 'test-token-123' : '' });
   const h = gateway({ relay, allowedHosts: ['localhost', '127.0.0.1'], ui: ui.handle });
@@ -226,6 +234,35 @@ test('ask returns estimate with confirm token when items exist', async () => {
   expect(typeof r.confirm).toBe('string');
   expect(r.items_found).toBeGreaterThan(0);
   expect(typeof r.budget_left_usd).toBe('number');
+  await core.close();
+});
+
+test('ask estimate → confirm → answer with sources', async () => {
+  const { core, webmcpReq } = await setup(true, enrichBus);
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ask-tea', contentHash: 'ask-tea-h',
+    title: 'Tea preparation', body: 'Green tea should be steeped at 80C for two minutes.',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('tea'), truncated: false },
+  });
+  const est = await (await webmcpReq({ op: 'ask', args: { question: 'tea' } })).json();
+  expect(est.ok).toBe(true);
+  expect(est.state).toBe('estimate');
+  expect(typeof est.confirm).toBe('string');
+  const ansRes = await webmcpReq({ confirm: est.confirm });
+  const ans = await ansRes.json();
+  expect(ans).toMatchObject({ ok: true });
+  expect(typeof ans.data.answer).toBe('string');
+  expect(ans.data.answer.length).toBeGreaterThan(0);
+  expect(Array.isArray(ans.data.sources)).toBe(true);
+  expect(ans.data.sources.length).toBeGreaterThan(0);
+  expect(ans.data.sources[0]).toHaveProperty('id');
+  expect(ans.data.sources[0]).toHaveProperty('title');
+  expect(ans.data.sources[0]).toHaveProperty('url');
+  expect(typeof ans.data.cost_usd).toBe('number');
+  // confirm token is single-use: second redeem fails
+  const r2 = await (await webmcpReq({ confirm: est.confirm })).json();
+  expect(r2.ok).toBe(false);
   await core.close();
 });
 
