@@ -6,6 +6,7 @@
 import type { ApiResult } from '../api/api.js';
 import type { Surface } from '../core/model.js';
 import { sha256 } from '../access/access.js';
+import { redact } from '../secrets/scan.js';
 import { rss } from './rss.js';
 
 export type Relay = (tokenHash: string, surface: Surface, op: string, args: Record<string, unknown>) => Promise<ApiResult>;
@@ -53,7 +54,15 @@ export const SECURITY_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer
 
 export function gateway(o: GatewayOptions): (req: Request) => Promise<Response> {
   return async req => {
-    const res = await route(o, req).catch(() => json(500, { ok: false, error: 'failed', message: 'request failed' }));
+    const res = await route(o, req).catch(err => {
+      let path = req.url;
+      try { path = new URL(req.url).pathname; } catch {}
+      const detail = err instanceof Error
+        ? (err.stack && err.stack.includes(err.message) ? err.stack : `${err.message}${err.stack ? `\n${err.stack}` : ''}`)
+        : String(err);
+      process.stderr.write(`${new Date().toISOString()} memex/web 500 ${req.method} ${path}: ${redact(detail)}\n`);
+      return json(500, { ok: false, error: 'failed', message: 'request failed' });
+    });
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
     return res;
   };

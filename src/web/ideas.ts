@@ -494,6 +494,11 @@ export function ideaSuggestionsCard(
     </label>`;
   }).join('');
 
+  const selectAllRow = `<label class="list-group-item d-flex align-items-center gap-2 mb-0 mmx-select-all" hidden>
+      <input class="form-check-input mt-0 flex-none" type=checkbox data-mmx-select-all="pair">
+      <span class="small text-secondary fw-medium">Select all</span>
+    </label>`;
+
   return `${nav}<div class="card mb-3" id="idea-suggestions">
     <div class="card-header d-flex align-items-center justify-content-between">
       <h3 class="card-title mb-0">${heading} (${total})</h3>
@@ -501,7 +506,7 @@ export function ideaSuggestionsCard(
     <form method=post action="/ideas/suggestions">
       ${hidden(form())}
       <input type=hidden name=back value="${esc(backUrl)}">
-      <div class="list-group list-group-flush">${rows}</div>
+      <div class="list-group list-group-flush">${selectAllRow}${rows}</div>
       <div class="card-footer d-flex flex-wrap align-items-center gap-2">
         <button name=action value=accept class="btn btn-primary btn-sm">Accept selected</button>
         <button name=action value=reject class="btn btn-outline-danger btn-sm">Reject selected</button>
@@ -596,6 +601,13 @@ export function ideaReviewView(
         .map(t => `<option value="${t.id}"${parentVal === String(t.id) ? ' selected' : ''}>${esc(t.name)}</option>`),
     ].join('');
 
+    const docSelectAll = p.documents.length
+      ? `<label class="mmx-prop-doc align-items-center mmx-select-all" hidden>
+        <input class="form-check-input mt-0 flex-none" type=checkbox data-mmx-select-all="doc_${p.id}">
+        <span class="small text-secondary fw-medium">Select all</span>
+      </label>`
+      : '';
+
     const openDocs = Boolean(rowErr);
     const openMore = Boolean(intoVal) || (d !== undefined && parentVal !== (p.parent ? String(p.parent.id) : ''));
 
@@ -624,7 +636,7 @@ export function ideaReviewView(
         <textarea name="meaning_${p.id}" class="mmx-prop-meaning" rows="1" maxlength="${MAX_MEANING}" aria-label="Idea meaning">${esc(meaningVal)}</textarea>
         <details class="mmx-prop-toggle"${openDocs ? ' open' : ''}>
           <summary>${p.documents.length} ${p.documents.length === 1 ? 'document' : 'documents'} ▾</summary>
-          <div class="mmx-prop-docs-list">${docRows}</div>
+          <div class="mmx-prop-docs-list">${docSelectAll}${docRows}</div>
         </details>
         <details class="mmx-prop-toggle"${openMore ? ' open' : ''}>
           <summary>More…</summary>
