@@ -13,6 +13,7 @@ import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import type { SourcePolicy } from '../core/model.js';
 import type { FetchedPage } from './work.js';
+import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
   triageExecutor: string; researchExecutor: string;
@@ -127,10 +128,13 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
           if (known.length >= 5 || budget <= 0) break;
         }
       }
+      const requester = extra.research?.by ?? extra.ingest?.by;
+      const langPrincipal = await languageOwner(ctx.store, requester, it.owner);
+      const languages = await ctx.store.access.languages(langPrincipal);
       return {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(it.body, 4000).text : '', mode, links, have, known,
         caps: { refs: s.refsCap, chars: s.maxModelChars }, searchModel: s.searchModel, textModel: s.textModel,
-        instruction: RESEARCH, linkInstruction: RESEARCH_LINK, pickInstruction: RESEARCH_PICK,
+        instruction: RESEARCH, linkInstruction: RESEARCH_LINK, pickInstruction: RESEARCH_PICK, languages,
       };
     },
     async refused(ctx, reason) {

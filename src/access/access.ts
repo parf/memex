@@ -58,6 +58,7 @@ export const OPS: Record<string, Role[]> = {
   renamecategory: ['admin'],
   repairpages: ['admin'],
   agent: ['admin'],      // D57: grant, revoke, list, migrate bus-agent grants
+  settings: ['admin', 'client'],  // M38: own per-user settings (languages)
   ideas: ['admin'],      // M36: a person only (role admin, a name without '#'), checked in the API
   idea: ['admin'],
   categorysuggest: ['admin'],

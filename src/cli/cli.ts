@@ -34,6 +34,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
+  settings [languages [<code>,<code>,...]]  view or set your language preferences (ISO 639-1)
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
   golden items|search <file> [--go] | golden history [items|search]
                                           score a golden set: without --go the calls and the estimate only
@@ -402,6 +403,7 @@ export function format(op: string, data: any): string {
     return `${head}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
   }
   if (op === 'token' && data.token) return `token for ${data.id}: ${data.token}\n(shown once; memex keeps only its hash)`;
+  if (op === 'settings') return `languages: ${(data.languages ?? ['en']).join(', ')}`;
   return JSON.stringify(data, null, 2);
 }
 

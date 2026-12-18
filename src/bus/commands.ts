@@ -12,6 +12,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   get <id> | original <id> | similar <id> | related <id> | runs <id>
   mark <id> read|unread|star|unstar
   vote <id> up|down|none     thumbs up or down on the document; none takes it back
+  settings [languages [<code>,<code>,...]]  view or set your language preferences
   status                    counts, jobs, today's spend
 Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, unarchive <id>, purge <id>,
   folder junk|unclear|proposals (also: junk, unclear, proposals),
@@ -224,6 +225,15 @@ export function parseCommand(body: string): Command {
       const m: Record<string, Record<string, boolean>> = { private: { sees_private: true }, 'no-private': { sees_private: false }, research: { may_research: true }, 'no-research': { may_research: false } };
       if (!m[parts[1]]) throw new Error('usage: scope <name> private|no-private|research|no-research');
       return { op: 'scope', args: { name: parts[0], ...m[parts[1]] } };
+    }
+    case 'settings': {
+      if (!parts[0] || parts[0] === 'languages') {
+        const action = 'languages';
+        if (parts.length <= 1) return { op: 'settings', args: { action } };
+        const codes = parts[1].split(',').map(c => c.trim()).filter(Boolean);
+        return { op: 'settings', args: { action, set: codes } };
+      }
+      throw new Error('usage: settings [languages [<code>,<code>,...]]');
     }
   }
   throw new Error(`unknown command "${word.slice(0, 40)}"; send help`);
