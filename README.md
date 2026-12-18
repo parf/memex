@@ -1,9 +1,10 @@
 # Memex Knowledge Base
 
-Memex gives your AI assistant a memory of your work. Ask a question in your own words
-and get an answer you can check against the original emails, chats and notes.
+Memex is a knowledge base with a built-in AI assistant: it does research, identifies ideas,
+and rewrites and simplifies documents. It also gives your other AI assistants a memory of your work.
+Ask a question in your own words and get an answer you can check against the original emails, chats and notes.
 
-> **Still in development.** Memex hasn’t been released yet.
+> **Pre-release.** [v0.1.0-pre.1](https://github.com/parf/memex/releases) runs from source; expect changes.
 
 ![Memex connects related emails, chats and notes so your AI assistant can answer with sources.](docs/images/memex-overview.svg)
 
