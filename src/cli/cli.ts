@@ -68,7 +68,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights']);
+const VALUE_FLAGS = new Set(['explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights']);
 const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -245,9 +245,15 @@ export function cliRequest(argv: string[]): CliRequest {
       if (a.kind !== 'search' || typeof flags['kw-weights'] !== 'string') throw new Error('--kw-weights takes a list, e.g. 0,1:0.4:0.1,1:1:0.1, for golden search');
       a.kw_weights = flags['kw-weights'];
     }
+    // M47 tune: why each query's expected item moved between the configured keyword weights and one other
+    if (flags.explain !== undefined) {
+      if (a.kind !== 'search' || typeof flags.explain !== 'string') throw new Error('--explain takes one keyword weight, e.g. 1:0.4:0.1, for golden search');
+      a.explain = flags.explain;
+    }
   } else if (flags.go && cmd.op !== 'rewrite') throw new Error('--go is for golden items|search and rewrite');
   else if (flags['digest-weights'] !== undefined) throw new Error('--digest-weights is for golden search');
   else if (flags['kw-weights'] !== undefined) throw new Error('--kw-weights is for golden search');
+  else if (flags.explain !== undefined) throw new Error('--explain is for golden search');
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
@@ -339,6 +345,7 @@ function formatGolden(data: any): string {
 }
 
 export function format(op: string, data: any): string {
+  if (op === 'golden' && data?.explain) return explainText(data);   // M47 tune
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
     const wordsOnly = op === 'search' && data && !Array.isArray(data) && typeof data.words_only === 'string' ? data.words_only : null;
     const hiddenLine = op === 'search' && data && !Array.isArray(data) ? formatHiddenLine(data.hidden) : '';
@@ -585,4 +592,20 @@ function formatIdea(data: any): string {
     return `${head}\n${docs}`;
   }
   return JSON.stringify(data, null, 2);
+}
+
+/** M47 tune: golden search --explain, one line per query, the moved ones with why (item ids and positions only). */
+export function explainText(d: any): string {
+  if (d.go === false) return `golden search --explain: ${d.calls} queries, ${d.cost_label}; add --go to run`;
+  const half = (w: any) => w ? `kw ${w.kw ? `${w.kw.rank} (ts ${Number(w.kw.ts_rank).toFixed(3)}${w.kw.share !== undefined ? `, ${w.kw.share} of words` : ''})` : '-'} vec ${w.vec ? `${w.vec.rank} (${Number(w.vec.distance).toFixed(3)})` : '-'} rrf ${(w.rrf_kw + w.rrf_vec).toFixed(4)}${w.signals ? ` ${w.signals > 0 ? '+' : ''}${w.signals}` : ''}` : 'not in the top 10';
+  const rank = (r: number | null) => r ?? '>10';
+  const lines = [`explain ${d.set}: keyword ${d.old} -> ${d.new} (digest weight ${d.digest_weight}); MRR ${d.mrr?.old ?? 'n/a'} -> ${d.mrr?.new ?? 'n/a'}${d.stop ? ` (stopped: ${d.stop})` : ''}`];
+  for (const r of d.rows ?? []) {
+    lines.push(`  query ${r.position}: rank ${rank(r.old_rank)} -> ${rank(r.new_rank)}; keyword hits ${r.kw_hits[0]} -> ${r.kw_hits[1]}`);
+    if (!r.expected) continue;
+    lines.push(`    expected, old: ${half(r.expected.old)}`);
+    lines.push(`    expected, new: ${half(r.expected.new)}`);
+    for (const x of r.above ?? []) lines.push(`    above it: item ${x.id} (was ${rank(x.old_rank)}): ${half(x.why)}`);
+  }
+  return lines.join('\n');
 }

@@ -48,7 +48,10 @@ export function hnScore(createdAt: string, tally?: Pick<Tally, 'up' | 'down'>, n
   return Math.round(((points - demote) / Math.pow(ageHours + 2, 1.8)) * 1e6) / 1e6;
 }
 
+/** M47 tune: why a hit ranks where it does (golden --explain): each half's rank and its RRF share, the stored signals. */
+export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number }
 export interface Hit {
+  why?: HitWhy;
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; source_title?: string | null; created_at: string;
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null; categories?: CatEntry[];
   tags?: string[]; citations_count?: number;
@@ -121,6 +124,8 @@ export interface SearchOptions extends ListOptions {
   includeDownvoted?: boolean;
   includeAll?: boolean;
   ignoreVotes?: boolean;
+  /** M47 tune: each hit carries `why` (golden --explain). */
+  explain?: boolean;
 }
 export interface SearchAnswer { hits: Hit[]; hidden: HiddenCounts; words_only?: WordsOnlyReason }
 
@@ -159,12 +164,19 @@ export async function searchWithReason(
       wordsOnly = reported ?? 'the model call failed';
     }
   }
-  const scores = new Map<number, { score: number; via: string[]; snippet: string }>();
-  kw.forEach((r, i) => scores.set(r.id, { score: w.keyword / (w.rrfK + i + 1), via: ['keyword'], snippet: r.snippet }));
+  const scores = new Map<number, { score: number; via: string[]; snippet: string; why: HitWhy }>();
+  kw.forEach((r, i) => {
+    const rrf = w.keyword / (w.rrfK + i + 1);
+    scores.set(r.id, { score: rrf, via: ['keyword'], snippet: r.snippet,
+      why: { kw: { rank: i + 1, ts_rank: r.score, ...(r.share !== undefined ? { share: r.share } : {}) }, vec: null, rrf_kw: rrf, rrf_vec: 0, signals: 0 } });
+  });
   vec.forEach((v, i) => {
-    const cur = scores.get(v.id) ?? { score: 0, via: [], snippet: v.chunk.slice(0, 240) };
-    cur.score += w.vector / (w.rrfK + i + 1);
+    const rrf = w.vector / (w.rrfK + i + 1);
+    const cur = scores.get(v.id) ?? { score: 0, via: [], snippet: v.chunk.slice(0, 240), why: { kw: null, vec: null, rrf_kw: 0, rrf_vec: 0, signals: 0 } };
+    cur.score += rrf;
     cur.via.push('vector');
+    cur.why.vec = { rank: i + 1, distance: v.distance };
+    cur.why.rrf_vec = rrf;
     scores.set(v.id, cur);
   });
   // rows for vector-only hits come through the read function (already filtered)
@@ -193,7 +205,9 @@ export async function searchWithReason(
     let score = s.score + w.importance * relevance + (o.ignoreVotes ? 0 : VOTES.searchWeight * voteBonus(tally));
     if (e.dedup?.near_copy_of) score -= w.nearCopyPenalty; // a duplicate ranks below its original
     if (r.route === 'ignore') score -= w.nearCopyPenalty;
-    hits.push(toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), o.ignoreVotes ? null : tally, sourceTitles, rJobs.get(id)));
+    const hit = toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), o.ignoreVotes ? null : tally, sourceTitles, rJobs.get(id));
+    if (o.explain) hit.why = { ...s.why, signals: Math.round((score - s.score) * 1e6) / 1e6 };
+    hits.push(hit);
   }
   if (o.order === 'newest') {
     hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.id - a.id);
