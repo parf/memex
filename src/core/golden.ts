@@ -152,7 +152,7 @@ export function searchEstimate(set: GoldenQuerySet) {
  * Score a search set as the asking principal. A query whose vector could not be made (no embedder, the daily
  * limit, a failed call) ran on words only: its position is listed, as such a score is not comparable.
  */
-export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined, leftUsd?: () => Promise<number>) {
+export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined, leftUsd?: () => Promise<number>, w: SearchWeights = DEFAULT_WEIGHTS) {
   let recall = 0, mrr = 0, stop: string | null = null, ran = 0;
   const perCall = ESTIMATE_USD.embed_query ?? 0.0001;
   const misses: { position: number; found: number; of: number }[] = [];
@@ -167,7 +167,7 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     ran++;
     let vector = false;
     const wrapped: EmbedQuery | null = embed ? async (q, who) => { const v = await embed(q, who); if (v) { vector = true; model = v.model; } return v; } : null;
-    const hits = await search(store, p, g.q, { limit: 10, ignoreVotes: true }, wrapped);
+    const hits = await search(store, p, g.q, { limit: 10, ignoreVotes: true }, wrapped, w);
     if (!vector) wordsOnly.push(i + 1);
     const keys: string[] = [];
     for (const h of hits) keys.push((await store.items.internal(h.id))!.source_key);
@@ -193,6 +193,39 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
 }
 
 export const searchWeights = (w: SearchWeights = DEFAULT_WEIGHTS) => ({ ...w });
+
+/** M44: digest weights a sweep may try (0 = the body alone); at most 8, each 0..5. */
+export function sweepWeights(v: unknown): number[] {
+  const list = (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(x => String(x).trim()).filter(Boolean).map(Number);
+  if (!list.length || list.length > 8 || list.some(x => !Number.isFinite(x) || x < 0 || x > 5)) throw new Error('digest_weights: 1 to 8 numbers from 0 to 5, e.g. 0,1,1.2,1.5');
+  return [...new Set(list)];
+}
+
+/**
+ * M44: the set scored once per digest weight, each query embedded once (its vector reused for every weight), so a
+ * sweep costs what one run costs. `main` is the run at `base` (the configured weight); `sweep` one row per weight.
+ * Run as the owner it measures the owner's digest (with IDEA names); `viewer`, if given, scores each weight again as
+ * a non-owner (every viewer's digest), from the same vectors.
+ */
+export async function runSearchSweep(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined,
+  leftUsd: (() => Promise<number>) | undefined, base: SearchWeights, weights: number[], viewer?: Principal) {
+  const cache = new Map<string, Awaited<ReturnType<EmbedQuery>>>();
+  const cached: EmbedQuery | null = embed ? async (q, who, onReason) => {
+    if (cache.has(q)) return cache.get(q)!;
+    const v = await embed(q, who, onReason);
+    if (v) cache.set(q, v);
+    return v;
+  } : null;
+  const main = await runSearch(store, p, set, cached, leftUsd, base);
+  const sweep: { digest_weight: number; recallAt10: number | null; mrr: number | null; pass: boolean | null; words_only: number; viewer?: { recallAt10: number | null; mrr: number | null } }[] = [];
+  for (const dw of weights) {
+    const r = dw === base.digestWeight ? main : await runSearch(store, p, set, cached, undefined, { ...base, digestWeight: dw });
+    const v = viewer ? await runSearch(store, viewer, set, cached, undefined, { ...base, digestWeight: dw }) : null;
+    sweep.push({ digest_weight: dw, recallAt10: r.scores.recallAt10, mrr: r.scores.mrr, pass: r.scores.pass, words_only: r.scores.words_only.length,
+      ...(v ? { viewer: { recallAt10: v.scores.recallAt10, mrr: v.scores.mrr } } : {}) });
+  }
+  return { ...main, sweep };
+}
 export const triageInstruction = () => instrId(TRIAGE);
 export const setHash = hashOf;
 export type { GoldenKind };

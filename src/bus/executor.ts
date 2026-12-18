@@ -6,7 +6,7 @@ import type { Bus } from 'ai-agent-bus-sdk';
 import type { InstanceRole, Settings } from '../core/config.js';
 import { callAgent, chat, decide, embed } from '../models/ai.js';
 import { runTriage, runCategorize, runCategorizePack, runFetch, runResearch, runDecide, thinPage, type ResearchDoors, type FetchedPage } from '../research/work.js';
-import { runEnrichJob, type EnrichDoors } from '../enrichment/enrichers.js';
+import { runEnrichJob, runDigestJob, type EnrichDoors } from '../enrichment/enrichers.js';
 import { checkSummary } from '../models/guard.js';
 import { chunk } from '../enrichment/text.js';
 import { jobIdOf } from '../enrichment/worker.js';
@@ -19,7 +19,7 @@ export interface Doors extends ResearchDoors { embed: EnrichDoors['embed'] }
 /** The steps each executor runs. */
 export const EXECUTOR_STEPS: Record<ExecutorRole, string[]> = {
   triage: ['triage', 'categorize', 'categorize_pack'],
-  enrich: ['enrich', 'extract', 'idea-topics', 'idea-check', 'rewrite'],
+  enrich: ['enrich', 'digest', 'extract', 'idea-topics', 'idea-check', 'rewrite'],
   research: ['research', 'fetch', 'refetch', 'decide'],
 };
 
@@ -110,6 +110,7 @@ async function run(step: string, d: Doors, p: any): Promise<{ result: unknown; u
     case 'research': return runResearch(d, p);
     case 'decide': return runDecide(d, p);   // M43, D68
     case 'enrich': return runEnrichJob(d, p, t => chunk(t));
+    case 'digest': return runDigestJob(d, p);
     case 'extract': return runExtract(d, p);
     case 'idea-topics': case 'idea-check': { const r = await ideaChat(d, step, p); return { result: { text: r.text }, usage: r.usage }; }
     case 'rewrite': return runRewrite(d, p);

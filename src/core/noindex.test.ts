@@ -68,6 +68,7 @@ async function pass(s: Store, w: Worker, t: Loop, route = 'note', o: { p?: numbe
       if (o.stop?.includes(m.body.step)) { t.sent.push(m); continue; }
       const out = m.body.step === 'triage' ? await runTriage(triageDoors(route, o.p ?? 0.9), m.body.payload)
         : m.body.step === 'decide' ? await runDecide(decideDoors(o.decide ?? '{"as":"document","why":"x"}'), m.body.payload)
+        : m.body.step === 'digest' ? { result: { embed_model: MODEL, digests: m.body.payload.digests.map((d: any) => ({ ...d, vector: vec(0.5) })) }, usage: [] }
         : { result: { summary: { title: 'AI title', summary: 'An AI summary.', tags: ['t1'] }, text_model: 'text', embed_model: MODEL, chunks: [{ ord: 0, text: 'chunk', vector: vec(0.5) }] }, usage: [] };
       await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: true, ...out }));
     }
@@ -461,7 +462,7 @@ test('D68: a mail triage is unsure of goes to the planner; a document is content
   await pass(s, w, t, 'note', { p: 0.58, decide: '```json\n{"as":"document","why":"a message with content"}\n```' });
   expect((await s.items.internal(m.id!))!).toMatchObject({ route: 'content', noindex: null });
   expect(await decided(s, m.id!)).toMatchObject({ as: 'document' });
-  expect(await chunkRows(s, m.id!)).toBe(1);                               // enriched as a document
+  expect(await chunkRows(s, m.id!)).toBe(3);                               // enriched as a document: its body chunk and (M44) its two digests
   const j = await add(s, 'j1', 'asdf qwer zxcv');
   await pass(s, w, t, 'note', { p: 0.4, decide: '{"as":"junk","why":"keyboard mash"}' });
   expect((await s.items.internal(j.id!))!).toMatchObject({ route: 'ignore', noindex: 'junk' });
@@ -590,7 +591,7 @@ test('the gate: every step that indexes or enriches is marked; research, fetch a
     ...ideaSteps({ executor: '#e', settings: runSettings({ ideaTopicModel: 'm', ideaJoinModel: 'm', ideaRunMaxDocs: 10, maxModelChars: 8000, ideaOwnNotes: [], ideaExclude: [], ideaJoinTimeoutMs: 1000 }) }),
     rewriteStep({ executor: '#e', model: 'm' }), fetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), refetchStep({ researchExecutor: '#r', maxOriginalBytes: 1e6 }), extractStep({ enrichExecutor: '#e', model: 'm' })];
   const marked = Object.fromEntries(steps.map(x => [x.name, Boolean(x.indexes)]));
-  expect(marked).toEqual({ free: false, enrich: true, link: true, triage: true, research: false, decide: true, categorize: true,
+  expect(marked).toEqual({ free: false, enrich: true, link: true, triage: true, research: false, decide: true, digest: true, categorize: true,
     'idea-topics': true, 'idea-check': true, rewrite: true, fetch: false, refetch: false, extract: true });
 });
 

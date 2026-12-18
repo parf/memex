@@ -56,6 +56,12 @@ test('status shows parked jobs, sources with their external-models answer; trace
   expect(st.sources[0]).toMatchObject({ name: 'mail', external_models: false });
   const client = { name: 'c', user: 'owner', role: 'client' as const, seesPrivate: false, mayResearch: false };
   expect(Object.keys(await status(s, new Budget(s, () => 1), client))).not.toContain('sources');
+  // the job counts are an admin's only: they move with everyone's activity (M36: an IDEA leaves no trace)
+  expect(st.jobs).toMatchObject({ failed: 1 });
+  expect(Object.keys(await status(s, new Budget(s, () => 1), client))).not.toContain('jobs');
+  const busAdmin = { name: '#ops@t', user: 'owner', role: 'admin' as const, seesPrivate: true, mayResearch: true };
+  expect(Object.keys(await status(s, new Budget(s, () => 1), busAdmin))).not.toContain('jobs');
+  expect((await status(s, new Budget(s, () => 1), adminPrincipal('other-owner')) as any).jobs).toMatchObject({ failed: 0 });   // not the owner's
   const t: any = await trace(s, 'owner', 1);
   expect(t.calls[0]).toMatchObject({ purpose: 'triage', bus_message_id: 'abc123' });
   expect(t.cost_usd).toBe(0.001);
@@ -77,4 +83,20 @@ test('M19 & M18: status shows a paused memex source (enabled=false); trace shows
   expect(tr.calls.some((c: any) => c.bus_message_id === 'msg-42')).toBe(true);
   expect(tr.cost_usd).toBeCloseTo(0.002, 6);
   await s.close();
+});
+
+test('deploy\'s status over the bus, as the owner person (not a token or agent), still carries the job counts', async () => {
+  const { loadSettings } = await import('../core/config');
+  const { Core } = await import('../bus/core');
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+  const core = await Core.open(S, { send: async () => 'x', call: async () => { throw new Error('no bus'); }, bigfileGet: async () => new Uint8Array() }, () => {}, await db.open());
+  const body = JSON.parse((await core.command({ from: 'parf', body: 'status', message_id: 'd1' }))!);
+  expect(body.jobs).toMatchObject({ ready: expect.any(Number), failed: expect.any(Number) });
+  expect(body.schema).toBeDefined();
+  // a bus agent with an admin row does not
+  await core.store.access.upsertPrincipal({ name: '#ops-admin', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+  const agent = JSON.parse((await core.command({ from: '#ops-admin', body: 'status', message_id: 'd2' }))!);
+  expect(agent.items).toEqual(expect.any(Number));                            // answered, not refused
+  expect(agent.jobs).toBeUndefined();
+  await core.store.close();
 });
