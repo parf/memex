@@ -954,6 +954,29 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-undo-pop {
   min-width: 14rem;
 }
+/* M50: Improve row quick-rewrite popovers */
+.mmx-improve-pop {
+  position: relative;
+}
+.mmx-improve-pop > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.mmx-improve-pop > summary::-webkit-details-marker {
+  display: none;
+}
+.mmx-improve-pop[open] > .dropdown-menu {
+  display: block;
+}
+.mmx-improve-card {
+  min-width: 13rem;
+  left: 0;
+  right: auto;
+}
+.mmx-improve-card-wide {
+  min-width: 18rem;
+  max-width: min(24rem, 90vw);
+}
 .mmx-run-detail summary,
 .mmx-cite-passages summary {
   cursor: pointer;
@@ -1076,15 +1099,25 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       }
     }
     if (e.key !== 'Escape') return;
-    document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open]').forEach(function (d) { d.removeAttribute('open'); });
-    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu, .mmx-more-menu')) {
+    document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) { d.removeAttribute('open'); });
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.memex-user-menu, .mmx-more-menu, .mmx-improve-pop')) {
       document.activeElement.blur();
     }
   });
   document.addEventListener('click', function (e) {
     var t = e.target;
-    document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open]').forEach(function (d) {
+    document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
       if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+    });
+  });
+  document.querySelectorAll('details.mmx-improve-pop').forEach(function (d) {
+    d.addEventListener('toggle', function () {
+      if (!d.hasAttribute('open')) return;
+      document.querySelectorAll('details.mmx-improve-pop[open]').forEach(function (other) {
+        if (other !== d) other.removeAttribute('open');
+      });
+      var ta = d.querySelector('textarea');
+      if (ta instanceof HTMLTextAreaElement) ta.focus();
     });
   });
 

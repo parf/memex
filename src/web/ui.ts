@@ -26,7 +26,7 @@ import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
 import { researchSubject } from '../research/marker.js';
-import { itemMoreMenu, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
+import { itemMoreMenu, improveRow, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
 import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
@@ -3052,6 +3052,7 @@ function itemView(
   });
   const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
   const rwMenuHtml = itemMoreMenu(it.id, rwEst, perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null);
+  const improveRowHtml = improveRow(it.id, rwEst, form);
   const rwFormHtml = rewriteCtx?.formOpen && rwEst?.eligible
     ? rewriteFormCard(it.id, rwEst, form, {
         length: rwMeta?.length,
@@ -3073,6 +3074,7 @@ function itemView(
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
     ${(it as { noindex?: string | null }).noindex ? '<span class="badge bg-secondary-lt" title="Not in search, the feed or AI enrichment">not indexed</span>' : ''}
   </div>
+  ${improveRowHtml}
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${replacedByReportHtml}

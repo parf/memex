@@ -66,6 +66,58 @@ export function rewriteHint(itemId: number, body: string, est: RewriteEstimate |
   return `<div class="mmx-rewrite-hint text-secondary small mb-2" data-mmx-rewrite-hint>This page looks messy: <a href="/item/${itemId}?rewrite=1">Rewrite…</a></div>`;
 }
 
+const IMPROVE_PRESETS: readonly { length: RewriteLength; label: string }[] = [
+  { length: 'very-short', label: 'much smaller' },
+  { length: 'shorter', label: 'make smaller' },
+  { length: 'elaborate', label: 'elaborate' },
+];
+
+/**
+ * M50 "Improve row": reusable row of quick M38 rewrite actions.
+ * Hidden whenever the server's M38 eligibility check (est?.eligible) is false (off-source, research
+ * request/report, noindex/junk, already rewritten, pending, etc.). Built as a standalone function so
+ * it can be placed directly under the item title/meta now or moved into the M50 AI panel later.
+ */
+export function improveRow(itemId: number, est: RewriteEstimate | null, form: () => string): string {
+  if (!est?.eligible) return '';
+  const chunksNote = est.chunks > 1 ? ` · ${est.chunks} parts` : '';
+  const estText = `${est.cost_label}${chunksNote}`;
+  const presets = IMPROVE_PRESETS.map(p =>
+    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="${esc(p.length)}">` +
+      `<summary class="btn btn-outline-secondary btn-sm">${esc(p.label)}</summary>` +
+      `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card">` +
+        `<div class="small text-secondary mb-2" data-mmx-improve-est>${esc(p.label)} · <strong>${esc(estText)}</strong></div>` +
+        `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+          `${hidden(form())}` +
+          `<input type=hidden name=length value="${esc(p.length)}">` +
+          `<input type=hidden name=lang value="${esc(est.lang)}">` +
+          `<button class="btn btn-primary btn-sm w-100">Confirm</button>` +
+        `</form>` +
+      `</div>` +
+    `</details>`,
+  ).join('');
+  const custom =
+    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">` +
+      `<summary class="btn btn-outline-secondary btn-sm">rewrite</summary>` +
+      `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
+        `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+          `${hidden(form())}` +
+          `<input type=hidden name=length value="same">` +
+          `<input type=hidden name=lang value="${esc(est.lang)}">` +
+          `<label class="form-label small mb-1" for="mmx-improve-how-${itemId}">How to rewrite</label>` +
+          `<textarea id="mmx-improve-how-${itemId}" name="how" class="form-control form-control-sm mb-2" rows="2" maxlength="${MAX_HOW}" placeholder="Your instructions…"></textarea>` +
+          `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2">` +
+            `<span class="small text-secondary" data-mmx-improve-est><strong>${esc(estText)}</strong></span>` +
+            `<button class="btn btn-primary btn-sm">Run</button>` +
+          `</div>` +
+        `</form>` +
+      `</div>` +
+    `</details>`;
+  return `<div class="mmx-improve-row d-flex flex-wrap align-items-center gap-1 mb-3" data-mmx-improve-row>` +
+    `<span class="text-secondary small me-1">Improve:</span>${presets}${custom}` +
+  `</div>`;
+}
+
 function langOptions(selected: string, includeEmpty = false): string {
   const codes: string[] = [...COMMON_LANG_CODES];
   if (selected && !codes.includes(selected)) codes.unshift(selected);
