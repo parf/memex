@@ -113,10 +113,18 @@ test('M28 group visibility across every path (get, original, feed, search text+v
   expect(feedRes.data.find((x: any) => x.id === sharedItem.id).votes.up).toBe(1);
 
   // Text search + vector search (both storage and search op with stub embedQuery)
-  const textHits: any = await api.call(alice, 'search', { q: 'oolong' });
-  expect(textHits.data.map((x: any) => x.id).sort((a: number, b: number) => a - b)).toEqual(aliceExpected);
-  const vecOpHits: any = await api.call(alice, 'search', { q: 'nomatchkeyword' });
-  expect(vecOpHits.data.map((x: any) => x.id).sort((a: number, b: number) => a - b)).toEqual([sharedItem.id, srcItem.id].sort((a, b) => a - b));
+  // M41: Alice downvoted srcItem earlier, so search without all hides it and reports hidden.downvoted: 1; all: true brings it back
+  const aliceNonDownvoted = aliceExpected.filter(id => id !== srcItem.id);
+  const textHits: any = await api.call(alice, 'search', { q: 'oolong', with_reason: true });
+  expect(textHits.data.hits.map((x: any) => x.id).sort((a: number, b: number) => a - b)).toEqual(aliceNonDownvoted);
+  expect(textHits.data.hidden).toEqual({ downvoted: 1, archived: 0 });
+  const textHitsAll: any = await api.call(alice, 'search', { q: 'oolong', all: true });
+  expect(textHitsAll.data.map((x: any) => x.id).sort((a: number, b: number) => a - b)).toEqual(aliceExpected);
+  const vecOpHits: any = await api.call(alice, 'search', { q: 'nomatchkeyword', with_reason: true });
+  expect(vecOpHits.data.hits.map((x: any) => x.id)).toEqual([sharedItem.id]);
+  expect(vecOpHits.data.hidden).toEqual({ downvoted: 1, archived: 0 });
+  const vecOpHitsAll: any = await api.call(alice, 'search', { q: 'nomatchkeyword', all: true });
+  expect(vecOpHitsAll.data.map((x: any) => x.id).sort((a: number, b: number) => a - b)).toEqual([sharedItem.id, srcItem.id].sort((a, b) => a - b));
   const vecHits = await store.vectors.search(alice, 'm', [1, 0, 0]);
   expect(vecHits.map(x => x.id).sort((a, b) => a - b)).toEqual([sharedItem.id, srcItem.id].sort((a, b) => a - b));
 

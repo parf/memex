@@ -14,13 +14,14 @@ import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, searchWithReason, feed, similar, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
+import { search, searchWithReason, feed, similar, related, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
 import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
+import { validateLanguages } from '../core/languages.js';
 import { requestResearch, holdDeepResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -319,7 +320,7 @@ export class Api {
         catch { return { id: it.id, size: bytes.length, base64: Buffer.from(bytes).toString('base64') }; }
       }
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
-      case 'related': { const it = await this.item(p, a); return store.vectors.related(p, it.id, num(a, 'k', false) ?? 10); }
+      case 'related': { const it = await this.item(p, a); return this.withIdeas(p, await related(store, p, it.id, num(a, 'k', false) ?? 10)); }
       case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
       case 'facets': {
         const q = str(a, 'q', false);
@@ -505,6 +506,32 @@ export class Api {
         const ok = await store.access.setScope(name, { sees_private: bool(a, 'sees_private'), may_research: bool(a, 'may_research') });
         if (!ok) throw new Bad('not-found', `no principal ${name}`);
         return store.access.principal(name);
+      }
+      case 'settings': {
+        const action = str(a, 'action')!;
+        if (action === 'languages') {
+          const set = a.set;
+          if (set !== undefined) {
+            // write: in-person admin → owner key; client → itself; agent/#/unknown → denied
+            const inPerson = p.role === 'admin' && !p.name.startsWith('#');
+            if (!inPerson && p.role !== 'client') throw new Bad('denied', 'only the owner or a client may set languages');
+            const writeKey = inPerson ? this.d.owner : p.name;
+            if (!Array.isArray(set)) throw new Bad('bad-request', 'set must be an array of language codes');
+            const v = validateLanguages(set as string[]);
+            if (!v.ok) throw new Bad('bad-request', v.reason);
+            const updated = await store.access.setLanguages(writeKey, v.codes);
+            if (!updated) {
+              await store.access.upsertPrincipal({ name: writeKey, user_name: p.user, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch });
+              await store.access.setLanguages(writeKey, v.codes);
+            }
+            return { languages: v.codes };
+          }
+          // read: in-person admin → owner key (same list); agent/# → its own row; client → itself
+          const inPersonRead = p.role === 'admin' && !p.name.startsWith('#');
+          const readKey = inPersonRead ? this.d.owner : p.name;
+          return { languages: await store.access.languages(readKey) };
+        }
+        throw new Bad('bad-request', 'unknown settings action');
       }
       case 'audit': return store.access.auditLog(num(a, 'limit', false) ?? 50, num(a, 'before', false) ?? null);
 

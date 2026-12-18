@@ -452,3 +452,12 @@ test('M37: mmx ideas suggest [go|status|stop] commands and formatting', () => {
   expect(format('idea', { run: 7, state: 'failed', phase: 'joining', error: 'timeout', spent_usd: 0.05 }))
     .toBe('run #7: failed at joining (timeout) · spent 0.0500 USD');
 });
+
+test('settings command parsed and formatted', () => {
+  expect(parseCommand('settings')).toEqual({ op: 'settings', args: { action: 'languages' } });
+  expect(parseCommand('settings languages')).toEqual({ op: 'settings', args: { action: 'languages' } });
+  expect(parseCommand('settings languages en,ru')).toEqual({ op: 'settings', args: { action: 'languages', set: ['en', 'ru'] } });
+  expect(parseCommand('settings languages de')).toEqual({ op: 'settings', args: { action: 'languages', set: ['de'] } });
+  expect(format('settings', { languages: ['ru', 'en'] })).toBe('languages: ru, en');
+  expect(format('settings', { languages: ['en'] })).toBe('languages: en');
+});

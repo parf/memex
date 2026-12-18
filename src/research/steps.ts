@@ -14,6 +14,7 @@ import { researchSubject } from './marker.js';
 import type { SourcePolicy } from '../core/model.js';
 import type { FetchedPage, RealPayload } from './work.js';
 import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, usedRefs, type Depth, type DepthSettings } from './rules.js';
+import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
   triageExecutor: string; researchExecutor: string;
@@ -127,7 +128,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
       const known = await memexSources(ctx.store, it, subject, have, s.memexMinCoverage ?? 0.6);
       const requester = extra.research?.by ?? extra.ingest?.by;
-      const languages = await languagesFor(ctx.store, requester, it.owner);
+      const languages = await ctx.store.access.languages(await languageOwner(ctx.store, requester, it.owner));
       // the reservation (Budget) is what this attempt may spend; the depth and its settings go on the request
       await ctx.store.items.mergeExtra(it.id, { research: { ...(extra.research ?? {}), depth, reserve_usd: budgetUsd } });
       const payload: RealPayload = {
@@ -252,13 +253,6 @@ async function memexSources(store: StepContext['store'], it: { id: number; owner
     if (out.length >= 5 || budget <= 0) break;
   }
   return out;
-}
-
-/** The requester's languages (track C: store.access.languages); until it lands, English. */
-async function languagesFor(store: StepContext['store'], requester: unknown, owner: string): Promise<string[]> {
-  const a = store.access as unknown as { languages?: (name: string) => Promise<string[]> };
-  if (typeof a.languages !== 'function') return ['en'];
-  try { return await a.languages(typeof requester === 'string' && requester ? requester : owner); } catch { return ['en']; }
 }
 
 /** One reference of a run (M42 part 2, D64): its URL, title, read time and the passages the report rests on. */

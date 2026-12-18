@@ -353,7 +353,8 @@ const MEMEX_CSS = `.page-body,
   gap: 0.875rem;
 }
 @media (min-width: 992px) {
-  .mmx-feed-shell.mmx-panel-collapsed .mmx-grid {
+  .mmx-feed-shell.mmx-panel-collapsed .mmx-grid,
+  .mmx-related .mmx-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -944,6 +945,15 @@ header.navbar .mmx-tip[data-tip]::after,
 [data-bs-theme="dark"] .mmx-idea-chip:hover {
   border-color: rgba(255, 255, 255, 0.45);
 }
+.mmx-rewrite-info {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+  background: var(--tblr-bg-surface-secondary);
+}
+.mmx-undo-pop {
+  min-width: 14rem;
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
@@ -1496,6 +1506,30 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       else set.delete(sec);
     });
   }, true);
+
+  // M38: poll pending rewrite status until done, then navigate to the new item
+  var rwPoll = document.querySelector('[data-mmx-rewrite-poll]');
+  if (rwPoll) {
+    var pollUrl = rwPoll.getAttribute('data-mmx-rewrite-poll');
+    var tries = 0;
+    var tick = function () {
+      if (!pollUrl || ++tries > 120) return;
+      fetch(pollUrl, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          if (d.state === 'done' && d.rewrite_id) {
+            window.location.href = '/item/' + d.rewrite_id;
+          } else if (d.state === 'pending') {
+            window.setTimeout(tick, 2000);
+          } else if (d.state === 'idle') {
+            window.location.href = window.location.pathname;
+          }
+        })
+        .catch(function () {});
+    };
+    window.setTimeout(tick, 2000);
+  }
 })();
 `;
 

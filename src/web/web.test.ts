@@ -3300,3 +3300,183 @@ test('filter-row: active filters render on their own line under the top row with
 
   await core.close();
 });
+
+test('item page Related renders feed cards with same structure, order, view switch, and empty omission', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const baseCookie = login.headers.get('set-cookie')!.split(';')[0];
+
+  const mainItem = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'rel-main', contentHash: 'h-rel-main',
+    title: 'Main Topic', body: 'Main topic body.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('Main topic body.'), truncated: false },
+  });
+  const rel1 = await core.store.items.store({
+    kind: 'page', source: 'web', sourceKey: 'rel-1', contentHash: 'h-rel-1',
+    url: 'https://example.com/first',
+    title: 'Raw First Title', body: 'First related body.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: {
+      enrich: {
+        categorize: { category: 'tech' },
+        summarize: { title: 'AI First Related', summary: 'Summary of the highest-scored related item.', tags: ['alpha', 'beta'] },
+      },
+    },
+    original: { bytes: new TextEncoder().encode('First related body.'), truncated: false },
+  });
+  const rel2 = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'rel-2', contentHash: 'h-rel-2',
+    title: 'Second Related Note', body: 'Second related body.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: {
+      enrich: {
+        categorize: { category: 'science' },
+        summarize: { title: 'Second Related Note', summary: 'Summary of the second related item.', tags: ['gamma'] },
+      },
+    },
+    original: { bytes: new TextEncoder().encode('Second related body.'), truncated: false },
+  });
+
+  // 1. With no related items: no Related block at all
+  const emptyHtml = await (await req(`/item/${mainItem.id}`, { headers: { cookie: baseCookie } })).text();
+  expect(emptyHtml).not.toContain('class="mmx-related');
+  expect(emptyHtml).not.toContain('>Related</h3>');
+
+  // Attach an IDEA and star + upvote rel1, and link rel2 (higher score) before rel1 (lower score)
+  const ideaId = await core.store.ideas.create({ owner: 'owner', name: 'shared memory', state: 'final', origin: 'person', by: 'owner' });
+  await core.store.ideas.setPair({ idea: ideaId, item: rel1.id, state: 'accepted', how: 'person', origin: 'person', by: 'owner' });
+  await req('/api/mark', { method: 'POST', token: admin, body: JSON.stringify({ id: rel1.id, what: 'star' }) });
+  await core.store.votes.set('owner', rel1.id, 'up');
+  await core.store.db.query(
+    `insert into related(item_id, other_id, score, how) values ($1, $2, 0.95, 'vector'), ($1, $3, 0.72, 'link')`,
+    [mainItem.id, rel2.id, rel1.id],
+  );
+
+  // 2. Default (cards) view: renders feed cards in .mmx-grid with exact card structure, order kept (rel2 before rel1), no view switch
+  const cardsHtml = await (await req(`/item/${mainItem.id}`, { headers: { cookie: baseCookie } })).text();
+  expect(cardsHtml).toContain('<section class="mmx-related mb-3" aria-label="Related">');
+  expect(cardsHtml).toContain('<div class="mmx-grid">');
+  expect(cardsHtml).not.toContain('data-mmx-view-switch');
+  expect(cardsHtml).not.toContain('class="mmx-day-hdr"');
+  expect(cardsHtml).toContain(`<article id="i${rel2.id}" class="card mmx-card`);
+  expect(cardsHtml).toContain(`<article id="i${rel1.id}" class="card mmx-card`);
+  expect(cardsHtml.indexOf(`id="i${rel2.id}"`)).toBeLessThan(cardsHtml.indexOf(`id="i${rel1.id}"`));
+  // Feed card fields: AI title, summary, source, date, tags, IDEAs, star/vote with back=/item/<mainId>
+  expect(cardsHtml).toContain('AI First Related');
+  expect(cardsHtml).toContain('Summary of the highest-scored related item.');
+  expect(cardsHtml).toContain('Summary of the second related item.');
+  expect(cardsHtml).toContain('#alpha');
+  expect(cardsHtml).toContain('#gamma');
+  expect(cardsHtml).toContain('shared memory');
+  expect(cardsHtml).toContain('mmx-idea-chip');
+  expect(cardsHtml).toContain('data-shortcut-action="star"');
+  expect(cardsHtml).toContain('data-shortcut-action="up"');
+  expect(cardsHtml).toContain(`name=back value="/item/${mainItem.id}"`);
+
+  // 3. List view (following feed's mx_view=list cookie): renders .mmx-list rows in exact related order
+  const listHtml = await (await req(`/item/${mainItem.id}`, { headers: { cookie: `${baseCookie}; mx_view=list` } })).text();
+  expect(listHtml).toContain('<section class="mmx-related mb-3" aria-label="Related">');
+  expect(listHtml).toContain('<ol class="mmx-list card list-unstyled mb-0">');
+  expect(listHtml).toContain(`<li id="i${rel2.id}" class="mmx-list-row`);
+  expect(listHtml).toContain(`<li id="i${rel1.id}" class="mmx-list-row`);
+  expect(listHtml.indexOf(`id="i${rel2.id}"`)).toBeLessThan(listHtml.indexOf(`id="i${rel1.id}"`));
+  expect(listHtml).not.toContain('<div class="mmx-grid">');
+
+  // 4. CSS enables 2-column grid for .mmx-related .mmx-grid at desktop width (>= 992px)
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('.mmx-related .mmx-grid');
+
+  await core.close();
+});
+
+test('filter-chips: search word, source (titled), category, and URL filters each show a removable chip keeping others, with one Clear', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  await core.connectors.ensureSource('wiki_custom', 'folder', 'owner', { filescan_agent: '#filescan/w@t', root: 'wiki', title: 'My Wiki' });
+  await core.store.items.store({
+    kind: 'page', source: 'wiki_custom', sourceKey: 'fc-1', contentHash: 'h-fc-1',
+    title: 'Orca notes', body: 'Orca search benchmark notes.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: { enrich: { categorize: { category: 'tech' }, summarize: { title: 'Orca notes', summary: 'Orca search benchmark notes.', tags: ['open-source'] } } },
+    original: { bytes: new TextEncoder().encode('orca'), truncated: false },
+  });
+
+  // 1. Default feed: no Filters line, no filter chips
+  const defHtml = await (await req('/', { headers: cookie })).text();
+  expect(defHtml).not.toContain('data-mmx-active-filters');
+  expect(defHtml).not.toContain('data-mmx-filter-chip');
+
+  // 2. Combined filters: q + source (with custom title) + category + tag -> each chip present; each × drops only itself; Clear drops all
+  const comboHtml = await (await req('/?q=orca&source=wiki_custom&category=tech&tag=open-source&view=list', { headers: cookie })).text();
+  expect(comboHtml).toContain('data-mmx-active-filters');
+  expect(comboHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  const chipHref = (html: string, key: string) => {
+    const m = html.match(new RegExp(`<a href="([^"]+)"[^>]*data-mmx-filter-chip="${key}"`));
+    expect(m, `missing chip ${key}`).toBeTruthy();
+    return m![1].replace(/&amp;/g, '&');
+  };
+
+  expect(comboHtml).toContain('“orca”');
+  expect(comboHtml).toContain('source: My Wiki');
+  expect(comboHtml).toContain('category: tech');
+  expect(comboHtml).toContain('#open-source');
+
+  const withoutQ = new URL(`http://localhost${chipHref(comboHtml, 'q')}`);
+  expect(withoutQ.searchParams.get('q')).toBeNull();
+  expect(withoutQ.searchParams.get('source')).toBe('wiki_custom');
+  expect(withoutQ.searchParams.get('category')).toBe('tech');
+  expect(withoutQ.searchParams.getAll('tag')).toEqual(['open-source']);
+
+  const withoutSrc = new URL(`http://localhost${chipHref(comboHtml, 'source')}`);
+  expect(withoutSrc.searchParams.get('source')).toBeNull();
+  expect(withoutSrc.searchParams.get('q')).toBe('orca');
+  expect(withoutSrc.searchParams.get('category')).toBe('tech');
+  expect(withoutSrc.searchParams.getAll('tag')).toEqual(['open-source']);
+
+  const withoutCat = new URL(`http://localhost${chipHref(comboHtml, 'category')}`);
+  expect(withoutCat.searchParams.get('category')).toBeNull();
+  expect(withoutCat.searchParams.get('q')).toBe('orca');
+  expect(withoutCat.searchParams.get('source')).toBe('wiki_custom');
+  expect(withoutCat.searchParams.getAll('tag')).toEqual(['open-source']);
+
+  // Clear removes all filters while keeping view=list
+  const clearMatch = comboHtml.match(/<a href="([^"]+)" class="btn btn-outline-secondary btn-sm memex-icon-btn">[^]*?Clear<\/a>/);
+  expect(clearMatch).toBeTruthy();
+  const clearUrl = new URL(`http://localhost${clearMatch![1].replace(/&amp;/g, '&')}`);
+  expect(clearUrl.searchParams.get('q')).toBeNull();
+  expect(clearUrl.searchParams.get('source')).toBeNull();
+  expect(clearUrl.searchParams.get('category')).toBeNull();
+  expect(clearUrl.searchParams.getAll('tag')).toEqual([]);
+  expect(clearUrl.searchParams.get('view')).toBe('list');
+
+  // 3. Single filter shows ONLY its own chip (no unrelated chips)
+  const qOnly = await (await req('/?q=orca', { headers: cookie })).text();
+  expect(qOnly).toContain('data-mmx-filter-chip="q"');
+  expect(qOnly).not.toContain('data-mmx-filter-chip="source"');
+  expect(qOnly).not.toContain('data-mmx-filter-chip="category"');
+
+  // 4. Other URL filters (uncategorized, kind, route, read, starred, archived) each get a chip so "Filters: Clear" never stands alone
+  const otherHtml = await (await req('/?category=__uncategorized__&kind=page&route=content&read=false&starred=true&archived=true', { headers: cookie })).text();
+  expect(otherHtml).toContain('category: Uncategorized');
+  expect(otherHtml).toContain('kind: Web page');
+  expect(otherHtml).toContain('route: content');
+  expect(otherHtml).toContain('data-mmx-filter-chip="read"');
+  expect(otherHtml).toContain('unread');
+  expect(otherHtml).toContain('data-mmx-filter-chip="starred"');
+  expect(otherHtml).toContain('data-mmx-filter-chip="archived"');
+  expect(otherHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  await core.close();
+});

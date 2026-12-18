@@ -3,6 +3,7 @@
 // altered address, and never exposes private memex text to any model whose output can cause a fetch
 // (H39, D51).
 import { addressAllowed } from '../connectors/fetchguard.js';
+import { effectiveLanguages } from '../core/languages.js';
 import { canonicalUrl } from '../core/url.js';
 import { cut } from '../models/guard.js';
 import { RESEARCH_PICK } from '../models/instructions.js';
@@ -120,6 +121,7 @@ export interface ResearchPayload {
   instruction: { name: string; version: number; text: string };
   linkInstruction: { name: string; version: number; text: string };
   pickInstruction?: { name: string; version: number; text: string };
+  languages?: string[];  // M38: requester's language list (first = preferred); empty/absent → ["en"]
 }
 
 /**
@@ -258,6 +260,11 @@ export function thinPage(text: string): boolean {
   return t.length < 1500 && /^(loading|please (enable|wait)|sign in|log in|you need to enable javascript|just a moment)/i.test(t);
 }
 
+function langHeader(languages: string[] | undefined): string {
+  const eff = effectiveLanguages(languages ?? []);
+  return `Report language: ${eff[0]}\nReader's languages: ${eff.join(', ')}\n`;
+}
+
 export async function runResearch(d: ResearchDoors, p: ResearchPayload | RealPayload): Promise<{ result: any; usage: UsageOut[] }> {
   if ('depth' in p && p.depth) return runRealResearch(d, p as RealPayload);   // M42: every new run
   return runLegacyResearch(d, p as ResearchPayload);
@@ -292,7 +299,7 @@ async function runLegacyResearch(d: ResearchDoors, p: ResearchPayload) {
     for (const pr of personalRefs) if (!allRefs.some(r => r.url === pr.url)) allRefs.push(pr);
     const per = Math.floor(p.caps.chars / allRefs.length);
     const material = allRefs.map((r, i) => `[${i + 1}] ${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
-    const c = cut(`Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}`, p.caps.chars + 2000);
+    const c = cut(`${langHeader(p.languages)}Request: ${p.subject}\n${p.body ? `\n${p.body}\n` : ''}\nReferences:\n\n${material}`, p.caps.chars + 2000);
     const r = await d.chat(p.textModel, p.linkInstruction.text, c.text);
     usage.push({ purpose: 'research-link', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: writeInstrId });
     return { text: r.text, citations: allRefs.map(x => ({ url: x.url, title: x.title, ...(x.picked_from ? { picked_from: x.picked_from } : {}) })) };
@@ -300,7 +307,7 @@ async function runLegacyResearch(d: ResearchDoors, p: ResearchPayload) {
 
   const topic = async (extraNotes: string[] = []) => {
     // Search call gets ONLY the request — never private memex titles or text (H39, D51)
-    const c = cut(`Request: ${p.subject}\n\n${p.body}`.trim(), p.caps.chars);
+    const c = cut(`${langHeader(p.languages)}Request: ${p.subject}\n\n${p.body}`.trim(), p.caps.chars);
     const r = await d.chat(p.searchModel, p.instruction.text, c.text);
     usage.push({ purpose: 'research', model: r.model, cost: r.cost, inputChars: c.text.length, cut: c.cut, messageId: r.messageId, instruction: searchInstrId });
     const cites = r.citations.slice(0, 20);
@@ -423,10 +430,6 @@ export interface RealPayload {
 export const PAGE_RETURN_CHARS = 100_000;
 
 const iid = (i: Instr) => `${i.name}@${i.version}`;
-const langLines = (languages: string[] | undefined) => {
-  const eff = languages?.length ? languages : ['en'];
-  return `Report language: ${eff[0]}\nReader's languages: ${eff.join(', ')}\n`;
-};
 
 /**
  * One real research run, every call in this job. The plan, gap and search calls see only the request and newly fetched
@@ -562,7 +565,7 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
     const per = Math.max(800, Math.min(c.refChars, Math.floor((c.refChars * c.refs) / refs.length)));
     const material = refs.map((r, i) => `[${i + 1}] ${r.memex ? '(memex) ' : ''}${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
     const planText = plan.fallback ? '' : `\n\nPlan:\nSub-questions:\n${plan.questions.map(x => `- ${x}`).join('\n')}\nOutline:\n${plan.outline.map(x => `- ${x}`).join('\n')}`;
-    const w = await call('research-write', c.writeModel, p.instructions.write, `${langLines(p.languages)}${request}${planText}\n\nReferences:\n\n${material}`, c.writeTokens);
+    const w = await call('research-write', c.writeModel, p.instructions.write, `${langHeader(p.languages)}${request}${planText}\n\nReferences:\n\n${material}`, c.writeTokens);
     if (w.finish === 'length') notes.push('the report reached its length limit');
     if (spent > p.budgetUsd) notes.push(`spent ${spent.toFixed(4)} USD, over the run's ${p.budgetUsd.toFixed(4)} USD`);
     // memex items the report does not cite are dropped, and the numbers follow (web references read stay listed)
