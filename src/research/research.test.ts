@@ -640,5 +640,20 @@ test('setResearch: interleaved apply and re-request do not lose each other\'s wr
   expect(r2.run).toBe(6);
   expect(r2.how).toBe('again');
 
+  // race scenario: re-request arrives WHILE apply is in flight
+  // re-request writes state=queued, how=retry, by=owner
+  await s.items.setResearch(req.id!, { state: 'queued', how: 'retry', by: 'owner', depth: 'standard' });
+  // the in-flight apply finishes late and writes state=done, run=7, report=101
+  // (it only writes the fields IT sets — not the full snapshot)
+  await s.items.setResearch(req.id!, { state: 'done', run: 7, report: 101 });
+  const after3 = await s.items.internal(req.id!);
+  const r3 = (after3!.extra as any).research;
+  // the apply's state/run/report win (last writer), but how/by from the re-request survive
+  expect(r3.state).toBe('done');
+  expect(r3.run).toBe(7);
+  expect(r3.report).toBe(101);
+  expect(r3.how).toBe('retry');
+  expect(r3.by).toBe('owner');
+
   await s.close();
 });

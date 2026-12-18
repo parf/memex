@@ -203,21 +203,31 @@ test('backfill keeps person-touched research pages and counts them', async () =>
   const voted = await s.items.store({ ...item('ref-page-voted', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/voted' });
   await s.votes.set('owner', voted.id, 'up');
 
+  // person-tagged page: should NOT be purged
+  const tagged = await s.items.store({ ...item('ref-page-tagged', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/tagged' });
+  await s.items.mergeExtra(tagged.id, { enrich: { summarize: { tags: ['kept'], by_person: 'owner' } } });
+
+  // person-categorised page: should NOT be purged
+  const categorised = await s.items.store({ ...item('ref-page-cat', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/categorised' });
+  await s.items.mergeExtra(categorised.id, { enrich: { categorize: { category: 'docs', list: [{ category: 'docs' }], by_person: 'owner' } } });
+
   const dry = await s.references.backfillDry();
   expect(dry.pages).toBe(1);
-  expect(dry.kept).toBe(2);
+  expect(dry.kept).toBe(4);
 
   const result = await s.references.backfill();
   expect(result.pages).toBe(1);
-  expect(result.kept).toBe(2);
+  expect(result.kept).toBe(4);
 
-  // starred and voted pages survive
+  // starred, voted, tagged and categorised pages survive
   expect(await s.items.internal(starred.id)).not.toBeNull();
   expect(await s.items.internal(voted.id)).not.toBeNull();
+  expect(await s.items.internal(tagged.id)).not.toBeNull();
+  expect(await s.items.internal(categorised.id)).not.toBeNull();
 
   // untouched page is gone
   const remaining = (await s.db.query(`select id from items where kind='page' and source='research'`)).rows;
-  expect(remaining).toHaveLength(2);
+  expect(remaining).toHaveLength(4);
 
   await s.close();
 });

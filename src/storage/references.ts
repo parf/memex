@@ -11,7 +11,8 @@ export interface ResearchReference {
   item_id: number | null;
 }
 
-// A research page item a person touched: starred, voted, shared, in an IDEA, or linked from a non-report item.
+// A research page item a person touched: starred, voted, shared, in an IDEA, linked from a non-report item,
+// person-picked tags/summary/category, a person's note, or a person's route choice.
 const PERSON_TOUCHED_SQL = `
   exists (select 1 from user_state us where us.item_id = i.id and us.starred)
   or exists (select 1 from votes v where v.item_id = i.id)
@@ -19,6 +20,10 @@ const PERSON_TOUCHED_SQL = `
   or exists (select 1 from idea_items ii where ii.item_id = i.id)
   or exists (select 1 from related r where r.other_id = i.id and r.how <> 'vector'
      and not exists (select 1 from items ri where ri.id = r.item_id and ri.kind = 'report' and ri.source = 'research'))
+  or (i.extra #>> '{enrich,summarize,by_person}') is not null
+  or (i.extra #>> '{enrich,categorize,by_person}') is not null
+  or (i.extra #>> '{note}') is not null
+  or (i.extra #>> '{route,by_person}')::boolean is true
 `;
 
 export class References {
