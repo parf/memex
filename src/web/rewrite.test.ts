@@ -1,0 +1,287 @@
+// M38-D web tests: Rewrite menu/form/pending/banners/hint/undo, feed visibility, and /me Languages settings.
+import { test, expect, afterAll } from 'bun:test';
+import { sharedStore } from '../test/db';
+import { loadSettings } from '../core/config';
+import { Core, type CoreBus } from '../bus/core';
+import { gateway, type Relay } from './gateway';
+import { WebUi } from './ui';
+import { shouldRenderMarkdown } from './markdown';
+
+const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+const nobus: CoreBus = {
+  send: async () => 'x',
+  call: async () => { throw new Error('no bus'); },
+  bigfileGet: async () => new Uint8Array(),
+};
+const db = sharedStore();
+afterAll(() => db.close());
+
+async function setup() {
+  const core = await Core.open(S, nobus, () => {}, await db.open());
+  const relay: Relay = (token_hash, surface, op, args) => core.relay(JSON.stringify({ token_hash, surface, op, args }));
+  const ui = new WebUi(relay);
+  const h = gateway({ relay, allowedHosts: ['localhost', '127.0.0.1'], ui: ui.handle });
+  const admin = JSON.parse((await core.command({ from: 'parf', body: 'token issue boss admin', message_id: '1' }))!).token as string;
+  const client = JSON.parse((await core.command({ from: 'parf', body: 'token issue guest client', message_id: '2' }))!).token as string;
+  const req = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('host', 'localhost:7377');
+    if (init.method === 'POST' && !headers.has('origin')) headers.set('origin', 'http://localhost:7377');
+    return h(new Request(`http://localhost:7377${path}`, { ...init, headers }));
+  };
+  const login = async (tok: string) => {
+    const r = await req('/login', {
+      method: 'POST',
+      body: new URLSearchParams({ token: tok }),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    return { cookie: r.headers.get('set-cookie')!.split(';')[0] };
+  };
+  return { core, req, adminCookie: await login(admin), clientCookie: await login(client) };
+}
+
+function csrfFrom(html: string, action: string): string {
+  const idx = html.indexOf(`action="${action}"`);
+  expect(idx).toBeGreaterThan(-1);
+  const slice = html.slice(idx, idx + 400);
+  const m = slice.match(/name=_f value="([^"]+)"/);
+  expect(m).toBeTruthy();
+  return m![1];
+}
+
+const MESSY_BODY = [
+  'Menu', 'Pricing', 'Docs', 'Sign in', 'Start free', 'Menu', 'Pricing', 'Docs',
+  'Sign in', 'Start free', 'Features', 'Enterprise', 'Blog', 'Contact', 'Login',
+  'Book demo', 'Try now', 'Pricing', 'Features',
+].join('\n');
+
+test('M38-D: Rewrite menu visibility by role & eligibility, form, translate note, go/pending poll, and messy hint', async () => {
+  const { core, req, adminCookie, clientCookie } = await setup();
+
+  const clean = await core.store.items.store({
+    kind: 'page', source: 'note', sourceKey: 'rw-clean', contentHash: 'h-rw-clean',
+    title: 'Clean Russian article',
+    body: 'Это подробная статья о системах памяти для агентов. Она содержит несколько полных предложений и описывает архитектуру хранения.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('ru'), truncated: false },
+  });
+  const messy = await core.store.items.store({
+    kind: 'page', source: 'note', sourceKey: 'rw-messy', contentHash: 'h-rw-messy',
+    title: 'Messy landing page', body: MESSY_BODY,
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('messy'), truncated: false },
+  });
+  const report = await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'rw-rep', contentHash: 'h-rw-rep',
+    title: 'Research report', body: 'A research report should not get Rewrite.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('rep'), truncated: false },
+  });
+
+  // 1. Admin on eligible clean item: menu has Rewrite…, NO messy hint
+  const cleanAdmin = await (await req(`/item/${clean.id}`, { headers: adminCookie })).text();
+  expect(cleanAdmin).toContain('data-mmx-item-menu');
+  expect(cleanAdmin).toContain(`href="/item/${clean.id}?rewrite=1"`);
+  expect(cleanAdmin).toContain('Rewrite…');
+  expect(cleanAdmin).not.toContain('data-mmx-rewrite-hint');
+  expect(cleanAdmin).not.toContain('data-mmx-rewrite-form');
+
+  // 2. Non-admin client on same item: NO menu, NO hint, POST denied (403)
+  const cleanClient = await (await req(`/item/${clean.id}`, { headers: clientCookie })).text();
+  expect(cleanClient).not.toContain('data-mmx-item-menu');
+  expect(cleanClient).not.toContain('Rewrite…');
+  expect(cleanClient).not.toContain('data-mmx-rewrite-hint');
+  const clientMe = await (await req('/me', { headers: clientCookie })).text();
+  const clientCsrf = csrfFrom(clientMe, '/me/languages');
+  const deniedPost = await req(`/item/${clean.id}/rewrite`, {
+    method: 'POST',
+    headers: { ...clientCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: clientCsrf, length: 'same', lang: 'en' }),
+  });
+  expect(deniedPost.status).toBe(403);
+
+  // 3. Ineligible item (research report): NO menu entry (quietest)
+  const repHtml = await (await req(`/item/${report.id}`, { headers: adminCookie })).text();
+  expect(repHtml).not.toContain('data-mmx-item-menu');
+  expect(repHtml).not.toContain('Rewrite…');
+
+  // 4. Messy crawl item: quiet one-line hint shown ONLY when messy and eligible
+  const messyHtml = await (await req(`/item/${messy.id}`, { headers: adminCookie })).text();
+  expect(messyHtml).toContain('data-mmx-rewrite-hint');
+  expect(messyHtml).toContain(`This page looks messy: <a href="/item/${messy.id}?rewrite=1">Rewrite…</a>`);
+
+  // 5. Open rewrite form on Russian item (default user lang is English -> "translate from Russian")
+  const formHtml = await (await req(`/item/${clean.id}?rewrite=1`, { headers: adminCookie })).text();
+  expect(formHtml).toContain('data-mmx-rewrite-form');
+  expect(formHtml).toContain('<option value="very-short">Very short</option>');
+  expect(formHtml).toContain('<option value="shorter">Shorter</option>');
+  expect(formHtml).toContain('<option value="same" selected>Same size</option>');
+  expect(formHtml).toContain('<option value="elaborate">Elaborate</option>');
+  expect(formHtml).toContain('translate from Russian');
+  expect(formHtml).toContain('name="how"');
+  expect(formHtml).toContain('data-mmx-rewrite-estimate');
+  expect(formHtml).toMatch(/up to \d+\.\d+ USD/);
+
+  // 6. Submit go -> redirects to ?rewriting=1, shows pending banner + poll endpoint returns pending
+  (core.store as any).rewrites = { create: async () => 999, replace: async () => 999, undo: async () => clean.id };
+  const tok = csrfFrom(formHtml, `/item/${clean.id}/rewrite`);
+  const goRes = await req(`/item/${clean.id}/rewrite`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok, length: 'shorter', lang: 'en', how: 'Focus on architecture' }),
+  });
+  expect(goRes.status).toBe(303);
+  expect(goRes.headers.get('location')).toBe(`/item/${clean.id}?rewriting=1`);
+
+  const pendingHtml = await (await req(`/item/${clean.id}?rewriting=1`, { headers: adminCookie })).text();
+  expect(pendingHtml).toContain('data-mmx-rewrite-pending');
+  expect(pendingHtml).toContain(`data-mmx-rewrite-poll="/item/${clean.id}/rewrite-status"`);
+
+  const statusRes = await req(`/item/${clean.id}/rewrite-status`, { headers: adminCookie });
+  expect(statusRes.status).toBe(200);
+  expect(await statusRes.json()).toMatchObject({ state: 'pending' });
+
+  await core.close();
+});
+
+test('M38-D: rewrite item banners (clean, check, stale, links both ways), Undo, Markdown render, and feed visibility', async () => {
+  const { core, req, adminCookie, clientCookie } = await setup();
+
+  // Create original (archived) + clean rewrite + check/stale rewrite
+  const orig = await core.store.items.store({
+    kind: 'mail', source: 'note', sourceKey: 'rw-orig', contentHash: 'h-orig',
+    title: 'Original messy newsletter', body: MESSY_BODY,
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('orig'), truncated: false },
+  });
+  const rwClean = await core.store.items.store({
+    kind: 'mail', source: 'note', sourceKey: 'rw-new', contentHash: 'h-new',
+    title: 'Clean newsletter summary', body: '## Key points\n\n- Point one\n- Point two',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: {
+      rewrite: {
+        of: orig.id, model: 'test-model', instruction: 'rewrite@1', lang: 'en',
+        length: 'shorter', how: 'Keep dates', check: [], original_hash: 'h-orig',
+      },
+      enrich: { summarize: { title: 'Clean newsletter summary', summary: 'Two clean points.', tags: ['news'] } },
+    },
+    original: { bytes: new TextEncoder().encode('rw'), truncated: false },
+  });
+  await core.store.items.mergeExtra(orig.id, { replaced_by: rwClean.id, replaced_kind: 'rewrite' });
+  await core.store.items.archive(orig.id);
+
+  // Markdown rendering applies to rewrite items even when kind === 'mail'
+  expect(shouldRenderMarkdown({ kind: 'mail', extra: { rewrite: { of: orig.id } } })).toBe(true);
+  expect(shouldRenderMarkdown({ kind: 'mail', extra: {} })).toBe(false);
+
+  // 1. Rewrite item: "Rewritten from:" link, quiet detail, Undo confirm, Markdown body, no check/stale/hint
+  const rwHtml = await (await req(`/item/${rwClean.id}`, { headers: adminCookie })).text();
+  expect(rwHtml).toContain('data-mmx-rewrite-info');
+  expect(rwHtml).toContain(`Rewritten from: <a href="/item/${orig.id}" class="fw-medium">Original messy newsletter</a>`);
+  expect(rwHtml).toContain('Shorter · English · test-model · rewrite@1');
+  expect(rwHtml).toContain('Instructions: Keep dates');
+  expect(rwHtml).toContain('data-mmx-rewrite-undo');
+  expect(rwHtml).toContain('Confirm undo');
+  expect(rwHtml).toContain('<div class="memex-md"><h2>Key points</h2>');
+  expect(rwHtml).not.toContain('data-mmx-rewrite-check');
+  expect(rwHtml).not.toContain('data-mmx-rewrite-stale');
+  expect(rwHtml).not.toContain('data-mmx-rewrite-hint');
+
+  // Non-admin sees link & detail, NO Undo
+  const rwClientHtml = await (await req(`/item/${rwClean.id}`, { headers: clientCookie })).text();
+  expect(rwClientHtml).toContain(`Rewritten from: <a href="/item/${orig.id}"`);
+  expect(rwClientHtml).not.toContain('data-mmx-rewrite-undo');
+
+  // 2. Archived original: "Rewritten as:" link to rewrite item
+  const origHtml = await (await req(`/item/${orig.id}`, { headers: adminCookie })).text();
+  expect(origHtml).toContain('data-mmx-rewritten-as');
+  expect(origHtml).toContain(`<strong>Rewritten as:</strong> <a href="/item/${rwClean.id}" class="alert-link">Clean newsletter summary</a>`);
+
+  // 3. Feed & search show the rewrite item, NOT the archived original
+  const feedHtml = await (await req('/', { headers: adminCookie })).text();
+  expect(feedHtml).toContain('Clean newsletter summary');
+  expect(feedHtml).not.toContain('Original messy newsletter');
+  const searchHtml = await (await req('/?q=newsletter', { headers: adminCookie })).text();
+  expect(searchHtml).toContain('Clean newsletter summary');
+  expect(searchHtml).not.toContain('Original messy newsletter');
+
+  // 4. Rewrite with check findings + stale flag: shows both warnings and Run again button
+  await core.store.items.mergeExtra(rwClean.id, {
+    rewrite: {
+      of: orig.id, model: 'test-model', instruction: 'rewrite@1', lang: 'en',
+      length: 'shorter', how: null, check: ['number 499', 'name Acme'], original_hash: 'h-orig', stale: true,
+    },
+  });
+  const staleHtml = await (await req(`/item/${rwClean.id}`, { headers: adminCookie })).text();
+  expect(staleHtml).toContain('data-mmx-rewrite-check');
+  expect(staleHtml).toContain('<strong>Check this:</strong> new facts not in the original: <code>number 499</code>, <code>name Acme</code>');
+  expect(staleHtml).toContain('data-mmx-rewrite-stale');
+  expect(staleHtml).toContain('The original changed.');
+  expect(staleHtml).toMatch(/Run again \(up to \d+\.\d+ USD\)/);
+
+  // 5. Undo POST calls store.rewrites.undo and redirects to original
+  let undoneId = 0;
+  (core.store as any).rewrites = {
+    undo: async (id: number) => { undoneId = id; return orig.id; },
+  };
+  const undoTok = csrfFrom(staleHtml, `/item/${rwClean.id}/rewrite/undo`);
+  const undoRes = await req(`/item/${rwClean.id}/rewrite/undo`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: undoTok }),
+  });
+  expect(undoRes.status).toBe(303);
+  expect(undoRes.headers.get('location')).toBe(`/item/${orig.id}`);
+  expect(undoneId).toBe(rwClean.id);
+
+  await core.close();
+});
+
+test('M38-D: /me Languages settings card reads, saves ordered up to 3, and clears to English', async () => {
+  const { core, req, adminCookie, clientCookie } = await setup();
+
+  // 1. Default /me shows Languages card with 3 selects
+  const me0 = await (await req('/me', { headers: adminCookie })).text();
+  expect(me0).toContain('data-mmx-languages-card');
+  expect(me0).toContain('1. Preferred');
+  expect(me0).toContain('2. Second');
+  expect(me0).toContain('3. Third');
+
+  // 2. Save ordered list [ru, en, de]
+  const tok1 = csrfFrom(me0, '/me/languages');
+  const save1 = await req('/me/languages', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok1, lang1: 'ru', lang2: 'en', lang3: 'de' }),
+  });
+  expect(save1.status).toBe(303);
+  expect(save1.headers.get('location')).toBe('/me?saved=languages');
+
+  const me1 = await (await req('/me?saved=languages', { headers: adminCookie })).text();
+  expect(me1).toContain('Languages saved.');
+  expect(me1).toContain('name="lang1" class="form-select form-select-sm"><option value="">— none —</option><option value="en">English (en)</option><option value="ru" selected>Russian (ru)</option>');
+
+  // 3. Clear all -> defaults back to empty (English)
+  const tok2 = csrfFrom(me1, '/me/languages');
+  const save2 = await req('/me/languages', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tok2, lang1: '', lang2: '', lang3: '' }),
+  });
+  expect(save2.status).toBe(303);
+  expect(await core.store.access.languages('boss')).toEqual([]);
+
+  // 4. Non-admin client can also set their own languages on /me
+  const cMe = await (await req('/me', { headers: clientCookie })).text();
+  expect(cMe).toContain('data-mmx-languages-card');
+  const cTok = csrfFrom(cMe, '/me/languages');
+  const cSave = await req('/me/languages', {
+    method: 'POST',
+    headers: { ...clientCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: cTok, lang1: 'uk', lang2: '', lang3: '' }),
+  });
+  expect(cSave.status).toBe(303);
+  expect(await core.store.access.languages('guest')).toEqual(['uk']);
+
+  await core.close();
+});
