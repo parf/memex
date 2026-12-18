@@ -212,7 +212,9 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
 
 /** Start research on an item now (a confirmed suggestion, or "research this"): writes the job. */
 export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: number, how: string, by: string, depth: Depth = 'standard'): Promise<void> {
-  await ctx.store.items.mergeExtra(itemId, { research: { state: 'queued', how, by, depth } });
+  const it = await ctx.store.items.internal(itemId);
+  const prev = (it?.extra as Extra | undefined)?.research ?? {};
+  await ctx.store.items.mergeExtra(itemId, { research: { ...prev, state: 'queued', how, by, depth } });
   await ctx.store.jobs.add(itemId, 'research', 1);
 }
 
