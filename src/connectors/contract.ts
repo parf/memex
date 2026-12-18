@@ -75,7 +75,8 @@ export class Connectors {
   private readonly drainAgain = new Set<string>();
   private readonly stoppedSources = new Set<string>();
   private stopping = false;
-  constructor(private store: Store, list: Connector[]) { for (const c of list) this.byName.set(c.info.name, c); }
+  /** o.deepCeilingUsd: the configured deep research ceiling, quoted by a deep request's estimate (M42) */
+  constructor(private store: Store, list: Connector[], private o: { deepCeilingUsd?: number } = {}) { for (const c of list) this.byName.set(c.info.name, c); }
 
   connector(name: string): Connector | undefined { return this.byName.get(name); }
   all(): ConnectorInfo[] { return [...this.byName.values()].map(c => c.info); }
@@ -139,7 +140,7 @@ export class Connectors {
         const joined = a.kind === 'candidate' ? await this.joinChat(src.name, a.candidate, o.mergeMinutes ?? 0, d.receivedAt ?? null) : null;
         const r = a.kind === 'removal'
           ? await ingestRemoval(this.store, src.name, a.key)
-          : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold });
+          : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold, deepCeilingUsd: this.o.deepCeilingUsd });
         if (joined && r.id !== null && r.status === 'updated') {
           await this.store.items.sighting(r.id, src.name, joined.ownKey);   // a resend of this message finds the joined item
           await this.store.items.setChatLastAt(r.id, joined.at);            // merge window advances to this message's arrival time (or now for live join)
