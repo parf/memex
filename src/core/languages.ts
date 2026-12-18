@@ -49,3 +49,19 @@ export function pickLanguage(userList: string[], sourceLang: string | null | und
   if (sourceLang && eff.includes(sourceLang.toLowerCase())) return sourceLang.toLowerCase();
   return eff[0];
 }
+
+/**
+ * The principal whose language list applies: an in-person admin (role admin, not #) → owner;
+ * agent/#/null/schedule → owner; a client or other role → itself. The API settings op and the
+ * research step both call this, so the mapping cannot drift.
+ */
+export async function languageOwner(
+  store: { access: { principal(name: string): Promise<{ role: string } | null> } },
+  principalName: string | null | undefined,
+  owner: string,
+): Promise<string> {
+  if (!principalName || principalName.startsWith('#')) return owner;
+  const row = await store.access.principal(principalName);
+  if (!row || row.role === 'admin') return owner;
+  return principalName;
+}

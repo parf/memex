@@ -21,7 +21,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
-import { validateLanguages } from '../core/languages.js';
+import { validateLanguages, languageOwner } from '../core/languages.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -494,9 +494,7 @@ export class Api {
       case 'settings': {
         const action = str(a, 'action')!;
         if (action === 'languages') {
-          // the owner in person is one person across CLI and web: use the owner name as key
-          const inPerson = p.role === 'admin' && !p.name.startsWith('#');
-          const langKey = inPerson ? this.d.owner : p.name;
+          const langKey = await languageOwner(store, p.name, this.d.owner);
           const set = a.set;
           if (set !== undefined) {
             if (!Array.isArray(set)) throw new Bad('bad-request', 'set must be an array of language codes');
