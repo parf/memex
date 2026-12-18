@@ -482,3 +482,60 @@ test('D68: a request found on a short day waits behind an estimate of the standa
   expect(t.sent.filter(m => m.body.step === 'research')).toEqual([]);
   await s.close();
 });
+
+// ---- with M39: a request is not a document ----
+
+test('done when: a research request has no chunks rows: flagged request at ingest, researched, never enriched', async () => {
+  const s = await db.open();
+  const t = new Loop(); const w = worker(s, t);
+  const r = await add(s, 'req1', 'research: terminal emulators in 2026', { researchMarker: true });
+  const it = (await s.items.internal(r.id!))!;
+  expect(it.noindex).toBe('request');
+  expect(it.archived_at).not.toBeNull();
+  await pass(s, w, t, 'note', { stop: ['research'] });
+  expect(t.sent.map(m => m.body.step)).toEqual(['research']);
+  expect(await stepsOf(s, r.id!)).not.toContain('enrich');
+  expect(await chunkRows(s, r.id!)).toBe(0);
+  // a page with a marker is a document being researched, not a request
+  const pg = await ingest(s, { kind: 'page', source: 'note', sourceKey: 'pg1', title: 'research: this page', text: 'a page about widgets', url: 'https://example.org/w', researchMarker: true, original: enc('pg1') }, note, opts);
+  expect((await s.items.internal(pg.id!))!.noindex).toBeNull();
+  await s.close();
+});
+
+test('M39 archiveStored flags stored requests and deletes their vectors; a joined conversation clears the flag; the pass counts requests', async () => {
+  const s = await db.open();
+  // a request stored before M39/M43: live, embedded, summarized
+  const old = await s.items.store({ kind: 'note', source: 'note', sourceKey: 'old-req', contentHash: 'oh', title: 'research: widgets', body: 'research: widgets',
+    owner: 'owner', visibility: 'private', trust: 'trusted', researchMarker: true, original: { bytes: enc('o'), truncated: false } });
+  await s.vectors.putChunks(old.id, MODEL, 'h', [{ ord: 0, text: 'w', vector: vec(0.5) }]);
+  await s.items.mergeExtra(old.id, { enrich: { summarize: { title: 'T', summary: 'S', tags: ['x'] } } });
+  expect(await s.items.noindexPass({ apply: false })).toMatchObject({ requests: 1, chunks: 1, summaries: 1 });
+  expect(await s.requests.archiveStored()).toBe(1);
+  const it = (await s.items.internal(old.id))!;
+  expect(it).toMatchObject({ noindex: 'request' });
+  expect(it.archived_at).not.toBeNull();
+  expect(await chunkRows(s, old.id)).toBe(0);
+  expect(await s.requests.archiveStored()).toBe(0);                          // idempotent
+  expect(await s.items.noindexPass({ apply: false })).toMatchObject({ requests: 0, chunks: 0 });
+  // a short request joined by a follow-up is a conversation: a document again
+  await s.items.clearResearchMarker(old.id);
+  expect((await s.items.internal(old.id))!).toMatchObject({ noindex: null, research_marker: false, archived_at: null });
+  await s.close();
+});
+
+test('golden search unchanged: on a base with no flags the new filter changes no hit, score or order', async () => {
+  const s = await db.open();
+  const texts = ['stalwart mail server setup', 'green tea keeps well in tins', 'mail filters and sieve rules', 'tea ceremony history', 'server backups nightly'];
+  for (const [i, t] of texts.entries()) {
+    const r = await add(s, 'g' + i, t, { route: 'content' } as any);
+    await s.vectors.putChunks(r.id!, MODEL, 'h', [{ ord: 0, text: t, vector: vec(i / 5) }]);
+  }
+  const embed = async () => ({ model: MODEL, vector: vec(0.3) });
+  for (const q of ['mail', 'tea', 'server', 'sieve rules']) {
+    const a = await searchWithReason(s, admin, q, { limit: 10, ignoreVotes: true }, embed as any);
+    const b = await searchWithReason(s, admin, q, { limit: 10, ignoreVotes: true, includeNoindex: true }, embed as any);
+    expect(a.hits.map(h => [h.id, h.score])).toEqual(b.hits.map(h => [h.id, h.score]));
+    expect(a.hits.length).toBeGreaterThan(0);
+  }
+  await s.close();
+});

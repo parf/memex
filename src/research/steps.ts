@@ -80,8 +80,10 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180, indexes: true,
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
-      // checked again at send time (as enrich and categorize do): the source's switch when it has a row; the
-      // item then goes to content, as when the worker's gate refuses it
+      if (ctx.item.research_marker) return { skip: 'research-marked item is never triaged' };
+      const runs = await ctx.store.runs.ofItem(ctx.item.id);
+      if (runs.length) return { skip: 'item has a research run' };
+      if ((ctx.item.extra as any)?.replaced_by) return { skip: 'item has a report (replaced)' };
       const src = await ctx.store.sources.get(ctx.item.source);
       if (src && !src.external_models) {
         const reason = 'external models are off for its source';

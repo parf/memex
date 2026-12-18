@@ -19,7 +19,8 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset|remove> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
-  confirm item <id> release|purge, confirm suggestion <id>, limit <usd>, backup [check],
+  confirm item <id> release|purge|dismiss|retry, confirm suggestion <id>, runs,
+  limit <usd>, backup [check],
   token issue <name> <role> [label], token revoke <id>, principals, scope <name> private|no-private|research|no-research, audit,
   golden history [items|search] (a golden run starts from the mmx command: mmx golden items|search <file> [--go]),
   idea <name>, ideas,
@@ -96,6 +97,7 @@ export function parseCommand(body: string): Command {
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };
     }
+    case 'runs': return { op: 'research-runs', args: { ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'search': {
       const all = parts.includes('--all');
       const q = parts.filter(p => p !== '--all').join(' ').trim();

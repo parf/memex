@@ -92,7 +92,7 @@ test('web: sign in with a token; screens show inert text; every write needs a fr
   const cookie = { cookie: ck.split(';')[0] };
   const addPage = await (await req('/add', { headers: cookie })).text();
   const f = addPage.match(/name=_f value="([0-9a-f]+)"/)![1];
-  const post = (form: string) => req('/add', { method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f: form, text: '<script>alert(1)</script> hojicha' }) });
+  const post = (form: string) => req('/add', { method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f: form, text: '<script>alert(1)</script> hojicha is a roasted green tea from Japan' }) });
   expect((await post('nope')).status).toBe(403);
   const ok = await post(f);
   expect(ok.status).toBe(303);
@@ -100,7 +100,7 @@ test('web: sign in with a token; screens show inert text; every write needs a fr
   const feed = await req('/', { headers: cookie });
   expect(feed.headers.get('content-security-policy')).toContain("default-src 'none'");
   const html = await feed.text();
-  expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; hojicha');
+  expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt; hojicha is a roasted green tea from Japan');
   expect(html).not.toContain('<script>');
   const item = await (await req(ok.headers.get('location')!, { headers: cookie })).text();
   expect(item).toContain('hojicha');

@@ -142,6 +142,7 @@ export class Connectors {
           ? await ingestRemoval(this.store, src.name, a.key)
           : await ingest(this.store, { ...(joined?.candidate ?? a.candidate), source: src.name }, policy, { maxOriginalBytes: o.maxOriginalBytes, by: o.by, holdPaid: hold, deepCeilingUsd: this.o.deepCeilingUsd });
         if (joined && r.id !== null && r.status === 'updated') {
+          if (joined.wasArchived) await this.store.items.clearResearchMarker(r.id);
           await this.store.items.sighting(r.id, src.name, joined.ownKey);   // a resend of this message finds the joined item
           await this.store.items.setChatLastAt(r.id, joined.at);            // merge window advances to this message's arrival time (or now for live join)
           await this.store.jobs.add(r.id, 'triage');                         // the whole thread is judged again
@@ -276,7 +277,7 @@ export class Connectors {
    * Short chat messages of one author in a row are one item: the new text is added to the last item of
    * that author in that chat if it arrived less than `minutes` before this message. A "research:" request stays its own item.
    */
-  private async joinChat(source: string, c: Candidate, minutes: number, receivedAt: string | null): Promise<{ candidate: Candidate; ownKey: string; at: string | null } | null> {
+  private async joinChat(source: string, c: Candidate, minutes: number, receivedAt: string | null): Promise<{ candidate: Candidate; ownKey: string; at: string | null; wasArchived?: boolean } | null> {
     const chat = (c.extra as any)?.chat;
     // an explicit "research:" stays apart; a short message (a name, a link) is research only when it
     // does not continue what the same author just wrote
@@ -290,6 +291,7 @@ export class Connectors {
     return {
       ownKey: c.sourceKey,
       at,
+      wasArchived: last.was_archived,
       candidate: { ...c, sourceKey: last.source_key, title: last.title, text: `${last.body}\n${c.text}`, researchMarker: false,
         extra: { ...(c.extra as object), short_request: undefined, chat: { ...chat, joined: ids } } },
     };
