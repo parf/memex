@@ -163,6 +163,13 @@ test('M42 web: report page references list (url, read_at, folded passages, item_
     owner: 'owner', visibility: 'public', trust: 'trusted',
     original: { bytes: new TextEncoder().encode('kdocs'), truncated: false },
   });
+  // Store a filler item so privItem.id !== citation number (3)
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-filler', contentHash: 'hm42-filler',
+    title: 'Filler', body: 'Filler note.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('filler'), truncated: false },
+  });
   const privItem = await core.store.items.store({
     kind: 'note', source: 'note', sourceKey: 'm42-priv', contentHash: 'hm42-priv',
     title: 'Private benchmark', body: 'Secret internal numbers.',
@@ -220,10 +227,122 @@ test('M42 web: report page references list (url, read_at, folded passages, item_
   expect(adminHtml).toContain('1 quoted passage');
   expect(adminHtml).toContain(`href="/item/${privItem.id}"`);
 
-  // 2. Non-admin client without private scope: private citation stays hidden ("(not visible)")
+  // 2. Non-admin client without private scope: fallback extra.citations is also masked — "#3 (not visible)" from n, no privItem.id disclosed
   const clientHtml = await (await req(`/item/${report.id}`, { headers: clientCookie })).text();
-  expect(clientHtml).toContain(`#${privItem.id} (not visible)`);
+  expect(clientHtml).toContain('#3 (not visible)');
+  expect(clientHtml).not.toContain(`#${privItem.id} (not visible)`);
+  expect(clientHtml).not.toContain(`memex:item/${privItem.id}`);
+  expect(clientHtml).not.toContain('Private benchmark');
   expect(clientHtml).not.toContain('Secret internal numbers.');
+
+  await core.close();
+});
+
+test('M42 web: report Sources card reads research_references when present and enforces visibility', async () => {
+  const { core, req, adminCookie, clientCookie } = await setup();
+
+  const reqItem = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-tbl-req', contentHash: 'hm42-tbl-req',
+    title: 'Research QUIC', body: 'Research QUIC',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('quic'), truncated: false },
+  });
+  const pubSaved = await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-tbl-pub', contentHash: 'hm42-tbl-pub',
+    title: 'RFC 9000 QUIC', body: 'Public QUIC transport specification.',
+    url: 'https://www.rfc-editor.org/rfc/rfc9000',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('rfc9000'), truncated: false },
+  });
+  const privSaved = await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-tbl-priv-saved', contentHash: 'hm42-tbl-priv-saved',
+    title: 'Internal QUIC tuning', body: 'Private internal QUIC tuning notes.',
+    url: 'https://example.org/quic-tuning',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('priv-saved'), truncated: false },
+  });
+  const privNote = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-tbl-priv-note', contentHash: 'hm42-tbl-priv-note',
+    title: 'Secret QUIC benchmark', body: 'Confidential latency numbers.',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('priv-note'), truncated: false },
+  });
+  const report = await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'm42-tbl-rep', contentHash: 'hm42-tbl-rep',
+    title: 'QUIC Research Report', body: 'QUIC runs over UDP [1], tuned [2], benchmarked [3].',
+    parentId: reqItem.id,
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: {
+      // Stale fallback citation that must NOT be used when research_references has rows
+      citations: [{ url: 'https://stale.example.org/ignored', title: 'Stale Extra Citation' }],
+    },
+    original: { bytes: new TextEncoder().encode('quic-rep'), truncated: false },
+  });
+
+  const runRow = await core.store.db.query<{ id: number }>(
+    `insert into research_runs(item_id, started_by, how, subject, mode, state, report_item, created_at, finished_at)
+     values($1,'owner','auto','QUIC','standard','done',$2,now(),now()) returning id`,
+    [reqItem.id, report.id],
+  );
+  const runId = Number(runRow.rows[0].id);
+  await core.store.references.save(runId, report.id, [
+    {
+      n: 1,
+      url: 'https://www.rfc-editor.org/rfc/rfc9000',
+      title: 'RFC 9000 QUIC',
+      read_at: '2026-12-17T18:30:00Z',
+      passages: ['QUIC is a UDP-based multiplexed transport.', '0-RTT handshakes reduce latency.'],
+      item_id: pubSaved.id,
+    },
+    {
+      n: 2,
+      url: 'https://example.org/quic-tuning',
+      title: 'QUIC Tuning Guide',
+      read_at: '2026-12-16T09:00:00Z',
+      passages: ['Increase UDP receive buffer sizes.'],
+      item_id: privSaved.id,
+    },
+    {
+      n: 3,
+      url: `memex:item/${privNote.id}`,
+      title: 'Secret QUIC benchmark',
+      read_at: null,
+      passages: ['Secret passage should stay hidden from client.'],
+      item_id: null,
+    },
+  ]);
+
+  // Admin sees research_references rows (not stale extra.citations), folded passages, read dates, and both "in memex" links
+  const adminHtml = await (await req(`/item/${report.id}`, { headers: adminCookie })).text();
+  expect(adminHtml).toContain('data-mmx-sources');
+  expect(adminHtml).not.toContain('https://stale.example.org/ignored');
+  expect(adminHtml).not.toContain('Stale Extra Citation');
+  expect(adminHtml).toContain('href="https://www.rfc-editor.org/rfc/rfc9000"');
+  expect(adminHtml).toContain(`href="/item/${pubSaved.id}" class="badge bg-secondary-lt text-reset text-decoration-none">in memex</a>`);
+  expect(adminHtml).toContain(`href="/item/${privSaved.id}" class="badge bg-secondary-lt text-reset text-decoration-none">in memex</a>`);
+  expect(adminHtml).toContain('read Dec 17');
+  expect(adminHtml).toContain('read Dec 16');
+  expect(adminHtml).toContain('<details class="mmx-cite-passages mt-1">');
+  expect(adminHtml).toContain('2 quoted passages');
+  expect(adminHtml).toContain('QUIC is a UDP-based multiplexed transport.');
+  expect(adminHtml).toContain('1 quoted passage');
+  expect(adminHtml).toContain(`href="/item/${privNote.id}"`);
+  expect(adminHtml).toContain('Secret QUIC benchmark');
+
+  // Non-admin client: public item_id links "in memex", private item_id omits "in memex" & replaces title with url,
+  // private memex:item/N stays "#3 (not visible)" from n without disclosing privNote.id, title, or passages
+  const clientHtml = await (await req(`/item/${report.id}`, { headers: clientCookie })).text();
+  expect(clientHtml).not.toContain('https://stale.example.org/ignored');
+  expect(clientHtml).toContain(`href="/item/${pubSaved.id}" class="badge bg-secondary-lt text-reset text-decoration-none">in memex</a>`);
+  expect(clientHtml).toContain('href="https://example.org/quic-tuning"');
+  expect(clientHtml).toContain('Increase UDP receive buffer sizes.');
+  expect(clientHtml).not.toContain('QUIC Tuning Guide');
+  expect(clientHtml).not.toContain(`href="/item/${privSaved.id}"`);
+  expect(clientHtml).toContain('#3 (not visible)');
+  expect(clientHtml).not.toContain(`#${privNote.id} (not visible)`);
+  expect(clientHtml).not.toContain('Secret QUIC benchmark');
+  expect(clientHtml).not.toContain('Confidential latency numbers.');
+  expect(clientHtml).not.toContain('Secret passage should stay hidden from client.');
 
   await core.close();
 });

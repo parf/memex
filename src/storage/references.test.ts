@@ -37,11 +37,16 @@ test('save and ofRun: stores and retrieves references in order', async () => {
   expect(loaded[0].n).toBe(1);
   expect(loaded[0].url).toBe('https://example.org/a');
   expect(loaded[0].title).toBe('Source A');
+  expect(typeof loaded[0].read_at).toBe('string');
   expect(loaded[0].passages).toEqual(['passage 1', 'passage 2']);
   expect(loaded[0].item_id).toBeNull();
   expect(loaded[1].n).toBe(2);
   expect(loaded[1].item_id).toBe(req.id);
   expect(loaded[2].n).toBe(3);
+
+  const byReport = await s.references.ofReport(report.id);
+  expect(byReport).toEqual(loaded);
+  expect(await s.references.ofReport(999999)).toEqual([]);
   await s.close();
 });
 
