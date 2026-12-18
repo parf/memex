@@ -17,7 +17,8 @@ The stream of items.
 - ✅ Next page past 50 items
 - ✅ Source and category chosen from lists; counts per source and category
 - ✅ Unread and starred markers on each entry
-- [ ] Active filters on their own line under the top row, "Filters:" then the chips (e.g. `#open-source ×`) and one Clear; the line shows only when a filter is set. The top row keeps only its controls: star, archive, view switch, "…" (parf, 2026-12-17)
+- [x] Active filters on their own line under the top row, "Filters:" then the chips (e.g. `#open-source ×`) and one Clear; the line shows only when a filter is set. The top row keeps only its controls: star, archive, view switch, "…" (parf, 2026-12-17) Deployed 2026-12-17 (d05ae0d).
+- [ ] The Filters line also shows chips for the search word, the source and the category, each with its ×, so "Filters: Clear" never stands alone (CEO, 2026-12-17, under parf's "do what's need to be done").
 
 ## `/search` ✅
 
