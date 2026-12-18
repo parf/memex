@@ -438,6 +438,7 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - **Stored pages, once:** pages kept as documents (not №M42's references, which part 2 removes) are extracted again; the command shows the count and cost first, the CEO runs it.
   - **`#fetch`:** asked of the Agent Bus team: a `get` option for the main content as Markdown (in code, no model). memex uses it when present and its own step 1 otherwise.
   - Home: [Connectors.md](Connectors.md), [Enrichment.md](Enrichment.md)
+  - **spider.cloud looked at** (parf, 2026-12-17; CEO): a hosted scraper (MIT Rust crawler `spider-rs/spider` behind it), pages as Markdown, about $0.0001 to $0.001 a page, JS rendering and proxies included. Its keyless `/scrape` on item 465's page (2026-12-17) gave 19 033 characters at $0.00057, still with share buttons, inline SVG, "Advertisement" and the "related" lists: not the main content alone, so it does not replace step 2. The self-hosted crate's Markdown is plain html2md without boilerplate removal. Kept as a possible fallback for pages that need a browser or block `#fetch` (as `#tinyfish` is today), through an Agent Bus agent with its own key; not in this outcome.
   - Done when: the orange-cats page of item 465 fetched again as a saved link has no menus, "related" lists or footer and keeps every breed and fact; a planted sentence in the answer is refused; a source with external models off stores the step 1 text; research's writer gets extracted text; smoke passes.
 
 ## Folders and asking the owner
