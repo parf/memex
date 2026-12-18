@@ -334,6 +334,12 @@ export class Items {
     return r.rows[0].n;
   }
 
+  async countToday(p: Principal): Promise<number> {
+    const params: unknown[] = [];
+    const r = await this.db.query<{ n: number }>(`select count(*)::int n from items i where ${filterSql(p, {}, params)} and i.created_at >= current_date`, params);
+    return r.rows[0].n;
+  }
+
   /**
    * Visibility-filtered item counts per source, category (+ uncategorized), kind, route, and total.
    * Each facet dimension applies all OTHER active filters plus optional keyword query `q`.
@@ -681,6 +687,36 @@ export class Items {
   }
 
   /**
+   * M45: undo a saved item within 10 minutes — archive it and drop queued paid jobs (enrich, extract, decide)
+   * that have not been sent. A job already running is left alone.
+   */
+  async undoSaved(id: number): Promise<{ dropped: number }> {
+    return this.db.transaction(async tx => {
+      await tx.query(`update items set archived_at=coalesce(archived_at, now()), updated_at=now() where id=$1`, [id]);
+      const j = await tx.query(`update jobs set state='dropped', updated_at=now() where item_id=$1 and step in ('enrich','extract','decide') and state in ('ready','waiting','held') returning id`, [id]);
+      return { dropped: j.affectedRows ?? 0 };
+    });
+  }
+
+  /**
+   * M45: undo a research request within 10 minutes — drop its research job only in a pre-send state
+   * (ready, waiting, held). If dropped, mark research state dismissed and archive.
+   * Returns whether the job was stopped.
+   */
+  async undoRequest(id: number): Promise<{ stopped: boolean }> {
+    return this.db.transaction(async tx => {
+      const j = await tx.query(`update jobs set state='dropped', updated_at=now() where item_id=$1 and step='research' and state in ('ready','waiting','held') returning id`, [id]);
+      const stopped = (j.affectedRows ?? 0) > 0;
+      if (stopped) {
+        await tx.query(`update items set archived_at=coalesce(archived_at, now()), updated_at=now(),
+            extra = extra || jsonb_build_object('research', coalesce(extra->'research', '{}'::jsonb) || '{"state":"dismissed"}'::jsonb)
+          where id=$1`, [id]);
+      }
+      return { stopped };
+    });
+  }
+
+  /**
    * M43, D68: a request the planner decided (not typed) back to a document: no marker, live, indexed, route
    * content (a person's). Its run stops when no paid call was made yet (its job not running or done); otherwise
    * the report stays, as a normal report. Returns whether the run was stopped.
@@ -911,6 +947,12 @@ export class Items {
 
   async mergeExtra(id: number, patch: Record<string, unknown>): Promise<void> {
     await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(withCatList(patch))]);
+  }
+
+  async setResearch(id: number, patch: Record<string, unknown>): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(extra, '{research}', coalesce(extra->'research', '{}'::jsonb) || $2::jsonb, true), updated_at=now() where id=$1`,
+      [id, JSON.stringify(patch)]);
   }
 
   async claimReplySaved(id: number, messageKey: string): Promise<boolean> {

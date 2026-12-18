@@ -438,6 +438,32 @@ alter table principals add constraint languages_max3 check (cardinality(language
   `alter table items add column if not exists noindex text check (noindex in ('request','junk','manual'));
 create index if not exists items_noindex on items(noindex) where noindex is not null;`,
 
+  // v19: M45, chat command replies → item mapping. Maps posted message ids back to items for reply commands.
+  `create table if not exists chat_posts(
+  network text not null,
+  chat text not null,
+  posted_id text not null,
+  item_id bigint references items(id) on delete cascade,
+  kind text not null default 'saved',
+  at timestamptz not null default now(),
+  primary key (network, chat, posted_id)
+);
+create index if not exists chat_posts_at on chat_posts(at);`,
+
+  // v20: M42 part 2, research references. Each reference is a source the research run cited.
+  `create table if not exists research_references (
+  run_id int not null references research_runs(id) on delete cascade,
+  n int not null,
+  report_id int not null,
+  url text not null,
+  title text not null,
+  read_at timestamptz,
+  passages jsonb not null default '[]',
+  item_id int references items(id) on delete set null,
+  primary key (run_id, n)
+);
+create index if not exists research_references_item on research_references(item_id) where item_id is not null;`,
+
   // v21 (M44, D66; after M45's v19 and M42 part 2's v20): vector sets per item. 'body' chunks of title + body as before;
   // 'digest', one vector of title, AI title, summary and tags (every viewer's search, related items); 'digest_owner', the
   // same with the owner's accepted IDEA names (the owner's own search only: a private name never moves anyone else's).

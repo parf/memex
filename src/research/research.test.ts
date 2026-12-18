@@ -585,6 +585,12 @@ test('M39 F1: takePlace carries stars/votes to the report; swap carries them to 
   const rpt1Tally = await s.votes.tally('owner', rpt1Id);
   expect(rpt1Tally.mine).toBe('up');
 
+  // M42: references are stored in the research_references table
+  const refs1 = await s.references.ofRun(runs1[0].id);
+  expect(refs1).toHaveLength(2);
+  expect(refs1[0].url).toBe('https://a.example.org/w');
+  expect(refs1[1].url).toBe('https://b.example.org/w');
+
   const reqAfter1 = await s.items.internal(req.id!);
   expect(reqAfter1!.extra.replaced_by).toBe(rpt1Id);
 
@@ -609,16 +615,45 @@ test('M39 F1: takePlace carries stars/votes to the report; swap carries them to 
   await s.close();
 });
 
-test('requestResearch preserves research.report and prior fields through shallow merge', async () => {
+test('setResearch: interleaved apply and re-request do not lose each other\'s writes', async () => {
   const s = await db.open();
-  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'merge-test', title: 'merge test', text: 'merge test', original: enc('mt'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
-  await s.items.mergeExtra(req.id!, { research: { state: 'done', report: 42, run: 7, how: 'marker', by: 'admin' } });
-  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'interleave-test', title: 'interleave test', text: 'interleave test', original: enc('il'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+
+  // simulate apply finishing (sets report, run, state=done)
+  await s.items.setResearch(req.id!, { state: 'done', run: 5, report: 99, depth: 'standard' });
+  // simulate a concurrent re-request arriving right after (sets state=queued, how, by)
+  await s.items.setResearch(req.id!, { state: 'queued', how: 'again', by: 'admin', depth: 'standard' });
+
   const after = await s.items.internal(req.id!);
   const r = (after!.extra as any).research;
   expect(r.state).toBe('queued');
   expect(r.how).toBe('again');
-  expect(r.report).toBe(42);
-  expect(r.run).toBe(7);
+  expect(r.report).toBe(99);
+  expect(r.run).toBe(5);
+
+  // simulate the second run finishing with a new report
+  await s.items.setResearch(req.id!, { state: 'done', run: 6, report: 100 });
+  const after2 = await s.items.internal(req.id!);
+  const r2 = (after2!.extra as any).research;
+  expect(r2.state).toBe('done');
+  expect(r2.report).toBe(100);
+  expect(r2.run).toBe(6);
+  expect(r2.how).toBe('again');
+
+  // race scenario: re-request arrives WHILE apply is in flight
+  // re-request writes state=queued, how=retry, by=owner
+  await s.items.setResearch(req.id!, { state: 'queued', how: 'retry', by: 'owner', depth: 'standard' });
+  // the in-flight apply finishes late and writes state=done, run=7, report=101
+  // (it only writes the fields IT sets — not the full snapshot)
+  await s.items.setResearch(req.id!, { state: 'done', run: 7, report: 101 });
+  const after3 = await s.items.internal(req.id!);
+  const r3 = (after3!.extra as any).research;
+  // the apply's state/run/report win (last writer), but how/by from the re-request survive
+  expect(r3.state).toBe('done');
+  expect(r3.run).toBe(7);
+  expect(r3.report).toBe(101);
+  expect(r3.how).toBe('retry');
+  expect(r3.by).toBe('owner');
+
   await s.close();
 });

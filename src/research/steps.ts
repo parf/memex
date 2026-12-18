@@ -119,7 +119,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       if (unsure) { await ctx.store.jobs.add(ctx.item.id, DECIDE_STEP); return; }
       // a label alone never starts research (H25): it leaves a suggestion for the owner
       if (route === 'research-suggested' && !extra.research) {
-        await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'pre-classification suggests research' } });
+        await ctx.store.items.setResearch(ctx.item.id, { state: 'suggested', reason: 'pre-classification suggests research' });
       }
       // M43: junk is out of the index (setRoute flags it)
       if (route !== 'ignore') await ctx.store.jobs.add(ctx.item.id, 'enrich');
@@ -175,7 +175,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         && isPureRequest({ researchMarker: true, kind: cur.kind, url: cur.url, extra: cur.extra });
       if (!allowed) {
         await toContent(ctx, 'decided: a request, research not allowed here', true);
-        if (!(cur.extra as Extra).research) await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'suggested', reason: 'the planner reads it as a research request' } });
+        if (!(cur.extra as Extra).research) await ctx.store.items.setResearch(ctx.item.id, { state: 'suggested', reason: 'the planner reads it as a research request' });
         return { as: d.as, research: 'suggested' };
       }
       await ctx.store.items.markRequest(ctx.item.id, DECIDE_STEP);
@@ -186,8 +186,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         const fresh = (await ctx.store.sources.estimates('waiting')).find(e => e.id === est);
         if (fresh && !fresh.items) await ctx.store.sources.addToEstimate(est, 1, 1, depths.standard.ceilingUsd);
         await ctx.store.items.holdJobs([ctx.item.id], 'research', est, 1);
-        await ctx.store.items.mergeExtra(ctx.item.id, { research: { state: 'waiting', how: 'decided', by: DECIDE_STEP, depth: 'standard', estimate: est,
-          reason: `research costs up to ${depths.standard.ceilingUsd.toFixed(2)} USD and today's budget is short; confirm estimate ${est} yes` } });
+        await ctx.store.items.setResearch(ctx.item.id, { state: 'waiting', how: 'decided', by: DECIDE_STEP, depth: 'standard', estimate: est,
+          reason: `research costs up to ${depths.standard.ceilingUsd.toFixed(2)} USD and today's budget is short; confirm estimate ${est} yes` });
         return { as: d.as, research: 'waiting', estimate: est };
       }
       await requestResearch(ctx, ctx.item.id, 'decided', DECIDE_STEP, 'standard');
@@ -233,7 +233,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const requester = extra.research?.by ?? extra.ingest?.by;
       const languages = await ctx.store.access.languages(await languageOwner(ctx.store, requester, it.owner));
       // the reservation (Budget) is what this attempt may spend; the depth and its settings go on the request
-      await ctx.store.items.mergeExtra(it.id, { research: { ...(extra.research ?? {}), state: 'running', depth, reserve_usd: budgetUsd } });
+      await ctx.store.items.setResearch(it.id, { state: 'running', depth, reserve_usd: budgetUsd });
       const payload: RealPayload = {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(stripDeep(it.body), 4000).text : '', mode, depth, cfg, budgetUsd,
         timeBudgetMs: TIME_BUDGET_MS[depth], links, have, known, languages,
@@ -247,14 +247,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const spent = reason.startsWith(CEILING_SPENT);
       const run = spent ? await ctx.store.runs.running(ctx.item.id) : null;
       if (run) await ctx.store.runs.finish(run.id, 'failed', null, [], reason);
-      await ctx.store.items.mergeExtra(ctx.item.id, { research: { ...((ctx.item.extra as Extra).research ?? {}), state: spent ? 'failed' : 'not-allowed', reason } });
+      await ctx.store.items.setResearch(ctx.item.id, { state: spent ? 'failed' : 'not-allowed', reason });
     },
     async apply(ctx, r) {
       const it = ctx.item;
       const run = (await ctx.store.runs.running(it.id))!;
       if (!r.report) {
         await ctx.store.runs.finish(run.id, 'failed', null, [], (r.notes ?? []).join('; '));
-        await ctx.store.items.mergeExtra(it.id, { research: { ...((it.extra as Extra).research ?? {}), state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id } });
+        await ctx.store.items.setResearch(it.id, { state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id });
         return;
       }
       const depth: Depth = isDepth(r.depth) ? r.depth : 'standard';
@@ -298,7 +298,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       }
       const state = r.capped ? 'capped' : 'done';
       await ctx.store.runs.finish(run.id, state, rep.id, refs, [...(r.notes ?? []), ...failed.map(f => `failed: ${f.url}`)].join('; ') || undefined);
-      await ctx.store.items.mergeExtra(it.id, { research: { ...((it.extra as Extra).research ?? {}), state, run: run.id, report: rep.id, depth, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) } });
+      await ctx.store.items.setResearch(it.id, { state, run: run.id, report: rep.id, depth, ...(failed.length ? { failed: failed.map(f => f.url) } : {}) });
     },
   };
 
@@ -307,9 +307,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
 
 /** Start research on an item now (a confirmed suggestion, or "research this"): writes the job. */
 export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: number, how: string, by: string, depth: Depth = 'standard'): Promise<void> {
-  const it = await ctx.store.items.internal(itemId);
-  const prev = (it?.extra as Extra | undefined)?.research ?? {};
-  await ctx.store.items.mergeExtra(itemId, { research: { ...prev, state: 'queued', how, by, depth } });
+  await ctx.store.items.setResearch(itemId, { state: 'queued', how, by, depth });
   await ctx.store.jobs.add(itemId, 'research', 1);
 }
 
@@ -323,7 +321,7 @@ export async function holdDeepResearch(store: StepContext['store'], it: { id: nu
   const fresh = (await store.sources.estimates('waiting')).find(e => e.id === est);
   if (fresh && !fresh.items) await store.sources.addToEstimate(est, 1, 1, ceilingUsd);
   await store.items.holdJobs([it.id], 'research', est, 1);
-  await store.items.mergeExtra(it.id, { research: { state: 'waiting', how, by, depth: 'deep', estimate: est, reason: `deep research costs up to ${ceilingUsd.toFixed(2)} USD; confirm estimate ${est} yes` } });
+  await store.items.setResearch(it.id, { state: 'waiting', how, by, depth: 'deep', estimate: est, reason: `deep research costs up to ${ceilingUsd.toFixed(2)} USD; confirm estimate ${est} yes` });
   return est;
 }
 
@@ -338,7 +336,7 @@ export function requestUrl(it: { url?: string | null; body?: string | null; titl
 }
 
 /** May a model read this item (the rule for every model call): trusted, not held, its source's external models on. */
-async function modelMayRead(store: StepContext['store'], k: { trust: string; held: boolean; extra: Record<string, unknown>; source: string }): Promise<boolean> {
+export async function modelMayRead(store: StepContext['store'], k: { trust: string; held: boolean; extra: Record<string, unknown>; source: string }): Promise<boolean> {
   if (!mayCallModel(k).ok) return false;
   const src = await store.sources.get(k.source);
   return !(src && !src.external_models);
