@@ -66,8 +66,8 @@ export class Requests {
            archived_at = coalesce(archived_at, now()),
            extra = extra #- '{enrich,summarize}' #- '{enrich,categorize}',
            updated_at = now()
-         where ${PURE_REQUEST_SQL} and archived_at is null
-         returning id`);
+         where id in (select id from items where ${PURE_REQUEST_SQL} and archived_at is null limit $1)
+         returning id`, [batch]);
       total += r.rows.length;
       if (r.rows.length < batch) break;
     }

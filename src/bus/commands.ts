@@ -28,7 +28,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
-const idOps = new Set(['get', 'original', 'similar', 'related', 'runs', 'trace', 'archive', 'unarchive', 'purge']);
+const idOps = new Set(['get', 'original', 'similar', 'related', 'trace', 'archive', 'unarchive', 'purge']);
 const plain = new Set(['help', 'status', 'usage', 'sources', 'suggestions', 'held', 'principals', 'audit']);
 
 /** agent grant|revoke|migrate (D57): words, quotes around the name allowed, flags --add and --research. */
@@ -89,7 +89,10 @@ export function parseCommand(body: string): Command {
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };
     }
-    case 'runs': return { op: 'research-runs', args: { ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    case 'runs': {
+      if (parts[0] && /^\d+$/.test(parts[0])) return { op: 'runs', args: { id: Number(parts[0]) } };
+      return { op: 'research-runs', args: { ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    }
     case 'search': {
       const all = parts.includes('--all');
       const q = parts.filter(p => p !== '--all').join(' ').trim();

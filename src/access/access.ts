@@ -23,6 +23,7 @@ export const OPS: Record<string, Role[]> = {
   facets: ['admin', 'client', 'agent'],
   tags: ['admin', 'client', 'agent'],
   runs: ['admin', 'client', 'agent'],
+  'research-runs': ['admin', 'client'],
   status: ['admin', 'client', 'agent'],
   mark: ['admin'],
   vote: ['admin', 'client'],   // M29: thumbs up or down, kept on the document

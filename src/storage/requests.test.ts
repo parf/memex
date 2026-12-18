@@ -3,6 +3,8 @@ import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 import type { NewItem } from './items';
 import { adminPrincipal } from '../core/model';
+import { loadSettings } from '../core/config';
+import { Core, type CoreBus } from '../bus/core';
 
 const db = sharedStore();
 afterAll(() => db.close());
@@ -258,5 +260,25 @@ test('research again: swap replaces old report with new', async () => {
   // star carried to new report
   const state = await s.items.userState('owner', rpt2.id);
   expect(state.starred).toBe(true);
+  await s.close();
+});
+
+test('archiveStored runs at startup and is idempotent across restarts', async () => {
+  const s = await db.open();
+  const bus: CoreBus = { send: async () => 'x', call: async () => { throw new Error('no'); }, bigfileGet: async () => new Uint8Array() };
+  const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
+
+  const req = await s.items.store(request('req-core-startup'));
+  expect((await s.items.internal(req.id))!.archived_at).toBeNull();
+
+  const logs: string[] = [];
+  const core = await Core.open(S, bus, m => logs.push(m), s);
+  expect((await s.items.internal(req.id))!.archived_at).not.toBeNull();
+  expect(logs.some(m => m.includes('requests:'))).toBe(true);
+
+  const logs2: string[] = [];
+  await core.init();
+  expect(logs2.some(m => m.includes('requests:'))).toBe(false);
+
   await s.close();
 });

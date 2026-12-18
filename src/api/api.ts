@@ -177,8 +177,12 @@ export class Api {
       return { ok: false, error: 'denied', message: `${op} needs a grant: mmx agent grant '${p.name}' [group:<g>] [--add] [--research]` };
     }
     if (!may(p, op)) {
-      if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
-      return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+      const ownerConfirm = op === 'confirm' && args && typeof args.item === 'number'
+        && (args.action === 'dismiss' || args.action === 'retry');
+      if (!ownerConfirm) {
+        if (OPS[op].length === 1 || p.grant) await this.d.store.access.audit(p.name, 'denied', op).catch(() => {});
+        return { ok: false, error: 'denied', message: `${op} is not allowed for ${p.role}` };
+      }
     }
     const refused = grantRefusal(p, op, args ?? {});
     if (refused) {
@@ -477,9 +481,13 @@ export class Api {
         if (a.item !== undefined) {
           const action = str(a, 'action')!;
           const id = num(a, 'item')!;
-          if (!(await store.items.get(p, id))) throw new Bad('not-found', `no item ${id}`);
+          const it = await store.items.get(p, id);
+          if (!it) throw new Bad('not-found', `no item ${id}`);
           if (action === 'release') { await store.items.setHeld(id, false); return { item: id, held: false }; }
           if (action === 'purge') { await store.items.purge(id); return { item: id, purged: true }; }
+          if (action === 'dismiss' || action === 'retry') {
+            if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss or retry');
+          }
           if (action === 'dismiss') {
             if (!await store.requests.dismiss(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
             return { item: id, research: 'dismissed' };
