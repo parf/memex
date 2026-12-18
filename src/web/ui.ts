@@ -25,6 +25,7 @@ import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
+import { researchSubject } from '../research/marker.js';
 import { itemMoreMenu, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
 import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
@@ -377,7 +378,11 @@ export class WebUi {
       }
       if (path === '/confirm') {
         const args: Record<string, unknown> = {};
-        for (const k of ['estimate', 'job', 'item', 'suggestion', 'action', 'yes']) if (v(k) !== undefined) args[k] = v(k);
+        for (const k of ['estimate', 'job', 'item', 'suggestion'] as const) {
+          const val = v(k);
+          if (val !== undefined) { const n = Number(val); args[k] = Number.isFinite(n) ? n : val; }
+        }
+        for (const k of ['action', 'yes'] as const) if (v(k) !== undefined) args[k] = v(k);
         const r = await call('confirm', args);
         return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
       }
@@ -881,13 +886,14 @@ export class WebUi {
       }
       const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}), ...(showAll && isAdmin ? { archived: true } : {}) };
       const { since: _s, ...ideaBaseFilters } = facetArgs;
-      const [r, fac, srcsRes, stRes, ideasTopRes, ideasNewRes] = await Promise.all([
+      const [r, fac, srcsRes, stRes, ideasTopRes, ideasNewRes, researchRunsRes] = await Promise.all([
         call(q ? 'search' : 'feed', args),
         call('facets', facetArgs),
         isAdmin ? call('sources') : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
         isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
         isAdmin ? call('ideas', { ...ideaBaseFilters, since: ideasTopPeriod, sort: 'count', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
         isAdmin ? call('ideas', { ...ideaBaseFilters, made_since: ideasNewPeriod, sort: 'newest', limit: 50 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        !q && pageNum === 1 && canVote ? call('research-runs', { limit: 20 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
       const ideasTopData = ideasTopRes.ok ? (ideasTopRes.data as IdeaOps['ideas']['answer']) : null;
       const ideasNewData = ideasNewRes.ok ? (ideasNewRes.data as IdeaOps['ideas']['answer']) : null;
@@ -955,12 +961,20 @@ export class WebUi {
       }
       for (const b of facets.sources) sourceTitles.set(b.name, displaySourceTitle(b.name, b.title));
       const ideasProposalsCount = await getProposalsCount();
+      const activeResearchRuns: ActiveResearchRun[] = researchRunsRes.ok && Array.isArray(researchRunsRes.data)
+        ? (researchRunsRes.data as ActiveResearchRun[])
+        : [];
+      const pendingEstimates: { id: number; cost_usd: number }[] = stRes.ok && Array.isArray((stRes.data as any)?.estimates)
+        ? ((stRes.data as any).estimates as { id: number; cost_usd: number }[])
+        : [];
+      const researchStripHtml = researchRunsStrip(activeResearchRuns, form, currentUrl, { isAdmin, estimates: pendingEstimates });
       const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId, ideasProposalsCount }) +
         expandBtn +
         `<div class="mmx-feed-main">` +
         noticeHtml +
         filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea, sourceTitles) +
+        researchStripHtml +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         hiddenRow +
@@ -1121,6 +1135,9 @@ export class WebUi {
       )].slice(0, 30);
       const rwMeta = rewriteMetaOf(item.extra);
       const replacedBy = replacedByRewriteId(item.extra);
+      const replacedByReport = item.extra?.replaced_kind === 'report' && Number.isSafeInteger(Number(item.extra?.replaced_by)) && Number(item.extra?.replaced_by) > 0
+        ? Number(item.extra.replaced_by)
+        : null;
       const rewriteFormOpen = url.searchParams.get('rewrite') === '1';
       const reqLengthRaw = url.searchParams.get('length') ?? '';
       const reqLength = isLength(reqLengthRaw) ? reqLengthRaw : undefined;
@@ -1128,7 +1145,7 @@ export class WebUi {
       const waitingEstId = item.extra?.research?.state === 'waiting' && Number(item.extra?.research?.estimate) > 0
         ? Number(item.extra.research.estimate)
         : null;
-      const [rel, runs, dups, parentRuns, parentItemRes, citedRes, rwEstRes, rwOrigRes, rwTargetRes, stRes] = await Promise.all([
+      const [rel, runs, dups, parentRuns, parentItemRes, citedRes, rwEstRes, rwOrigRes, rwTargetRes, stRes, repTargetRes] = await Promise.all([
         call('related', { id }),
         call('runs', { id }),
         call('duplicates', { id }),
@@ -1139,7 +1156,11 @@ export class WebUi {
         rwMeta ? call('get', { id: rwMeta.of }) : Promise.resolve(null),
         replacedBy ? call('get', { id: replacedBy }) : Promise.resolve(null),
         isAdmin && waitingEstId ? getStatus() : Promise.resolve(null),
+        replacedByReport ? call('get', { id: replacedByReport }) : Promise.resolve(null),
       ]);
+      const replacedReport = replacedByReport
+        ? { id: replacedByReport, title: repTargetRes?.ok ? displayItemTitle(repTargetRes.data) : null }
+        : null;
       let deepPending: { estimate: number; costLabel: string } | null = null;
       if (isAdmin && waitingEstId) {
         const estRow = stRes?.ok ? ((stRes.data as any)?.estimates ?? []).find((x: any) => Number(x.id) === waitingEstId) : null;
@@ -1162,7 +1183,17 @@ export class WebUi {
         const excerpt = rawText.length > 240 ? `${rawText.slice(0, 239)}…` : rawText;
         citedItems.set(cid, { title: String(d.title || `#${cid}`), excerpt });
       }
-      const reportRun = parentRuns?.ok ? (parentRuns.data as any[]).find(x => x.report_item === item.id) ?? null : null;
+      const parentRunList: any[] = parentRuns?.ok && Array.isArray(parentRuns.data) ? (parentRuns.data as any[]) : [];
+      const reportRun = parentRunList.find(x => x.report_item === item.id) ?? null;
+      const earlierReports = item.kind === 'report'
+        ? parentRunList
+            .filter(x => x.report_item !== null && Number(x.report_item) !== item.id)
+            .map(x => ({
+              id: Number(x.report_item),
+              title: typeof x.report_title === 'string' && x.report_title ? x.report_title : null,
+              date: shortMonthDay(x.finished_at || x.report_created_at || x.created_at),
+            }))
+        : [];
       const [cr, gr, ideasRes] = await Promise.all([
         call('categories'),
         isAdmin ? call('groups', { item: id }) : Promise.resolve(null),
@@ -1190,7 +1221,7 @@ export class WebUi {
         origTitle: rewriteOrigTitle,
         targetTitle: rewriteTargetTitle,
       };
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft, rewriteCtx, deepPending), 200, '/', true);
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft, rewriteCtx, deepPending, { earlierReports, replacedReport }), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -2267,6 +2298,63 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
   }
 }
 
+interface ActiveResearchRun {
+  id: number;
+  title: string;
+  body: string;
+  state: 'queued' | 'running' | 'waiting' | 'suggested' | 'failed' | 'capped';
+  reason: string | null;
+  created_at: string;
+  estimate?: number | null;
+  cost_label?: string | null;
+}
+
+/** M39: quiet strip at the top of the feed showing the viewer's open and failed research requests. */
+function researchRunsStrip(
+  runs: readonly ActiveResearchRun[],
+  form: () => string,
+  backUrl: string,
+  opts: { isAdmin: boolean; estimates: readonly { id: number; cost_usd: number }[] },
+): string {
+  if (!runs.length) return '';
+  const rows = runs.map(r => {
+    const subj = researchSubject(r.title || '', r.body || '') || r.title || r.body || `#${r.id}`;
+    if (r.state === 'failed' || r.state === 'capped') {
+      const reason = String(r.reason || (r.state === 'capped' ? 'daily limit reached' : 'unknown error')).slice(0, 140);
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="failed">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><span class="text-danger fw-medium">Research failed:</span> <a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— ${esc(reason)}</span></span></span>` +
+        `<span class="btn-list">` +
+          `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="retry"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-primary btn-sm py-0 px-2">Retry</button></form>` +
+          `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-secondary btn-sm py-0 px-2">Dismiss</button></form>` +
+        `</span></div>`;
+    }
+    if (r.state === 'waiting') {
+      const estId = Number.isSafeInteger(Number(r.estimate)) && Number(r.estimate) > 0 ? Number(r.estimate) : null;
+      const estRow = estId ? opts.estimates.find(e => Number(e.id) === estId) : null;
+      const costLabel = r.cost_label || (estRow ? upTo(Number(estRow.cost_usd ?? 0)) : '');
+      const actions = estId && opts.isAdmin
+        ? `<span class="btn-list">` +
+            `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=estimate value="${estId}"><input type=hidden name=yes value="true"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-primary btn-sm py-0 px-2">Confirm</button></form>` +
+            `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=estimate value="${estId}"><input type=hidden name=yes value="false"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-secondary btn-sm py-0 px-2">Decline</button></form>` +
+          `</span>`
+        : `<a href="/item/${r.id}" class="btn btn-outline-primary btn-sm py-0 px-2">Confirm</a>`;
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="waiting">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span>Researching: <a href="/item/${r.id}" class="fw-medium text-reset">${esc(subj)}</a>${costLabel ? ` <span class="text-secondary">(${esc(costLabel)})</span>` : ''}</span></span>` +
+        `${actions}</div>`;
+    }
+    if (r.state === 'suggested') {
+      const act = opts.isAdmin ? `<a href="/confirm" class="btn btn-outline-primary btn-sm py-0 px-2">Confirm</a>` : '';
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="suggested">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span>Research suggested: <a href="/item/${r.id}" class="fw-medium text-reset">${esc(subj)}</a></span></span>` +
+        `${act}</div>`;
+    }
+    return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="active">` +
+      `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span>Researching: <a href="/item/${r.id}" class="fw-medium text-reset">${esc(subj)}</a></span></span>` +
+    `</div>`;
+  }).join('');
+  return `<div class="mmx-research-strip mb-2" data-mmx-research-strip>${rows}</div>`;
+}
+
 function renderResearchBlock(
   it: any,
   runs: any[],
@@ -2382,6 +2470,7 @@ function itemView(
   ideaDraft: AddIdeaDraft | null = null,
   rewriteCtx: ItemRewriteCtx | null = null,
   deepPending: { estimate: number; costLabel: string } | null = null,
+  m39Ctx: { earlierReports?: { id: number; title: string | null; date: string | null }[]; replacedReport?: { id: number; title: string | null } | null } = {},
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -2415,10 +2504,17 @@ function itemView(
         rs.rounds ? `rounds: ${esc(rs.rounds)}` : '',
       ].filter(Boolean).join(' · ')}</div></details>`
     : '';
+  const earlierList = m39Ctx.earlierReports ?? [];
+  const earlierHtml = earlierList.length
+    ? `<div class="small text-secondary mt-1" data-mmx-earlier-reports>Earlier reports: ${earlierList.map(r => `<a href="/item/${r.id}" class="link-secondary">#${r.id}${r.date ? ` (${esc(r.date)})` : ''}</a>`).join(' · ')}</div>`
+    : '';
   const parentLinkText = parentTitle || `#${it.parent_id}`;
   const parent = it.parent_id
-    ? `<div class="alert alert-info mb-3 d-block" role="alert"><div class="text-break"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">${esc(parentLinkText)}</a>${reportDepth ? ` <span class="badge bg-azure-lt ms-1">${esc(reportDepth)}</span>` : ''}${spentCost ? ` · <span class="text-secondary">cost: ${esc(spentCost)}</span>` : ''}</div>${runDetailHtml}</div>`
+    ? `<div class="alert alert-info mb-3 d-block" role="alert"><div class="text-break"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">${esc(parentLinkText)}</a>${reportDepth ? ` <span class="badge bg-azure-lt ms-1">${esc(reportDepth)}</span>` : ''}${spentCost ? ` · <span class="text-secondary">cost: ${esc(spentCost)}</span>` : ''}</div>${earlierHtml}${runDetailHtml}</div>`
     : (runDetailHtml ? `<div class="alert alert-info mb-3 d-block" role="alert">${runDetailHtml}</div>` : '');
+  const replacedByReportHtml = m39Ctx.replacedReport
+    ? `<div class="alert alert-info mb-3 py-2" role="alert" data-mmx-replaced-by-report><strong>Replaced by report</strong> <a href="/item/${m39Ctx.replacedReport.id}" class="alert-link">#${m39Ctx.replacedReport.id}${m39Ctx.replacedReport.title ? ` — ${esc(m39Ctx.replacedReport.title)}` : ''}</a></div>`
+    : '';
   const renderPassages = (passages: unknown) => {
     const list = Array.isArray(passages) ? passages.map(x => String(x ?? '').trim()).filter(Boolean) : [];
     if (!list.length) return '';
@@ -2520,6 +2616,7 @@ function itemView(
   </div>
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
+  ${replacedByReportHtml}
   ${rwBannersHtml}
   ${rwPendingHtml}
   ${research}
