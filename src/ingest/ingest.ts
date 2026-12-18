@@ -27,6 +27,8 @@ export interface IngestOptions {
   by?: Principal | null;
   /** an open estimate: paid jobs are written held until the admin confirms it (H24) */
   holdPaid?: number | null;
+  /** M42: what a deep research run may spend, quoted by its estimate (research_deep_ceiling_usd); the default depth's when absent */
+  deepCeilingUsd?: number;
   /**
    * Re-derive the text of a known item from the same original (a better converter, fetch-text): the same
    * original is no longer "unchanged" when the new text differs from the stored one; then it is an update,
@@ -106,6 +108,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   let research: IngestResult['research'] = null;
   let researchReason: string | undefined;
   let deepEstimate: number | null = null;
+  const deepCeiling = o.deepCeilingUsd ?? DEFAULT_DEPTHS.deep.ceilingUsd;
   if (c.route) {
     route = c.route;                           // decided by the connector, no model
   } else if (researchMade) {
@@ -126,7 +129,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     else if (hasDeepMarker(c.title, c.text)) {
       // M42: a deep run asks first: its job waits behind an estimate of its ceiling until "confirm estimate N yes"
       deepEstimate = await store.sources.openEstimate('research', `deep research: ${c.source}:${c.sourceKey}`.slice(0, 300));   // DEEP_ESTIMATE_SOURCE
-      research = 'waiting'; researchReason = `deep research costs up to ${DEFAULT_DEPTHS.deep.ceilingUsd.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
+      research = 'waiting'; researchReason = `deep research costs up to ${deepCeiling.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
       jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
     }
     else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
@@ -146,7 +149,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     original: { bytes: original, truncated, meta: c.originalMeta },
   }, jobs);
   if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
-  if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, DEFAULT_DEPTHS.deep.ceilingUsd);
+  if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, deepCeiling);
   return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}), ...(deepEstimate ? { estimate: deepEstimate } : {}) };
 }
 

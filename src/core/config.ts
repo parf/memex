@@ -169,7 +169,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
       planModel: str(k('plan_model'), base.planModel), searchModel: str(k('search_model'), base.searchModel), writeModel: str(k('write_model'), base.writeModel),
       refs: int('refs', base.refs, 1, 30), rounds: int('rounds', base.rounds, 1, 4), queries: int('queries', base.queries, 1, 10),
       ceilingUsd: usd('ceiling_usd', base.ceilingUsd, 5), refChars: int('ref_chars', base.refChars, 500, 20000),
-      writeTokens: int('write_tokens', base.writeTokens, 500, 32000), writeReserveUsd: usd('write_reserve_usd', base.writeReserveUsd, 5),
+      writeTokens: int('write_tokens', base.writeTokens, 500, 32000), writeReserveUsd: usd('writer_reserve_usd', num(k('write_reserve_usd'), base.writeReserveUsd), 5),   // kept back for the writer; tune from measured runs
       searchUsd: usd('search_usd', base.searchUsd, 1),
     };
   }

@@ -14,6 +14,9 @@ import { RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, RESEARCH_
 import { parseCommand } from '../bus/commands';
 import { adminPrincipal, type SourcePolicy } from '../core/model';
 import type { Store } from '../storage/db';
+import { Connectors } from '../connectors/contract';
+import { noteConnector } from '../connectors/note';
+import { loadSettings } from '../core/config';
 
 const admin = adminPrincipal('owner');
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -329,4 +332,63 @@ test('bus words: research --deep and research deep: ask for a deep run; research
   expect(parseCommand('research deep: orca terminal')).toEqual({ op: 'add', args: { text: 'orca terminal', research: true, deep: true } });
   expect(parseCommand('research deep learning')).toEqual({ op: 'add', args: { text: 'deep learning', research: true } });
   expect(parseCommand('research https://orca.dev --deep')).toEqual({ op: 'research', args: { url: 'https://orca.dev', deep: true } });
+});
+
+test('the privacy gate: an item whose source row has external models off, or an untrusted item, never reaches a model', async () => {
+  const { s, t, w } = await setup();
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  // the item was stored while models were allowed; the source row now says no (the owner turned them off later)
+  await s.sources.ensure({ name: 'diary', connector: 'note', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
+  const later = await ingest(s, { kind: 'note', source: 'diary', sourceKey: 'd', title: 'Orca terminal diary', text: 'orca terminal SECRET-ROW-OFF', original: enc('d') }, { ...note, name: 'diary' }, by);
+  expect(((await s.items.internal(later.id!))!.extra as any).ingest.external_models).toBe(true);
+  await s.sources.update('diary', { external_models: false });
+  const untrusted = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'u', title: 'Orca terminal forwarded', text: 'orca terminal SECRET-UNTRUSTED', original: enc('u') }, note, by);
+  await s.db.query(`update items set trust='untrusted' where id=$1`, [untrusted.id]);
+  const ok = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'ok', title: 'Orca terminal mine', text: 'orca terminal SECRET-OK', original: enc('o') }, note, by);
+  // all three as related rows of the request (fake vectors) and as keyword hits: only the readable one passes
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'gate', title: 'research: orca terminal', text: 'research: orca terminal', original: enc('r'), researchMarker: true }, note, by);
+  for (const id of [later.id, untrusted.id, ok.id]) await s.db.query(`insert into related(item_id,other_id,score,how) values($1,$2,0.9,'vector')`, [req.id, id]);
+  await s.db.query(`delete from jobs where step in ('triage','enrich')`);
+  const { doors, calls } = realDoors();
+  const sent: any[] = [];
+  await drive(s, w, t, doors, sent);
+  const all = calls.map(c => c.user).join('\n');
+  expect(all).not.toContain('SECRET-ROW-OFF');
+  expect(all).not.toContain('SECRET-UNTRUSTED');
+  expect(sent[0].payload.known.map((k: any) => k.id)).toEqual([ok.id]);
+  await s.close();
+});
+
+test('memex sources: a related row counts whatever its words; a keyword hit only with enough of the question\'s words', async () => {
+  const { s, t, w } = await setup();
+  const by = { maxOriginalBytes: 1e6, by: admin };
+  // related by vector, sharing no word with the question
+  const rel = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'rel', title: 'GPU text rendering', text: 'SECRET-RELATED glyph atlas notes', original: enc('a') }, note, by);
+  // a keyword hit with one of the two words (orca): below 0.6
+  await ingest(s, { kind: 'note', source: 'note', sourceKey: 'half', title: 'Orca whales', text: 'SECRET-HALF orca whales migrate', original: enc('b') }, note, by);
+  // a keyword hit with both words: kept
+  const full = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'full', title: 'Orca terminal setup', text: 'SECRET-FULL orca terminal config', original: enc('c') }, note, by);
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'cov', title: 'research: orca terminal', text: 'research: orca terminal', original: enc('r'), researchMarker: true }, note, by);
+  await s.db.query(`insert into related(item_id,other_id,score,how) values($1,$2,0.8,'vector')`, [req.id, rel.id]);
+  await s.db.query(`delete from jobs where step in ('triage','enrich')`);
+  const { doors } = realDoors();
+  const sent: any[] = [];
+  await drive(s, w, t, doors, sent);
+  expect(sent[0].payload.known.map((k: any) => k.id).sort()).toEqual([rel.id, full.id].sort());
+  await s.close();
+});
+
+test('the marker path quotes the configured deep ceiling; the writer reserve is a setting per depth', async () => {
+  const s = await db.open();
+  const cs = new Connectors(s, [noteConnector], { deepCeilingUsd: 2.5 });
+  await cs.ensureSource('note', 'note', 'owner');
+  const [r] = await cs.deliver('note', { body: JSON.stringify({ text: 'research deep: orca terminal', surface: 'cli', addId: 'x1', by: 'owner' }), from: 'owner', messageId: 'm1' }, { maxOriginalBytes: 1e6, by: admin });
+  expect(r.research).toBe('waiting');
+  expect(r.reason).toContain('up to 2.50 USD');
+  expect((await s.sources.estimates('waiting')).find(e => e.id === r.estimate)).toMatchObject({ source: 'research', cost_usd: 2.5 });
+  await s.close();
+  const cfg = loadSettings({ AGENT_BUS_NAME: '#memex', AGENT_BUS_CONFIG: JSON.stringify({ research_deep_ceiling_usd: 2.5, research_standard_writer_reserve_usd: 0.05, research_deep_write_model: 'm' }) });
+  expect(cfg.researchDeep).toMatchObject({ ceilingUsd: 2.5, writeModel: 'm', writeReserveUsd: DEFAULT_DEPTHS.deep.writeReserveUsd });
+  expect(cfg.researchStandard.writeReserveUsd).toBe(0.05);
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex' }).dailyUsd).toBe(1);   // the code default stays $1; a host sets its own
 });

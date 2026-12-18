@@ -75,7 +75,7 @@ export class Core {
     this.executors = this.names.set([s.triage, s.enrich, s.research]);
     this.eventlog = s.realm ? `#eventlog@${s.realm}` : '#eventlog';
     this.budget = new Budget(store, () => this.limitUsd);
-    this.connectors = new Connectors(store, [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector]);
+    this.connectors = new Connectors(store, [noteConnector, linkConnector, mailConnector, folderConnector, chatConnector], { deepCeilingUsd: s.researchDeep.ceilingUsd });
     this.access = new Access(store, s.owner, this.names);
     this.io = { call: (to, text, t) => bus.call(to, text, t ?? 60000), bigfileGet: (r, n) => bus.bigfileGet(r, n), realm: s.realm };
     const transport: JobTransport = {
