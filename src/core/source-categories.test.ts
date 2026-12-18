@@ -465,3 +465,101 @@ test('feed filter by source category returns items and facets include them', asy
 
   await store.close();
 });
+
+// --- nit N-1: rule prefix starting with '../' or '/' is refused ---
+
+test('N-1: rule prefix starting with ../ or / is refused at set time', async () => {
+  const { store, api } = await setup();
+  await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['docs'] }, 'cli');
+
+  const r1 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', category_rules: { '/etc/': ['hack'] } }, 'cli');
+  expect(r1.ok).toBe(false);
+  expect((r1 as any).message).toContain('rule prefix must be relative');
+
+  const r2 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', category_rules: { '../escape/': ['hack'] } }, 'cli');
+  expect(r2.ok).toBe(false);
+  expect((r2 as any).message).toContain('rule prefix must be relative');
+
+  // a valid relative prefix succeeds
+  const r3 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', category_rules: { 'contracts/': ['legal'] } }, 'cli');
+  expect(r3.ok).toBe(true);
+
+  await store.close();
+});
+
+// --- nit N-2: __proto__ and constructor category ids refused ---
+
+test('N-2: __proto__ and constructor category ids are refused', async () => {
+  const { store, api } = await setup();
+
+  const r1 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['__proto__'] }, 'cli');
+  expect(r1.ok).toBe(false);
+  expect((r1 as any).message).toContain('invalid category id');
+
+  const r2 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['constructor'] }, 'cli');
+  expect(r2.ok).toBe(false);
+  expect((r2 as any).message).toContain('invalid category id');
+
+  // in rules values too
+  const r3 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['safe'], category_rules: { 'x/': ['__proto__'] } }, 'cli');
+  expect(r3.ok).toBe(false);
+  expect((r3 as any).message).toContain('invalid category id');
+
+  // a normal id succeeds
+  const r4 = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['real-estate'], yes: true }, 'cli');
+  expect(r4.ok).toBe(true);
+
+  // source settings and category list are consistent: __proto__ never got stored
+  const known = await loadCategories(store);
+  expect(Object.hasOwn(known, '__proto__')).toBe(false);
+  expect(Object.hasOwn(known, 'constructor')).toBe(false);
+
+  await store.close();
+});
+
+// --- nit N-3: rules-only change re-runs apply pass ---
+
+test('N-3: rules-only change triggers apply pass with dry-run count', async () => {
+  const { store, api, w, sent, triageAnswer } = await setup();
+
+  // set base categories
+  await api.call(admin, 'source', { action: 'set', name: 'realty-doc', categories: ['docs'], yes: true }, 'cli');
+
+  // ingest items with paths (path goes in extra)
+  for (const p of ['contracts/lease.pdf', 'readme.md']) {
+    await ingest(store, { kind: 'note', source: 'realty-doc', sourceKey: `nr-${p}`, title: p, text: `Content ${p}`, original: enc(p), extra: { path: p } }, pol('realty-doc'), { maxOriginalBytes: 1e6, by: admin });
+  }
+  for (let i = 0; i < 6; i++) { await w.tick(); await Bun.sleep(5); }
+  for (const j of sent.filter(x => x.step === 'triage' && !x.answered)) { j.answered = true; await w.onResult(j.id, triageAnswer()); }
+
+  // dry run: rules-only change without --yes returns count
+  const dry = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', category_rules: { 'contracts/': ['legal'] } }, 'cli');
+  expect(dry.ok).toBe(true);
+  expect((dry as any).data.applied).toBe(false);
+  expect(typeof (dry as any).data.items).toBe('number');
+
+  // apply with --yes
+  const apply = await api.call(admin, 'source', { action: 'set', name: 'realty-doc', category_rules: { 'contracts/': ['legal'] }, yes: true }, 'cli');
+  expect(apply.ok).toBe(true);
+  expect((apply as any).data.applied).toBe(true);
+
+  // verify: the item under contracts/ got the rule's category
+  const items = await store.db.query('select extra from items where source=$1', ['realty-doc']);
+  for (const row of items.rows) {
+    const extra = (row as any).extra;
+    const cat = extra?.enrich?.categorize;
+    if (!cat) continue;
+    const path = extra?.path ?? '';
+    if (path.startsWith('contracts/')) {
+      const sourceEntries = (cat.list ?? []).filter((e: any) => e.by === 'source');
+      expect(sourceEntries.some((e: any) => e.category === 'legal')).toBe(true);
+    }
+  }
+
+  // CLI: --category-rule with --yes passes without error
+  const cli = cliRequest(['source', 'set', 'realty-doc', '--category-rule', 'sales/=deals', '--yes']);
+  expect(cli.cmd.args.yes).toBe(true);
+  expect(cli.cmd.args.category_rules).toEqual({ 'sales/': ['deals'] });
+
+  await store.close();
+});

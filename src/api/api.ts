@@ -163,6 +163,10 @@ const sourceTitle = (v: unknown): string | undefined => {
   return t;
 };
 
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const validCategoryId = (id: string): boolean =>
+  typeof id === 'string' && id.length > 0 && id.length <= 120 && !UNSAFE_KEYS.has(id) && !/[\x00-\x1f\x7f]/.test(id);
+
 const bool = (a: Record<string, unknown>, k: string): boolean | undefined => {
   const v = a[k];
   if (v === undefined || v === null) return undefined;
@@ -1202,6 +1206,10 @@ export class Api {
         const catRules = a.category_rules as Record<string, string[]> | undefined;
         const catDescs = (a.category_descriptions && typeof a.category_descriptions === 'object' && !Array.isArray(a.category_descriptions))
           ? a.category_descriptions as Record<string, string> : undefined;
+        // N-1 + N-2: validate before any writes
+        const allCatIds = [...(catInput ?? []), ...Object.values(catRules ?? {}).flat()].filter(Boolean);
+        for (const c of allCatIds) { if (!validCategoryId(c)) throw new Bad('bad-request', `invalid category id: ${c}`); }
+        if (catRules) { for (const p of Object.keys(catRules)) { if (p.startsWith('/') || p.startsWith('../')) throw new Bad('bad-request', `rule prefix must be relative and not escape the source root: ${p}`); } }
         if (catInput !== undefined || catMode !== undefined || catRules !== undefined) {
           if (catInput !== undefined) {
             if (catInput.length) {
@@ -1230,10 +1238,11 @@ export class Api {
         const vis = str(a, 'visibility', false);
         if (vis) { if (vis !== 'private' && vis !== 'public') throw new Bad('bad-request', 'visibility is private or public'); patch.visibility = vis; }
         const pr = num(a, 'priority', false); if (pr !== undefined) patch.priority = pr;
-        if (!Object.keys(patch).length && !catInput) throw new Bad('bad-request', 'nothing to set');
+        if (!Object.keys(patch).length && !catInput && !catRules) throw new Bad('bad-request', 'nothing to set');
         if (Object.keys(patch).length) await store.sources.update(name, patch as any);
-        // apply source categories to stored items
-        if (catInput?.length) {
+        // apply source categories to stored items (categories set, or rules-only change while categories exist)
+        const shouldApply = catInput?.length || (catRules !== undefined && !catInput && merged.categories);
+        if (shouldApply) {
           const result = await this.applySourceCategories(store, name, merged, bool(a, 'yes') ?? false);
           return { ...(await store.sources.get(name))!, ...result };
         }
@@ -1703,14 +1712,14 @@ export class Api {
     return { source, group, shared: true, groups: await store.groups.groupsOfSource(source) };
   }
 
-  /** M48: add missing category ids to the stored category list (description from map, or id). */
   private async ensureCategories(store: Store, cats: string[], descriptions?: Record<string, string>): Promise<void> {
     const known = await loadCategories(store);
     let changed = false;
     const next = { ...known };
     for (const c of cats) {
-      if (!(c in next)) {
-        const desc = typeof descriptions?.[c] === 'string' && descriptions[c].trim() ? descriptions[c].trim().slice(0, 200) : c;
+      if (!Object.hasOwn(next, c)) {
+        const desc = descriptions && Object.hasOwn(descriptions, c) && typeof descriptions[c] === 'string' && descriptions[c].trim()
+          ? descriptions[c].trim().slice(0, 200) : c;
         next[c] = desc;
         changed = true;
       }

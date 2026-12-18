@@ -209,8 +209,8 @@ export function cliRequest(argv: string[]): CliRequest {
   const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
-  } else if (cmd.op === 'source' && a.action === 'set' && a.categories) {
-    // source set --category ... --yes applies categories to stored items
+  } else if (cmd.op === 'source' && a.action === 'set' && (a.categories || a.category_rules)) {
+    // source set --category/--category-rule ... --yes applies categories to stored items
   } else if (flags.yes) throw new Error('--yes is for the admin passes');
   if (cmd.op === 'idea' && a.action === 'create') {
     if (typeof flags.item === 'string') {
