@@ -492,6 +492,8 @@ Each outcome has **Builds** (what exists afterwards), **Includes** (what is insi
   - **Also:** a WebMCP tool `chat_item` (№M49) and an API call for the same chat, so other surfaces can reuse it.
   - Home: [Web.md](Web.md)
   - Done when: on an item page the button opens the panel; a question about the item gets an answer that uses its text; the thread is still there after a reload; "find related" lists memex items; an item whose source has external models off gets no external call; spend shows in the daily budget; smoke passes.
+
+  - Status (CTO, 2026-12-18): built, reviewed and merged (dev 044fd6d, schema 23: the `chat` table); deployed. The Improve row went out first as a hotfix (dev c635caf). Per №D74 every chat turn and Improve button runs on the click; deep research asks only above `deep_confirm_above_usd` (default $1, dev cd1e3d2). "Send to the wiki" drafts the page text only: memex has no write path to the wiki yet (a follow-up needing a target and parf's yes). `mmx chat <id> [question] [--action a]` and `/api/items/:id/chat` reuse the same chat. Still to check live: one question, a reload, and an off-source item.
 ## Folders and asking the owner
 
 - [ ] M24 Junk, Unclear and Proposals; short chat messages joined; questions and a digest in the owner's chat <a id="M24"></a>
