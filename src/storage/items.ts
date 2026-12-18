@@ -105,6 +105,14 @@ export interface KeywordWeights {
   rrf?: number;
   /** M47 tune: a keyword hit counts in the RRF only when the query matches the title, AI title, summary or tags (A/B) */
   ab?: boolean;
+  /** M47 tune 2: the exact-word hits first, in the old order (the old keyword list), then the others by weighted rank */
+  exact?: boolean;
+  /** M47 tune 2: the RRF share of the hits that only word forms, the AI title, summary or tags found (0..1; absent = 1) */
+  tail?: number;
+  /** M47 tune 2: the OR fallback only when no item has every word */
+  strict?: boolean;
+  /** M47 tune 2: equal scores go to the item in both lists, then to the vector's */
+  tie?: boolean;
 }
 export const OLD_KEYWORD: KeywordWeights = { a: 0, b: 0, d: 0 };
 export const keywordForms = (k: KeywordWeights) => k.a > 0 || k.b > 0 || k.d > 0;
@@ -570,7 +578,7 @@ export class Items {
    * Full-text search inside the visibility filter (Search.md: full text first). M47: with keyword weights, word forms
    * in every configuration and the weighted fields; the snippet is the summary when the body itself has no match.
    */
-  async searchText(p: Principal, q: string, o: ListOptions = {}, k: KeywordWeights = this.keyword): Promise<(ItemRow & { snippet: string; score: number; share?: number; ab?: boolean })[]> {
+  async searchText(p: Principal, q: string, o: ListOptions = {}, k: KeywordWeights = this.keyword): Promise<(ItemRow & { snippet: string; score: number; share?: number; ab?: boolean; exact?: boolean })[]> {
     const params: unknown[] = [q];
     const where = filterSql(p, o, params);
     params.push(Math.min(o.limit ?? 20, 200));
@@ -578,16 +586,27 @@ export class Items {
     const headline = forms
       ? `mmx_kwheadline(i.body, $1)`
       : `ts_headline('simple', i.body, websearch_to_tsquery('simple',$1), 'MaxFragments=1,MaxWords=25,MinWords=8')`;
-    const r = await this.db.query<any>(
-      `select ${COLS}, ${keywordRankSql(k, '$1')} score, ${headline} snippet${forms && k.ab ? `, coalesce(ts_filter(i.kw, '{a,b}') @@ mmx_kwq($1), false) ab` : ''}
+    // M47 tune 2, exact first: the old keyword list (its items, its order) heads the list; word forms add the rest after
+    const exactFirst = forms && k.exact === true;
+    const old = `websearch_to_tsquery('simple',$1)`;
+    const r = await this.db.query<any>(exactFirst
+      ? `select * from (
+           select ${COLS}, coalesce(i.tsv @@ ${old}, false) exact,
+             case when i.tsv @@ ${old} then ts_rank(i.tsv, ${old}) else ${keywordRankSql(k, '$1')} end score,
+             case when i.tsv @@ ${old} then ts_headline('simple', i.body, ${old}, 'MaxFragments=1,MaxWords=25,MinWords=8') else ${headline} end snippet
+             ${k.ab ? `, coalesce(ts_filter(i.kw, '{a,b}') @@ mmx_kwq($1), false) ab` : ''}
+           from items i where (${keywordMatchSql(k, '$1')} or i.tsv @@ ${old}) and ${where}) x
+         order by exact desc, score desc, id desc limit $${params.length}`
+      : `select ${COLS}, ${keywordRankSql(k, '$1')} score, ${headline} snippet${forms && k.ab ? `, coalesce(ts_filter(i.kw, '{a,b}') @@ mmx_kwq($1), false) ab` : ''}
        from items i where ${keywordMatchSql(k, '$1')} and ${where}
        order by score desc, i.id desc limit $${params.length}`, params);
     const rows = r.rows.map(norm);
     const limit = Math.min(o.limit ?? 20, 200);
-    const all: (ItemRow & { snippet: string; score: number; share?: number; ab?: boolean })[] = rows;
-    if (forms && (k.or ?? 0) > 0 && rows.length < limit) all.push(...await this.searchSome(p, q, o, k, limit - rows.length));
+    const all: (ItemRow & { snippet: string; score: number; share?: number; ab?: boolean; exact?: boolean })[] = rows;
+    if (forms && (k.or ?? 0) > 0 && rows.length < limit && (!k.strict || !rows.length)) all.push(...await this.searchSome(p, q, o, k, limit - rows.length));
     if (forms) for (const x of all) {
       const sum = (x.extra as any)?.enrich?.summarize?.summary;
+      if (x.exact) continue;   // an exact hit keeps the old snippet
       if (!String(x.snippet ?? '').includes('<b>') && typeof sum === 'string' && sum.trim()) x.snippet = sum.trim().slice(0, 240);
     }
     return all;
@@ -595,7 +614,7 @@ export class Items {
 
   /**
    * M47 tune, the OR fallback (behind `or`): items that have some of the query's words but not all, at least the share
-   * `or` of them (and two words when the query has more than two), by that share and then by weighted rank. They come
+   * `or` of them, by that share and then by weighted rank (in the RRF at that share). They come
    * after every item that has all the words, so they only fill the list a long query leaves short.
    */
   private async searchSome(p: Principal, q: string, o: ListOptions, k: KeywordWeights, limit: number): Promise<(ItemRow & { snippet: string; score: number; share: number; ab?: boolean })[]> {
@@ -605,14 +624,14 @@ export class Items {
     const wq = words.map((_, i) => `mmx_kwq($${i + 2})`);
     const where = filterSql(p, o, params);
     params.push(limit);
-    const need = Math.max(k.or ?? 0, words.length > 2 ? 2 / words.length : 0);
+    const need = k.or ?? 0;   // the share alone (0.25 of five words is two of them; 0.1 lets one word do)
     const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;
     const r = await this.db.query<any>(
       `select * from (
          select ${COLS}, (${wq.map(x => `(i.kw @@ ${x})::int`).join(' + ')})::float / ${words.length} share,
            ts_rank(array[${w(k.d)},${w(k.d)},${w(k.b)},${w(k.a)}]::float4[], i.kw, ${wq.join(' || ')}) score,
            mmx_kwheadline(i.body, $1) snippet${k.ab ? `, coalesce(ts_filter(i.kw, '{a,b}') @@ (${wq.join(' || ')}), false) ab` : ''}
-         from items i where i.kw @@ (${wq.join(' || ')}) and not (i.kw @@ mmx_kwq($1)) and ${where}) x
+         from items i where i.kw @@ (${wq.join(' || ')}) and not (i.kw @@ mmx_kwq($1)) and not coalesce(i.tsv @@ websearch_to_tsquery('simple',$1), false) and ${where}) x
        where share >= ${need} - 1e-9 order by share desc, score desc, id desc limit $${params.length}`, params);
     return r.rows.map((x: any) => ({ ...norm(x), share: Math.round(Number(x.share) * 1000) / 1000 }));
   }

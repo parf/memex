@@ -52,7 +52,7 @@ export interface Settings {
   unclearBelow: number;    // a triage label less sure than this goes to the Unclear folder
   digestWeight: number;    // M44: the digest vector's weight in search and related items; 0 = the body alone (as before)
   searchLanguages: string; // M47: the keyword index's languages (codes or configuration names); '' = the owner's, else en,ru
-  keywordWeights: { a: number; b: number; d: number; or: number; rrf: number; ab: boolean };   // rrf, ab (M47 tune): the keyword list's RRF share; only title/summary hits count   // or (M47 tune): the OR fallback's least share of query words; 0 = off   // M47: ts_rank weights of title (a), summary and tags (b), body (d); all 0 = as before
+  keywordWeights: { a: number; b: number; d: number; or: number; rrf: number; ab: boolean; exact: boolean; tail: number; strict: boolean; tie: boolean };   // rrf, ab (M47 tune): the keyword list's RRF share; only title/summary hits count   // or (M47 tune): the OR fallback's least share of query words; 0 = off   // M47: ts_rank weights of title (a), summary and tags (b), body (d); all 0 = as before
   junkDays: number;        // Junk is purged after this many days
   mergeMinutes: number;    // chat messages of one author closer than this are one item
   askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
@@ -118,6 +118,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     try { cfg = JSON.parse(env.AGENT_BUS_CONFIG); } catch { throw new Error('memex: AGENT_BUS_CONFIG is not JSON'); }
   }
   const unit = (x: number) => Math.min(1, Math.max(0, x));
+  const yes = (k: string) => cfg[k] === true || cfg[k] === 'yes';
   const num = (k: string, d: number) => { const v = Number(cfg[k]); return cfg[k] !== undefined && cfg[k] !== '' && Number.isFinite(v) ? v : d; };
   const str = (k: string, d: string) => (typeof cfg[k] === 'string' ? (cfg[k] as string) : d);
   const list = (k: string): string[] => (Array.isArray(cfg[k]) ? (cfg[k] as unknown[]).map(String) : typeof cfg[k] === 'string' ? (cfg[k] as string).split(',') : [])
@@ -159,7 +160,8 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     digestWeight: Math.max(0, num('digest_weight', 0)),
     searchLanguages: str('search_languages', ''),
     keywordWeights: { a: unit(num('search_weight_a', 0)), b: unit(num('search_weight_b', 0)), d: unit(num('search_weight_d', 0)), or: unit(num('search_keyword_or', 0)),
-      rrf: unit(num('search_keyword_rrf', 1)), ab: cfg.search_keyword_ab === true || cfg.search_keyword_ab === 'yes' },
+      rrf: unit(num('search_keyword_rrf', 1)), ab: yes('search_keyword_ab'),
+      exact: yes('search_keyword_exact'), tail: unit(num('search_keyword_tail', 1)), strict: yes('search_keyword_or_strict'), tie: yes('search_tie_vector') },
     junkDays: num('junk_days', 30),
     mergeMinutes: num('merge_minutes', 5),
     askAgent: str('ask_agent', ''),
