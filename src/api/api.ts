@@ -1033,6 +1033,17 @@ export class Api {
         const stopped = await stopActiveRuns(store, p.name);
         return { from, to, items: r.items, categories: r.categories, ...(stopped ? { stopped_run: stopped } : {}) };
       }
+      case 'describecategory': {
+        const id = str(a, 'id')!.trim();
+        const raw = str(a, 'description')!.trim();
+        if (!raw) throw new Bad('bad-request', 'description cannot be empty');
+        const description = raw.slice(0, 200);
+        const known = await loadCategories(store);
+        if (!Object.hasOwn(known, id)) throw new Bad('not-found', `unknown category: ${id}`);
+        const next = { ...known, [id]: description };
+        await store.setMeta(CATEGORIES_META_KEY, JSON.stringify(next));
+        return { id, description };
+      }
     }
     throw new Bad('bad-request', `unknown operation ${op}`);
   }
@@ -1221,16 +1232,18 @@ export class Api {
               delete merged.category_rules;
             }
           }
-          if (catMode !== undefined && merged.categories) merged.category_mode = catMode;
-          if (catRules !== undefined && merged.categories) {
+          if (catRules !== undefined) {
             const allRuleCats = Object.values(catRules).flat().filter(Boolean);
             if (allRuleCats.length) await this.ensureCategories(store, allRuleCats, catDescs);
             const base = bool(a, 'replace_rules') ? {} : { ...((merged.category_rules ?? {}) as Record<string, string[]>) };
             const cur = { ...base, ...catRules };
             for (const [k, v] of Object.entries(cur)) { if (!Array.isArray(v) || !v.length) delete cur[k]; }
-            merged.category_rules = Object.keys(cur).length ? cur : undefined;
-            if (!merged.category_rules) delete merged.category_rules;
+            if (Object.keys(cur).length) merged.category_rules = cur;
+            else delete merged.category_rules;
           }
+          const hasCatsOrRules = Boolean(merged.categories || merged.category_rules);
+          if (catMode !== undefined && hasCatsOrRules) merged.category_mode = catMode;
+          if (!hasCatsOrRules) delete merged.category_mode;
           settingsChanged = true;
         }
         if (settingsChanged) patch.settings = merged;
@@ -1240,14 +1253,15 @@ export class Api {
         const pr = num(a, 'priority', false); if (pr !== undefined) patch.priority = pr;
         if (!Object.keys(patch).length && !catInput && !catRules) throw new Bad('bad-request', 'nothing to set');
         if (Object.keys(patch).length) await store.sources.update(name, patch as any);
-        // apply source categories to stored items (categories set, or rules-only change while categories exist)
-        const shouldApply = catInput?.length || (catRules !== undefined && !catInput && merged.categories);
+        // apply source categories to stored items (categories set, or rules-only change)
+        const hasCatsOrRules = Boolean(merged.categories || merged.category_rules);
+        const shouldApply = Boolean(catInput?.length) || (catRules !== undefined && hasCatsOrRules);
         if (shouldApply) {
           const result = await this.applySourceCategories(store, name, merged, bool(a, 'yes') ?? false);
           return { ...(await store.sources.get(name))!, ...result };
         }
-        // removal: strip by:'source' entries from items
-        if (catInput !== undefined && !catInput.length) {
+        // removal: strip by:'source' entries from items when both categories and rules are cleared
+        if ((catInput !== undefined || catRules !== undefined) && !hasCatsOrRules) {
           const result = await this.removeSourceCategories(store, name, bool(a, 'yes') ?? false);
           return { ...(await store.sources.get(name))!, ...result };
         }

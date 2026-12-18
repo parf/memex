@@ -25,7 +25,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
-  source pause|resume|sync|reset <name>   source set <name> [--title <text>] [--external-models ..] [--settings ..] [--category a[,b]] [--category-mode fixed|add] [--category-rule prefix=a,b]
+  source pause|resume|sync|reset <name>   source set <name> [--title <text>] [--external-models ..] [--settings ..] [--category a[,b]] [--description <text>] [--category-mode fixed|add] [--category-rule prefix=a,b]
   source remove <name> [--confirm]        remove a source (stored items stay readable)
   suggestions | confirm estimate <id> yes|no | confirm job <id> retry|drop
   junk | unclear | proposals             folders: Junk (purged after 30 days), Unclear (decide), Proposals
@@ -34,6 +34,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   resummarize --stale [--source s] [--limit n] | resummarize --sample <n> [--source s]
   categories recategorize [all|uncategorized|low] [--source s|--category c|--filter '<feed query>' --limit N] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
+  categories describe <id> <text>           set a category's description (trimmed, up to 200 chars)
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
   admin extract-pass [--yes]        count stored page documents to extract; --yes queues them
   admin digest-backfill [--yes]     count summarized items with no digest vector and the cost; --yes queues them
@@ -68,7 +69,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
+const VALUE_FLAGS = new Set(['explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'description', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
 const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -145,6 +146,12 @@ export function cliRequest(argv: string[]): CliRequest {
     if (typeof flags.priority === 'string') a.priority = Number(flags.priority);
     if (typeof flags.title === 'string') a.title = flags.title;
     if (typeof flags.category === 'string') a.categories = flags.category.split(',').map((s: string) => s.trim()).filter(Boolean);
+    if (typeof flags.description === 'string') {
+      if (a.action !== 'set' || !Array.isArray(a.categories) || a.categories.length !== 1) {
+        throw new Error('--description on source set requires a single --category <id>');
+      }
+      a.category_descriptions = { [a.categories[0]]: flags.description };
+    }
     if (typeof flags['category-mode'] === 'string') {
       if (flags['category-mode'] !== 'fixed' && flags['category-mode'] !== 'add') throw new Error('--category-mode must be fixed or add');
       a.category_mode = flags['category-mode'];
@@ -273,6 +280,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
   } else if (flags['dry-run']) throw new Error('--yes is for the admin passes; --dry-run for noindex-pass');
+  if (cmd.op !== 'source' && flags.description !== undefined) throw new Error('--description is for source set');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
@@ -447,6 +455,7 @@ to apply: mmx admin noindex-pass --yes`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued for extraction now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin extract-pass --yes"' : ''}`;
   }
   if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
+  if (op === 'describecategory') return `${data.id}: ${data.description}`;
   if (op === 'resummarize') {
     if (data?.mode === 'sample') {
       if (!Array.isArray(data.samples) || !data.samples.length) return '(no stale items to sample)';

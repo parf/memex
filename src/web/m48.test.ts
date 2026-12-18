@@ -280,3 +280,67 @@ test('M48 web: item card/page shows "by source" mark (person pick unchanged) and
 
   await core.close();
 });
+
+test('M48 web N-4: rules-only save on folder source with no categories dry-runs and Confirm applies', async () => {
+  const { core, req, adminCookie } = await setup();
+
+  await core.store.sources.ensure({
+    name: 'realty-rules', connector: 'folder', settings: { root: '/app/realty/doc' },
+    owner: 'owner', visibility: 'public', external_models: false, accepts_research: false, enrichers: null, priority: 0,
+  });
+  const lease = await core.store.items.store({
+    kind: 'file', source: 'realty-rules', sourceKey: 'contracts/lease.md', contentHash: 'hm48-n4-1',
+    title: 'Lease Contract', body: 'Commercial lease.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: { path: 'contracts/lease.md' },
+    original: { bytes: new TextEncoder().encode('lease'), truncated: false },
+  });
+  const other = await core.store.items.store({
+    kind: 'file', source: 'realty-rules', sourceKey: 'readme.md', contentHash: 'hm48-n4-2',
+    title: 'Readme', body: 'General info.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: { path: 'readme.md' },
+    original: { bytes: new TextEncoder().encode('readme'), truncated: false },
+  });
+
+  // 1. Save rules-only (no categories) -> dry-run banner with Confirm button
+  const editHtml = await (await req('/sources/realty-rules', { headers: adminCookie })).text();
+  const tok1 = csrfFrom(editHtml, '/sources/realty-rules/categories', 'data-mmx-source-categories');
+  const dryBody = new URLSearchParams();
+  dryBody.append('_f', tok1);
+  dryBody.append('category_mode', 'fixed');
+  dryBody.append('rule_prefix', 'contracts/');
+  dryBody.append('rule_categories', 'legal');
+  const dryRes = await req('/sources/realty-rules/categories', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: dryBody,
+  });
+  expect(dryRes.status).toBe(200);
+  const dryHtml = await dryRes.text();
+  expect(dryHtml).toContain('data-mmx-source-cats-confirm');
+  expect(dryHtml).toContain('Applies to <strong>2</strong> items');
+  expect(dryHtml).toContain('value="contracts/"');
+  expect(((await core.store.items.internal(lease.id))?.extra as any)?.enrich?.categorize).toBeUndefined();
+
+  // 2. Confirm (= --yes) -> applies rule to matching item only
+  const confirmTok = csrfFrom(dryHtml, '/sources/realty-rules/categories', 'data-mmx-source-cats-confirm');
+  const confirmBody = new URLSearchParams();
+  confirmBody.append('_f', confirmTok);
+  confirmBody.append('category_mode', 'fixed');
+  confirmBody.append('rule_prefix', 'contracts/');
+  confirmBody.append('rule_categories', 'legal');
+  confirmBody.append('yes', 'true');
+  const confirmRes = await req('/sources/realty-rules/categories', {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: confirmBody,
+  });
+  expect(confirmRes.status).toBe(303);
+  expect(confirmRes.headers.get('location')).toBe('/sources/realty-rules?cats_applied=2');
+
+  expect(((await core.store.items.internal(lease.id))?.extra as any)?.enrich?.categorize?.category).toBe('legal');
+  expect(((await core.store.items.internal(other.id))?.extra as any)?.enrich?.categorize).toBeUndefined();
+
+  await core.close();
+});

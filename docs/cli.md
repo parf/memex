@@ -51,6 +51,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx categories status [run]` — check progress of a re-categorize run.
 - `mmx categories stop <run>` — stop an active re-categorize run.
 - `mmx categories rename <from>[,<from>…] <to>` — rename or merge categories (person picks are kept).
+- `mmx categories describe <id> <text>` — set a category's description (trimmed, up to 200 characters).
 - `mmx categories suggest [expand] [go] [--filter '<feed query>' --limit N]` — estimate or generate new category proposals (or splits with `expand`).
 - `mmx categories proposals` / `accept <id> [name]` / `reject <id>` / `apply` — inspect and apply category proposals.
 - `mmx resummarize --stale [--source s] [--limit n]` / `resummarize --sample <n> [--source s]` — re-summarize stale items or preview a sample.
@@ -65,7 +66,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]` — add a source.
 - `mmx source test <name> [<connector>] [--settings '<json>']` — test a source configuration.
 - `mmx source pause|resume|sync|reset <name>` — control a source.
-- `mmx source set <name> [--title <text>] [--external-models ..] [--settings ..]` — update source settings.
+- `mmx source set <name> [--title <text>] [--external-models ..] [--settings ..] [--category a[,b]] [--description <text>] [--category-mode fixed|add] [--category-rule prefix=a,b] [--yes]` — update source settings, including source categories and folder prefix rules (`--description` sets the description of a newly created single category).
 - `mmx suggestions` — list pending research suggestions.
 - `mmx confirm estimate <id> yes|no` — approve or decline a waiting cost estimate.
 - `mmx confirm job <id> retry|drop` — retry or drop a parked job.
