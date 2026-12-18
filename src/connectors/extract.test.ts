@@ -586,7 +586,7 @@ test('M46 mmx admin extract-pass: dry-run counts eligible page documents, skips 
   expect(cliRequest(['admin', 'extract-pass']).cmd).toEqual({ op: 'extractpass', args: {} });
   expect(cliRequest(['admin', 'extract-pass', '--yes']).cmd).toEqual({ op: 'extractpass', args: { yes: true } });
   expect(() => cliRequest(['admin', 'extract-pass', '--go'])).toThrow('--go is for golden items|search and rewrite');
-  expect(() => cliRequest(['status', '--yes'])).toThrow('--yes is for admin extract-pass');
+  expect(() => cliRequest(['status', '--yes'])).toThrow('--yes is for the admin passes');
   expect(parseCommand('admin extract-pass')).toEqual({ op: 'extractpass', args: {} });
   expect(parseCommand('admin extract-pass --yes')).toEqual({ op: 'extractpass', args: { yes: true } });
 });
