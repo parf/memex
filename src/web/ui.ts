@@ -892,13 +892,20 @@ export class WebUi {
       };
       const hasFilters = Boolean(q || scope !== DEFAULT_WEB_SCOPE || activeTags.length || activeIdeaId !== null || ['source', 'category', 'kind', 'read', 'starred', 'route', ...(isAdmin ? ['archived'] : [])].some(k => url.searchParams.get(k)));
       const expandBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-expand" data-mmx-panel-toggle aria-expanded="${panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Show panel" data-tip="Show panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-expand')}</button>`;
+      const sourceTitles = new Map<string, string>();
+      if (isAdmin && srcsRes.ok) {
+        for (const src of ((srcsRes.data as any)?.sources ?? [])) {
+          sourceTitles.set(src.name, displaySourceTitle(src.name, src.title));
+        }
+      }
+      for (const b of facets.sources) sourceTitles.set(b.name, displaySourceTitle(b.name, b.title));
       const ideasProposalsCount = await getProposalsCount();
       const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
         facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId, ideasProposalsCount }) +
         expandBtn +
         `<div class="mmx-feed-main">` +
         noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea) +
+        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea, sourceTitles) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
         hiddenRow +
@@ -1602,7 +1609,12 @@ function filterBar(
   form?: () => string,
   recatPerItemUsd?: number,
   activeIdea: { id: number; name: string } | null = null,
+  sourceTitles?: ReadonlyMap<string, string>,
 ): string {
+  const sourceParam = url.searchParams.get('source') ?? '';
+  const categoryParam = url.searchParams.get('category') ?? '';
+  const kindParam = url.searchParams.get('kind') ?? '';
+  const routeParam = url.searchParams.get('route') ?? '';
   const readParam = url.searchParams.get('read') ?? '';
   const starredParam = url.searchParams.get('starred') ?? '';
   const archivedParam = isAdmin ? (url.searchParams.get('archived') ?? '') : '';
@@ -1707,10 +1719,54 @@ function filterBar(
       `</div></details>`;
   }
 
+  const removeQHref = (() => {
+    const p = new URLSearchParams(url.searchParams);
+    p.delete('page');
+    p.delete('q');
+    p.delete('all');
+    const s = p.toString();
+    return s ? `${action}?${s}` : action;
+  })();
+  const filterChip = (key: string, href: string, text: string, aria: string, title: string) =>
+    `<a href="${esc(href)}" class="btn btn-sm btn-primary memex-icon-btn" data-mmx-filter-chip="${key}" aria-label="${esc(aria)}" title="${esc(title)}">${esc(text)} ${icon('x')}</a>`;
+  const chipParts: string[] = [];
+  if (q) {
+    chipParts.push(filterChip('q', removeQHref, `“${q}”`, `Remove search ${q}`, 'Remove search filter'));
+  }
+  if (sourceParam) {
+    const srcLabel = sourceTitles?.get(sourceParam) ?? displaySourceTitle(sourceParam);
+    chipParts.push(filterChip('source', toggleHref(url, action, 'source', null), `source: ${srcLabel}`, `Remove source ${srcLabel}`, 'Remove source filter'));
+  }
+  if (categoryParam) {
+    const catLabel = categoryParam === '__uncategorized__' ? 'Uncategorized' : categoryParam;
+    chipParts.push(filterChip('category', toggleHref(url, action, 'category', null), `category: ${catLabel}`, `Remove category ${catLabel}`, 'Remove category filter'));
+  }
+  if (kindParam) {
+    const kLabel = kindLabel(kindParam);
+    chipParts.push(filterChip('kind', toggleHref(url, action, 'kind', null), `kind: ${kLabel}`, `Remove kind ${kLabel}`, 'Remove kind filter'));
+  }
+  if (routeParam) {
+    chipParts.push(filterChip('route', toggleHref(url, action, 'route', null), `route: ${routeParam}`, `Remove route ${routeParam}`, 'Remove route filter'));
+  }
+  if (readParam) {
+    const rLabel = readParam === 'false' ? 'unread' : readParam === 'true' ? 'read' : `read: ${readParam}`;
+    chipParts.push(filterChip('read', toggleHref(url, action, 'read', null), rLabel, `Remove ${rLabel} filter`, 'Remove read filter'));
+  }
+  if (starredParam) {
+    const sLabel = starredParam === 'true' ? 'starred' : `starred: ${starredParam}`;
+    chipParts.push(filterChip('starred', toggleHref(url, action, 'starred', null), sLabel, `Remove ${sLabel} filter`, 'Remove starred filter'));
+  }
+  if (archivedParam) {
+    const aLabel = archivedParam === 'true' ? 'archived' : `archived: ${archivedParam}`;
+    chipParts.push(filterChip('archived', toggleHref(url, action, 'archived', null), aLabel, `Remove ${aLabel} filter`, 'Remove archived filter'));
+  }
+  if (activeIdeaChip) chipParts.push(activeIdeaChip);
+  if (activeTagChips) chipParts.push(activeTagChips);
+
   const activeFiltersRow = hasFilters
     ? `<div class="mmx-active-filters d-flex flex-wrap align-items-center gap-2 mt-2" data-mmx-active-filters>` +
         `<span class="mmx-active-filters-label">Filters:</span>` +
-        `${activeIdeaChip}${activeTagChips}` +
+        `${chipParts.join('')}` +
         `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` +
       `</div>`
     : '';
