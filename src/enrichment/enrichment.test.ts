@@ -155,6 +155,25 @@ test('the gate: a source with external models off gets no paid enrich', async ()
   await s.close();
 });
 
+test('the gate at send time: a source switched off after arrival gets no paid enrich for its queued job', async () => {
+  const { s, t, w } = await setup();
+  await s.sources.ensure({ name: 'web', connector: 'link', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: true, enrichers: null, priority: 0 });
+  const a = await ingest(s, { kind: 'page', source: 'web', sourceKey: 'https://x.test/a', title: 't', text: 'body text', original: enc('a') }, { ...note, name: 'web', externalModels: true }, { maxOriginalBytes: 1e6 });
+  // the item's own stamp says allowed; the owner turns the source off while its enrich job waits
+  expect((await s.sources.get('web'))).not.toBeNull();
+  await s.sources.update('web', { external_models: false });
+  await s.jobs.add(a.id!, 'enrich');
+  await w.tick(); await Bun.sleep(30);
+  expect(t.sent.length).toBe(0);
+  expect((await s.jobs.ofItem(a.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'done' });
+  // switched back on, a fresh run is sent
+  await s.sources.update('web', { external_models: true });
+  await s.jobs.add(a.id!, 'enrich');
+  await w.tick(); await Bun.sleep(30);
+  expect(t.sent.length).toBe(1);
+  await s.close();
+});
+
 test('M22: concurrent independent jobs run at once; retries use growing delay', async () => {
   const s = await db.open();
   const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'c1', title: 'one', text: 'one', original: enc('1') }, note, { maxOriginalBytes: 1e6 });
