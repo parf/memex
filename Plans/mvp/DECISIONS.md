@@ -232,6 +232,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO: research requests and junk notes must be told apart from documents and "mark all these junk records with a flag that they must not go to context indexing". One `indexable` flag with a reason (request, junk, manual) gates embeddings, AI enrichment, search, related items and counts; a free check flags obvious junk before any paid call; research reports stay documents. The work: [№M43](TODO.md#M43).
 - 📌 D66 Two vector sets per item: body chunks and a digest of title, summary, tags and IDEAs <a id="D66"></a>
   parf, 2026-12-17, through CEO: "two sets of vectors per item … the second is the most important, it is the quintessence". Besides `title + body` chunks, each summarized item gets one digest vector from its title, summary, tags and the names of its accepted IDEAs (parf: IDEAs are "an additional factor of the quintessence"); search and related items weight the digest higher, with the weight chosen on the golden search set. Categories are not in the digest (CEO; parf agreed). The work: [№M44](TODO.md#M44).
+- 📌 D67 Chats take commands: search, ask, note, replies to memex, status, help <a id="D67"></a>
+  parf, 2026-12-17, through CEO: "any short message is a research task"; "/^search|find/i … pass through AI, then our search, and give the results back"; the rest of the command set was proposed by the CEO. A command is answered and never stored; search and ask answer in the owner's own chat only in the first version. The work: [№M45](TODO.md#M45).
 
 ## Decided by the Agent Bus team
 
