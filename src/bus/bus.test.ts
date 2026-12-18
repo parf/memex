@@ -947,6 +947,30 @@ test('M40: group-shared chat source + public link item → Already saved', async
   await core.close();
 });
 
+test('M40: group-shared chat source + link-visibility item → Saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/link-vis',
+    contentHash: 'h-link-vis', title: 'Link Vis Article', body: 'body',
+    url: 'https://example.com/link-vis', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'link', trust: 'own',
+  });
+  await core.connectors.ensureSource('tg-shared4', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5880', replies: 'all', short_research: false });
+  await core.store.groups.create('team-d', '', 'owner');
+  await core.store.groups.shareSource('tg-shared4', 'team-d', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5880', user_name: 'dan', message_id: '5401', text: 'see https://example.com/link-vis' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5880' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).not.toContain('Link Vis Article');
+  await core.close();
+});
+
 test('M40: group-shared chat source + link item in another group → Saved', async () => {
   const { core, f } = await start();
   await core.connectors.ensureSource('link', 'link', 'owner');

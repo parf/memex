@@ -446,8 +446,8 @@ export class Core {
           if (chatOwnerOnly) {
             // owner-only chat: any non-held link item is fine
           } else {
-            // shared chat: link item must be broadly visible (public/team, not group-restricted)
-            if (linkItem.visibility !== 'public' && linkItem.visibility !== 'team') continue;
+            // shared chat: link item must be public, no shares, not held
+            if (linkItem.visibility !== 'public') continue;
             const linkItemGroups = await this.store.groups.groupsOfItem(linkId);
             const linkSourceGroups = await this.store.groups.groupsOfSource(linkItem.source);
             if (linkItemGroups.length > 0 || linkSourceGroups.length > 0) continue;
