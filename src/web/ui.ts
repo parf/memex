@@ -46,8 +46,8 @@ type Notice =
   | { kind: 'error-html'; html: string };
 
 const CSP = "default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-const WEBMCP_OPS = new Set(['search', 'get', 'add', 'link', 'research', 'rewrite', 'ask']);
-const WEBMCP_PAID = new Set(['research', 'rewrite', 'ask']);
+const WEBMCP_OPS = new Set(['search', 'get', 'add', 'link', 'research', 'rewrite', 'ask', 'chatitem']);
+const WEBMCP_PAID = new Set(['research', 'rewrite', 'ask', 'chatitem']);
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 }
@@ -60,6 +60,7 @@ function webmcpArgs(op: string, raw: Record<string, unknown>): Record<string, un
     case 'research': return { id: Number(raw.id), deep: !!raw.deep };
     case 'rewrite': return { id: Number(raw.id) };
     case 'ask': return { question: String(raw.question ?? '') };
+    case 'chatitem': { const a: Record<string, unknown> = { id: Number(raw.id) }; if (raw.text) a.text = String(raw.text); if (raw.action) a.action = String(raw.action); return a; }
     default: return {};
   }
 }
@@ -81,6 +82,7 @@ function webmcpOutput(op: string, data: unknown): unknown {
     case 'rewrite': return webmcpPick(d, ['id', 'rewrite_id', 'state', 'job']);
     case 'research': return webmcpPick(d, ['id', 'status', 'job']);
     case 'ask': return webmcpPick(d, ['answer', 'sources', 'cost_usd']);
+    case 'chatitem': return webmcpPick(d, ['turn', 'user_turn', 'refused']);
     default: return d;
   }
 }
@@ -305,6 +307,14 @@ export class WebUi {
     }
     if (req.method === 'POST' && path === '/webmcp') {
       return this.handleWebMCP(req, sid!, call, form);
+    }
+
+    // M50: session-authenticated JSON API for item chat
+    const chatMatch = path.match(/^\/api\/items\/(\d+)\/chat(?:\/(\d+)\/save)?$/);
+    if (chatMatch) {
+      const itemId = Number(chatMatch[1]);
+      const turnSave = chatMatch[2] ? Number(chatMatch[2]) : null;
+      return this.handleItemChat(req, sid!, call, itemId, turnSave);
     }
 
     if (req.method === 'POST') {
@@ -1733,38 +1743,99 @@ export class WebUi {
     }
     const op = String(body.op ?? '');
     if (!WEBMCP_OPS.has(op)) return jsonResponse(400, { ok: false, error: 'bad-request', message: `unknown op: ${op}` });
-    if (WEBMCP_PAID.has(op) && (raw.action === 'go' || raw.pending_id !== undefined)) {
-      return jsonResponse(403, { ok: false, error: 'denied', message: 'paid actions must be confirmed in the page' });
-    }
     const args = webmcpArgs(op, raw);
-    if (WEBMCP_PAID.has(op)) {
-      if (op === 'rewrite') {
-        const r = await call('rewrite', { id: args.id, action: 'estimate' });
-        if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
-        const d = r.data as Record<string, unknown>;
-        if (!d.eligible) return jsonResponse(200, { ok: true, state: 'ineligible', reason: d.reason, id: d.id });
-        const estUsd = Number(d.cost_usd ?? 0);
-        const p = this.createWebmcpPending(sid, 'rewrite', { id: args.id }, `Item #${d.id ?? args.id}`, `est. $${estUsd.toFixed(4)}`, form());
-        return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, estimate_usd: d.cost_usd, id: d.id });
+    // D74: ask is two-step in core (estimate → go); chain them server-side
+    if (op === 'ask') {
+      const est = await call('ask', { question: args.question });
+      if (!est.ok) return jsonResponse(est.error === 'denied' ? 403 : est.error === 'not-found' ? 404 : 400, { ok: false, error: est.error, message: est.message });
+      const ed = est.data as Record<string, unknown>;
+      if (!ed.pending_id) return jsonResponse(200, { ok: true, data: webmcpOutput(op, ed) });
+      const go = await call('ask', { action: 'go', pending_id: ed.pending_id });
+      if (!go.ok) return jsonResponse(go.error === 'denied' ? 403 : 400, { ok: false, error: go.error, message: go.message });
+      return jsonResponse(200, { ok: true, data: webmcpOutput(op, go.data) });
+    }
+    // D74: rewrite is two-step in core (estimate → go); chain them server-side
+    if (op === 'rewrite') {
+      const est = await call('rewrite', { id: args.id, action: 'estimate' });
+      if (!est.ok) return jsonResponse(est.error === 'not-found' ? 404 : 400, { ok: false, error: est.error, message: est.message });
+      const ed = est.data as Record<string, unknown>;
+      if (!ed.eligible) return jsonResponse(200, { ok: true, state: 'ineligible', reason: ed.reason, id: ed.id });
+      const go = await call('rewrite', { id: args.id, action: 'go' });
+      if (!go.ok) return jsonResponse(go.error === 'not-found' ? 404 : 400, { ok: false, error: go.error, message: go.message });
+      return jsonResponse(200, { ok: true, data: webmcpOutput(op, go.data) });
+    }
+    if (op === 'research' && args.deep) {
+      // deep research: server may return pending — keep page-click confirm
+      const r = await call(op, args);
+      if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : r.error === 'denied' ? 403 : 400, { ok: false, error: r.error, message: r.message });
+      const d = r.data as Record<string, unknown>;
+      if (d.pending_id || d.estimate || d.confirm) {
+        const p = this.createWebmcpPending(sid, 'research', { id: args.id, deep: true }, `Item #${args.id}`, 'Deep research · uses AI budget', form());
+        return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, op, id: args.id, deep: true });
       }
-      if (op === 'ask') {
-        const r = await call('ask', { question: args.question });
-        if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : r.error === 'denied' ? 403 : 400, { ok: false, error: r.error, message: r.message });
-        const d = r.data as Record<string, unknown>;
-        const q = String(args.question ?? '').trim();
-        const summary = q.length > 100 ? `${q.slice(0, 99)}…` : q;
-        const left = Number(d.budget_left_usd ?? 0);
-        const est = `${d.items_found} item${Number(d.items_found) === 1 ? '' : 's'} · $${left.toFixed(2)} budget left`;
-        const p = this.createWebmcpPending(sid, 'ask', { action: 'go', pending_id: d.pending_id }, summary, est, form());
-        return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, items_found: d.items_found, budget_left_usd: d.budget_left_usd });
-      }
-      const deep = !!args.deep;
-      const p = this.createWebmcpPending(sid, 'research', { id: args.id, deep }, `Item #${args.id}`, deep ? 'Deep research · uses AI budget' : 'Research · uses AI budget', form());
-      return jsonResponse(200, { ok: true, state: 'confirm-in-page', pending: p.id, op, id: args.id, deep });
+      return jsonResponse(200, { ok: true, data: webmcpOutput(op, r.data) });
     }
     const r = await call(op, args);
     if (!r.ok) return jsonResponse(r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
     return jsonResponse(200, { ok: true, data: webmcpOutput(op, r.data) });
+  }
+
+  private async handleItemChat(
+    req: Request,
+    sid: string,
+    call: (op: string, args?: Record<string, unknown>) => Promise<ApiResult>,
+    itemId: number,
+    turnSave: number | null,
+  ): Promise<Response> {
+    // CSRF checks for state-changing requests
+    if (req.method === 'POST' || req.method === 'DELETE') {
+      const fetchSite = req.headers.get('sec-fetch-site');
+      if (fetchSite && fetchSite !== 'same-origin') return jsonResponse(403, { ok: false, error: 'denied', message: 'cross-origin request refused' });
+      const origin = req.headers.get('origin');
+      if (origin) {
+        const u = URL.parse(origin);
+        const reqHost = req.headers.get('host');
+        if (u && reqHost && u.host !== reqHost) return jsonResponse(403, { ok: false, error: 'denied', message: 'origin mismatch' });
+      }
+    }
+    if (req.method === 'POST') {
+      const ct = req.headers.get('content-type');
+      if (!ct || !ct.includes('application/json')) return jsonResponse(400, { ok: false, error: 'bad-request', message: 'content-type must be application/json' });
+    }
+    if (turnSave !== null) {
+      if (req.method !== 'POST') return jsonResponse(405, { ok: false, error: 'bad-request', message: 'use POST' });
+      const r = await call('chatsave', { id: itemId, turn: turnSave });
+      if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+      return jsonResponse(200, { ok: true, data: r.data });
+    }
+    if (req.method === 'GET') {
+      const r = await call('chathistory', { id: itemId });
+      if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+      const hist = r.data as Record<string, any>;
+      if (Array.isArray(hist.turns)) {
+        for (const t of hist.turns) {
+          if (t.role !== 'user' && t.text) t.html = renderMarkdown(String(t.text));
+        }
+      }
+      return jsonResponse(200, { ok: true, data: hist });
+    }
+    if (req.method === 'DELETE') {
+      const r = await call('chatclear', { id: itemId });
+      if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+      return jsonResponse(200, { ok: true, data: r.data });
+    }
+    if (req.method !== 'POST') return jsonResponse(405, { ok: false, error: 'bad-request', message: 'use POST, GET or DELETE' });
+    let body: Record<string, unknown>;
+    try { body = await req.json(); } catch { return jsonResponse(400, { ok: false, error: 'bad-request', message: 'body is not JSON' }); }
+    const args: Record<string, unknown> = { id: itemId };
+    if (typeof body.text === 'string' && body.text.trim()) args.text = body.text.trim();
+    if (typeof body.action === 'string') args.action = body.action;
+    if (!args.text && !args.action) return jsonResponse(400, { ok: false, error: 'bad-request', message: 'text or action is required' });
+    const r = await call('chatitem', args);
+    if (!r.ok) return jsonResponse(r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : 400, { ok: false, error: r.error, message: r.message });
+    const d = r.data as Record<string, any>;
+    if (d.turn?.text) d.turn.html = renderMarkdown(String(d.turn.text));
+    return jsonResponse(200, { ok: true, data: d });
   }
 
   private async login(req: Request, theme: ResolvedTheme = { pref: 'auto' }): Promise<Response> {
@@ -3080,7 +3151,6 @@ function itemView(
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
     ${(it as { noindex?: string | null }).noindex ? '<span class="badge bg-secondary-lt" title="Not in search, the feed or AI enrichment">not indexed</span>' : ''}
   </div>
-  ${improveRowHtml}
   ${rwErrBannerHtml}
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
@@ -3102,9 +3172,12 @@ function itemView(
       ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas, ideaDraft) : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
       ${rwMenuHtml}
+      <button type="button" class="btn btn-outline-primary btn-sm" data-mmx-chat-toggle>${icon('message')} Work with document</button>
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
   </div>
+  <div class="mmx-chat-layout">
+  <div class="mmx-chat-main">
   ${rwFormHtml}
   ${rwHintHtml}
   <div class="card mb-3"><div class="card-body">${shouldRenderMarkdown(it) ? `<div class="memex-md">${renderMarkdown(String(it.body ?? ''), { citationCount: it.kind === 'report' ? cites.length : 0 })}</div>` : `<pre class="memex-body mb-0">${esc(it.body)}</pre>`}</div></div>
@@ -3112,7 +3185,29 @@ function itemView(
   ${failedList}
   ${itemGroups && (itemGroups.shared.length || itemGroups.all.length) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
   ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
-  ${related.length ? `<section class="mmx-related mb-3" aria-label="Related"><h3 class="h4 mb-2">Related</h3>${feedCards(related, form, `/item/${it.id}`, { canVote: perms.canVote, isAdmin: perms.isAdmin, view: perms.view ?? 'cards' })}</section>` : ''}`;
+  ${related.length ? `<section class="mmx-related mb-3" aria-label="Related"><h3 class="h4 mb-2">Related</h3>${feedCards(related, form, `/item/${it.id}`, { canVote: perms.canVote, isAdmin: perms.isAdmin, view: perms.view ?? 'cards' })}</section>` : ''}
+  </div>
+  <div id="mmx-chat-panel" class="mmx-chat-panel card" hidden data-item-id="${it.id}">
+    <div class="card-header d-flex align-items-center justify-content-between py-2">
+      <h3 class="card-title mb-0">Work with document</h3>
+      <button type="button" class="btn btn-sm btn-ghost-secondary btn-icon" data-mmx-chat-clear aria-label="Clear history" title="Clear history">${icon('trash')}</button>
+    </div>
+    ${improveRowHtml}
+    <div class="mmx-chat-history" data-mmx-chat-history></div>
+    <div class="mmx-chat-actions" data-mmx-chat-actions>
+      <button class="btn btn-sm btn-outline-secondary" data-chat-action="summarize">Summarize</button>
+      <button class="btn btn-sm btn-outline-secondary" data-chat-action="related">Find related</button>
+      <button class="btn btn-sm btn-outline-secondary" data-chat-action="tasks">Extract tasks</button>
+      <button class="btn btn-sm btn-outline-secondary" data-chat-action="reply">Draft a reply</button>
+      <button class="btn btn-sm btn-outline-secondary" data-chat-action="wiki">Draft for wiki</button>
+    </div>
+    <div class="mmx-chat-input-row">
+      <textarea class="form-control form-control-sm" data-mmx-chat-input placeholder="Ask about this document…" rows="1"></textarea>
+      <button class="btn btn-sm btn-primary" data-mmx-chat-send>Send</button>
+    </div>
+  </div>
+  </div>
+  <script src="${assetUrl('chat-panel.js')}" defer></script>`;
 }
 
 function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {

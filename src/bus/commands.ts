@@ -11,6 +11,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   search [--all] <words>     search everything you may see (--all includes downvoted & archived)
   recent [n] | important [n] the newest or most important items
   get <id> | original <id> | similar <id> | related <id> | runs <id>
+  chat <id> [question]       your chat about one item: the question asks the model; bare = the thread
   mark <id> read|unread|star|unstar
   vote <id> up|down|none     thumbs up or down on the document; none takes it back
   settings [languages [<code>,<code>,...]]  view or set your language preferences
@@ -90,6 +91,11 @@ export function parseCommand(body: string): Command {
   if (idOps.has(cmd)) { need(1, `${cmd} <id>`); return { op: cmd, args: { id: Number(parts[0]) } }; }
   switch (cmd) {
     case 'add': if (!rest) throw new Error('usage: add <text>'); return { op: 'add', args: { text: rest } };
+    case 'chat': {   // M50: a question about one item, or its thread
+      need(1, 'chat <id> [question]');
+      const q = rest.slice(parts[0].length).trim();
+      return q ? { op: 'chatitem', args: { id: Number(parts[0]), text: q } } : { op: 'chathistory', args: { id: Number(parts[0]) } };
+    }
     case 'link': need(1, 'link <url> [note]'); return { op: 'link', args: { url: parts[0], ...(parts.length > 1 ? { note: rest.slice(parts[0].length).trim() } : {}) } };
     case 'research': {
       // M42: "research --deep <…>" or "research deep: <…>" asks for a deep run ("research deep learning" is a topic)

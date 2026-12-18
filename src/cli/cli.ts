@@ -18,6 +18,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   search <words> [--kind k] [--source s] [--limit n] [--all]
   recent [n] | important [n]
   show <id> | original <id> | related <id> | similar <id> | runs <id> | trace <id>
+  chat <id> [question] [--action summarize|related|tasks|reply|wiki]   your chat about one item (bare: your thread)
   mark <id> read|unread|star|unstar       vote <id> up|down|none
   route <id> <route>    archive <id>    unarchive <id>    purge <id>
   noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, enrich behind an estimate
@@ -70,7 +71,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
   return env.MEMEX_CORE?.trim() || '#memex';
 }
 
-const VALUE_FLAGS = new Set(['explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'description', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
+const VALUE_FLAGS = new Set(['action', 'explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'description', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
 const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
 
 export interface CliRequest { cmd: Command; json: boolean }
@@ -177,6 +178,7 @@ export function cliRequest(argv: string[]): CliRequest {
     }
   }
   if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
+  if ((cmd.op === 'chathistory' || cmd.op === 'chatitem') && typeof flags.action === 'string') { cmd.op = 'chatitem'; a.action = flags.action; }   // M50: a one-click action
   if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
   if (flags.deep === true && (cmd.op === 'research' || (cmd.op === 'add' && a.research === true) || (cmd.op === 'link' && a.research === true))) a.deep = true;
   if (cmd.op === 'rewrite') {
@@ -370,6 +372,9 @@ function formatGolden(data: any): string {
 }
 
 export function format(op: string, data: any): string {
+  if (op === 'chatitem' || op === 'chathistory') return chatText(data);   // M50
+  if (op === 'chatclear') return `cleared ${data?.cleared ?? 0} turn(s)`;
+  if (op === 'chatsave') return `saved as note ${data?.note_id}`;
   if (op === 'golden' && data?.explain) return explainText(data);   // M47 tune
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
     const wordsOnly = op === 'search' && data && !Array.isArray(data) && typeof data.words_only === 'string' ? data.words_only : null;
@@ -648,4 +653,13 @@ export function explainText(d: any): string {
     for (const x of r.above ?? []) lines.push(`    above it: item ${x.id} (was ${rank(x.old_rank)}): ${half(x.why)}`);
   }
   return lines.join('\n');
+}
+
+/** M50: an item chat's answer, estimate, refusal or thread as text. */
+export function chatText(d: any): string {
+  if (d?.refused) return `refused: ${String(d.refused).replace(/_/g, ' ')}`;
+  const one = (t: any) => `[${t.id}] ${t.role === 'user' ? 'you' : 'memex'}${t.action ? ` (${t.action})` : ''}${t.cost_usd ? ` ${t.cost_usd} USD` : ''}:\n${t.text}`
+    + (Array.isArray(t.items) && t.items.length ? '\n' + t.items.map((x: any) => `  ${String(x.id).padStart(6)}  ${x.title}`).join('\n') : '');
+  const turns = Array.isArray(d?.turns) ? d.turns : d?.turn ? [d.user_turn, d.turn].filter(Boolean) : [];
+  return turns.length ? turns.map(one).join('\n\n') : '(no chat on this item)';
 }

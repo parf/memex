@@ -3,6 +3,8 @@
 // operation through the subsystems, and writes an audit line for admin and research operations.
 // Error answers are short and never carry item content.
 import { suggest as suggestIdeas, statusOf as ideaRunStatus, type IdeaRunSettings } from '../core/idea-run.js';
+import { ItemChat, ChatInputError } from '../core/chat-item.js';
+import type { ModelCall } from '../core/idea-run.js';
 import { yieldTurn, turns, chunks } from '../core/turn.js';
 import { proposals as ideaProposals, decide as decideIdeas } from '../core/idea-review.js';
 import { REPAIR_MARK } from '../connectors/pagetext.js';
@@ -131,6 +133,10 @@ export interface ApiDeps {
   /** Chat merge window in minutes for draining paused chat deliveries (M6). */
   mergeMinutes?: number;
   log?: (m: string) => void;
+  /** M50: the item chat's model door (the enrich executor's idea_call), its model and text cap. */
+  chatCall?: ModelCall;
+  chatModel?: string;
+  chatMaxChars?: number;
 }
 
 class Bad extends Error { constructor(public code: ApiError, msg: string) { super(msg); } }
@@ -228,6 +234,11 @@ function auditDetail(op: string, a: Record<string, unknown>): Record<string, unk
 
 export class Api {
   constructor(private d: ApiDeps) {}
+  private itemChat?: ItemChat;
+  private get chat(): ItemChat {
+    return this.itemChat ??= new ItemChat({ store: this.d.store, budget: this.d.budget, call: this.d.chatCall, model: this.d.chatModel ?? '',
+      maxChars: this.d.chatMaxChars ?? 12000 });
+  }
 
   /** The operations this principal may call (the help answer). */
   allowed(p: Principal): string[] { return Object.keys(OPS).filter(op => may(p, op)); }
@@ -410,6 +421,28 @@ export class Api {
         if (!bytes) throw new Bad('not-found', `no original for ${it.id}`);
         try { return { id: it.id, size: bytes.length, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }; }
         catch { return { id: it.id, size: bytes.length, base64: Buffer.from(bytes).toString('base64') }; }
+      }
+      // ---- M50, D73: "work with document", the caller's own chat about one item they may see ----
+      case 'chatitem': {
+        const it = await this.item(p, a);
+        try {
+          return await this.chat.turn(p, it.id, { text: str(a, 'text', false), action: str(a, 'action', false) });
+        } catch (e) { if (e instanceof ChatInputError) throw new Bad(e.code, e.message); throw e; }
+      }
+      case 'chathistory': { const it = await this.item(p, a); return { turns: await store.chat.thread(it.id, p.user) }; }
+      case 'chatclear': { const it = await this.item(p, a); return { cleared: await store.chat.clear(it.id, p.user) }; }
+      case 'chatsave': {
+        const it = await this.item(p, a);
+        const turn = num(a, 'turn')!;
+        const t = await store.chat.turn(it.id, p.user, turn);
+        if (!t || t.role !== 'assistant') throw new Bad('not-found', `no answer ${turn} in your chat on item ${it.id}`);
+        // a related list names other items, some perhaps kept from external models: a note of it would be enriched
+        if (t.action === 'related') throw new Bad('bad-request', 'a related list is not saved as a note; open the items instead');
+        const label = t.action ? ({ summarize: 'Summary', related: 'Related', tasks: 'Tasks', reply: 'Reply draft', wiki: 'Wiki draft' } as const)[t.action] : 'Answer';
+        const body = JSON.stringify({ text: t.text, title: `${label}: ${it.title}`.slice(0, 200), surface, addId: `chat-${t.id}`, by: p.name, chat: { item: it.id, turn: t.id } });
+        const r = await this.deliver('note', body, p);
+        if (!r.id || !r.seen) throw new Bad('failed', 'the note was not stored');
+        return { note_id: r.id };
       }
       case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10, this.weights.digestWeight); }
       case 'related': { const it = await this.item(p, a); return this.withIdeas(p, await related(store, p, it.id, num(a, 'k', false) ?? 10)); }

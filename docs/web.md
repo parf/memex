@@ -20,22 +20,20 @@ through the page session.
 | `ask` | Answer a question from saved items | Yes |
 | `research` | Start research on an item | Yes |
 | `rewrite` | Rewrite an item into clean readable text | Yes |
+| `chat_item` | Send a message or action to an item's document chat | Yes |
 
-### Paid tools
+### Single-item actions
 
-Paid tools (`ask`, `research`, `rewrite`) never spend without a human click in
-the memex page:
+Single-item tools (`ask`, `rewrite`, standard `research`, `chat_item`) run
+directly on the call, with no estimate and no confirm step. The daily budget
+limit is the guard. Deep research keeps the page-click confirm when the server
+returns a pending entry (controlled by the `deep_confirm_above_usd` setting).
 
-1. The first tool call returns an estimate and `state: "confirm-in-page"` with
-   a `pending` ID (and no redeemable confirm token).
-2. A quiet confirmation bar appears in any open memex tab for that session
-   showing the tool, target item or question, and estimate, with **Confirm**
-   and **Cancel** buttons. Confirming POSTs to `/webmcp/confirm` with a
-   CSRF-protected, session-bound, single-use token that expires after 5 minutes.
-3. The agent checks the outcome by calling the same tool again with
-   `{ pending }`: it receives `"waiting"`, `"confirmed"` (with the result),
-   `"cancelled"`, or `"expired"`. Calling a tool with a `pending` ID never
-   confirms the action.
+For deep research with a pending entry:
+
+1. The tool call returns `state: "confirm-in-page"` with a `pending` ID.
+2. A confirmation bar appears in the memex page with **Confirm** and **Cancel**.
+3. The agent polls with `{ pending }` to check status.
 
 ### Annotations
 
