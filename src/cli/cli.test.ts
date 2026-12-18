@@ -39,6 +39,8 @@ test('words and options become one command', () => {
   expect(parseCommand('runs 10')).toEqual({ op: 'runs', args: { id: 10 } });
   expect(parseCommand('admin ref-cleanup')).toEqual({ op: 'refcleanup', args: {} });
   expect(parseCommand('admin ref-cleanup --yes')).toEqual({ op: 'refcleanup', args: { yes: true } });
+  expect(cliRequest(['admin', 'ref-cleanup', '--yes']).cmd).toEqual({ op: 'refcleanup', args: { yes: true } });
+  expect(cliRequest(['admin', 'ref-cleanup']).cmd).toEqual({ op: 'refcleanup', args: {} });
   expect(cliRequest(['search', 'tea', '--kind', 'mail', '--limit=5']).cmd).toEqual({ op: 'search', args: { q: 'tea', kind: 'mail', limit: 5, with_reason: true } });
   expect(cliRequest(['source', 'add', 'notes', 'folder', '--external-models', 'no', '--accepts-research', 'yes', '--settings', '{"root":"notes"}']).cmd)
     .toEqual({ op: 'source', args: { action: 'add', name: 'notes', connector: 'folder', settings: { root: 'notes' }, external_models: false, accepts_research: true } });

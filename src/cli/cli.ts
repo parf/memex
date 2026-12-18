@@ -191,7 +191,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass']);
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
   } else if (flags.yes) throw new Error('--yes is for the admin passes');
