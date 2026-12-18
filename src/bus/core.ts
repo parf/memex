@@ -3,7 +3,7 @@
 // topic job:<id>) and schedule firings from #bus. The connector inboxes (mail.in, folder.in, chat.in)
 // go through their sources. The core itself never calls #ai or #fetch: the executors do.
 import type { Settings } from '../core/config.js';
-import { searchConfigs } from '../core/languages.js';
+import { searchConfigs, unknownSearchLanguages } from '../core/languages.js';
 import { Store } from '../storage/db.js';
 import { Budget } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
@@ -189,6 +189,8 @@ export class Core {
     // background, a small batch at a time, so the worker and the surfaces are not held up
     const kwBefore = await this.store.items.keywordConfigs();
     const kwConfigs = searchConfigs(this.s.searchLanguages, await this.store.access.languagesSet(this.s.owner));
+    const kwUnknown = unknownSearchLanguages(this.s.searchLanguages);
+    if (kwUnknown.length) this.log(`search: search_languages: no word forms for ${kwUnknown.join(', ')} (their words match as written)`);
     if (await this.store.items.setKeywordConfigs(kwConfigs)) this.log(`search: keyword languages ${kwBefore.join(',') || 'none'} -> ${(await this.store.items.keywordConfigs()).join(',') || 'none'} (and exact words)`);
     this.store.items.keyword = this.s.keywordWeights;
     this.keywordBuild = this.buildKeywordIndex();

@@ -1,7 +1,7 @@
 // M47 (D70): keyword search with word forms and weights. One test per "Done when" line of the plan and per point of the
 // order: word forms, exact words through 'simple', the weight order, weights 0 = the old keyword half exactly, flagged
 // items out, facet counts on the same basis, an oversized body, no IDEA names, the migration, the reindex, the sweep.
-import { test, expect, afterAll } from 'bun:test';
+import { test, expect, afterAll, afterEach } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,10 +21,13 @@ import { parseCommand } from '../bus/commands';
 import { cliRequest, format as cliText } from '../cli/cli';
 import { searchWithReason, weightsWith } from '../search/search';
 import { runSearch, runSearchSweep, sweepKeyword } from './golden';
-import { searchConfigs } from './languages';
+import { searchConfigs, unknownSearchLanguages } from './languages';
 
 const db = sharedStore();
 afterAll(() => db.close());
+// the shared store outlives a test: its keyword weights go back to the default however the test ends
+let last: Store | null = null;
+afterEach(() => { if (last) last.items.keyword = OLD_KEYWORD; });
 
 const admin = adminPrincipal('owner');
 const client: Principal = { name: 'tok-client', user: 'owner', role: 'client', seesPrivate: true, mayResearch: false };
@@ -40,6 +43,8 @@ async function add(s: Store, key: string, title: string, text: string, sum?: { t
 async function store(configs = ['english', 'russian']) {
   const s = await db.open();
   await s.items.setKeywordConfigs(configs);
+  s.items.keyword = OLD_KEYWORD;
+  last = s;
   return s;
 }
 const ids = async (s: Store, q: string, k: KeywordWeights = FORMS, p: Principal = admin) => (await s.items.searchText(p, q, { limit: 50 }, k)).map(r => r.id);
@@ -58,18 +63,19 @@ test('done when: "кошки" finds an item that says "кошка", "researching
   for (const q of ['кошки', 'researching', 'cats']) expect(await ids(s, q, OLD_KEYWORD)).toEqual([]);
   // through search itself (the feed box and every surface), with the store's weights
   s.items.keyword = FORMS;
-  expect((await searchWithReason(s, admin, 'кошки', { ignoreVotes: true })).hits.map(h => h.id)).toEqual([cat]);
-  s.items.keyword = OLD_KEYWORD;
+  try {
+    expect((await searchWithReason(s, admin, 'кошки', { ignoreVotes: true })).hits.map(h => h.id)).toEqual([cat]);
+  } finally { s.items.keyword = OLD_KEYWORD; }
   await s.close();
 });
 
 test('exact words, names and codes match through \'simple\': a stop word of every language still finds its item', async () => {
   const s = await store();
   const who = await add(s, 'e1', 'Concert', 'Tickets for The Who at the arena.');
-  const code = await add(s, 'e2', 'Ticket', 'Fix PRF-4417 before the release of v2.1.');
+  const code = await add(s, 'e2', 'Ticket', 'Fix ZQX-4417 before the release of v2.1.');
   await add(s, 'e3', 'Other', 'An unrelated line about gardens.');
   expect(await ids(s, 'who')).toEqual([who]);                                 // 'who' is an English stop word
-  expect(await ids(s, 'PRF-4417')).toEqual([code]);
+  expect(await ids(s, 'ZQX-4417')).toEqual([code]);
   expect(await ids(s, 'v2.1')).toEqual([code]);
   // without 'simple' the stemmed configurations alone lose the stop word: 'simple' is what finds it
   expect((await s.db.query<{ m: boolean }>(`select kw @@ (websearch_to_tsquery('english','who') || websearch_to_tsquery('russian','who')) m from items where id=$1`, [who])).rows[0].m).toBe(false);
@@ -89,6 +95,10 @@ test('done when: a word only in the summary or tags finds the item by keyword; a
   expect(order.slice(0, 2).sort()).toEqual([title, aiTitle].sort());           // the title and the AI title weigh A
   expect(order.slice(2)).toEqual([summary, body]);                             // the summary B, the body D
   expect(await ids(s, 'zeppelin', OLD_KEYWORD)).not.toContain(summary);        // before: the summary was not in it
+  // a hit in another form is marked in the body's snippet (by the configuration that reads it), with no summary to fall to
+  const cat = await add(s, 'w6', 'Заметка', `${filler} и вот кошка спит на окне.`);
+  const sn = (await s.items.searchText(admin, 'кошки', {}, FORMS)).find(h => h.id === cat)!.snippet;
+  expect(sn).toContain('<b>кошка</b>');
   // a summary-only hit shows its summary as the snippet, not the body's first words
   const hit = (await s.items.searchText(admin, 'airship', {}, FORMS))[0];
   expect(hit.snippet).toBe('Masts for mooring.');
@@ -155,6 +165,11 @@ test('an oversized body never fails a write: the stemmed blocks read less of it,
   expect(await ids(s, 'airship')).toEqual([id]);                               // the summary, in its form
   expect(await ids(s, 'deepword')).toEqual([id]);                              // the end of the body, as written
   expect(await ids(s, 'qaing')).toEqual([id]);                                 // the start of the body, in its form ("qaings")
+  // past 100k characters of stemmed body even the first tiers overflow: the exact words stay whole, as today
+  const huge = `${Array.from({ length: 72000 }, (_, i) => w(i)).join(' ')} lastword`;
+  const h = await add(s, 'b2', 'Huger dump', huge);
+  expect(await ids(s, 'lastword')).toEqual([h]);
+  expect((await kwOf(s, h)).kw).not.toBeNull();
   await s.close();
 });
 
@@ -200,6 +215,7 @@ test('the languages: search_languages when set, else the owner\'s M38 list, else
   expect(searchConfigs('', ['ja'])).toEqual(['english', 'russian']);           // nothing to stem with: the default
   expect(searchConfigs('ru, english,xx', ['de'])).toEqual(['russian', 'english']);
   expect(searchConfigs('simple', ['de'])).toEqual([]);                         // exact words only
+  expect(unknownSearchLanguages('ru, xx,simple, klingon,german')).toEqual(['xx', 'klingon']);
 });
 
 test('migration 22 on a populated v21 base: every item gets the weighted exact words at once (no gap); the reindex adds the forms', async () => {

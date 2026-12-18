@@ -59,6 +59,12 @@ export function searchConfigs(setting: string, ownerLanguages: string[]): string
   return owner.length ? owner : pick(DEFAULT_SEARCH_LANGUAGES);
 }
 
+/** M47: the entries of `search_languages` with no stemming configuration (they are left out; 'simple' is no loss). */
+export function unknownSearchLanguages(setting: string): string[] {
+  const names = new Set(Object.values(TS_CONFIG));
+  return setting.split(',').map(x => x.trim().toLowerCase()).filter(x => x && x !== 'simple' && !TS_CONFIG[x] && !names.has(x));
+}
+
 export function effectiveLanguages(list: string[]): string[] {
   return list.length ? list : ['en'];
 }

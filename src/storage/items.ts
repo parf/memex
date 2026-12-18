@@ -568,7 +568,7 @@ export class Items {
     params.push(Math.min(o.limit ?? 20, 200));
     const forms = keywordForms(k);
     const headline = forms
-      ? `ts_headline(coalesce((select configs[1] from kw_config where id = 1), 'simple')::regconfig, i.body, mmx_kwq($1), 'MaxFragments=1,MaxWords=25,MinWords=8')`
+      ? `mmx_kwheadline(i.body, $1)`
       : `ts_headline('simple', i.body, websearch_to_tsquery('simple',$1), 'MaxFragments=1,MaxWords=25,MinWords=8')`;
     const r = await this.db.query<any>(
       `select ${COLS}, ${keywordRankSql(k, '$1')} score, ${headline} snippet

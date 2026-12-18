@@ -496,7 +496,7 @@ declare
 begin
   -- a body too large for one tsvector (1 MB): the stemmed blocks read less of it, then the words less, never an error
   foreach stem in array array[-1, 100000, 0] loop
-    foreach plain in array case when stem = 0 then array[100000, 0] else array[-1] end loop
+    foreach plain in array case when stem = 0 then array[-1, 100000, 0] else array[-1] end loop
       begin
         v := mmx_kw_part('simple', a, b, case when plain < 0 then d else left(d, plain) end);
         foreach c in array cfgs loop v := v || mmx_kw_part(c, a, b, case when stem < 0 then d else left(d, stem) end); end loop;
@@ -536,6 +536,19 @@ begin
     r := r || websearch_to_tsquery(c::regconfig, q);
   end loop;
   return r;
+end $$;
+create or replace function mmx_kwheadline(body text, q text) returns text language plpgsql stable as $$
+declare
+  tq tsquery := mmx_kwq(q);
+  c text;
+  h text;
+begin
+  -- the first configuration whose reading of the body marks a hit (a Russian form is marked by 'russian' only)
+  foreach c in array coalesce((select configs from kw_config where id = 1), '{}') || array['simple'] loop
+    h := ts_headline(c::regconfig, body, tq, 'MaxFragments=1,MaxWords=25,MinWords=8');
+    if position('<b>' in h) > 0 then return h; end if;
+  end loop;
+  return h;
 end $$;`,
 ];
 
