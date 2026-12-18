@@ -21,6 +21,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
+import { validateLanguages } from '../core/languages.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -28,6 +29,7 @@ import { isDemoted } from '../storage/votes.js';
 import { SUMMARIZE, SUGGEST_CATEGORIES, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cleanSummary, firstSentence } from '../models/guard.js';
 import { selectForSuggest, suggestInput, checkProposals, storedProposals, saveProposals, checkCategory, type SuggestMode } from '../core/suggest.js';
+import { estimate as rewriteEstimate, go as rewriteGo, undo as rewriteUndo, RewriteBad } from '../core/rewrite.js';
 import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText, costPerItem, activeRun, latestRunId, runStatus, stopRun, stopActiveRuns, renameCategories, type RecatScope } from '../core/recategorize.js';
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
@@ -183,7 +185,8 @@ export class Api {
     }
     try {
       const data = await this.run(p, op, args ?? {}, surface);
-      const ideaRead = op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? ''));
+      const ideaRead = (op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? '')))
+        || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate');   // M38: an estimate is a read
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -410,6 +413,17 @@ export class Api {
         const now = await store.items.get(p, it.id);
         return { id: it.id, category, categories: listOf((now?.extra as any)?.enrich?.categorize) };
       }
+      // ---- M38: rewrite an item into clean Markdown (estimate, go, undo); owner or admin, checked in the core ----
+      case 'rewrite': {
+        const action = str(a, 'action', false) ?? 'estimate';
+        const id = num(a, 'id')!;
+        try {
+          if (action === 'estimate') return await rewriteEstimate(store, p, id, a);
+          if (action === 'go') return await rewriteGo(store, p, id, a, this.d.wake);
+          if (action === 'undo') return await rewriteUndo(store, p, id);
+        } catch (e) { if (e instanceof RewriteBad) throw new Bad(e.code, e.message); throw e; }
+        throw new Bad('bad-request', 'action is estimate, go or undo');
+      }
       case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
       case 'unarchive': { const it = await this.item(p, a); await store.items.unarchive(it.id); return { id: it.id, archived: false }; }
       case 'trace': {
@@ -490,6 +504,32 @@ export class Api {
         const ok = await store.access.setScope(name, { sees_private: bool(a, 'sees_private'), may_research: bool(a, 'may_research') });
         if (!ok) throw new Bad('not-found', `no principal ${name}`);
         return store.access.principal(name);
+      }
+      case 'settings': {
+        const action = str(a, 'action')!;
+        if (action === 'languages') {
+          const set = a.set;
+          if (set !== undefined) {
+            // write: in-person admin → owner key; client → itself; agent/#/unknown → denied
+            const inPerson = p.role === 'admin' && !p.name.startsWith('#');
+            if (!inPerson && p.role !== 'client') throw new Bad('denied', 'only the owner or a client may set languages');
+            const writeKey = inPerson ? this.d.owner : p.name;
+            if (!Array.isArray(set)) throw new Bad('bad-request', 'set must be an array of language codes');
+            const v = validateLanguages(set as string[]);
+            if (!v.ok) throw new Bad('bad-request', v.reason);
+            const updated = await store.access.setLanguages(writeKey, v.codes);
+            if (!updated) {
+              await store.access.upsertPrincipal({ name: writeKey, user_name: p.user, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch });
+              await store.access.setLanguages(writeKey, v.codes);
+            }
+            return { languages: v.codes };
+          }
+          // read: in-person admin → owner key (same list); agent/# → its own row; client → itself
+          const inPersonRead = p.role === 'admin' && !p.name.startsWith('#');
+          const readKey = inPersonRead ? this.d.owner : p.name;
+          return { languages: await store.access.languages(readKey) };
+        }
+        throw new Bad('bad-request', 'unknown settings action');
       }
       case 'audit': return store.access.auditLog(num(a, 'limit', false) ?? 50, num(a, 'before', false) ?? null);
 

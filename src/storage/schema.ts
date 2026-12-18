@@ -428,6 +428,10 @@ alter table ideas add column if not exists run bigint references estimates(id) o
 alter table ideas add column if not exists why text check (why in ('sources','own-note'));
 alter table reservations alter column job_id drop not null;
 alter table reservations add column if not exists run bigint;`,
+
+  // v17: M38, per-user language settings. Up to 3 ISO 639-1 codes, ordered, first = preferred.
+  `alter table principals add column if not exists languages text[] not null default '{}';
+alter table principals add constraint languages_max3 check (cardinality(languages) <= 3);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

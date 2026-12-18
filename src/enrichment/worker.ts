@@ -35,12 +35,15 @@ export interface StepSpec {
    */
   pack?: number;
   packStep?: string;
+  /** M38: a failure in apply that a retry cannot change (a refused answer): the job fails at once, nothing paid again */
+  finalError?(e: Error): boolean;
 }
 
 export interface SendOutcome { ok: boolean; busy?: boolean; messageId?: string; error?: string }
 export interface JobTransport { send(to: string, topic: string, body: string): Promise<SendOutcome> }
 
-export interface ResultMessage { ok: boolean; result?: unknown; error?: string; usage?: UsageEntry[] }
+/** final: the failure is the answer itself (M38: a rewrite cut at the output limit), not the way to it: no paid retry. */
+export interface ResultMessage { ok: boolean; result?: unknown; error?: string; usage?: UsageEntry[]; final?: boolean }
 
 export const jobTopic = (id: number) => `job:${id}`;
 export const jobIdOf = (topic: string | undefined) => (topic && /^job:\d+$/.test(topic) ? Number(topic.slice(4)) : null);
@@ -269,11 +272,12 @@ export class Worker {
     if (!spec || !item) { await this.store.jobs.fail(jobId, 'step or item gone', 0); return; }
     const ctx: StepContext = { store: this.store, job, item };
     try {
-      if (!msg.ok) throw new Error(msg.error ?? 'executor failed');
+      if (!msg.ok) throw Object.assign(new Error(msg.error ?? 'executor failed'), { final: msg.final === true });
       const kept = spec.apply ? await spec.apply(ctx, msg.result) : undefined;
       await this.store.jobs.finish(jobId, kept !== undefined ? kept : summarize(msg.result));
     } catch (e) {
-      const out = await this.store.jobs.fail(jobId, (e as Error).message, this.o.maxAttempts, this.o.baseDelaySec);
+      const final = (e as { final?: boolean }).final === true || Boolean(spec.finalError?.(e as Error));
+      const out = await this.store.jobs.fail(jobId, (e as Error).message, final ? 0 : this.o.maxAttempts, this.o.baseDelaySec);
       this.o.log(`job ${jobId} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
       if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
     }

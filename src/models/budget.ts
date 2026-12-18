@@ -5,6 +5,7 @@ import type { UsageEntry } from '../storage/usage.js';
 import { ESTIMATE_USD } from './instructions.js';
 import { runCeiling, stopRun } from '../core/recategorize.js';
 import { jobCeiling } from '../core/idea-run.js';
+import { reserveAmount, REWRITE_STEP } from '../core/rewrite.js';
 
 export class Budget {
   constructor(private store: Store, private limitUsd: () => number, private estimates: Record<string, number> = ESTIMATE_USD) {}
@@ -22,6 +23,9 @@ export class Budget {
       const r = await this.store.usage.reserve(jobId, itemId, step, c.amount, this.limitUsd(), c.ceiling);
       if (r === 'capped') await this.store.ideaRuns.stop(c.run, 'capped', 'memex');
       return r;
+    }
+    if (step === REWRITE_STEP) {                                    // M38: the estimate shown at go, kept with the request
+      return this.store.usage.reserve(jobId, itemId, step, itemId === null ? this.estimate(step) : await reserveAmount(this.store, itemId), this.limitUsd());
     }
     const run = step === 'categorize' ? await runCeiling(this.store, jobId) : null;
     if (run && run.state !== 'confirmed') return 'capped';          // stopped or capped while this job was leased

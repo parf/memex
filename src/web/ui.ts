@@ -25,6 +25,9 @@ import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
+import { itemMoreMenu, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
+import type { RewriteEstimate } from '../core/rewrite.js';
+import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
@@ -215,6 +218,17 @@ export class WebUi {
         }
         return redirect(safeLocalBack(v('back'), '/'), `mx_theme=${next}; Path=/; Max-Age=31536000; SameSite=Lax`);
       }
+      if (path === '/me/languages') {
+        const raw = [v('lang1'), v('lang2'), v('lang3')].map(x => (x ?? '').trim().toLowerCase()).filter(Boolean);
+        const set: string[] = [];
+        for (const c of raw) if (!set.includes(c)) set.push(c);
+        const r = await call('settings', { action: 'languages', set });
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          return redirect(`/me?lang_err=${encodeURIComponent(r.message)}`);
+        }
+        return redirect('/me?saved=languages');
+      }
       if (path === '/add') {
         const text = (v('text') ?? '').trim();
         const action = v('action') === 'research' ? 'research' : 'add';
@@ -233,6 +247,33 @@ export class WebUi {
           : await call('add', { text: plan.text, research: plan.research, ...common });
         // no id: it was there already and is not the reader's to see; back to the feed
         return r.ok ? redirect((r.data as any).id ? `/item/${(r.data as any).id}` : '/') : err(r);
+      }
+      const itemRewriteUndo = path.match(/^\/item\/(\d+)\/rewrite\/undo$/);
+      if (itemRewriteUndo) {
+        const id = Number(itemRewriteUndo[1]);
+        const r = await call('rewrite', { action: 'undo', id });
+        if (!r.ok) return err(r);
+        const orig = Number((r.data as any)?.original ?? id);
+        return redirect(`/item/${orig}`);
+      }
+      const itemRewrite = path.match(/^\/item\/(\d+)\/rewrite$/);
+      if (itemRewrite) {
+        const id = Number(itemRewrite[1]);
+        const length = (v('length') ?? '').trim();
+        const lang = (v('lang') ?? '').trim();
+        const how = (v('how') ?? '').trim();
+        const args: Record<string, unknown> = { action: 'go', id };
+        if (length) args.length = length;
+        if (lang) args.lang = lang;
+        if (how) args.how = how;
+        const r = await call('rewrite', args);
+        if (!r.ok) {
+          if (r.error === 'denied' || r.error === 'not-found') return err(r);
+          return redirect(`/item/${id}?rewrite=1&rewrite_err=${encodeURIComponent(r.message)}`);
+        }
+        const d = r.data as any;
+        if (d?.state === 'done' && Number(d?.rewrite_id) > 0) return redirect(`/item/${Number(d.rewrite_id)}`);
+        return redirect(`/item/${id}?rewriting=1`);
       }
       const itemShare = path.match(/^\/item\/(\d+)\/share$/);
       if (itemShare) {
@@ -1019,6 +1060,17 @@ export class WebUi {
       const noticeHtml = renderNotice(this.notices, noticeKey, form, `/ideas/${id}`);
       return P(data.idea.name, noticeHtml + ideaDetailView(url, data, { period, pager, pageSize, kindIcon, form, allIdeas, suggestionsCount }), 200, '/ideas', false);
     }
+    const rwStatus = path.match(/^\/item\/(\d+)\/rewrite-status$/);
+    if (rwStatus) {
+      const id = Number(rwStatus[1]);
+      const r = await call('rewrite', { action: 'estimate', id });
+      const jh = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+      if (!r.ok) return new Response(JSON.stringify({ state: 'error', message: r.message }), { status: r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : 400, headers: jh });
+      const d = r.data as RewriteEstimate;
+      if (d.pending) return new Response(JSON.stringify({ state: 'pending', jobState: d.pending.state }), { status: 200, headers: jh });
+      if (d.rewrite && !d.stale) return new Response(JSON.stringify({ state: 'done', rewrite_id: d.rewrite }), { status: 200, headers: jh });
+      return new Response(JSON.stringify({ state: 'idle' }), { status: 200, headers: jh });
+    }
     const delGet = path.match(/^\/item\/(\d+)\/delete$/);
     if (delGet) {
       if (!isAdmin) return P('Not possible', '<div class="alert alert-danger" role="alert">purge is not allowed for your role</div>', 403, '/', true);
@@ -1047,14 +1099,29 @@ export class WebUi {
           .filter((x): x is string => Boolean(x))
           .map(Number)
       )].slice(0, 20);
-      const [rel, runs, dups, parentRuns, parentItemRes, citedRes] = await Promise.all([
+      const rwMeta = rewriteMetaOf(item.extra);
+      const replacedBy = replacedByRewriteId(item.extra);
+      const rewriteFormOpen = url.searchParams.get('rewrite') === '1';
+      const reqLengthRaw = url.searchParams.get('length') ?? '';
+      const reqLength = isLength(reqLengthRaw) ? reqLengthRaw : undefined;
+      const reqLang = (url.searchParams.get('lang') ?? '').trim().toLowerCase() || undefined;
+      const [rel, runs, dups, parentRuns, parentItemRes, citedRes, rwEstRes, rwOrigRes, rwTargetRes] = await Promise.all([
         call('related', { id }),
         call('runs', { id }),
         call('duplicates', { id }),
         item.kind === 'report' && item.parent_id ? call('runs', { id: item.parent_id }) : Promise.resolve(null),
         item.parent_id ? call('get', { id: item.parent_id }) : Promise.resolve(null),
         Promise.all(citeIds.map(async cid => [cid, await call('get', { id: cid })] as const)),
+        isAdmin ? call('rewrite', { action: 'estimate', id, ...(rewriteFormOpen && reqLength ? { length: reqLength } : {}), ...(rewriteFormOpen && reqLang ? { lang: reqLang } : {}) }) : Promise.resolve(null),
+        rwMeta ? call('get', { id: rwMeta.of }) : Promise.resolve(null),
+        replacedBy ? call('get', { id: replacedBy }) : Promise.resolve(null),
       ]);
+      const rewriteEst = rwEstRes?.ok ? (rwEstRes.data as RewriteEstimate) : null;
+      if (url.searchParams.get('rewriting') === '1' && rewriteEst?.rewrite && !rewriteEst.stale && !rewriteEst.pending) {
+        return redirect(`/item/${rewriteEst.rewrite}`);
+      }
+      const rewriteOrigTitle = rwOrigRes?.ok ? displayItemTitle(rwOrigRes.data) : null;
+      const rewriteTargetTitle = rwTargetRes?.ok ? displayItemTitle(rwTargetRes.data) : null;
       const parentTitle = parentItemRes?.ok ? displayItemTitle(parentItemRes.data) : null;
       const citedItems = new Map<number, { title: string; excerpt: string } | null>();
       for (const [cid, res] of citedRes) {
@@ -1084,7 +1151,15 @@ export class WebUi {
       const pendingDraft = this.ideaDrafts.get(noticeKey);
       const ideaDraft = pendingDraft?.itemId === id ? (this.ideaDrafts.delete(noticeKey), pendingDraft.draft) : null;
       const view: FeedView = parseView(cookie(req, 'mx_view')) ?? 'cards';
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft), 200, '/', true);
+      const rewriteCtx: ItemRewriteCtx = {
+        est: rewriteEst,
+        canRewrite: Boolean(rwEstRes?.ok),
+        formOpen: rewriteFormOpen,
+        error: url.searchParams.get('rewrite_err') ?? undefined,
+        origTitle: rewriteOrigTitle,
+        targetTitle: rewriteTargetTitle,
+      };
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft, rewriteCtx), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -1157,11 +1232,20 @@ export class WebUi {
       return P('Status', statusView(r.data, usage?.ok ? usage.data : null, admin, form), 200, '/status');
     }
     if (path === '/me') {
-      const r = await call('help');
+      const [r, langRes] = await Promise.all([
+        call('help'),
+        canVote ? call('settings', { action: 'languages' }) : Promise.resolve(null),
+      ]);
       if (!r.ok) return err(r);
       s.who = whoOf(r.data) ?? s.who;   // the shell refreshes here; elsewhere it shows what sign-in read
       this.sessions.refresh(sid!, s.who);
-      return P('Signed in', meView(r.data as any), 200, '/me', true);
+      const langHtml = langRes?.ok
+        ? languagesCard((langRes.data as { languages?: string[] })?.languages ?? [], form, {
+            saved: url.searchParams.get('saved') === 'languages',
+            error: url.searchParams.get('lang_err') ?? undefined,
+          })
+        : '';
+      return P('Signed in', meView(r.data as any) + langHtml, 200, '/me', true);
     }
     if (path === '/groups') {
       const [gr, pr, sr] = await Promise.all([call('groups'), call('principals'), call('sources')]);
@@ -2222,6 +2306,15 @@ function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: 
   return `<div class="card mb-3"><div class="card-header py-2"><h3 class="card-title h5 mb-0 d-inline-flex align-items-center gap-1">${icon('flask')}Research</h3></div><div class="card-body py-2">${parts.join('<hr class="my-2">')}</div></div>`;
 }
 
+interface ItemRewriteCtx {
+  est: RewriteEstimate | null;
+  canRewrite: boolean;
+  formOpen: boolean;
+  error?: string;
+  origTitle: string | null;
+  targetTitle: string | null;
+}
+
 function itemView(
   it: any, related: any[], runs: any[], form: () => string, reportRun: any = null,
   duplicates: any[] = [], citedItems: Map<number, { title: string; excerpt: string } | null> = new Map(),
@@ -2232,6 +2325,7 @@ function itemView(
   parentTitle: string | null = null,
   existingIdeas: readonly IdeaBrief[] = [],
   ideaDraft: AddIdeaDraft | null = null,
+  rewriteCtx: ItemRewriteCtx | null = null,
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -2296,6 +2390,29 @@ function itemView(
   const itemUrlHtml = itemSafeUrl
     ? `<span class="d-inline-flex align-items-center gap-1">· <a href="${esc(itemSafeUrl)}" target="_blank" rel="noopener noreferrer" class="d-inline-flex align-items-center gap-1 text-break">${esc(itemSafeUrl)}${icon('external-link')}</a><button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip" data-mmx-copy="${esc(itemSafeUrl)}" aria-label="Copy URL" title="Copy URL" data-tip="Copy URL">${icon('copy')}</button></span>`
     : '';
+  const rwMeta = rewriteMetaOf(e);
+  const replacedBy = replacedByRewriteId(e);
+  const rwEst = rewriteCtx?.est ?? null;
+  const rwBannersHtml = rewriteBanners(it.id, {
+    rw: rwMeta,
+    origTitle: rewriteCtx?.origTitle ?? null,
+    replacedBy,
+    targetTitle: rewriteCtx?.targetTitle ?? null,
+    est: rwEst,
+    canRewrite: Boolean(rewriteCtx?.canRewrite),
+    form,
+  });
+  const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
+  const rwMenuHtml = itemMoreMenu(it.id, rwEst);
+  const rwFormHtml = rewriteCtx?.formOpen && rwEst?.eligible
+    ? rewriteFormCard(it.id, rwEst, form, {
+        length: rwMeta?.length,
+        lang: rwMeta?.lang,
+        how: rwMeta?.how ?? undefined,
+        error: rewriteCtx.error,
+      })
+    : '';
+  const rwHintHtml = rewriteHint(it.id, String(it.body ?? ''), rwEst, Boolean(rwMeta), Boolean(rewriteCtx?.formOpen));
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize))}
@@ -2309,6 +2426,8 @@ function itemView(
   </div>
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
+  ${rwBannersHtml}
+  ${rwPendingHtml}
   ${research}
   ${it.held && perms.isAdmin ? `<div class="alert alert-danger mb-3" role="alert"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2"><span>Held back by the secret scan: not sent to any model.</span><div class="btn-list">${['release', 'purge'].map(a => `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${it.id}"><input type=hidden name=action value=${a}><button class="btn btn-sm ${a === 'purge' ? 'btn-danger' : 'btn-outline-danger'}">${a === 'release' ? 'Release' : 'Purge'}</button></form>`).join('')}</div></div></div>` : ''}
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" data-shortcut-item data-back-url="${esc(backUrl)}">
@@ -2323,9 +2442,12 @@ function itemView(
       ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
       ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas, ideaDraft) : ''}
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
+      ${rwMenuHtml}
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
   </div>
+  ${rwFormHtml}
+  ${rwHintHtml}
   <div class="card mb-3"><div class="card-body">${shouldRenderMarkdown(it) ? `<div class="memex-md">${renderMarkdown(String(it.body ?? ''), { citationCount: it.kind === 'report' ? cites.length : 0 })}</div>` : `<pre class="memex-body mb-0">${esc(it.body)}</pre>`}</div></div>
   ${sources}
   ${failedList}
