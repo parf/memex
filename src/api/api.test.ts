@@ -1074,3 +1074,36 @@ test('settings languages: a client token keeps its own list separate', async () 
 
   await store.close();
 });
+
+test('settings languages: #agent with admin row is keyed to its own row, not the owner', async () => {
+  const { store, api, admin } = await setup();
+  await store.access.upsertPrincipal({ name: '#bot/test', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+
+  await api.call(admin, 'settings', { action: 'languages', set: ['ru'] });
+  const agentAdmin: Principal = { name: '#bot/test', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true };
+  // agent admin reads its own row, not the owner's
+  const r1 = await api.call(agentAdmin, 'settings', { action: 'languages' });
+  expect(r1).toMatchObject({ ok: true, data: { languages: ['en'] } });
+  // agent admin write is denied
+  const r2 = await api.call(agentAdmin, 'settings', { action: 'languages', set: ['de'] });
+  expect(r2).toMatchObject({ ok: false, error: 'denied' });
+
+  await store.close();
+});
+
+test('settings languages: roles agent/reader/capture are denied', async () => {
+  const { store, api } = await setup();
+  const roles = [
+    { name: '#bot/agent', role: 'agent', seesPrivate: false, mayResearch: true },
+    { name: 'reader1', role: 'reader', seesPrivate: false, mayResearch: false },
+    { name: 'capture1', role: 'capture', seesPrivate: false, mayResearch: false },
+  ];
+  for (const r of roles) {
+    await store.access.upsertPrincipal({ name: r.name, user_name: 'owner', role: r.role, sees_private: r.seesPrivate, may_research: r.mayResearch });
+    const p: Principal = { name: r.name, user: 'owner', role: r.role as any, seesPrivate: r.seesPrivate, mayResearch: r.mayResearch };
+    const result = await api.call(p, 'settings', { action: 'languages' });
+    expect(result).toMatchObject({ ok: false, error: 'denied' });
+  }
+
+  await store.close();
+});

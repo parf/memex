@@ -21,7 +21,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
-import { validateLanguages, languageOwner } from '../core/languages.js';
+import { validateLanguages } from '../core/languages.js';
 import { requestResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
@@ -494,20 +494,26 @@ export class Api {
       case 'settings': {
         const action = str(a, 'action')!;
         if (action === 'languages') {
-          const langKey = await languageOwner(store, p.name, this.d.owner);
           const set = a.set;
           if (set !== undefined) {
+            // write: in-person admin → owner key; client → itself; agent/#/unknown → denied
+            const inPerson = p.role === 'admin' && !p.name.startsWith('#');
+            if (!inPerson && p.role !== 'client') throw new Bad('denied', 'only the owner or a client may set languages');
+            const writeKey = inPerson ? this.d.owner : p.name;
             if (!Array.isArray(set)) throw new Bad('bad-request', 'set must be an array of language codes');
             const v = validateLanguages(set as string[]);
             if (!v.ok) throw new Bad('bad-request', v.reason);
-            const updated = await store.access.setLanguages(langKey, v.codes);
+            const updated = await store.access.setLanguages(writeKey, v.codes);
             if (!updated) {
-              await store.access.upsertPrincipal({ name: langKey, user_name: p.user, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch });
-              await store.access.setLanguages(langKey, v.codes);
+              await store.access.upsertPrincipal({ name: writeKey, user_name: p.user, role: p.role, sees_private: p.seesPrivate, may_research: p.mayResearch });
+              await store.access.setLanguages(writeKey, v.codes);
             }
             return { languages: v.codes };
           }
-          return { languages: await store.access.languages(langKey) };
+          // read: in-person admin → owner key (same list); agent/# → its own row; client → itself
+          const inPersonRead = p.role === 'admin' && !p.name.startsWith('#');
+          const readKey = inPersonRead ? this.d.owner : p.name;
+          return { languages: await store.access.languages(readKey) };
         }
         throw new Bad('bad-request', 'unknown settings action');
       }

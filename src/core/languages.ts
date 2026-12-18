@@ -27,7 +27,7 @@ export function validateLanguages(codes: string[]): { ok: true; codes: string[] 
   for (const raw of codes) {
     if (typeof raw !== 'string') return { ok: false, reason: 'each language must be a string' };
     const c = raw.toLowerCase().trim();
-    if (!isLanguageCode(c)) return { ok: false, reason: `unknown language code: ${raw}` };
+    if (!isLanguageCode(c)) return { ok: false, reason: `unknown language code: ${String(raw).slice(0, 20)}` };
     if (seen.has(c)) continue;
     seen.add(c);
     out.push(c);
