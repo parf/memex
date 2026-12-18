@@ -470,6 +470,73 @@ create index if not exists research_references_item on research_references(item_
   `alter table chunks add column if not exists vset text not null default 'body' check (vset in ('body','digest','digest_owner'));
 alter table chunks drop constraint if exists chunks_item_id_model_ord_key;
 create unique index if not exists chunks_item_model_vset_ord on chunks(item_id, model, vset, ord);`,
+
+  // v22 (M47, D70): the keyword index with word forms and weights. items.kw: the title and AI title weight A, the summary
+  // and tags B, the body D, once per stemming configuration of kw_config plus 'simple' (exact words, names, codes);
+  // kw_cfg names the configurations it was built with. The trigger keeps it on every write; the core sets kw_config
+  // from search_languages at start and rebuilds the rows built with others. Filled here with 'simple' alone (today's
+  // words, now weighted), so search has no gap before that. `tsv` stays: the old keyword half (search weights 0).
+  `create table if not exists kw_config(id int primary key default 1 check (id = 1), configs text[] not null default '{}');
+insert into kw_config(id) values (1) on conflict do nothing;
+alter table items add column if not exists kw tsvector;
+alter table items add column if not exists kw_cfg text;
+create or replace function mmx_kw_part(cfg regconfig, a text, b text, d text) returns tsvector language sql immutable as $$
+  select setweight(to_tsvector(cfg, a), 'A') || setweight(to_tsvector(cfg, b), 'B') || setweight(to_tsvector(cfg, d), 'D') $$;
+create or replace function mmx_kw_doc(title text, body text, extra jsonb, cfgs regconfig[]) returns tsvector language plpgsql immutable as $$
+declare
+  s jsonb := extra #> '{enrich,summarize}';
+  a text := coalesce(title, '') || ' ' || coalesce(case when jsonb_typeof(s->'title') = 'string' then s->>'title' end, '');
+  b text := coalesce(case when jsonb_typeof(s->'summary') = 'string' then s->>'summary' end, '') || ' '
+    || coalesce((select string_agg(t, ' ') from jsonb_array_elements_text(case when jsonb_typeof(s->'tags') = 'array' then s->'tags' else '[]'::jsonb end) t), '');
+  d text := coalesce(body, '');
+  c regconfig;
+  v tsvector;
+  stem int;
+  plain int;
+begin
+  -- a body too large for one tsvector (1 MB): the stemmed blocks read less of it, then the words less, never an error
+  foreach stem in array array[-1, 100000, 0] loop
+    foreach plain in array case when stem = 0 then array[100000, 0] else array[-1] end loop
+      begin
+        v := mmx_kw_part('simple', a, b, case when plain < 0 then d else left(d, plain) end);
+        foreach c in array cfgs loop v := v || mmx_kw_part(c, a, b, case when stem < 0 then d else left(d, stem) end); end loop;
+        return v;
+      exception when program_limit_exceeded then null;
+      end;
+    end loop;
+  end loop;
+  return null;
+end $$;
+create or replace function items_kw() returns trigger language plpgsql as $$
+declare
+  names text[] := coalesce((select configs from kw_config where id = 1), '{}');
+  cfg text := array_to_string(names, ',');
+begin
+  if tg_op = 'UPDATE' and new.kw is not null and new.kw_cfg is not distinct from cfg
+     and new.title is not distinct from old.title and new.body is not distinct from old.body
+     and (new.extra #> '{enrich,summarize,title}') is not distinct from (old.extra #> '{enrich,summarize,title}')
+     and (new.extra #> '{enrich,summarize,summary}') is not distinct from (old.extra #> '{enrich,summarize,summary}')
+     and (new.extra #> '{enrich,summarize,tags}') is not distinct from (old.extra #> '{enrich,summarize,tags}') then
+    return new;
+  end if;
+  new.kw := mmx_kw_doc(new.title, new.body, new.extra, names::regconfig[]);
+  new.kw_cfg := cfg;
+  return new;
+end $$;
+drop trigger if exists items_kw on items;
+create trigger items_kw before insert or update of title, body, extra, kw, kw_cfg on items for each row execute function items_kw();
+update items set kw_cfg = null;
+create index if not exists items_kw on items using gin(kw);
+create or replace function mmx_kwq(q text) returns tsquery language plpgsql stable as $$
+declare
+  r tsquery := websearch_to_tsquery('simple', q);
+  c text;
+begin
+  foreach c in array coalesce((select configs from kw_config where id = 1), '{}') loop
+    r := r || websearch_to_tsquery(c::regconfig, q);
+  end loop;
+  return r;
+end $$;`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -35,6 +35,30 @@ export function validateLanguages(codes: string[]): { ok: true; codes: string[] 
   return { ok: true, codes: out };
 }
 
+/** M47 (D70): the Postgres stemming configuration of a language code, where there is one. */
+export const TS_CONFIG: Record<string, string> = {
+  ar: 'arabic', hy: 'armenian', eu: 'basque', ca: 'catalan', da: 'danish', nl: 'dutch', en: 'english', eo: 'esperanto',
+  et: 'estonian', fi: 'finnish', fr: 'french', de: 'german', el: 'greek', hi: 'hindi', hu: 'hungarian', id: 'indonesian',
+  ga: 'irish', it: 'italian', lt: 'lithuanian', ne: 'nepali', no: 'norwegian', nb: 'norwegian', nn: 'norwegian',
+  pl: 'polish', pt: 'portuguese', ro: 'romanian', ru: 'russian', sr: 'serbian', es: 'spanish', sv: 'swedish',
+  ta: 'tamil', tr: 'turkish', yi: 'yiddish',
+};
+export const DEFAULT_SEARCH_LANGUAGES = ['en', 'ru'];
+
+/**
+ * M47: the stemming configurations of the keyword index: the `search_languages` setting (codes or configuration
+ * names; `simple` alone for none) when set, else the owner's languages (M38), else English and Russian. A language
+ * with no configuration is left out: its words still match as written ('simple' is always in the index).
+ */
+export function searchConfigs(setting: string, ownerLanguages: string[]): string[] {
+  const names = new Set(Object.values(TS_CONFIG));
+  const pick = (list: string[]) => [...new Set(list.map(x => x.trim().toLowerCase()).map(x => TS_CONFIG[x] ?? (names.has(x) ? x : '')).filter(Boolean))];
+  const own = setting.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  if (own.length) return pick(own);
+  const owner = pick(ownerLanguages);
+  return owner.length ? owner : pick(DEFAULT_SEARCH_LANGUAGES);
+}
+
 export function effectiveLanguages(list: string[]): string[] {
   return list.length ? list : ['en'];
 }
