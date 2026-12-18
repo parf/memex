@@ -240,6 +240,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO, on item 465: "extract only the main document part and present it as md; never save temp results like this". Every fetched page goes through a free main-part pick and one cheap extraction call that keeps the page's own words; the raw page is only the original. Research references are never stored (№D64). `#fetch` is asked for a main-content option. The work: [№M46](TODO.md#M46).
 - 📌 D70 Keyword search knows word forms and weights the digest fields above the body <a id="D70"></a>
   parf, 2026-12-18, through CEO: "morphology, absolutely"; "different weights: the digest's are higher". The keyword index stems with the languages in use (English and Russian by default, plus exact words), and title, AI title, summary and tags weigh more than the body. The work: [№M47](TODO.md#M47).
+- 📌 D71 A source can fix the category of everything it brings <a id="D71"></a>
+  parf, 2026-12-18, through CEO: "/app/realty must all go into the category real estate". A source setting `categories` (and path rules for folders) puts every item of the source into the given categories, created if missing; fixed by default, the model's categories not added (CEO); a person's pick still wins. The work: [№M48](TODO.md#M48).
 
 ## Decided by the Agent Bus team
 
