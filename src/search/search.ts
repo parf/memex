@@ -49,7 +49,7 @@ export function hnScore(createdAt: string, tally?: Pick<Tally, 'up' | 'down'>, n
 }
 
 /** M47 tune: why a hit ranks where it does (golden --explain): each half's rank and its RRF share, the stored signals. */
-export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number }
+export interface HitWhy { kw: { rank: number; ts_rank: number; share?: number; ab?: boolean; counted?: boolean } | null; vec: { rank: number; distance: number } | null; rrf_kw: number; rrf_vec: number; signals: number }
 export interface Hit {
   why?: HitWhy;
   id: number; kind: string; title: string; ai_title?: string | null; title_by_person?: boolean; url: string | null; source: string; source_title?: string | null; created_at: string;
@@ -150,7 +150,10 @@ export async function searchWithReason(
   const poolLimit = Math.min((offset + limit) * 3, 500);
   // Query archived items too (strictly inside visibleSql) when the viewer may see them so hidden.archived is exact.
   const pool = { ...o, includeArchived: !o.ignoreVotes && canSeeArchived, limit: poolLimit, offset: 0 };
-  const kw = await store.items.searchText(p, q, pool, w.kwWeights ?? store.items.keyword);
+  const kwW = w.kwWeights ?? store.items.keyword;
+  const kw = await store.items.searchText(p, q, pool, kwW);
+  // M47 tune: the keyword list's RRF share (rrf) and, with ab, only hits in the title, AI title, summary or tags count
+  const kwShare = w.keyword * (Number.isFinite(kwW.rrf) ? Math.min(Math.max(kwW.rrf!, 0), 1) : 1);
   let vec: { id: number; distance: number; chunk: string }[] = [];
   let wordsOnly: WordsOnlyReason | undefined;
   if (!embed) {
@@ -165,10 +168,12 @@ export async function searchWithReason(
     }
   }
   const scores = new Map<number, { score: number; via: string[]; snippet: string; why: HitWhy }>();
+  let counted = 0;
   kw.forEach((r, i) => {
-    const rrf = w.keyword / (w.rrfK + i + 1);
+    const counts = !(kwW.ab && r.ab === false);
+    const rrf = counts ? kwShare / (w.rrfK + counted++ + 1) : 0;
     scores.set(r.id, { score: rrf, via: ['keyword'], snippet: r.snippet,
-      why: { kw: { rank: i + 1, ts_rank: r.score, ...(r.share !== undefined ? { share: r.share } : {}) }, vec: null, rrf_kw: rrf, rrf_vec: 0, signals: 0 } });
+      why: { kw: { rank: i + 1, ts_rank: r.score, ...(r.share !== undefined ? { share: r.share } : {}), ...(r.ab !== undefined ? { ab: r.ab, counted: counts } : {}) }, vec: null, rrf_kw: rrf, rrf_vec: 0, signals: 0 } });
   });
   vec.forEach((v, i) => {
     const rrf = w.vector / (w.rrfK + i + 1);

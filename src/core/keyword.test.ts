@@ -308,7 +308,7 @@ test('the core at start: the languages from the owner\'s list, the weights from 
   const core = await Core.open(S, bus as any, (m: string) => logs.push(m), s);
   try {
     expect(await s.items.keywordConfigs()).toEqual(['german', 'russian']);
-    expect(s.items.keyword).toEqual({ ...FORMS, or: 0 });
+    expect(s.items.keyword).toEqual({ ...FORMS, or: 0, rrf: 1, ab: false });
     await (core as any).keywordBuild;
     expect(await s.items.keywordStale()).toMatchObject({ items: 120, stale: 0 });
     expect(await ids(s, 'katze')).toHaveLength(1);                             // German forms, from the owner's list

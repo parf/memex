@@ -411,6 +411,14 @@
       "type": "string",
       "help": "With keyword weights set: items with at least this share (0..1) of a query's words follow the items with all of them; 0 = off (default)"
     },
+    "search_keyword_rrf": {
+      "type": "string",
+      "help": "The keyword list's share (0..1) when merged with the vector list; default 1"
+    },
+    "search_keyword_ab": {
+      "type": "string",
+      "help": "yes: a keyword hit counts in the rank only when the query matches the title, AI title, summary or tags; default no"
+    },
     "digest_weight": {
       "type": "string",
       "help": "How much an item's digest vector (title, summary, tags; the owner's accepted IDEAs only in the owner's own search) counts beside its text in search and related items; 0 = the text alone (default). Set from a measured golden search sweep"

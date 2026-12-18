@@ -121,9 +121,9 @@ test('the OR fallback (off by default): a long query finds an item with most of 
   expect((await ids(s, 'облачные', or)).sort()).toEqual([all, few].sort());    // one word: nothing to fall back to
   void few;
   // the setting and the sweep entry
-  expect(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ search_keyword_or: 0.5 }) }).keywordWeights).toEqual({ a: 0, b: 0, d: 0, or: 0.5 });
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ search_keyword_or: 0.5 }) }).keywordWeights).toEqual({ a: 0, b: 0, d: 0, or: 0.5, rrf: 1, ab: false });
   expect(sweepKeyword('1:0.4:0.1:0.5,1:0.4:0.1:0')).toEqual([{ ...FORMS, or: 0.5 }, FORMS]);
-  expect(keywordLabel({ ...FORMS, or: 0.5 })).toBe('1:0.4:0.1:0.5');
+  expect(keywordLabel({ ...FORMS, or: 0.5 })).toBe('1:0.4:0.1/or=0.5');
   expect(() => sweepKeyword('1:0.4:0.1:2')).toThrow('kw_weights');
   await s.close();
 });
@@ -154,4 +154,43 @@ test('the start build\'s count: items another write rebuilt first are not counte
   expect(await s.items.keywordStale()).toMatchObject({ stale: 0 });            // yet all are built
   void a; void c;
   await s.close();
+});
+
+test('the keyword RRF share (rrf) and title-and-summary hits only (ab): each flips the wrong-AND-hit case back; the defaults rank as today', async () => {
+  const s = await store();
+  const { right, wrong, embed, set } = await droppingCase(s);
+  const q = set.queries[0].q;
+  const top = async (k: KeywordWeights) => (await searchWithReason(s, admin, q, { ignoreVotes: true, explain: true }, embed, { ...weightsWith(0), kwWeights: k })).hits;
+  expect((await top(FORMS))[0].id).toBe(wrong);
+  // rrf: at 0.5 the wrong item still wins (0.0082 + 0.0161 > 0.0164); low enough, the vector order stands
+  expect((await top({ ...FORMS, rrf: 0.5 }))[0].id).toBe(wrong);
+  const low = await top({ ...FORMS, rrf: 0.01 });                             // below 61 x (1/61 - 1/62) = 0.016
+  expect(low[0].id).toBe(right);
+  expect(low[1].why!.rrf_kw).toBeCloseTo(0.01 / 61, 8);
+  // ab: the wrong item's words are all in its body, none in its title or summary: its keyword hit adds nothing
+  const ab = await top({ ...FORMS, ab: true });
+  expect(ab.map(h => h.id).slice(0, 2)).toEqual([right, wrong]);
+  expect(ab[1].why).toMatchObject({ kw: { rank: 1, ab: false, counted: false }, rrf_kw: 0 });
+  // a hit in the summary still counts under ab
+  await s.items.mergeExtra(wrong, { enrich: { summarize: { title: '', summary: 'Статьи про сбор грибов.', tags: [] } } });
+  const ab2 = await top({ ...FORMS, ab: true });
+  expect(ab2[0].id).toBe(wrong);
+  expect(ab2[0].why).toMatchObject({ kw: { ab: true, counted: true } });
+  // the defaults (rrf 1, ab off) are today's ranking exactly, in both modes
+  for (const k of [FORMS, OLD_KEYWORD]) expect(await top({ ...k, rrf: 1, ab: false })).toEqual(await top(k));
+  expect(await top({ ...OLD_KEYWORD, ab: true })).toEqual(await top(OLD_KEYWORD));   // ab needs word forms
+  // the OR fallback's rows carry ab too
+  const or = await s.items.searchText(admin, 'грибов сбор лесу машины', { limit: 20 }, { ...FORMS, or: 0.5, ab: true });
+  expect(or.every(r => typeof r.ab === 'boolean')).toBe(true);
+  await s.close();
+});
+
+test('the sweep syntax: named keys after a:b:d, labels only for keys off their defaults; the settings', () => {
+  expect(sweepKeyword('0,1:0.4:0.1,1:0.4:0.1/rrf=0.5,1:0.4:0.1/ab,1:0.4:0.1/ab/or=0.5,1:0.4:0.1:0.5,1:0.4:0.1/rrf=1,0/rrf=0.25').map(keywordLabel))
+    .toEqual(['old', '1:0.4:0.1', '1:0.4:0.1/rrf=0.5', '1:0.4:0.1/ab', '1:0.4:0.1/or=0.5/ab', '1:0.4:0.1/or=0.5', 'old/rrf=0.25']);
+  expect(sweepKeyword('1:0.4:0.1/or=0.5')).toEqual(sweepKeyword('1:0.4:0.1:0.5'));
+  for (const bad of ['1:0.4:0.1/rrf=2', '1:0.4:0.1/x=1', '1:0.4:0.1/rrf', '1:0.4:0.1/ab=2', '1:0.4/ab', '/ab']) expect(() => sweepKeyword(bad)).toThrow('kw_weights');
+  const S = (c: object) => loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify(c) }).keywordWeights;
+  expect(S({})).toEqual({ a: 0, b: 0, d: 0, or: 0, rrf: 1, ab: false });
+  expect(S({ search_keyword_rrf: 0.25, search_keyword_ab: 'yes' })).toMatchObject({ rrf: 0.25, ab: true });
 });
