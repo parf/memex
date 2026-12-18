@@ -29,6 +29,7 @@ import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
 import { adminPrincipal, type Principal } from '../core/model.js';
+import { languageOwner } from '../core/languages.js';
 import { LocalNames } from './names.js';
 import { categorizeStep } from '../core/recategorize.js';
 import { rewriteStep } from '../core/rewrite.js';
@@ -86,6 +87,7 @@ export class Core {
   private readonly dispatched = new Map<number, string>();
   private readonly eventlog: string;
   private readonly searchState = new Map<string, { query: string; offset: number }>();
+  private readonly pendingActions = new Map<string, { kind: string; itemId: number; expiresAt: number }>();
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
     this.limitUsd = s.dailyUsd;
@@ -525,7 +527,7 @@ export class Core {
       const link = itemLink(this.s.webUrl, reportId);
       const cost = extra.research?.run ? await this.store.runs.cost(extra.research.run) : 0;
       await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, report: true } } });
-      await this.chatReply(src, chat, reportText(report.title, link, cost));
+      await this.chatReply(src, chat, reportText(report.title, link, cost), { itemId, kind: 'research' });
       return;
     }
 
@@ -546,18 +548,29 @@ export class Core {
         await this.chatReply(src, chatForKey as ChatExtra, notSavedCommandText(String(triageLabel), this.s.chatHelpUrl));
       } else {
         const link = itemLink(this.s.webUrl, itemId);
-        await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
+        await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link), { itemId, kind: 'saved' });
       }
     }
   }
 
-  private async chatReply(src: string, chat: ChatExtra, text: string): Promise<void> {
+  private async chatReply(src: string, chat: ChatExtra, text: string, track?: { itemId: number; kind: string }): Promise<void> {
     const row = await this.store.sources.get(src);
     const agent = (row?.settings as any)?.agent as string | undefined;
     if (!agent) return;
     const body = replyBody(chat, text);
-    try { await this.bus.send(agent, body, { topic: 'memex-reply' }); }
-    catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
+    if (track) {
+      try {
+        const r = await this.bus.call(agent, body, 10000);
+        try {
+          const d = JSON.parse(r.body);
+          const pid = String(d.posted_id ?? d.ts ?? d.message_id ?? '');
+          if (pid) await this.store.chatPosts.record(chat.network, chat.id, pid, track.itemId, track.kind);
+        } catch { /* receipt parse failed */ }
+      } catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
+    } else {
+      try { await this.bus.send(agent, body, { topic: 'memex-reply' }); }
+      catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
+    }
   }
 
   // ---- chat commands (M45, D67) ----
@@ -595,19 +608,28 @@ export class Core {
     }
   }
 
-  private async rewriteSearchQuery(raw: string): Promise<string> {
-    if ((await this.budget.state()).left_usd <= 0) return raw;
+  private async rewriteSearchQuery(raw: string, p: Principal): Promise<string> {
+    const rid = await this.budget.reserveCommand('search-rewrite');
+    if (rid === false) return raw;
     try {
-      const instruction = 'Rewrite this search query for a knowledge base. Fix spelling, add synonyms and translations (the user may search in English or Russian). Return JSON: {"query":"rewritten query"}. Keep it short, use only the user\'s words and close synonyms. Do not add unrelated terms.';
+      const langs = await this.store.access.languages(await languageOwner(this.store, p.name, p.user));
+      const langList = langs.join(', ');
+      const instruction = {
+        name: 'search-rewrite', version: 1,
+        text: `Rewrite this search query for a knowledge base. Fix spelling, add synonyms and translations to these languages: ${langList}. Return JSON: {"query":"rewritten query"}. Keep it short, use only the user's words and close synonyms. Do not add unrelated terms.`,
+      };
       const r = await this.bus.call(this.s.enrich, JSON.stringify({ idea_call: true, purpose: 'search-rewrite', model: this.s.textModel, instruction, text: raw, timeout_ms: 10000 }), 15000);
       const d = JSON.parse(r.body);
+      const usage = (d.usage ?? []).map((u: any) => ({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }));
+      await this.budget.settleCommand(rid, usage);
       if (!d.ok) return raw;
-      for (const u of d.usage ?? []) await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId });
       try {
         const parsed = JSON.parse(d.text);
         if (typeof parsed.query === 'string' && parsed.query.trim()) return parsed.query.trim();
       } catch { /* JSON parse failed, use raw */ }
-    } catch { /* model call failed, use raw */ }
+    } catch {
+      await this.budget.settleCommand(rid, []);
+    }
     return raw;
   }
 
@@ -682,7 +704,7 @@ export class Core {
       }
       case 'search': {
         if (!cmd.args) { reply = 'Usage: search <query>'; break; }
-        const q = await this.rewriteSearchQuery(cmd.args);
+        const q = await this.rewriteSearchQuery(cmd.args, p);
         const PAGE = 5;
         const all = await searchItems(this.store, p, q, { limit: PAGE + 1 }, this.embedQuery);
         const page = all.slice(0, PAGE);
@@ -712,11 +734,71 @@ export class Core {
         else this.searchState.delete(chatKey);
         break;
       }
+      case 'yes': {
+        const chatKey = `${chat.network}:${chat.id}`;
+        const pending = this.pendingActions.get(chatKey);
+        if (!pending || pending.expiresAt < Date.now()) {
+          this.pendingActions.delete(chatKey);
+          return false;
+        }
+        this.pendingActions.delete(chatKey);
+        if (pending.kind === 'deep') {
+          await this.store.jobs.add(pending.itemId, 'research');
+          this.worker.wake();
+          reply = 'Deep research started.';
+        } else {
+          reply = `Confirmed: ${pending.kind}`;
+        }
+        break;
+      }
+      case 'deep': case 'again': case 'archive': case 'undo': case 'star': case 'rewrite': {
+        const post = await this.store.chatPosts.lookup(chat.network, chat.id, chat.thread!);
+        if (!post?.item_id) { reply = 'Could not find the item this replies to.'; break; }
+        const chatKey = `${chat.network}:${chat.id}`;
+        reply = await this.handleReplyCommand(cmd.kind, post.item_id, p, chatKey);
+        break;
+      }
       default:
         reply = `Command "${cmd.kind}" is not yet implemented.`;
     }
     await this.chatReply(src, chat, reply);
     return true;
+  }
+
+  private async handleReplyCommand(kind: ChatCommandKind, itemId: number, p: Principal, chatKey: string): Promise<string> {
+    const item = await this.store.items.internal(itemId);
+    if (!item) return 'Item not found.';
+    const link = itemLink(this.s.webUrl, itemId);
+    switch (kind) {
+      case 'star': {
+        await this.store.items.setUserState(p.user, itemId, { starred: true });
+        return `Starred: ${item.title} — ${link}`;
+      }
+      case 'archive': {
+        await this.store.items.archive(itemId);
+        return `Archived: ${item.title}`;
+      }
+      case 'undo': {
+        await this.store.items.unarchive(itemId);
+        return `Restored: ${item.title} — ${link}`;
+      }
+      case 'deep': {
+        this.pendingActions.set(chatKey, { kind: 'deep', itemId, expiresAt: Date.now() + 600_000 });
+        const budget = await this.budget.state();
+        return `Deep research on "${item.title}" will use ~$${this.budget.estimate('research').toFixed(3)}. Budget left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
+      }
+      case 'again': {
+        await this.store.jobs.add(itemId, 'research');
+        this.worker.wake();
+        return `Research restarted: ${item.title}`;
+      }
+      case 'rewrite': {
+        await this.store.jobs.add(itemId, 'rewrite');
+        this.worker.wake();
+        return `Rewrite queued: ${item.title}`;
+      }
+      default: return `Command "${kind}" is not yet implemented.`;
+    }
   }
 
   /** Whether a sender is the chat agent memex asks the owner through (either local spelling). */

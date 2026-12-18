@@ -46,7 +46,8 @@ function fakeBus(o: { busy?: boolean; doors?: Doors } = {}) {
     },
     async call(to, body) {
       if (to === S.enrich) return { body: (await handleExecutorMessage('enrich', S.core, d, { from: S.core, body, message_id: 'q' }, S.embedModel))!, messageId: 'q' };
-      throw new Error(`no agent ${to}`);
+      sent.push({ to, body, topic: 'memex-reply' });
+      return { body: JSON.stringify({ posted_id: `p${++n}` }), messageId: `r${n}` };
     },
     async bigfileGet() { return new TextEncoder().encode('big'); },
   };
@@ -1145,5 +1146,38 @@ test('M45: replies=all on a group-shared chat → "use the private chat", no res
   expect(JSON.parse(replies[0].body).text).toContain('private chat');
   const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
   expect(after).toBe(before);
+  await core.close();
+});
+
+test('M45: star reply command marks item as starred', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-star', 'chat', 'owner', { agent: '#telegram/o@t', channel: '990', replies: 'all' });
+  const enc = new TextEncoder();
+  const { id: itemId } = await core.store.items.store({
+    kind: 'note', source: 'tg-star', sourceKey: 'star-test-1',
+    contentHash: 'h-star-1', title: 'Star Me', body: 'body',
+    url: null, original: { bytes: enc.encode('body'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  await core.store.chatPosts.record('telegram', '990', 'p100', itemId, 'saved');
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '990', user_name: 'parf', message_id: '1200', reply_to: 'p100', text: 'star' }), { topic: 'telegram', tag: '990' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('Starred:');
+  const us = await core.store.items.userState('owner', itemId);
+  expect(us.starred).toBe(true);
+  await core.close();
+});
+
+test('M45: reply command without thread context falls through as normal text', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-noctx', 'chat', 'owner', { agent: '#telegram/o@t', channel: '989', replies: 'all' });
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '989', user_name: 'parf', message_id: '1300', text: 'star' }), { topic: 'telegram', tag: '989' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBeGreaterThan(before);
   await core.close();
 });

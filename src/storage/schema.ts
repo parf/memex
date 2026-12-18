@@ -432,6 +432,18 @@ alter table reservations add column if not exists run bigint;`,
   // v17: M38, per-user language settings. Up to 3 ISO 639-1 codes, ordered, first = preferred.
   `alter table principals add column if not exists languages text[] not null default '{}';
 alter table principals add constraint languages_max3 check (cardinality(languages) <= 3);`,
+
+  // v18: M45, chat command replies → item mapping. Maps posted message ids back to items for reply commands.
+  `create table if not exists chat_posts(
+  network text not null,
+  chat text not null,
+  posted_id text not null,
+  item_id bigint references items(id) on delete cascade,
+  kind text not null default 'saved',
+  at timestamptz not null default now(),
+  primary key (network, chat, posted_id)
+);
+create index if not exists chat_posts_at on chat_posts(at);`,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
