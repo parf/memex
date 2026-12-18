@@ -163,6 +163,13 @@ test('M42 web: report page references list (url, read_at, folded passages, item_
     owner: 'owner', visibility: 'public', trust: 'trusted',
     original: { bytes: new TextEncoder().encode('kdocs'), truncated: false },
   });
+  // Store a filler item so privItem.id !== citation number (3)
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-filler', contentHash: 'hm42-filler',
+    title: 'Filler', body: 'Filler note.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('filler'), truncated: false },
+  });
   const privItem = await core.store.items.store({
     kind: 'note', source: 'note', sourceKey: 'm42-priv', contentHash: 'hm42-priv',
     title: 'Private benchmark', body: 'Secret internal numbers.',
@@ -220,9 +227,12 @@ test('M42 web: report page references list (url, read_at, folded passages, item_
   expect(adminHtml).toContain('1 quoted passage');
   expect(adminHtml).toContain(`href="/item/${privItem.id}"`);
 
-  // 2. Non-admin client without private scope: private citation stays hidden ("(not visible)")
+  // 2. Non-admin client without private scope: fallback extra.citations is also masked — "#3 (not visible)" from n, no privItem.id disclosed
   const clientHtml = await (await req(`/item/${report.id}`, { headers: clientCookie })).text();
-  expect(clientHtml).toContain(`#${privItem.id} (not visible)`);
+  expect(clientHtml).toContain('#3 (not visible)');
+  expect(clientHtml).not.toContain(`#${privItem.id} (not visible)`);
+  expect(clientHtml).not.toContain(`memex:item/${privItem.id}`);
+  expect(clientHtml).not.toContain('Private benchmark');
   expect(clientHtml).not.toContain('Secret internal numbers.');
 
   await core.close();

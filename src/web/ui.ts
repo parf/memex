@@ -2536,7 +2536,10 @@ function itemView(
     if (m) {
       const cid = Number(m[1]);
       const resolved = citedItems.get(cid);
-      if (!resolved) return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
+      if (!resolved) {
+        const num = Number.isSafeInteger(Number(c.n)) && Number(c.n) > 0 ? Number(c.n) : idx + 1;
+        return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${num} (not visible)</span></li>`;
+      }
       const title = resolved.title || c.title || urlStr;
       const excerpt = resolved.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
       return `<li ${cidAttr} class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}${renderPassages(c.passages)}</li>`;

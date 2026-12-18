@@ -45,13 +45,14 @@ export interface MaskedReference {
   read_at: string | null;
   passages: string[];
   item_id: number | null;
+  picked_from?: string;
   hidden?: true;
 }
 
 export async function maskReferences(
   store: Pick<Store, 'items'>,
   p: Principal,
-  refs: readonly ResearchReference[],
+  refs: readonly (ResearchReference & { picked_from?: string })[],
 ): Promise<MaskedReference[]> {
   if (!refs.length) return [];
   const idsToCheck = new Set<number>();
@@ -356,7 +357,20 @@ export class Api {
           store.jobs.researchForItems([it.id]),
           it.kind === 'report' ? store.references.ofReport(it.id) : Promise.resolve([]),
         ]);
-        const references = await maskReferences(store, p, rawRefs);
+        const fallbackRefs = !rawRefs.length && it.kind === 'report' && Array.isArray((it.extra as any)?.citations)
+          ? ((it.extra as any).citations as any[])
+              .filter(c => c && typeof c.url === 'string')
+              .map((c, i) => ({
+                n: i + 1,
+                url: String(c.url),
+                title: typeof c.title === 'string' ? c.title : '',
+                read_at: typeof c.read_at === 'string' ? c.read_at : null,
+                passages: Array.isArray(c.passages) ? c.passages.map((x: unknown) => String(x ?? '')) : [],
+                item_id: Number.isSafeInteger(Number(c.item_id)) && Number(c.item_id) > 0 ? Number(c.item_id) : null,
+                ...(typeof c.picked_from === 'string' && c.picked_from ? { picked_from: c.picked_from } : {}),
+              }))
+          : [];
+        const references = await maskReferences(store, p, rawRefs.length ? rawRefs : fallbackRefs);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         const rj = rJobs.get(it.id);
         const research_job = rj
