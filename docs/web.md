@@ -23,10 +23,19 @@ through the page session.
 
 ### Paid tools
 
-Paid tools never spend without confirmation. The first call returns an estimate
-(or a confirm-required state for research) and a single-use confirm token. The
-agent calls the tool again with the token to proceed. The token is session-bound
-and expires after 5 minutes.
+Paid tools (`ask`, `research`, `rewrite`) never spend without a human click in
+the memex page:
+
+1. The first tool call returns an estimate and `state: "confirm-in-page"` with
+   a `pending` ID (and no redeemable confirm token).
+2. A quiet confirmation bar appears in any open memex tab for that session
+   showing the tool, target item or question, and estimate, with **Confirm**
+   and **Cancel** buttons. Confirming POSTs to `/webmcp/confirm` with a
+   CSRF-protected, session-bound, single-use token that expires after 5 minutes.
+3. The agent checks the outcome by calling the same tool again with
+   `{ pending }`: it receives `"waiting"`, `"confirmed"` (with the result),
+   `"cancelled"`, or `"expired"`. Calling a tool with a `pending` ID never
+   confirms the action.
 
 ### Annotations
 

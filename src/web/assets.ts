@@ -970,6 +970,43 @@ header.navbar .mmx-tip[data-tip]::after,
   border-radius: var(--tblr-border-radius);
   background: var(--tblr-bg-surface-secondary);
 }
+.mmx-webmcp-bar {
+  padding-top: 0.75rem;
+}
+.mmx-webmcp-bar:empty {
+  display: none;
+}
+.mmx-webmcp-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  border: 1px solid var(--tblr-border-color);
+  border-left: 3px solid var(--tblr-primary);
+  border-radius: var(--tblr-border-radius);
+  background: var(--tblr-bg-surface);
+}
+.mmx-webmcp-item:last-child {
+  margin-bottom: 0;
+}
+.mmx-webmcp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+.mmx-webmcp-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  flex: none;
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
@@ -1600,18 +1637,165 @@ const THEME_JS = `(function () {
 `;
 
 const WEBMCP_JS = `(function () {
+  var ac = new AbortController();
+  var signal = ac.signal;
+  var pollTimer = null;
+  var bc = null;
+  var PING_KEY = 'mmx-webmcp-ping';
+  try { if (typeof BroadcastChannel === 'function') bc = new BroadcastChannel('mmx-webmcp'); } catch (e) { bc = null; }
+
+  function stopAll() {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    ac.abort();
+    if (bc) { try { bc.close(); } catch (e) {} bc = null; }
+  }
+  window.addEventListener('pagehide', stopAll);
+  var logoutForm = document.querySelector('form[action="/logout"]');
+  if (logoutForm) logoutForm.addEventListener('submit', stopAll);
+
+  var bar = document.getElementById('mmx-webmcp-bar');
+  function clearBar() {
+    if (!bar) return;
+    while (bar.firstChild) bar.removeChild(bar.firstChild);
+  }
+  function makeHidden(name, value) {
+    var inp = document.createElement('input');
+    inp.type = 'hidden';
+    inp.name = name;
+    inp.value = value;
+    return inp;
+  }
+  function renderPending(items) {
+    if (!bar) return;
+    clearBar();
+    var back = bar.getAttribute('data-back') || '/';
+    for (var i = 0; i < items.length; i++) {
+      var p = items[i];
+      var row = document.createElement('div');
+      row.className = 'mmx-webmcp-item';
+      row.setAttribute('data-webmcp-pending', p.id);
+
+      var meta = document.createElement('div');
+      meta.className = 'mmx-webmcp-meta';
+      var badge = document.createElement('span');
+      badge.className = 'badge bg-primary-lt text-primary text-uppercase';
+      badge.textContent = p.op;
+      var summary = document.createElement('span');
+      summary.className = 'fw-medium';
+      summary.textContent = p.summary;
+      var est = document.createElement('span');
+      est.className = 'text-secondary small';
+      est.textContent = p.estimate;
+      meta.appendChild(badge);
+      meta.appendChild(summary);
+      meta.appendChild(est);
+
+      var form = document.createElement('form');
+      form.method = 'post';
+      form.action = '/webmcp/confirm';
+      form.className = 'mmx-webmcp-actions';
+      form.appendChild(makeHidden('_f', p._f));
+      form.appendChild(makeHidden('pending', p.id));
+      form.appendChild(makeHidden('back', back));
+
+      var btnConfirm = document.createElement('button');
+      btnConfirm.type = 'submit';
+      btnConfirm.name = 'action';
+      btnConfirm.value = 'confirm';
+      btnConfirm.className = 'btn btn-sm btn-primary';
+      btnConfirm.textContent = 'Confirm';
+
+      var btnCancel = document.createElement('button');
+      btnCancel.type = 'submit';
+      btnCancel.name = 'action';
+      btnCancel.value = 'cancel';
+      btnCancel.className = 'btn btn-sm btn-outline-secondary';
+      btnCancel.textContent = 'Cancel';
+
+      form.appendChild(btnConfirm);
+      form.appendChild(btnCancel);
+      row.appendChild(meta);
+      row.appendChild(form);
+      bar.appendChild(row);
+    }
+  }
+
+  function schedulePoll() {
+    if (pollTimer || signal.aborted) return;
+    pollTimer = setTimeout(function () {
+      pollTimer = null;
+      refreshPending();
+    }, 2000);
+  }
+  function stopPoll() {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  }
+  function pingTabs() {
+    if (bc) { try { bc.postMessage('pending'); } catch (e) {} }
+    try { localStorage.setItem(PING_KEY, String(Date.now())); } catch (e) {}
+  }
+  function refreshPending() {
+    if (!bar || signal.aborted) return;
+    fetch('/webmcp/pending', {
+      method: 'GET',
+      headers: { accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: signal
+    }).then(function (r) {
+      if (!r.ok) { stopPoll(); return null; }
+      return r.json();
+    }).then(function (d) {
+      if (!d || !d.ok || !Array.isArray(d.pending)) { stopPoll(); return; }
+      renderPending(d.pending);
+      if (d.pending.length > 0) schedulePoll();
+      else stopPoll();
+    }).catch(function () { stopPoll(); });
+  }
+  function notifyPending() {
+    pingTabs();
+    refreshPending();
+  }
+
+  if (bar) {
+    bar.addEventListener('submit', function (ev) {
+      var form = ev.target;
+      if (!form || form.tagName !== 'FORM') return;
+      ev.preventDefault();
+      var submitter = ev.submitter;
+      var action = (submitter && submitter.value === 'cancel') ? 'cancel' : 'confirm';
+      var fd = new FormData(form);
+      fd.set('action', action);
+      var buttons = form.querySelectorAll('button');
+      for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
+      fetch('/webmcp/confirm', {
+        method: 'POST',
+        headers: { accept: 'application/json' },
+        credentials: 'same-origin',
+        signal: signal,
+        body: new URLSearchParams(fd)
+      }).then(function () {
+        pingTabs();
+        refreshPending();
+      }).catch(function () {
+        refreshPending();
+      });
+    });
+    if (bar.children.length > 0) schedulePoll();
+    if (bc) bc.addEventListener('message', function () { refreshPending(); });
+    window.addEventListener('storage', function (ev) {
+      if (ev.key === PING_KEY) refreshPending();
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') refreshPending();
+    });
+  }
+
   var reg = (document.modelContext && typeof document.modelContext.registerTool === 'function')
     ? function (t, o) { return document.modelContext.registerTool(t, o); }
     : (window.toolManager && typeof window.toolManager.registerTool === 'function')
       ? function (t, o) { return window.toolManager.registerTool(t, o); }
       : null;
   if (!reg) return;
-
-  var ac = new AbortController();
-  var signal = ac.signal;
-  window.addEventListener('pagehide', function () { ac.abort(); });
-  var logoutForm = document.querySelector('form[action="/logout"]');
-  if (logoutForm) logoutForm.addEventListener('submit', function () { ac.abort(); });
 
   function post(body) {
     return fetch('/webmcp', {
@@ -1623,7 +1807,7 @@ const WEBMCP_JS = `(function () {
     }).then(function (r) { return r.json(); });
   }
   function api(op, args) { return post({ op: op, args: args }); }
-  function confirmOp(token) { return post({ confirm: token }); }
+  function pendingStatus(op, pending) { return post({ op: op, pending: pending }); }
   function err(r) { return { error: r.message || r.error || 'unknown error' }; }
 
   var tools = [
@@ -1683,15 +1867,16 @@ const WEBMCP_JS = `(function () {
     {
       name: 'ask',
       naturalLanguageProperties: {
-        description: 'Ask a question answered from the user\\'s saved items. Returns items found and a confirm token first; call again with the token to get the answer. Paid.',
-        inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'The question to answer' }, confirm: { type: 'string', description: 'Confirm token from the estimate step' } }, required: ['question'] },
+        description: 'Ask a question answered from the user\\'s saved items. First call with question returns an estimate and pending ID; the user must click Confirm in the memex page. Call again with pending to check status (waiting, confirmed with answer, cancelled, expired). Paid.',
+        inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'The question to answer' }, pending: { type: 'string', description: 'Pending ID from the first call to check status or get the answer' } } },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
-        if (input.confirm) return confirmOp(input.confirm).then(function (r) {
-          return r.ok ? r.data : err(r);
+        if (input && input.pending) return pendingStatus('ask', input.pending).then(function (r) {
+          return r.ok ? r : err(r);
         });
         return api('ask', { question: input.question }).then(function (r) {
+          if (r.ok && r.state === 'confirm-in-page') notifyPending();
           return r.ok ? r : err(r);
         });
       }
@@ -1699,15 +1884,16 @@ const WEBMCP_JS = `(function () {
     {
       name: 'research',
       naturalLanguageProperties: {
-        description: 'Start research on an item. Returns a confirm token first; call again with the token to proceed. Paid.',
-        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, confirm: { type: 'string', description: 'Confirm token from the first call' }, deep: { type: 'boolean', description: 'Deep research (higher cost)' } }, required: ['id'] },
+        description: 'Start research on an item. First call with id returns a pending ID; the user must click Confirm in the memex page. Call again with pending to check status (waiting, confirmed, cancelled, expired). Paid.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, deep: { type: 'boolean', description: 'Deep research (higher cost)' }, pending: { type: 'string', description: 'Pending ID from the first call to check status' } } },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
-        if (input.confirm) return confirmOp(input.confirm).then(function (r) {
-          return r.ok ? { state: 'started', data: r.data } : err(r);
+        if (input && input.pending) return pendingStatus('research', input.pending).then(function (r) {
+          return r.ok ? r : err(r);
         });
-        return api('research', { id: input.id, deep: input.deep || false }).then(function (r) {
+        return api('research', { id: input.id, deep: !!(input && input.deep) }).then(function (r) {
+          if (r.ok && r.state === 'confirm-in-page') notifyPending();
           return r.ok ? r : err(r);
         });
       }
@@ -1715,15 +1901,16 @@ const WEBMCP_JS = `(function () {
     {
       name: 'rewrite',
       naturalLanguageProperties: {
-        description: 'Rewrite an item into clean readable text. Returns a cost estimate and confirm token first; call again with the token to proceed. Paid.',
-        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, confirm: { type: 'string', description: 'Confirm token from the estimate step' } }, required: ['id'] },
+        description: 'Rewrite an item into clean readable text. First call with id returns a cost estimate and pending ID; the user must click Confirm in the memex page. Call again with pending to check status (waiting, confirmed, cancelled, expired). Paid.',
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, pending: { type: 'string', description: 'Pending ID from the first call to check status' } } },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
-        if (input.confirm) return confirmOp(input.confirm).then(function (r) {
-          return r.ok ? { state: 'started', data: r.data } : err(r);
+        if (input && input.pending) return pendingStatus('rewrite', input.pending).then(function (r) {
+          return r.ok ? r : err(r);
         });
         return api('rewrite', { id: input.id }).then(function (r) {
+          if (r.ok && r.state === 'confirm-in-page') notifyPending();
           return r.ok ? r : err(r);
         });
       }
