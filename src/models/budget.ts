@@ -41,6 +41,18 @@ export class Budget {
     return r;
   }
 
+  /** Reserve for a command call (no job): returns the reservation id to settle, or false if over limit. */
+  async reserveCommand(purpose: string, amount?: number): Promise<number | false> {
+    const a = amount ?? this.estimate(purpose);
+    if (a <= 0) return 0;
+    return this.store.usage.reserveCommand(purpose, a, this.limitUsd());
+  }
+
+  async settleCommand(reservationId: number, entries: UsageEntry[]): Promise<void> {
+    for (const u of entries) await this.store.usage.record(u);
+    if (reservationId > 0) await this.store.usage.settleReservation(reservationId);
+  }
+
   /** Record the real cost of every call the job made, then release its reservation. */
   async settle(jobId: number, itemId: number | null, entries: UsageEntry[]): Promise<number> {
     let total = 0;

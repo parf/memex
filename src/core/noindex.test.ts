@@ -341,7 +341,7 @@ test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes)
   expect(cliRequest(['admin', 'extract-pass', '--yes']).cmd).toEqual({ op: 'extractpass', args: { yes: true } });
   expect(cliRequest(['admin', 'noindex-pass', '--yes']).cmd).toEqual({ op: 'noindexpass', args: { yes: true } });
   expect(() => cliRequest(['admin', 'extract-pass', '--dry-run'])).toThrow('--dry-run for noindex-pass');
-  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for admin noindex-pass and extract-pass');
+  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for the admin passes');
   // item 479: "mmx research list" is refused, not stored as the note "list"; the word in quotes is researched
   expect(() => parseCommand('research list')).toThrow('research list is not a command');
   expect(() => cliRequest(['research', 'list'])).toThrow('to research the word itself: add "research: list"');
@@ -363,7 +363,7 @@ test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes)
   expect(cliRequest(['admin', 'noindex-pass']).cmd).toEqual({ op: 'noindexpass', args: {} });
   expect(cliRequest(['admin', 'noindex-pass', '--dry-run']).cmd).toEqual({ op: 'noindexpass', args: {} });
   expect(cliRequest(['admin', 'noindex-pass', '--yes']).cmd).toEqual({ op: 'noindexpass', args: { yes: true } });
-  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for admin noindex-pass and extract-pass');
+  expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for the admin passes');
   expect(cliText('noindex', { id: 5, noindex: 'manual', chunks_deleted: 3 })).toBe('item 5 is out of the index: 3 vector rows deleted');
   expect(cliText('noindexpass', { applied: false, requests: 2, ignore: 3, unclear: 1, decide_usd: 0.002, chunks: 9, summaries: 4, tags: 4, categories: 5 }))
     .toBe('noindex pass (dry run): requests 2, junk (ignore) 3, unclear to decide 1 (~0.0020 USD), vector rows 9, AI summaries 4, AI tag lists 4, model categories 5\nto apply: mmx admin noindex-pass --yes');

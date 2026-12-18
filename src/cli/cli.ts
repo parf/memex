@@ -35,6 +35,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   categories recategorize [all|uncategorized|low] [--source s|--category c|--filter '<feed query>' --limit N] | categories status [run] | categories stop <run>
   categories rename <from>[,<from>…] <to>   rename or merge categories; people's picks are kept
   pages repair [go] [--item <id>]   count pages stored with broken text; go fetches them again (--item: that page, once)
+  admin extract-pass [--yes]        count stored page documents to extract; --yes queues them
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   settings [languages [<code>,<code>,...]]  view or set your language preferences (ISO 639-1)
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
@@ -190,7 +191,10 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  if (cmd.op === 'extractpass' && (flags.yes || flags.go)) a.yes = true;
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass']);
+  if (ADMIN_PASS_YES.has(cmd.op)) {
+    if (flags.yes) a.yes = true;
+  } else if (flags.yes) throw new Error('--yes is for the admin passes');
   if (cmd.op === 'idea' && a.action === 'create') {
     if (typeof flags.item === 'string') {
       const n = Number(flags.item);
@@ -233,7 +237,7 @@ export function cliRequest(argv: string[]): CliRequest {
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
-  } else if (flags['dry-run'] || (flags.yes && cmd.op !== 'extractpass')) throw new Error('--yes is for admin noindex-pass and extract-pass; --dry-run for noindex-pass');
+  } else if (flags['dry-run']) throw new Error('--yes is for the admin passes; --dry-run for noindex-pass');
   if (cmd.op === 'add' || cmd.op === 'link' || cmd.op === 'research') a.surface = 'cli';
   return { cmd, json: Boolean(flags.json) };
 }
