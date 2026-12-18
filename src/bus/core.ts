@@ -35,6 +35,21 @@ import { rewriteStep } from '../core/rewrite.js';
 import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from '../core/idea-run.js';
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
+import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
+import { explicitLinks } from '../enrichment/text.js';
+import { canonicalUrl } from '../core/url.js';
+
+function chatFromDelivery(d: Delivery): ChatExtra | null {
+  try {
+    const m = JSON.parse(d.body);
+    const slack = d.topic === 'slack' || 'ts' in m;
+    const chatId = String(slack ? m.channel : m.chat);
+    const id = slack ? m.ts : String(m.message_id);
+    const where = slack ? `#${m.channel_name ?? chatId}` : (m.chat_name ?? chatId);
+    const author = String(m.user_name ?? m.user ?? '');
+    return { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread: m.thread_ts ?? m.reply_to ?? null, author };
+  } catch { return null; }
+}
 
 /** What the core needs from the bus; the SDK gives it in bin/, a fake gives it in tests. */
 export interface CoreBus {
@@ -108,6 +123,7 @@ export class Core {
       concurrency: s.workers, maxAttempts: 3, baseDelaySec: 5, stepCaps: { categorize: s.recategorizeParallel * s.recategorizePack, triage: 2 },   // running jobs: parallel calls of up to pack items
       log: m => { log(m); if (/^job \d+ \S+ parked:/.test(m)) void this.alert('job-parked', m.split(':')[0]); },
       afterTick: () => advanceIdeas(ideaDeps()),                 // M37: a going IDEAs run moves on between passes
+      afterJob: (itemId, step, outcome) => this.afterJob(itemId, step, outcome),
     }, steps);
     this.api = new Api({
       store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd,
@@ -284,6 +300,7 @@ export class Core {
     }
     if (this.executors.has(m.from)) return null;      // executors answer on job topics, never command
     if (this.names.same(m.from, this.s.web)) return m.ask ? null : JSON.stringify(await this.relay(m.body));
+    if (m.topic === 'memex-reply') return null;
     if (this.isAskAgent(m.from) && !m.ask) return this.askReply(m);
     if (m.ask === 'help') return HELP;
     if (m.ask === 'status') return this.answer(await this.api.call(await this.access.ofBusSender(m.from), 'status', {}, 'bus'));
@@ -377,7 +394,156 @@ export class Core {
       return why === 'source is paused' ? 'error: source is paused' : `error: not stored: ${scanText(why.slice(0, 160)).masked}`;
     }
     if (rs.some(r => r.status === 'stored' || r.status === 'updated')) this.worker.wake();
+    if (kind === 'chat') void this.chatReplies(src, rs, d).catch(e => this.log(`reply: ${(e as Error).message.slice(0, 160)}`));
     return kind === 'folder' ? FOLDER_OK : null;
+  }
+
+  // ---- chat replies (M40, D62) ----
+  // Reply state is per message, keyed by messageKey(chat) in extra.replies.
+
+  private chatSourceSettings(row: { settings: unknown } | null): { mode: ReplyMode; authors: string[] } {
+    const s = (row?.settings ?? {}) as Record<string, unknown>;
+    const v = s.replies;
+    const mode: ReplyMode = v === 'all' || v === 'off' ? v : 'requests';
+    const authors = Array.isArray(s.reply_authors) ? (s.reply_authors as string[]) : [];
+    return { mode, authors };
+  }
+
+  private async chatReplies(src: string, rs: { status: string; id: number | null; held?: boolean; research?: string | null; reason?: string }[], d: Delivery): Promise<void> {
+    const row = await this.store.sources.get(src);
+    const { mode, authors } = this.chatSourceSettings(row);
+    if (mode === 'off') return;
+    const chat = chatFromDelivery(d);
+    if (!chat) return;
+    if (authors.length && !authors.includes(chat.author || '')) return;
+    const hasEnrich = row?.external_models ?? false;
+    for (const r of rs) {
+      if (r.status === 'refused' && r.id === null) {
+        if (mode === 'all') await this.chatReply(src, chat, notSavedText(r.reason ?? 'refused'));
+        continue;
+      }
+      if (r.id === null) continue;
+      const item = await this.store.items.internal(r.id);
+      if (!item) continue;
+      const extra = (item.extra ?? {}) as Record<string, any>;
+      const mk = messageKey(chat);
+      const replies = (extra.replies ?? {}) as Record<string, ReplyState>;
+      const rs1 = replies[mk];
+      const merge: Record<string, unknown> = {};
+      // a URL in the message that memex already holds as a link item → Already saved
+      // guard: only reveal a link item's title when everyone who sees the chat can see the item
+      if (r.status === 'stored' && mode === 'all' && !rs1?.saved && row) {
+        const chatSourceGroups = await this.store.groups.groupsOfSource(src);
+        const chatOwnerOnly = row.visibility === 'private' && chatSourceGroups.length === 0;
+        const urls = explicitLinks(item.body ?? item.title).urls;
+        for (const u of urls) {
+          const cu = canonicalUrl(u);
+          if (!cu) continue;
+          const linkId = await this.store.items.findByKey('link', cu);
+          if (linkId === null) continue;
+          const linkItem = await this.store.items.internal(linkId);
+          if (!linkItem || linkItem.held) continue;
+          if (chatOwnerOnly) {
+            // owner-only chat: any non-held link item is fine
+          } else {
+            // shared chat: link item must be public, no shares, not held
+            if (linkItem.visibility !== 'public') continue;
+            const linkItemGroups = await this.store.groups.groupsOfItem(linkId);
+            const linkSourceGroups = await this.store.groups.groupsOfSource(linkItem.source);
+            if (linkItemGroups.length > 0 || linkSourceGroups.length > 0) continue;
+          }
+          const link = itemLink(this.s.webUrl, linkId);
+          merge.replies = { ...replies, [mk]: { ...rs1, saved: true } };
+          await this.chatReply(src, chat, alreadySavedText(linkItem.title, link));
+          break;
+        }
+      }
+      if (!merge.replies) {
+        const decision = shouldReplyIngest({ mode, status: r.status, held: r.held ?? item.held, research: (r.research as string) ?? null, replyState: rs1, hasEnrich });
+        if (decision.kind !== 'none') {
+          const link = itemLink(this.s.webUrl, r.id);
+          let text: string;
+          switch (decision.kind) {
+            case 'saved': text = savedText(item.title, link); break;
+            case 'already-saved': text = alreadySavedText(item.title, link); break;
+            case 'researching': text = researchingText(item.title); break;
+            case 'not-saved': text = notSavedText(r.held ? 'held for review' : r.reason ?? 'refused'); break;
+            default: continue;
+          }
+          const flag = decision.kind === 'not-saved' ? 'not_saved' : decision.kind === 'already-saved' ? 'saved' : decision.kind;
+          merge.replies = { ...replies, [mk]: { ...rs1, [flag]: true } };
+          await this.chatReply(src, chat, text);
+        } else if (mode === 'all' && r.status === 'stored' && hasEnrich && !rs1?.saved) {
+          merge.replies = { ...replies, [mk]: { ...rs1, pending: true } };
+        }
+      }
+      merge.chat = { ...(extra.chat ?? {}), author: chat.author };
+      await this.store.items.mergeExtra(r.id, merge);
+    }
+  }
+
+  private async afterJob(itemId: number, step: string, _outcome: 'done' | 'failed' | 'parked'): Promise<void> {
+    const item = await this.store.items.internal(itemId);
+    if (!item) return;
+    const extra = (item.extra ?? {}) as Record<string, any>;
+    const chat = extra.chat as ChatExtra | undefined;
+    if (!chat) return;
+    const src = item.source;
+    const row = await this.store.sources.get(src);
+    const { mode, authors } = this.chatSourceSettings(row);
+    if (mode === 'off') return;
+    if (authors.length && !authors.includes(chat.author || '')) return;
+    const replies = (extra.replies ?? {}) as Record<string, ReplyState>;
+
+    if (step === 'research') {
+      const mk = messageKey(chat);
+      const rs1 = replies[mk];
+      const rs2 = extra.research?.state;
+      const researchState: 'done' | 'capped' | 'failed' = rs2 === 'done' ? 'done' : rs2 === 'capped' ? 'capped' : 'failed';
+      const decision = shouldReplyResearch({ mode, state: researchState, replyState: rs1 });
+      if (decision.kind === 'none') return;
+      if (decision.kind === 'failed') {
+        let raw = extra.research?.reason;
+        if (!raw) raw = await this.store.jobs.lastError(itemId, 'research');
+        const reason = scanText(String(raw ?? 'unknown error').slice(0, 200)).masked;
+        await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, failed: true } } });
+        await this.chatReply(src, chat, researchFailedText(reason));
+        return;
+      }
+      const reportId = extra.research?.report;
+      if (!reportId) return;
+      const report = await this.store.items.internal(reportId);
+      if (!report) return;
+      const link = itemLink(this.s.webUrl, reportId);
+      const cost = extra.research?.run ? await this.store.runs.cost(extra.research.run) : 0;
+      await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, report: true } } });
+      await this.chatReply(src, chat, reportText(report.title, link, cost));
+      return;
+    }
+
+    // enrich or triage: send pending Saved replies if no more enrichment jobs remain
+    if (step !== 'enrich' && step !== 'triage') return;
+    const jobs = await this.store.jobs.ofItem(itemId);
+    const active = jobs.some(j => (j.step === 'enrich' || j.step === 'triage') && j.state !== 'done' && j.state !== 'failed');
+    if (active) return;
+    for (const [mk, rs1] of Object.entries(replies)) {
+      if (!rs1.pending || rs1.saved) continue;
+      if (replyCount(rs1) >= 2) continue;
+      const claimed = await this.store.items.claimReplySaved(itemId, mk);
+      if (!claimed) continue;
+      const link = itemLink(this.s.webUrl, itemId);
+      const chatForKey = { ...chat, message: mk.split(':').slice(2).join(':') };
+      await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
+    }
+  }
+
+  private async chatReply(src: string, chat: ChatExtra, text: string): Promise<void> {
+    const row = await this.store.sources.get(src);
+    const agent = (row?.settings as any)?.agent as string | undefined;
+    if (!agent) return;
+    const body = replyBody(chat, text);
+    try { await this.bus.send(agent, body, { topic: 'memex-reply' }); }
+    catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
   }
 
   /** Whether a sender is the chat agent memex asks the owner through (either local spelling). */

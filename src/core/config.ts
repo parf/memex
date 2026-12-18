@@ -64,6 +64,7 @@ export interface Settings {
   researchStandard: DepthSettings;
   researchDeep: DepthSettings;
   researchMemexMinCoverage: number;  // a keyword-found memex item is a source only when it has this share of the question's words
+  webUrl: string;
 }
 
 const ROLES: Record<string, InstanceRole> = {
@@ -159,6 +160,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     researchStandard: depth('standard', { ...DEFAULT_DEPTHS.standard, searchModel: str('research_model', DEFAULT_DEPTHS.standard.searchModel) }),
     researchDeep: depth('deep', DEFAULT_DEPTHS.deep),
     researchMemexMinCoverage: Math.min(1, Math.max(0, num('research_memex_min_coverage', 0.6))),
+    webUrl: str('web_url', 'http://localhost:7377').replace(/\/+$/, ''),
   };
   /** research_<depth>_<key> overrides one setting of a depth (models by name, numbers within sane bounds). */
   function depth(d: 'standard' | 'deep', base: DepthSettings): DepthSettings {
