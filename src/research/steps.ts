@@ -1,7 +1,6 @@
 // AI Research Assistant, core side (Research.md): the triage and research steps of the worker, and how
 // their results are stored. References and the report enter through the generic ingest (D38) as the
 // internal research source, with the request's owner, visibility and trust (H26).
-import { pageText } from '../connectors/pagetext.js';
 import { categoryList, CAT_UNSCORED } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
@@ -12,8 +11,8 @@ import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import type { SourcePolicy } from '../core/model.js';
-import type { FetchedPage, RealPayload } from './work.js';
-import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, usedRefs, type Depth, type DepthSettings } from './rules.js';
+import type { RealPayload } from './work.js';
+import { DEFAULT_DEPTHS, TIME_BUDGET_MS, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
 import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
@@ -99,11 +98,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     async build(ctx) {
       const it = ctx.item;
       const extra = it.extra as Extra;
-      const depth = depthOf(extra, it.title, it.kind === 'note' ? it.body : '');
+      const depth = depthOf(extra);
       const cfg = depths[depth];
-      // a retried run gets only the rest of its ceiling; when that cannot pay the writer, it ends here
-      const budgetUsd = Number((cfg.ceilingUsd - await ctx.store.usage.costOfJob(ctx.job.id)).toFixed(6));
-      if (budgetUsd < cfg.writeReserveUsd) return { skip: `${CEILING_SPENT} (${cfg.ceilingUsd} USD)` };
       const subject = stripDeep(researchSubject(it.title, it.kind === 'note' ? it.body : '') || it.title) || it.title;
       const links = [...new Set([...(it.url ? [it.url] : []), ...explicitLinks(it.body).urls].map(u => canonicalUrl(u)).filter((u): u is string => Boolean(u)))].slice(0, cfg.refs);
       // pages memex already holds are linked, not fetched again (H45); only those a model may read
@@ -126,11 +122,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const mode = links.length || have.length ? 'link' : 'topic';
       const run = (await ctx.store.runs.running(it.id))?.id
         ?? await ctx.store.runs.start(it.id, extra.ingest?.by ?? extra.added_by ?? it.source, extra.research?.how ?? 'marker', subject, mode);
+      // a retried run (the same run row) gets only the rest of its ceiling; when that cannot pay the writer, it ends here
+      const budgetUsd = Number((cfg.ceilingUsd - await ctx.store.runs.cost(run)).toFixed(6));
+      if (budgetUsd < cfg.writeReserveUsd) return { skip: `${CEILING_SPENT} (${cfg.ceilingUsd} USD)` };
       const known = await memexSources(ctx.store, it, subject, have, s.memexMinCoverage ?? 0.6);
       const requester = extra.research?.by ?? extra.ingest?.by;
       const languages = await ctx.store.access.languages(await languageOwner(ctx.store, requester, it.owner));
       // the reservation (Budget) is what this attempt may spend; the depth and its settings go on the request
-      await ctx.store.items.mergeExtra(it.id, { research: { ...(extra.research ?? {}), depth, reserve_usd: budgetUsd } });
+      await ctx.store.items.mergeExtra(it.id, { research: { ...(extra.research ?? {}), state: 'running', depth, reserve_usd: budgetUsd } });
       const payload: RealPayload = {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(stripDeep(it.body), 4000).text : '', mode, depth, cfg, budgetUsd,
         timeBudgetMs: TIME_BUDGET_MS[depth], links, have, known, languages,
@@ -161,7 +160,12 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const refsOf: ResearchReference[] = [];
       for (const [i, c] of raw.entries()) {
         let itemId = c.item_id ?? null;
-        if (itemId === null && /^https?:/.test(c.url)) itemId = await ctx.store.items.findByKey('link', canonicalUrl(c.url) ?? c.url);
+        if (itemId === null && /^https?:/.test(c.url)) {
+          // the requester's own saved link only: never another user's item
+          const k = await ctx.store.items.findByKey('link', canonicalUrl(c.url) ?? c.url);
+          const ki = k === null ? null : await ctx.store.items.internal(k);
+          if (ki && ki.owner === it.owner) itemId = k;
+        }
         refsOf.push({ n: i + 1, url: c.url, title: c.title ?? '', read_at: c.read_at ?? null, passages: (c.passages ?? []).slice(0, 3).map(x => String(x).slice(0, 400)), item_id: itemId });
       }
       const cites = raw.map((c, i) => ({ ...c, read_at: refsOf[i].read_at, passages: refsOf[i].passages, item_id: refsOf[i].item_id }));
@@ -201,8 +205,9 @@ export async function requestResearch(ctx: Pick<StepContext, 'store'>, itemId: n
  * M42: a deep run asks first (D64). Its job waits behind an estimate of its ceiling, one estimate per item, until the
  * admin answers "confirm estimate N yes"; a decline drops it. Returns the estimate's number.
  */
-export async function holdDeepResearch(store: StepContext['store'], it: { id: number; source: string }, how: string, by: string, ceilingUsd = DEFAULT_DEPTHS.deep.ceilingUsd): Promise<number> {
-  const est = await store.sources.openEstimate(it.source, `deep research of item ${it.id}`);
+export async function holdDeepResearch(store: StepContext['store'], it: { id: number }, how: string, by: string, ceilingUsd = DEFAULT_DEPTHS.deep.ceilingUsd): Promise<number> {
+  // estimates of their own source: a waiting one must not hold the request's source as a backlog (sources.burst)
+  const est = await store.sources.openEstimate(DEEP_ESTIMATE_SOURCE, `deep research of item ${it.id}`);
   const fresh = (await store.sources.estimates('waiting')).find(e => e.id === est);
   if (fresh && !fresh.items) await store.sources.addToEstimate(est, 1, 1, ceilingUsd);
   await store.items.holdJobs([it.id], 'research', est, 1);
@@ -254,6 +259,9 @@ async function memexSources(store: StepContext['store'], it: { id: number; owner
   }
   return out;
 }
+
+/** Deep runs' estimates are kept under this name, never the request's source (a waiting estimate holds its source). */
+export const DEEP_ESTIMATE_SOURCE = 'research';
 
 /** One reference of a run (M42 part 2, D64): its URL, title, read time and the passages the report rests on. */
 export interface ResearchReference {

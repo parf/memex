@@ -31,15 +31,16 @@ export const DEFAULT_DEPTHS: Record<Depth, DepthSettings> = {
 /** A run's wall-clock budget: no new round after it (the research lease is longer). */
 export const TIME_BUDGET_MS: Record<Depth, number> = { standard: 8 * 60_000, deep: 20 * 60_000 };
 
-/** The depth of a request: what was asked (API, CLI, bus), else the deep words, else standard. */
-export function depthOf(extra: Record<string, unknown>, title: string, body: string): Depth {
+/**
+ * The depth of a request: only what the request recorded (ingest's deep words, API, CLI, bus, a confirmed estimate);
+ * never read again from a title, so a fetched page titled "Deep research: …" cannot start a deep run unasked.
+ */
+export function depthOf(extra: Record<string, unknown>): Depth {
   const d = (extra as { research?: { depth?: unknown } }).research?.depth;
-  if (isDepth(d)) return d;
-  return hasDeepMarker(title, body) ? 'deep' : 'standard';
+  return isDepth(d) ? d : 'standard';
 }
 
 // ---- the deep words: marker.ts (one regex for the marker and its deep form) ----
-import { hasDeepMarker } from './marker.js';
 export { hasDeepMarker, stripDeep } from './marker.js';
 
 // ---- the plan and the gap check: JSON answers, checked; a bad answer falls back, never fails the run ----

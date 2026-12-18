@@ -882,7 +882,9 @@ export class Api {
     // may read items (get) and may see this one (TRIAGE M2): only then is it named or its category changed.
     // A capture token may not get, so it never is. A new item is its own.
     const seen = r.id !== null && (r.status === 'stored' || (may(p, 'get') && Boolean(await this.d.store.items.get(p, r.id))));
-    return { status: r.status, id: r.id, seen, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}) };
+    const est = (r as { estimate?: number }).estimate;
+    return { status: r.status, id: r.id, seen, held: r.held ?? false, research: r.research ?? null, ...(r.reason ? { reason: r.reason } : {}),
+      ...(est ? { estimate: est, confirm: `confirm estimate ${est} yes` } : {}) };   // M42: a deep request asks first
   }
 
   /** The answer of an add or link: the item's id only when the caller has seen it (deliver). */

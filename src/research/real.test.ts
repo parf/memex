@@ -28,15 +28,23 @@ const instructions = { plan: RESEARCH_PLAN, search: RESEARCH_SEARCH, gap: RESEAR
 
 test('deep words: "research deep:" and "deep research:" ask for a deep run; "research deep learning" is a topic', () => {
   expect(hasDeepMarker('research deep: orca terminal')).toBe(true);
-  expect(hasDeepMarker('Deep research — kTLS')).toBe(true);
+  expect(hasDeepMarker('Deep research: kTLS')).toBe(true);
+  // the deep forms need a colon: a dash is a standard request or none
+  expect(hasDeepMarker('Deep research — kTLS')).toBe(false);
+  expect(hasResearchMarker('Deep research — kTLS')).toBe(false);
+  expect(hasDeepMarker('research deep-learning frameworks')).toBe(false);
+  expect(hasResearchMarker('research deep-learning frameworks')).toBe(false);
+  expect(hasResearchMarker('research - deep learning')).toBe(true);
+  expect(hasDeepMarker('research - deep learning')).toBe(false);
   expect(hasResearchMarker('research deep: orca terminal')).toBe(true);
   expect(researchSubject('research deep: orca terminal')).toBe('orca terminal');
   expect(hasDeepMarker('research: deep learning')).toBe(false);
   expect(hasResearchMarker('research deep learning')).toBe(false);
   expect(hasDeepMarker('note', '> research deep: quoted')).toBe(false);
-  expect(depthOf({}, 'research deep: x', '')).toBe('deep');
-  expect(depthOf({ research: { depth: 'standard' } }, 'research deep: x', '')).toBe('standard');   // what was asked wins
-  expect(depthOf({}, 'research: x', '')).toBe('standard');
+  // the depth is only what the request recorded, never a title read again
+  expect(depthOf({ research: { depth: 'deep' } })).toBe('deep');
+  expect(depthOf({})).toBe('standard');
+  expect(depthOf({ research: { depth: 'huge' } })).toBe('standard');
 });
 
 test('plan and gap answers: checked JSON; a broken plan searches the subject, a broken gap ends the rounds', () => {
@@ -261,7 +269,10 @@ test('deep: the marker holds the job behind an estimate of its ceiling; confirme
   const it = await s.items.internal(r.id!);
   const est = (it!.extra as any).research.estimate;
   expect((it!.extra as any).research).toMatchObject({ state: 'waiting', depth: 'deep' });
-  expect((await s.sources.estimates('waiting')).find(e => e.id === est)).toMatchObject({ items: 1, cost_usd: DEFAULT_DEPTHS.deep.ceilingUsd });
+  // its own estimate source: a waiting deep estimate never holds the note source as a backlog
+  expect((await s.sources.estimates('waiting')).find(e => e.id === est)).toMatchObject({ source: 'research', items: 1, cost_usd: DEFAULT_DEPTHS.deep.ceilingUsd });
+  expect(r.estimate).toBe(est);
+  expect(await s.sources.burst('note')).toBe(false);
   await s.db.query(`delete from jobs where step in ('triage','enrich')`);
   await w.tick();
   await Bun.sleep(10);
@@ -276,6 +287,25 @@ test('deep: the marker holds the job behind an estimate of its ceiling; confirme
   expect(calls[calls.length - 1].model).toBe('deep-text');
   const run = (await s.runs.ofItem(r.id!))[0];
   expect(run.state === 'done' || run.state === 'capped').toBe(true);
+  await s.close();
+});
+
+test('a second request after a finished run is a new run with the whole ceiling (real defaults)', async () => {
+  const s = await db.open();
+  const t = new Loop();
+  const w = new Worker(s, new Budget(s, () => 5), t, { concurrency: 2, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, researchSteps({ ...S, depths: DEFAULT_DEPTHS }));
+  const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'again', title: 'research: orca terminal', text: 'research: orca terminal', original: enc('a'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  await s.db.query(`delete from jobs where step in ('triage','enrich')`);
+  const { doors } = realDoors({ costs: { plan: 0.002, search: 0.01, gap: 0.002, write: 0.06 } });
+  const sent: any[] = [];
+  await drive(s, w, t, doors, sent);
+  expect((await s.runs.ofItem(req.id!))[0].state === 'done' || (await s.runs.ofItem(req.id!))[0].state === 'capped').toBe(true);
+  const { requestResearch } = await import('./steps');
+  await requestResearch({ store: s }, req.id!, 'again', 'admin');
+  await drive(s, w, t, doors, sent);
+  expect(sent).toHaveLength(2);
+  expect(sent[1].payload.budgetUsd).toBeCloseTo(DEFAULT_DEPTHS.standard.ceilingUsd, 6);
+  expect((await s.runs.ofItem(req.id!))).toHaveLength(2);
   await s.close();
 });
 

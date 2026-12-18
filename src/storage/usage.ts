@@ -94,12 +94,6 @@ export class Usage {
     return r.rows;
   }
 
-  /** M42: what one job's calls cost so far (every attempt): a retried run gets only the rest of its ceiling. */
-  async costOfJob(jobId: number): Promise<number> {
-    const r = await this.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where job_id=$1`, [jobId]);
-    return Number(r.rows[0].s);
-  }
-
   async costOfItems(ids: number[]): Promise<number> {
     if (!ids.length) return 0;
     const r = await this.db.query<{ s: number }>(`select coalesce(sum(cost_usd),0)::float8 s from usage where item_id = any($1)`, [ids]);

@@ -2,8 +2,8 @@
 // subject or of the first line counts; quoted, forwarded or fetched text that merely says
 // "research" never does.
 // M42: "research deep:" and "deep research:" ask for a deep run (the colon is required: "research deep learning" is a topic)
-const MARKER = /^\s*(?:(?:research|ресерч|ресёрч|исследуй|исследовать|#research)(?:\s+(?:deep|глубоко))?|deep\s+research|глубокий\s+ресерч)\s*[:\-—]\s*/i;
-const DEEP = /^\s*(?:(?:research|ресерч|ресёрч|исследуй|исследовать|#research)\s+(?:deep|глубоко)|deep\s+research|глубокий\s+ресерч)\s*[:\-—]\s*/i;
+const MARKER = /^\s*(?:(?:research|ресерч|ресёрч|исследуй|исследовать|#research)(?:\s+(?:deep|глубоко)\s*:|\s*[:\-—])|(?:deep\s+research|глубокий\s+ресерч)\s*:)\s*/i;
+const DEEP = /^\s*(?:(?:research|ресерч|ресёрч|исследуй|исследовать|#research)\s+(?:deep|глубоко)|deep\s+research|глубокий\s+ресерч)\s*:\s*/i;
 
 /** A research request that asks for a deep run (M42, D64): the same places as the marker. */
 export function hasDeepMarker(title: string, body = ''): boolean {

@@ -426,8 +426,6 @@ export interface RealPayload {
   instructions: { plan: Instr; search: Instr; gap: Instr; write: Instr; pick?: Instr };
 }
 
-/** The most characters of one fetched page sent back to the core (the bus message stays bounded). */
-export const PAGE_RETURN_CHARS = 100_000;
 
 const iid = (i: Instr) => `${i.name}@${i.version}`;
 
@@ -447,8 +445,8 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
   let searchCost = c.searchUsd;
   const fits = (next: number) => spent + next + c.writeReserveUsd <= p.budgetUsd + 1e-9;
   const late = () => now() - t0 > p.timeBudgetMs;
-  const call = async (purpose: string, model: string, instr: Instr, text: string, maxTokens?: number) => {
-    const r = await d.chat(model, instr.text, text, undefined, maxTokens);
+  const call = async (purpose: string, model: string, instr: Instr, text: string, maxTokens?: number, timeoutMs = 240_000) => {
+    const r = await d.chat(model, instr.text, text, timeoutMs, maxTokens);
     spent += r.cost;
     usage.push({ purpose, model: r.model, cost: r.cost, inputChars: text.length, cut: false, messageId: r.messageId, instruction: `${instr.name}@${instr.version}` });
     return r;
@@ -470,7 +468,7 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
         if (thinPage(clean)) { failed.push({ url, reason: 'no readable content (a loader or sign-in page)' }); return false; }
         const final = canonicalUrl(pg.final_url || url) ?? (pg.final_url || url);
         seen.add(final);
-        pages.push({ ...pg, title: pg.title || title, text: pg.text.slice(0, PAGE_RETURN_CHARS) });
+        pages.push({ ...pg, title: pg.title || title });   // in memory only (the pick step); never sent back
         refs.push({ url: final, title: pg.title || title, text: clean, read_at: pg.fetched_at, ...(pickedFrom ? { picked_from: pickedFrom } : {}) });
         return true;
       } catch (e) { failed.push({ url, reason: String((e as Error).message ?? e).slice(0, 120) || 'fetch error' }); return false; }
@@ -565,7 +563,7 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
     const per = Math.max(800, Math.min(c.refChars, Math.floor((c.refChars * c.refs) / refs.length)));
     const material = refs.map((r, i) => `[${i + 1}] ${r.memex ? '(memex) ' : ''}${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
     const planText = plan.fallback ? '' : `\n\nPlan:\nSub-questions:\n${plan.questions.map(x => `- ${x}`).join('\n')}\nOutline:\n${plan.outline.map(x => `- ${x}`).join('\n')}`;
-    const w = await call('research-write', c.writeModel, p.instructions.write, `${langHeader(p.languages)}${request}${planText}\n\nReferences:\n\n${material}`, c.writeTokens);
+    const w = await call('research-write', c.writeModel, p.instructions.write, `${langHeader(p.languages)}${request}${planText}\n\nReferences:\n\n${material}`, c.writeTokens, 600_000);   // a long answer of a strong model takes minutes
     if (w.finish === 'length') notes.push('the report reached its length limit');
     if (spent > p.budgetUsd) notes.push(`spent ${spent.toFixed(4)} USD, over the run's ${p.budgetUsd.toFixed(4)} USD`);
     // memex items the report does not cite are dropped, and the numbers follow (web references read stay listed)
@@ -575,7 +573,8 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
       result: {
         // a reference is its URL, title, read time and the passages the report rests on: no page is sent back or kept
         mode, depth: p.depth, report: kept.report, citations: kept.refs.map((r, i) => ({ url: r.url, title: r.title, read_at: r.read_at ?? null,
-          passages: passagesFor(kept.report, i + 1, r.text), item_id: r.item_id ?? null, ...(r.picked_from ? { picked_from: r.picked_from } : {}) })), pages: [], notes, failed, capped,
+          // passages from what the writer read; none from memex's own text (it stays in the user's item)
+          passages: r.memex ? [] : passagesFor(kept.report, i + 1, r.text.slice(0, per)), item_id: r.item_id ?? null, ...(r.picked_from ? { picked_from: r.picked_from } : {}) })), pages: [], notes, failed, capped,
         spent_usd: Number(spent.toFixed(6)), plan: plan.fallback ? null : { questions: plan.questions, outline: plan.outline },
         instructions: instrIds,
       },

@@ -14,6 +14,8 @@ export interface IngestResult {
   held?: boolean;
   research?: 'queued' | 'waiting' | 'suggested' | 'not-allowed' | null;
   reason?: string;
+  /** M42: the estimate a deep research request waits on */
+  estimate?: number;
 }
 
 import { hasDeepMarker } from '../research/marker.js';
@@ -31,8 +33,6 @@ export interface IngestOptions {
    * and paid work runs again only because the text changed.
    */
   rederive?: boolean;
-  /** M42: no paid jobs at all (a research run's reference: no enrich outside the run's ceiling) */
-  noPaid?: boolean;
 }
 
 /** Job names written at ingest (H43): free work always, paid work behind the route. */
@@ -82,7 +82,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
 
   // 5b. a known key is an update or nothing, never a second item
   const known = await store.items.findByKey(c.source, c.sourceKey);
-  const paidAllowed = trust === 'trusted' && externalModels && !o.noPaid;
+  const paidAllowed = trust === 'trusted' && externalModels;
   const hold = o.holdPaid ?? null;
   const enrichJobs = paidAllowed ? [{ step: STEP.enrich, priority: src.priority ?? 0, heldBy: hold }] : [];
   if (known !== null) {
@@ -125,7 +125,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     else if (!right) { research = 'suggested'; researchReason = 'the caller may not start research'; }
     else if (hasDeepMarker(c.title, c.text)) {
       // M42: a deep run asks first: its job waits behind an estimate of its ceiling until "confirm estimate N yes"
-      deepEstimate = await store.sources.openEstimate(c.source, `deep research: ${c.sourceKey}`.slice(0, 300));
+      deepEstimate = await store.sources.openEstimate('research', `deep research: ${c.source}:${c.sourceKey}`.slice(0, 300));   // DEEP_ESTIMATE_SOURCE
       research = 'waiting'; researchReason = `deep research costs up to ${DEFAULT_DEPTHS.deep.ceilingUsd.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
       jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
     }
@@ -147,7 +147,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   }, jobs);
   if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
   if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, DEFAULT_DEPTHS.deep.ceilingUsd);
-  return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}) };
+  return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}), ...(deepEstimate ? { estimate: deepEstimate } : {}) };
 }
 
 /** A removal upstream takes that key away; the item is archived once no key of it is left (H13). */
