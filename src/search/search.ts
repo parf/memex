@@ -226,4 +226,30 @@ export async function similar(store: Store, p: Principal, id: number, k = 10): P
   return out;
 }
 
+/** Related items with the same card metadata as feed(), preserving store.vectors.related order and `how`. */
+export async function related(store: Store, p: Principal, id: number, k = 10): Promise<(Hit & { how: string })[]> {
+  const rels = await store.vectors.related(p, id, k);
+  if (!rels.length) return [];
+  const fetched = await Promise.all(rels.map(rel => store.items.get(p, rel.id)));
+  const pairs = rels
+    .map((rel, i) => ({ rel, row: fetched[i] }))
+    .filter((x): x is { rel: typeof rels[number]; row: ItemRow } => Boolean(x.row));
+  if (!pairs.length) return [];
+  const ids = pairs.map(x => x.row.id);
+  const [states, tallies, sourceTitles, rJobs] = await Promise.all([
+    store.items.userStates(p.user, ids),
+    store.votes.tallies(p.user, ids),
+    sourceTitleMap(store),
+    store.jobs.researchForItems(ids),
+  ]);
+  return pairs.map(({ rel, row }) => {
+    const e = ex(row).enrich?.summarize;
+    const snip = (e?.summary || bodySnippet(row.body, e?.title || row.title, 240)).slice(0, 240);
+    return {
+      ...toHit(row, snip, rel.score, [rel.how], states.get(row.id), tallies.get(row.id), sourceTitles, rJobs.get(row.id)),
+      how: rel.how,
+    };
+  });
+}
+
 // the golden set (H49) is scored in core/golden.ts through search() below

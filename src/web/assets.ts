@@ -343,7 +343,8 @@ const MEMEX_CSS = `.page-body,
   gap: 0.875rem;
 }
 @media (min-width: 992px) {
-  .mmx-feed-shell.mmx-panel-collapsed .mmx-grid {
+  .mmx-feed-shell.mmx-panel-collapsed .mmx-grid,
+  .mmx-related .mmx-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
