@@ -3,6 +3,7 @@
 // by the research executor through #fetch; readable text becomes the body, the fetched page the
 // original, with fetch time, ETag and Last-Modified. A refetch is conditional: "not modified" changes nothing.
 import { pageText, REPAIR_MARK } from './pagetext.js';
+import { holdDeepResearch } from '../research/steps.js';
 import type { Connector } from './contract.js';
 import type { StepSpec } from '../enrichment/worker.js';
 import type { Surface, SourcePolicy } from '../core/model.js';
@@ -10,7 +11,7 @@ import { canonicalUrl } from '../core/url.js';
 import { addressAllowed } from './fetchguard.js';
 import { ingest } from '../ingest/ingest.js';
 
-export interface LinkAdd { url: string; title?: string; research?: boolean; note?: string; surface: Surface; by: string }
+export interface LinkAdd { url: string; title?: string; research?: boolean; deep?: boolean; note?: string; surface: Surface; by: string }
 
 export const linkConnector: Connector = {
   info: {
@@ -27,7 +28,7 @@ export const linkConnector: Connector = {
     return [{ kind: 'candidate', candidate: {
       kind: 'page', source: 'link', sourceKey: url, title: customTitle ?? url, text: a.note ? a.note : '', url,
       original: new TextEncoder().encode(url), surface: a.surface, researchMarker: false, route: 'content', jobs: ['fetch'],
-      extra: { added_by: a.by, ...(customTitle ? { title_by_person: true } : {}), link: { state: 'to-fetch', research: Boolean(a.research), note: a.note ?? null, ...(customTitle ? { title: customTitle } : {}) } },
+      extra: { added_by: a.by, ...(customTitle ? { title_by_person: true } : {}), link: { state: 'to-fetch', research: Boolean(a.research), ...(a.research && a.deep ? { deep: true } : {}), note: a.note ?? null, ...(customTitle ? { title: customTitle } : {}) } },
     } }];
   },
 
@@ -37,7 +38,7 @@ export const linkConnector: Connector = {
 };
 
 /** A page parsed from an HTML answer: title and readable text (no remote content, no script). */
-export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: number }): StepSpec {
+export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: number; deepCeilingUsd?: number }): StepSpec {
   return {
     name: 'fetch', paid: true, executor: o.researchExecutor, leaseSec: 180,
     async build(ctx) {
@@ -81,7 +82,10 @@ export function fetchStep(o: { researchExecutor: string; maxOriginalBytes: numbe
         }
       }
       // the person's research ask runs once: never again on a refetch, changed text or not
-      if (link.research && !(await ctx.store.jobs.ofItem(ctx.item.id)).some(j => j.step === 'research')) await ctx.store.jobs.add(ctx.item.id, 'research', 1);
+      if (link.research && !(await ctx.store.jobs.ofItem(ctx.item.id)).some(j => j.step === 'research')) {
+        if (link.deep) await holdDeepResearch(ctx.store, ctx.item, 'link', String((ctx.item.extra as any)?.added_by ?? ''), o.deepCeilingUsd);   // M42: asks first
+        else await ctx.store.jobs.add(ctx.item.id, 'research', 1);
+      }
     },
   };
 }

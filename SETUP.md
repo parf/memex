@@ -87,7 +87,9 @@ and every agent as a principal with its own scope.
 | `recategorize_confirm_above_usd` | one-click re-categorize limit in USD; larger runs wait in To confirm | 1 |
 | `recategorize_parallel`, `recategorize_pack` | concurrent bulk categorize calls and items packed per call | 8, 20 |
 | `max_model_chars`, `max_original_bytes` | max characters sent to a model; max stored original size in bytes | 12000, 5242880 |
-| `fetch_sources` | cited pages read per research run | 3 |
+| `fetch_sources` | pages read by a research run queued before the upgrade to real research | 3 |
+| `research_standard_<key>`, `research_deep_<key>` | real research per depth: `plan_model`, `search_model`, `write_model`, `refs` (pages read), `rounds`, `queries` (first-round searches), `ceiling_usd` (reserved; never spent beyond), `ref_chars`, `write_tokens`, `write_reserve_usd`, `search_usd`. A standard run starts at once; a deep run waits for `confirm estimate N yes` | standard: claude-haiku-5.5, perplexity/sonar (or `research_model`), claude-sonnet-5.5, 10, 2, 4, 0.15; deep: claude-opus-5.5, perplexity/sonar-pro, claude-opus-5.5, 20, 3, 6, 1.00 |
+| `research_memex_min_coverage` | a memex item found by keywords is a research source only when it holds this share of the question's words | 0.6 |
 | `unclear_below`, `junk_days`, `merge_minutes` | folders: triage less sure than this goes to Unclear; Junk is purged after so many days; chat messages of one author this close become one item | 0.6, 30, 5 |
 | `ask_buttons` | questions come with buttons (Note, Task, Junk, Research, Purge); needs a chat agent with buttons | false |
 | `ask_agent`, `ask_chat`, `ask_per_day` | memex asks you about Unclear items in this chat (one round an hour at most) and posts a daily digest there; reply to a post with note, task, junk, research or purge (allow `#memex` to send to the chat agent) | none, none, 10 |

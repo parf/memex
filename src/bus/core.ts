@@ -95,8 +95,9 @@ export class Core {
     const steps = [
       ...enrichSteps({ enrichExecutor: s.enrich, nearCopyBits: 6, relatedDistance: 0.45, maxModelChars: s.maxModelChars, textModel: s.textModel, embedModel: s.embedModel }),
       ...researchSteps({ triageExecutor: s.triage, researchExecutor: s.research, triageModel: s.triageModel, searchModel: s.researchModel, textModel: s.textModel,
-        maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow }),
-      fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
+        maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
+        depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage }),
+      fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
       ...ideaSteps({ executor: s.enrich, settings: runSettings(s) }),
@@ -109,7 +110,7 @@ export class Core {
       afterTick: () => advanceIdeas(ideaDeps()),                 // M37: a going IDEAs run moves on between passes
     }, steps);
     this.api = new Api({
-      store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes,
+      store, owner: s.owner, access: this.access, connectors: this.connectors, budget: this.budget, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd,
       embedQuery: this.embedQuery, sampleSummarize: this.sampleSummarize, suggestCategories: this.suggestCategories,
       goldenTriage: { call: this.goldenTriage, triageModel: s.triageModel, maxModelChars: s.maxModelChars, unclearBelow: s.unclearBelow }, recategorizeConfirmAboveUsd: s.recategorizeConfirmAboveUsd, recategorizePack: s.recategorizePack, backupDir: s.backupDir || undefined, backupKeep: s.backupKeep, alert: (k, d) => this.alert(k, d),
       sync: name => this.connectors.catchUp(name, { maxOriginalBytes: s.maxOriginalBytes, io: this.io, log }),

@@ -12,11 +12,16 @@ import { runTriage, runResearch, runFetch, extractMarkdownLinks, type ResearchDo
 import { hasResearchMarker, researchSubject } from './marker';
 import { addressAllowed } from '../connectors/fetchguard';
 import { adminPrincipal, type SourcePolicy } from '../core/model';
+import { DEFAULT_DEPTHS } from './rules';
 
 const admin = adminPrincipal('owner');
 const enc = (s: string) => new TextEncoder().encode(s);
 const note: SourcePolicy = { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: true };
-const S = { triageExecutor: '#t', researchExecutor: '#r', triageModel: 'jev', searchModel: 'sonar', textModel: 'text', maxModelChars: 8000, maxOriginalBytes: 1e6, refsCap: 2 };
+// M42: every run is a real run; the test depth reads 2 references with made-up model names
+const TD = { ...DEFAULT_DEPTHS.standard, planModel: 'plan', searchModel: 'sonar', writeModel: 'text', refs: 2, writeReserveUsd: 0, ceilingUsd: 0.2 };
+const S = { triageExecutor: '#t', researchExecutor: '#r', triageModel: 'jev', searchModel: 'sonar', textModel: 'text', maxModelChars: 8000, maxOriginalBytes: 1e6, refsCap: 2,
+  depths: { standard: TD, deep: { ...TD, refs: 3, rounds: 3 } } };
+const depthRefs = (n: number) => ({ ...S, depths: { standard: { ...TD, refs: n }, deep: { ...TD, refs: n } } });
 
 function makeDoors(o: { route?: string; category?: string } = {}) {
   const fetched: string[] = [];
@@ -113,29 +118,42 @@ test('research on a topic: a report with sources, cited pages stored with the re
   expect(rep?.kind).toBe('report');
   expect(rep?.body).toContain('## Sources');
   expect(rep?.parent_id).toBe(req.id);
-  expect(runs[0].refs.length).toBe(2);                  // cap of two references
+  // M42 part 2: two references (the cap), kept as URL, title, read time and passages; no page becomes an item
+  const cites = (rep?.extra as any).citations as any[];
+  expect(cites.map(c => c.url)).toEqual(['https://a.example.org/w', 'https://b.example.org/w']);
+  expect(cites[0]).toMatchObject({ read_at: '2026-12-02T00:00:00Z', item_id: null });
+  expect(runs[0].refs).toEqual([]);
   expect(fetched).not.toContain('https://evil.example.org/steal'); // H39
-  const page = await s.items.internal(runs[0].refs[0].item_id);
-  expect(page).toMatchObject({ owner: 'owner', route: 'content', source: 'research', parent_id: rep!.id });
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.02, 6);
-  // made by the run: no triage, no research
-  expect((await s.jobs.ofItem(page!.id)).map(j => j.step).sort()).toEqual(['enrich', 'free']);
+  expect((await s.db.query(`select id from items where source='research' and kind='page'`)).rows).toHaveLength(0);
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.03, 6);   // plan + one search + the writer (the cap ends the rounds)
+
   await s.close();
 });
 
-test('research on a link: only the named address is fetched; a page memex holds is not fetched again', async () => {
+test('research on a link: only the named address is fetched; a page the user saved is not fetched again', async () => {
   const { s, t, w } = await setup();
   const { doors, fetched } = makeDoors();
+  const saved = await ingest(s, { kind: 'page', source: 'link', sourceKey: 'https://saved.example.org/page', url: 'https://saved.example.org/page', title: 'Saved', text: 'A page the user saved about widgets, with enough words to read.', original: enc('s') },
+    { ...note, name: 'link' }, { maxOriginalBytes: 1e6, by: admin });
   const req = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'l', title: 'research: https://site.example.org/doc?utm_source=x', text: 'research: https://site.example.org/doc?utm_source=x', original: enc('l'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
   await s.db.query(`delete from jobs where step='triage'`);
   await run(s, w, t, doors);
-  expect(fetched).toEqual(['https://site.example.org/doc']);
+  // the named page first (canonical), then searches fill the rest of the cap (M42)
+  expect(fetched[0]).toBe('https://site.example.org/doc');
+  expect(fetched.filter(u => u.startsWith('https://site.example.org/'))).toEqual(['https://site.example.org/doc']);
   const r1 = (await s.runs.ofItem(req.id!))[0];
-  expect(r1).toMatchObject({ state: 'done', mode: 'link' });
+  expect(r1).toMatchObject({ mode: 'link' });
   // a repeated request is a new run, and the page is linked, not fetched again
   await requestResearch({ store: s }, req.id!, 'again', 'admin');
   await run(s, w, t, doors);
-  expect(fetched.length).toBe(1);
+  // M42 part 2: a page named in a note is not kept, so a new run reads it again
+  expect(fetched.filter(u => u.startsWith('https://site.example.org/')).length).toBe(2);
+  // a URL the user saved himself is his document: linked, never fetched
+  const req2 = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'l2', title: 'research: https://saved.example.org/page', text: 'research: https://saved.example.org/page', original: enc('l2'), researchMarker: true }, note, { maxOriginalBytes: 1e6, by: admin });
+  await s.db.query(`delete from jobs where step='triage'`);
+  await run(s, w, t, doors);
+  expect(fetched).not.toContain('https://saved.example.org/page');
+  expect((await s.runs.ofItem(req2.id!))[0].refs.map(r => r.item_id)).toContain(saved.id!);
   expect((await s.runs.ofItem(req.id!)).length).toBe(2);
   await s.close();
 });
@@ -170,12 +188,14 @@ test('research on a folder page: the pages it links ([[name]]) are read first, t
   await s.db.query(`delete from jobs where step='triage'`);
   const sent: any[] = [];
   const { doors, fetched } = makeDoors();
-  const spy: ResearchDoors = { ...doors, chat: async (m, sys, user) => { sent.push(user); return doors.chat(m, sys, user); } };
+  const spy: ResearchDoors = { ...doors, chat: async (m, sys, user) => { sent.push(m + '\n' + user); return doors.chat(m, sys, user); } };
   await run(s, w, t, spy);
   const r = (await s.runs.ofItem(req.id!))[0];
   expect(r).toMatchObject({ mode: 'link' });
-  expect(fetched).toEqual([]);
-  expect(sent.join('\n')).toContain('latest v2.10.0');
+  expect(fetched.some(u => u.includes('ant-cli'))).toBe(false);
+  // the folder page reaches the writer only, never the plan or search calls (H39, D51)
+  expect(sent.filter(x => x.startsWith('text\n')).join('\n')).toContain('latest v2.10.0');
+  expect(sent.filter(x => !x.startsWith('text\n')).join('\n')).not.toContain('latest v2.10.0');
   expect(r.refs.map((x: any) => x.item_id)).toContain(page.id);
   expect(await s.items.byWikilink('wiki', 'Ant-CLI')).toBe(page.id!);
   expect(await s.items.byWikilink('wiki', 'ant_cli')).toBeNull();
@@ -216,14 +236,14 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
   await s.db.query(`delete from jobs where step='triage'`);
 
   // refsCap = 3: 1 held (have) + 1 named page + 1 picked page = 3 (second picked hits cap)
-  const w3 = new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, researchSteps({ ...S, refsCap: 3 }));
+  const w3 = new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} }, researchSteps(depthRefs(3)));
   const fetched: { url: string; format?: string }[] = [];
   const chats: { model: string; sys: string; user: string }[] = [];
   const doors: ResearchDoors = {
     async decide(model) { return { answers: {}, cost: 0, model, messageId: 'd' }; },
     async chat(model, sys, user) {
       chats.push({ model, sys, user });
-      if (sys.includes('Candidate links')) {
+      if (user.includes('Candidate links')) {
         return {
           text: JSON.stringify({
             urls: [
@@ -239,7 +259,7 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
           citations: [], cost: 0.002, model, messageId: 'pick-1',
         };
       }
-      return { text: '## Summary\nOolong report [1][2][3][4].', citations: [], cost: 0.005, model, messageId: 'write-1' };
+      return { text: '## Summary\nOolong report [1][2][3][4].', citations: [], cost: 0.005, model, messageId: 'c-' + chats.length };
     },
     async fetch(url, cond) {
       fetched.push({ url, format: cond?.format });
@@ -262,16 +282,18 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
     { url: 'https://start.example.org/post', format: 'markdown' },
     { url: 'https://picked.example.org/article', format: 'markdown' },
   ]);
-  // Two chat calls: pick then write
-  expect(chats).toHaveLength(2);
-  // Pick call gets NO personal item text and NO have text
-  expect(chats[0].user).not.toContain('SECRET-PERSONAL-TEXT');
-  expect(chats[0].user).not.toContain('SECRET-HAVE-TEXT');
+  // pick, plan, then the writer: the cap is full, so no search runs (M42)
+  expect(chats.map(c => c.model)).toEqual(['plan', 'plan', 'text']);
+  // only the writer gets personal item text and have text
+  for (const c of chats.slice(0, -1)) {
+    expect(c.user).not.toContain('SECRET-PERSONAL-TEXT');
+    expect(c.user).not.toContain('SECRET-HAVE-TEXT');
+  }
   expect(chats[0].user).toContain('https://picked.example.org/article');
-  // Writer call gets personal item text, have text, and picked page text
-  expect(chats[1].user).toContain('SECRET-PERSONAL-TEXT');
-  expect(chats[1].user).toContain('SECRET-HAVE-TEXT');
-  expect(chats[1].user).toContain('Picked page https://picked.example.org/article');
+  const writer = chats[chats.length - 1];
+  expect(writer.user).toContain('SECRET-PERSONAL-TEXT');
+  expect(writer.user).toContain('SECRET-HAVE-TEXT');
+  expect(writer.user).toContain('Picked page https://picked.example.org/article');
 
   const runs = await s.runs.ofItem(req.id!);
   expect(runs[0]).toMatchObject({ state: 'capped', mode: 'link' });
@@ -283,13 +305,14 @@ test('D51 link mode: picks only exact markdown candidates within cap; pick sees 
   expect(linkCites.find(c => c.url === 'https://picked.example.org/article')?.picked_from).toBe('https://start.example.org/post');
   expect(linkCites.find(c => c.url === 'https://start.example.org/post')?.picked_from).toBeUndefined();
   expect(linkCites.find(c => c.url === `memex:item/${personal.id}`)?.picked_from).toBeUndefined();
-  expect((rep?.extra as any).instruction).toBe('research-link@1');
-  expect((rep?.extra as any).instructions).toEqual({ pick: 'research-pick@1', write: 'research-link@1' });
-  // Personal & held items are linked in run.refs, NOT duplicated as new research page items
+  expect((rep?.extra as any).instruction).toBe('research-write@1');
+  expect((rep?.extra as any).instructions).toMatchObject({ pick: 'research-pick@1', plan: 'research-plan@1', write: 'research-write@1' });
+  // Personal & held items are linked in run.refs; no reference page becomes an item (M42 part 2)
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
-  expect(researchPages.rows).toHaveLength(2);
-  // Run cost = pick (0.002) + write (0.005) + fetch (0) = 0.007
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.007, 6);
+  expect(researchPages.rows).toHaveLength(0);
+  expect(runs[0].refs.map(r => r.item_id).sort()).toEqual([personal.id!, held.id!].sort());
+  // Run cost = pick (0.002) + plan (0.005) + write (0.005) + fetch (0) = 0.012
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.012, 6);
   await s.close();
 });
 
@@ -318,7 +341,7 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
       chats.push({ model, user });
       const cost = model === S.searchModel ? 0.003 : 0.004;
       return {
-        text: model === S.searchModel ? 'search draft' : '## Summary\nWidgets with personal context [1][2][3].',
+        text: model === S.searchModel ? 'search draft' : model === 'plan' ? '{"queries":["widgets basics"]}' : '## Summary\nWidgets with personal context [1][2][3].',
         citations: model === S.searchModel ? [{ url: 'https://a.example.org/w', title: 'A' }] : [],
         cost, model, messageId: 'c-' + chats.length,
       };
@@ -326,30 +349,32 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   };
 
   await run(s, w, t, spy);
-  expect(chats).toHaveLength(2);
-  // Call 1 (search): no memex titles or text
-  expect(chats[0].model).toBe(S.searchModel);
-  expect(chats[0].user).not.toContain('Private Widgets Title');
-  expect(chats[0].user).not.toContain('SECRET-OWNER-EXCERPT');
-  expect(chats[0].user).not.toContain('SECRET-OTHER-USER-EXCERPT');
-  // Call 2 (writer): gets owner's personal item text + fetched page, never other user's private item
-  expect(chats[1].model).toBe(S.textModel);
-  expect(chats[1].user).toContain('SECRET-OWNER-EXCERPT');
-  expect(chats[1].user).toContain(`memex:item/${ownNote.id}`);
-  expect(chats[1].user).not.toContain('SECRET-OTHER-USER-EXCERPT');
+  // plan, one search, the gap check (one reference of two read), the writer
+  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, 'plan', S.textModel]);
+  // plan, search and gap calls: no memex titles or text
+  for (const c of chats.slice(0, -1)) {
+    expect(c.user).not.toContain('Private Widgets Title');
+    expect(c.user).not.toContain('SECRET-OWNER-EXCERPT');
+    expect(c.user).not.toContain('SECRET-OTHER-USER-EXCERPT');
+  }
+  // the writer: owner's personal item text + fetched page, never other user's private item
+  const writer = chats[3];
+  expect(writer.user).toContain('SECRET-OWNER-EXCERPT');
+  expect(writer.user).toContain(`memex:item/${ownNote.id}`);
+  expect(writer.user).not.toContain('SECRET-OTHER-USER-EXCERPT');
 
   const runs = await s.runs.ofItem(req.id!);
   const rep = await s.items.get(admin, runs[0].report_item!);
   expect(rep?.body).toContain(`memex:item/${ownNote.id}`);
   expect(runs[0].refs.map(x => x.item_id)).toContain(ownNote.id!);
-  expect((rep?.extra as any).instruction).toBe('research-link@1');
-  expect((rep?.extra as any).instructions).toEqual({ search: 'research@2', write: 'research-link@1' });
+  expect((rep?.extra as any).instruction).toBe('research-write@1');
+  expect((rep?.extra as any).research_settings).toMatchObject({ depth: 'standard', plan_model: 'plan', search_model: 'sonar', write_model: 'text', refs: 2 });
   expect(((rep?.extra as any).citations as any[]).every(c => c.picked_from === undefined)).toBe(true);
-  // Only the 1 fetched web page is stored as a new research page item
+  // no reference page becomes an item (M42 part 2)
   const researchPages = await s.db.query<{ id: number }>(`select id from items where source='research' and kind='page'`);
-  expect(researchPages.rows).toHaveLength(1);
-  // Run cost = search (0.003) + writer (0.004) = 0.007
-  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.007, 6);
+  expect(researchPages.rows).toHaveLength(0);
+  // Run cost = plan (0.004) + search (0.003) + gap (0.004) + writer (0.004) = 0.015
+  expect(await s.runs.cost(runs[0].id)).toBeCloseTo(0.015, 6);
   await s.close();
 });
 
@@ -505,14 +530,9 @@ test('M9.2 & M17: research reserves before paid call, refs inherit trust & exter
   const rep = await s.items.internal(runs[0].report_item!);
   expect(rep?.body.toLowerCase()).toMatch(/cap|limit|first 2/);
 
-  // Refs inherit trust & external_models from the request
-  const refIds = (runs[0].refs as any[]).map(r => r.item_id).filter(Boolean);
-  expect(refIds.length).toBeGreaterThan(0);
-  for (const rid of refIds) {
-    const refIt = await s.items.internal(rid);
-    expect(refIt?.trust).toBe('trusted');
-    expect((refIt?.extra as any)?.ingest?.external_models).toBe(true);
-  }
+  // the report inherits trust & external_models from the request (no reference becomes an item: M42 part 2)
+  expect(rep?.trust).toBe('trusted');
+  expect((rep?.extra as any)?.ingest?.external_models).toBe(true);
 
   // Fetch usage row is recorded
   const usageRows = (await s.db.query<{ purpose: string }>(`select purpose from usage`)).rows;

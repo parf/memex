@@ -6,6 +6,7 @@ import { addressAllowed } from '../connectors/fetchguard.js';
 import { canonicalUrl } from '../core/url.js';
 import { cut } from '../models/guard.js';
 import { RESEARCH_PICK } from '../models/instructions.js';
+import { checkPlan, checkGap, pickSources, stripChrome, terms, renumber, passagesFor, type Candidate, type Depth, type DepthSettings } from './rules.js';
 
 export interface FetchedPage {
   url: string; final_url: string; status: number; title: string; text: string; fetched_at: string | null;
@@ -257,7 +258,13 @@ export function thinPage(text: string): boolean {
   return t.length < 1500 && /^(loading|please (enable|wait)|sign in|log in|you need to enable javascript|just a moment)/i.test(t);
 }
 
-export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
+export async function runResearch(d: ResearchDoors, p: ResearchPayload | RealPayload): Promise<{ result: any; usage: UsageOut[] }> {
+  if ('depth' in p && p.depth) return runRealResearch(d, p as RealPayload);   // M42: every new run
+  return runLegacyResearch(d, p as ResearchPayload);
+}
+
+/** The run before M42 (one search, a fixed template): kept for payloads queued before the upgrade. */
+async function runLegacyResearch(d: ResearchDoors, p: ResearchPayload) {
   const usage: UsageOut[] = [];
   const pages: FetchedPage[] = [];
   const notes: string[] = [];
@@ -392,4 +399,187 @@ export async function runResearch(d: ResearchDoors, p: ResearchPayload) {
 
   const written = await writeReport(refs);
   return { result: { mode: 'link', report: written.text, citations: written.citations, pages, notes, failed, capped: notes.some(n => n.includes('cap')), instructions: { ...(pickInstrId ? { pick: pickInstrId } : {}), write: writeInstrId } }, usage };
+}
+
+// ---- M42: a real research run (D64): plan, rounds of searches, a gap check, a writer shaped by the question ----
+
+type Instr = { name: string; version: number; text: string };
+
+export interface RealPayload {
+  run: number; subject: string; body: string; mode: 'topic' | 'link'; depth: Depth;
+  cfg: DepthSettings;
+  /** what this job may still spend: the depth's ceiling minus what earlier attempts of the job spent */
+  budgetUsd: number;
+  /** a wall-clock budget: no new round starts after it (the lease is longer) */
+  timeBudgetMs: number;
+  links: string[];
+  have: { url: string; item_id: number; title: string; text: string }[];   // memex's own pages: the writer only
+  known: { id: number; title: string; text: string }[];                   // memex items about the question: the writer only
+  languages?: string[];
+  instructions: { plan: Instr; search: Instr; gap: Instr; write: Instr; pick?: Instr };
+}
+
+/** The most characters of one fetched page sent back to the core (the bus message stays bounded). */
+export const PAGE_RETURN_CHARS = 100_000;
+
+const iid = (i: Instr) => `${i.name}@${i.version}`;
+const langLines = (languages: string[] | undefined) => {
+  const eff = languages?.length ? languages : ['en'];
+  return `Report language: ${eff[0]}\nReader's languages: ${eff.join(', ')}\n`;
+};
+
+/**
+ * One real research run, every call in this job. The plan, gap and search calls see only the request and newly fetched
+ * public pages, never memex's own text (H39, D51); the writer sees all. Each optional call is made only while what is
+ * left covers it and the writer's reserve; the writer is bounded by its input cap and max_tokens.
+ */
+export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () => number = Date.now) {
+  const t0 = now();
+  const usage: UsageOut[] = [];
+  const notes: string[] = [];
+  const failed: { url: string; reason: string }[] = [];
+  const pages: FetchedPage[] = [];
+  const c = p.cfg;
+  let spent = 0;
+  let searchCost = c.searchUsd;
+  const fits = (next: number) => spent + next + c.writeReserveUsd <= p.budgetUsd + 1e-9;
+  const late = () => now() - t0 > p.timeBudgetMs;
+  const call = async (purpose: string, model: string, instr: Instr, text: string, maxTokens?: number) => {
+    const r = await d.chat(model, instr.text, text, undefined, maxTokens);
+    spent += r.cost;
+    usage.push({ purpose, model: r.model, cost: r.cost, inputChars: text.length, cut: false, messageId: r.messageId, instruction: `${instr.name}@${instr.version}` });
+    return r;
+  };
+  try {
+    const qTerms = terms(`${p.subject} ${p.body}`.replace(/https?:\/\/\S+/g, ' '));
+    type Ref = { url: string; title: string; text: string; memex?: true; picked_from?: string; read_at?: string | null; item_id?: number };
+    const refs: Ref[] = [];
+    const seen = new Set<string>();
+    const fetchRef = async (url: string, title: string, pickedFrom?: string): Promise<boolean> => {
+      const ok = addressAllowed(url);
+      if (!ok.ok) { notes.push(`not fetched (${ok.reason}): ${url}`); return false; }
+      try {
+        const r = await d.fetch(ok.url, { format: 'markdown' });
+        usage.push({ purpose: 'fetch', model: 'fetch', cost: 0, messageId: r.messageId });
+        const pg = r.page;
+        if (pg.status < 200 || pg.status >= 300 || !pg.text) { failed.push({ url, reason: `HTTP ${pg.status}` }); return false; }
+        const clean = stripChrome(pg.text);
+        if (thinPage(clean)) { failed.push({ url, reason: 'no readable content (a loader or sign-in page)' }); return false; }
+        const final = canonicalUrl(pg.final_url || url) ?? (pg.final_url || url);
+        seen.add(final);
+        pages.push({ ...pg, title: pg.title || title, text: pg.text.slice(0, PAGE_RETURN_CHARS) });
+        refs.push({ url: final, title: pg.title || title, text: clean, read_at: pg.fetched_at, ...(pickedFrom ? { picked_from: pickedFrom } : {}) });
+        return true;
+      } catch (e) { failed.push({ url, reason: String((e as Error).message ?? e).slice(0, 120) || 'fetch error' }); return false; }
+    };
+
+    // the request's own pages first: memex's copies (writer only), then the named public pages
+    for (const h of p.have) { seen.add(h.url); if (!thinPage(h.text)) refs.push({ url: h.url, title: h.title, text: stripChrome(h.text), memex: true, item_id: h.item_id }); }
+    for (const url of p.links) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+      if (refs.length >= c.refs) { notes.push(`reference cap ${c.refs} reached`); break; }
+      await fetchRef(url, '');
+    }
+    let mode = p.mode;
+    if (mode === 'link' && !refs.length && p.links.length) { mode = 'topic'; notes.push('the named pages could not be read; researched the subject instead'); }
+    // the named pages' own links (D51): the plan model picks among exact markdown links of the fetched PUBLIC pages only
+    let pickUsed = false;
+    if (pages.length && refs.length < c.refs && p.instructions.pick && fits(0.01)) {
+      const candSource = new Map<string, string>();
+      for (const pg of pages) {
+        const src = canonicalUrl(pg.final_url || pg.url) ?? (pg.final_url || pg.url);
+        for (const u of extractMarkdownLinks(pg)) { if (!seen.has(u) && !candSource.has(u) && candSource.size < 50) candSource.set(u, src); }
+      }
+      if (candSource.size) {
+        const room = Math.min(3, c.refs - refs.length);
+        const per = Math.floor(6000 / pages.length);
+        const material = pages.map((pg, i) => `[${i + 1}] ${pg.title || pg.url}\n${pg.final_url || pg.url}\n<page>\n${stripChrome(pg.text).slice(0, per)}\n</page>`).join('\n\n');
+        const r = await call('research-pick', c.planModel, p.instructions.pick,
+          `Request: ${p.subject}${p.body ? `\n\n${p.body}` : ''}\n\nMaximum links to pick: ${room}\n\nCandidate links:\n${[...candSource.keys()].map((u, i) => `${i + 1}. ${u}`).join('\n')}\n\nFetched pages:\n\n${material}`, 600);
+        pickUsed = true;
+        let n = 0;
+        for (const u of parsePickedUrls(r.text)) {
+          const from = candSource.get(u);
+          if (!from || seen.has(u)) continue;
+          if (n >= room || refs.length >= c.refs) { notes.push(`reference cap ${c.refs} reached`); break; }
+          seen.add(u);
+          if (await fetchRef(u, '', from)) n++;
+        }
+      }
+    }
+    const publicRefs = () => refs.filter(r => !r.memex);
+    const excerpt = (rs: Ref[], n: number) => rs.map((r, i) => `[${i + 1}] ${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, n)}\n</page>`).join('\n\n');
+    const request = `Request: ${p.subject}${p.body ? `\n\n${p.body}` : ''}`;
+
+    // 1. the plan (public material only)
+    let plan = checkPlan('', p.subject, c.queries);
+    if (fits(0.01)) {
+      const r = await call('research-plan', c.planModel, p.instructions.plan, `${request}${publicRefs().length ? `\n\nPages the request names:\n\n${excerpt(publicRefs(), 1500)}` : ''}`, 1200);
+      plan = checkPlan(r.text, p.subject, c.queries);
+      if (plan.fallback) notes.push('the plan was not usable; searched the request itself');
+    }
+    const searchNotes: { text: string; citations: { url: string; title: string }[] }[] = [];
+
+    // 2. rounds: searches, sources chosen by code, pages read; between rounds the gap check
+    let queries = plan.queries;
+    const asked = new Set<string>();
+    for (let round = 1; round <= c.rounds && queries.length; round++) {
+      if (refs.length >= c.refs) { if (!notes.some(n => n.startsWith('reference cap'))) notes.push(`reference cap ${c.refs} reached`); break; }
+      const cands: Candidate[] = [];
+      for (const q of queries) {
+        if (asked.has(q.toLowerCase())) continue;
+        if (!fits(searchCost)) { notes.push(`round ${round}: a search was left out to stay within ${c.ceilingUsd} USD`); break; }
+        if (late()) { notes.push(`round ${round}: stopped for time`); break; }
+        asked.add(q.toLowerCase());
+        const r = await call('research', c.searchModel, p.instructions.search, `Search: ${q}\nFor the request: ${p.subject}`, 800);
+        searchCost = Math.max(searchCost, r.cost);
+        searchNotes.push({ text: r.text, citations: r.citations });
+        for (const ct of r.citations.slice(0, 20)) cands.push({ url: ct.url, title: ct.title, order: cands.length });
+      }
+      const room = c.refs - refs.length;
+      const chosen = pickSources(cands, seen, qTerms, room);
+      for (const s of chosen) {
+        if (late()) break;
+        await fetchRef(s.url, s.title);
+      }
+      if (refs.length >= c.refs && pickSources(cands, seen, qTerms, 1).length && !notes.some(n => n.startsWith('reference cap'))) notes.push(`reference cap ${c.refs} reached`);
+      if (round >= c.rounds || refs.length >= c.refs || late()) break;
+      if (!fits(0.01 + searchCost)) { notes.push(`no gap check: the rest of ${c.ceilingUsd} USD is kept for the report`); break; }   // a gap check is worth it only when a search can follow
+      const g = await call('research-gap', c.planModel, p.instructions.gap,
+        `${request}\n\nSub-questions:\n${plan.questions.map(x => `- ${x}`).join('\n') || '- (none)'}\nNeeds:\n${plan.needs.map(x => `- ${x}`).join('\n') || '- (none)'}\nSearches made:\n${[...asked].map(x => `- ${x}`).join('\n')}\n\nReferences read:\n\n${excerpt(publicRefs(), 1500)}`, 600);
+      queries = checkGap(g.text, 3).queries;
+    }
+
+    // 3. the writer: every reference (web, memex's own pages, memex items about the question), each cut evenly
+    for (const k of p.known) if (k.text.trim()) refs.push({ url: `memex:item/${k.id}`, title: k.title, text: k.text, memex: true, item_id: k.id });
+    const instrIds = { plan: iid(p.instructions.plan), search: iid(p.instructions.search), gap: iid(p.instructions.gap), write: iid(p.instructions.write), ...(pickUsed && p.instructions.pick ? { pick: iid(p.instructions.pick) } : {}) };
+    if (!refs.length) {
+      const first = searchNotes.find(s => s.text.trim());
+      if (!first) return { result: { mode, depth: p.depth, report: '', citations: [], pages: [], notes: [...notes, 'nothing was found'], failed, capped: false, spent_usd: spent }, usage };
+      return { result: { mode, depth: p.depth, instructions: instrIds, report: first.text, citations: first.citations.map(c => ({ ...c, read_at: null, passages: [], item_id: null })), pages: [], notes: [...notes, 'no page could be read; the report is the search answer'], failed, capped: false, spent_usd: spent }, usage };
+    }
+    const per = Math.max(800, Math.min(c.refChars, Math.floor((c.refChars * c.refs) / refs.length)));
+    const material = refs.map((r, i) => `[${i + 1}] ${r.memex ? '(memex) ' : ''}${r.title || r.url}\n${r.url}\n<page>\n${r.text.slice(0, per)}\n</page>`).join('\n\n');
+    const planText = plan.fallback ? '' : `\n\nPlan:\nSub-questions:\n${plan.questions.map(x => `- ${x}`).join('\n')}\nOutline:\n${plan.outline.map(x => `- ${x}`).join('\n')}`;
+    const w = await call('research-write', c.writeModel, p.instructions.write, `${langLines(p.languages)}${request}${planText}\n\nReferences:\n\n${material}`, c.writeTokens);
+    if (w.finish === 'length') notes.push('the report reached its length limit');
+    if (spent > p.budgetUsd) notes.push(`spent ${spent.toFixed(4)} USD, over the run's ${p.budgetUsd.toFixed(4)} USD`);
+    // memex items the report does not cite are dropped, and the numbers follow (web references read stay listed)
+    const kept = renumber(w.text, refs, r => Boolean(r.memex) && r.url.startsWith('memex:item/'));
+    const capped = notes.some(n => n.includes('cap') || n.includes('left out') || n.includes('stopped for time'));
+    return {
+      result: {
+        // a reference is its URL, title, read time and the passages the report rests on: no page is sent back or kept
+        mode, depth: p.depth, report: kept.report, citations: kept.refs.map((r, i) => ({ url: r.url, title: r.title, read_at: r.read_at ?? null,
+          passages: passagesFor(kept.report, i + 1, r.text), item_id: r.item_id ?? null, ...(r.picked_from ? { picked_from: r.picked_from } : {}) })), pages: [], notes, failed, capped,
+        spent_usd: Number(spent.toFixed(6)), plan: plan.fallback ? null : { questions: plan.questions, outline: plan.outline },
+        instructions: instrIds,
+      },
+      usage,
+    };
+  } catch (e) {
+    // the calls made before a failure cost money: the error carries them, so the core records them
+    throw Object.assign(e as Error, { usage });
+  }
 }

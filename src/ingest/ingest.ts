@@ -12,9 +12,12 @@ export interface IngestResult {
   status: IngestStatus;
   id: number | null;
   held?: boolean;
-  research?: 'queued' | 'suggested' | 'not-allowed' | null;
+  research?: 'queued' | 'waiting' | 'suggested' | 'not-allowed' | null;
   reason?: string;
 }
+
+import { hasDeepMarker } from '../research/marker.js';
+import { DEFAULT_DEPTHS } from '../research/rules.js';
 
 export interface IngestOptions {
   maxOriginalBytes: number;
@@ -28,6 +31,8 @@ export interface IngestOptions {
    * and paid work runs again only because the text changed.
    */
   rederive?: boolean;
+  /** M42: no paid jobs at all (a research run's reference: no enrich outside the run's ceiling) */
+  noPaid?: boolean;
 }
 
 /** Job names written at ingest (H43): free work always, paid work behind the route. */
@@ -77,7 +82,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
 
   // 5b. a known key is an update or nothing, never a second item
   const known = await store.items.findByKey(c.source, c.sourceKey);
-  const paidAllowed = trust === 'trusted' && externalModels;
+  const paidAllowed = trust === 'trusted' && externalModels && !o.noPaid;
   const hold = o.holdPaid ?? null;
   const enrichJobs = paidAllowed ? [{ step: STEP.enrich, priority: src.priority ?? 0, heldBy: hold }] : [];
   if (known !== null) {
@@ -100,6 +105,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   let route: string | null = null;
   let research: IngestResult['research'] = null;
   let researchReason: string | undefined;
+  let deepEstimate: number | null = null;
   if (c.route) {
     route = c.route;                           // decided by the connector, no model
   } else if (researchMade) {
@@ -117,6 +123,12 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     else if (!externalModels) { research = 'not-allowed'; researchReason = 'external models are off for this source'; }
     else if (held) { research = 'suggested'; researchReason = 'held back by the secret scan'; }
     else if (!right) { research = 'suggested'; researchReason = 'the caller may not start research'; }
+    else if (hasDeepMarker(c.title, c.text)) {
+      // M42: a deep run asks first: its job waits behind an estimate of its ceiling until "confirm estimate N yes"
+      deepEstimate = await store.sources.openEstimate(c.source, `deep research: ${c.sourceKey}`.slice(0, 300));
+      research = 'waiting'; researchReason = `deep research costs up to ${DEFAULT_DEPTHS.deep.ceilingUsd.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
+      jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
+    }
     else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
   }
 
@@ -129,11 +141,12 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
       ...(c.extra ?? {}),
       ...(inheritedCat ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: inheritedCat } } : {}),
       ingest: { external_models: externalModels, truncated, scan_hits: scan.hits.map(h => h.kind), by: o.by?.name ?? null },
-      ...(research ? { research: { state: research, reason: researchReason ?? null } } : {}),
+      ...(research ? { research: { state: research, reason: researchReason ?? null, ...(deepEstimate ? { depth: 'deep', estimate: deepEstimate } : {}) } } : {}),
     },
     original: { bytes: original, truncated, meta: c.originalMeta },
   }, jobs);
   if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
+  if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, DEFAULT_DEPTHS.deep.ceilingUsd);
   return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}) };
 }
 

@@ -1,7 +1,17 @@
 // AI Research Assistant: the research marker, found without a model (H25). Only the start of the
 // subject or of the first line counts; quoted, forwarded or fetched text that merely says
 // "research" never does.
-const MARKER = /^\s*(?:research|ресерч|ресёрч|исследуй|исследовать|#research)\s*[:\-—]\s*/i;
+// M42: "research deep:" and "deep research:" ask for a deep run (the colon is required: "research deep learning" is a topic)
+const MARKER = /^\s*(?:(?:research|ресерч|ресёрч|исследуй|исследовать|#research)(?:\s+(?:deep|глубоко))?|deep\s+research|глубокий\s+ресерч)\s*[:\-—]\s*/i;
+const DEEP = /^\s*(?:(?:research|ресерч|ресёрч|исследуй|исследовать|#research)\s+(?:deep|глубоко)|deep\s+research|глубокий\s+ресерч)\s*[:\-—]\s*/i;
+
+/** A research request that asks for a deep run (M42, D64): the same places as the marker. */
+export function hasDeepMarker(title: string, body = ''): boolean {
+  if (DEEP.test(title)) return true;
+  const first = body.split('\n').find(l => l.trim()) ?? '';
+  return hasResearchMarker(title, body) && !/^\s*>/.test(first) && DEEP.test(first);
+}
+export const stripDeep = (s: string) => s.replace(DEEP, '').trim();
 
 export function hasResearchMarker(title: string, body = ''): boolean {
   if (MARKER.test(title)) return true;

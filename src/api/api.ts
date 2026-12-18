@@ -21,7 +21,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
-import { requestResearch } from '../research/steps.js';
+import { requestResearch, holdDeepResearch } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
@@ -41,6 +41,8 @@ export interface ApiDeps {
   connectors: Connectors;
   budget: Budget;
   maxOriginalBytes: number;
+  /** M42: what a deep research run may spend (its estimate); the default depth's when absent */
+  deepCeilingUsd?: number;
   /** Query vector for search, made through the enrich executor; null = keyword only. */
   embedQuery?: EmbedQuery | null;
   /** Dry-run summary preview for M32, made through the enrich executor without storing. */
@@ -255,17 +257,17 @@ export class Api {
         const category = await this.validCategory(str(a, 'category', false));
         const body = JSON.stringify({
           text, title: str(a, 'title', false), note: str(a, 'note', false),
-          research: bool(a, 'research') ?? false, surface,
+          research: bool(a, 'research') ?? false, deep: bool(a, 'deep') ?? false, surface,
           addId: str(a, 'add_id', false) ?? randomBytes(6).toString('hex'), by: p.name,
         });
         const r = await this.deliver('note', body, p);
         if (category && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, category, p.name);   // new, or one the caller sees
         return this.delivered(r);
       }
-      case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false));
+      case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
       case 'research': {
-        if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false));
-        return this.researchItem(p, await this.item(p, a), str(a, 'how', false));
+        if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
+        return this.researchItem(p, await this.item(p, a), str(a, 'how', false), bool(a, 'deep') ?? false);
       }
       case 'held': return (await store.items.heldItems(p, num(a, 'limit', false) ?? 50)).map(it => ({ ...brief(it), scan_hits: (it.extra as any)?.ingest?.scan_hits ?? [] }));
       case 'suggestions': return (await store.items.suggestions(p, num(a, 'limit', false) ?? 50)).map(brief);
@@ -787,21 +789,33 @@ export class Api {
 
   /** A link, optionally to research. Without the research right it becomes a suggestion (H25). */
   /** Research on a stored item: queued with the right, a suggestion without it (H25). */
-  private async researchItem(p: Principal, it: { id: number; held: boolean; extra: Record<string, unknown> }, how?: string) {
+  private async researchItem(p: Principal, it: { id: number; held: boolean; extra: Record<string, unknown>; source: string }, how?: string, deep = false) {
     const ex = it.extra as any;
     if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
     if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
     const state = ex?.research?.state;
     if (state === 'queued' || state === 'running') return { research: state, id: it.id };
+    // M42: a deep run waiting for its confirm stays as it is while its estimate waits (a decline lets it be asked again)
+    if (state === 'waiting' && ex?.research?.estimate && (await this.d.store.sources.estimates('waiting')).some(e => e.id === Number(ex.research.estimate))) {
+      return this.waiting(it.id, Number(ex.research.estimate));
+    }
     if (!p.mayResearch) {
       // a finished run stays as it is; only the owner may start it again
       if (state === 'done' || state === 'capped') return { research: state, id: it.id };
       await this.d.store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
       return { research: 'suggested', id: it.id };
     }
+    if (deep) return this.waiting(it.id, await holdDeepResearch(this.d.store, it, how ?? 'topic', p.name, this.d.deepCeilingUsd));
     await requestResearch({ store: this.d.store }, it.id, how ?? 'topic', p.name);
     this.d.wake?.();
     return { research: 'queued', id: it.id };
+  }
+
+  /** M42: a deep run asks first: its estimate and the words that confirm it. */
+  private async waiting(id: number, estimate: number) {
+    const e = (await this.d.store.sources.estimates('waiting')).find(x => x.id === estimate);
+    const cost = e?.cost_usd ?? this.d.deepCeilingUsd ?? 1;
+    return { research: 'waiting', id, estimate, cost_usd: cost, cost_label: `up to ${cost.toFixed(2)} USD`, confirm: `confirm estimate ${estimate} yes` };
   }
 
   private async validCategory(cat: string | undefined): Promise<string | undefined> {
@@ -817,19 +831,19 @@ export class Api {
   }
 
   /** A link, optionally to research. New: research follows the fetch. Already stored: research it now. */
-  private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string) {
+  private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string, deep = false) {
     const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
-    const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, note, surface, by: p.name }), p);
+    const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, deep: allowed && deep, note, surface, by: p.name }), p);
     if (cat && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);   // new, or one the caller sees
     if (!research || !r.id || r.status === 'refused') return this.delivered(r);
-    if (r.status === 'stored' && allowed) return this.delivered({ ...r, research: 'after-fetch' });
+    if (r.status === 'stored' && allowed) return this.delivered({ ...r, research: deep ? 'after-fetch-waiting' : 'after-fetch' });
     // research on a link already there: by its visibility (a capture token asks for research on a public link,
     // as desktop capture --research does), recorded whether or not the caller is told its id
     const it = r.status === 'stored' ? await this.d.store.items.internal(r.id) : await this.d.store.items.get(p, r.id);
     if (!it) return this.delivered(r);
-    const out = await this.researchItem(p, it);
-    return this.delivered({ ...r, research: out.research });
+    const out = await this.researchItem(p, it, undefined, deep);
+    return this.delivered({ ...r, ...out, research: out.research, id: r.id });
   }
 
   private async deliver(source: string, body: string, p: Principal) {

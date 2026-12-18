@@ -63,7 +63,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo']);
+const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -151,6 +151,7 @@ export function cliRequest(argv: string[]): CliRequest {
   }
   if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
   if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
+  if (flags.deep === true && (cmd.op === 'research' || (cmd.op === 'add' && a.research === true) || (cmd.op === 'link' && a.research === true))) a.deep = true;
   if (cmd.op === 'rewrite') {
     if (flags.go && flags.undo) throw new Error('rewrite: --go or --undo, not both');
     if (flags.go) a.action = 'go';
@@ -401,6 +402,8 @@ export function format(op: string, data: any): string {
         : String(data.status);
     return `${head}${data.research ? ` · research ${data.research}` : ''}${data.held ? ' · held back by the secret scan' : ''}${data.reason ? ` (${data.reason})` : ''}`;
   }
+  // M42: a deep run asks first
+  if (op === 'research' && data?.research === 'waiting' && data.confirm) return `deep research of item ${data.id} waits: ${data.cost_label}; to start it: ${data.confirm}`;
   if (op === 'token' && data.token) return `token for ${data.id}: ${data.token}\n(shown once; memex keeps only its hash)`;
   return JSON.stringify(data, null, 2);
 }

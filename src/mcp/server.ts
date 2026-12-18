@@ -12,11 +12,11 @@ const VERSION = '0.2.0';
 export const TOOLS = [
   {
     name: 'mmx_add', description: 'Keep a note or a web page in memex. Give text, or a url. research=true asks for research (it becomes a suggestion for the owner unless this client may start research).',
-    inputSchema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, note: { type: 'string', description: 'with url: why it matters' }, research: { type: 'boolean' } } },
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, url: { type: 'string' }, note: { type: 'string', description: 'with url: why it matters' }, research: { type: 'boolean' }, deep: { type: 'boolean', description: 'with research: a deep run; asks first with its estimate' } } },
   },
   {
     name: 'mmx_research', description: 'Ask for research on a stored item (id), a web page (url) or a topic. Paid, within the owner\'s daily limit; without the research right it becomes a suggestion.',
-    inputSchema: { type: 'object', properties: { id: { type: 'number' }, url: { type: 'string' }, topic: { type: 'string' } } },
+    inputSchema: { type: 'object', properties: { id: { type: 'number' }, url: { type: 'string' }, topic: { type: 'string' }, deep: { type: 'boolean', description: 'a deep run (more sources, stronger models): it waits for "confirm estimate N yes"' } } },
   },
   {
     name: 'mmx_search', description: 'Search what this client may see in memex. Returns ids, titles, sources and snippets.',
@@ -99,8 +99,8 @@ export class McpServer {
     if (CANONICAL_NAMES.has(name) && !this.offered.includes(name)) throw new Error(`tool ${rawName} is not offered here`);
     switch (name) {
       case 'mmx_add':
-        if (a.url) { op = 'link'; args = { url: String(a.url), research: Boolean(a.research), ...(a.note ? { note: String(a.note) } : {}) }; }
-        else if (a.text) { op = 'add'; args = { text: String(a.text), research: Boolean(a.research) }; }
+        if (a.url) { op = 'link'; args = { url: String(a.url), research: Boolean(a.research), ...(a.note ? { note: String(a.note) } : {}), ...(a.research && a.deep ? { deep: true } : {}) }; }
+        else if (a.text) { op = 'add'; args = { text: String(a.text), research: Boolean(a.research), ...(a.research && a.deep ? { deep: true } : {}) }; }
         else throw new Error('give text or url');
         break;
       case 'mmx_research':
@@ -108,6 +108,7 @@ export class McpServer {
         else if (a.url) { op = 'research'; args = { url: String(a.url) }; }
         else if (a.topic) { op = 'add'; args = { text: String(a.topic), research: true }; }
         else throw new Error('give id, url or topic');
+        if (a.deep === true) args.deep = true;
         break;
       case 'mmx_search':
         op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), ...(a.all ? { all: true } : {}), limit: Math.min(Number(a.limit ?? 10), 50), with_reason: true };

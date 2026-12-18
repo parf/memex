@@ -2,6 +2,8 @@
 // Names come from the bus (AGENT_BUS_NAME), never from the repository.
 import { parseName, realmOf } from '../bus/names.js';
 
+import { DEFAULT_DEPTHS, type DepthSettings } from '../research/rules.js';
+
 export type InstanceRole = 'core' | 'triage' | 'enrich' | 'research' | 'web';
 
 export interface Settings {
@@ -58,6 +60,10 @@ export interface Settings {
   ideaOwnNotes: string[];  // places of the owner's own notes: "source" or "source:folder/" (empty here; set live)
   ideaExclude: string[];   // places that take no part (empty here; set live)
   ideaJoinTimeoutMs: number;
+  // M42: real research, standard by default, deep on request (D64): models, caps and ceilings per depth
+  researchStandard: DepthSettings;
+  researchDeep: DepthSettings;
+  researchMemexMinCoverage: number;  // a keyword-found memex item is a source only when it has this share of the question's words
 }
 
 const ROLES: Record<string, InstanceRole> = {
@@ -150,5 +156,21 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     ideaOwnNotes: list('idea_own_notes'),
     ideaExclude: list('idea_exclude'),
     ideaJoinTimeoutMs: Math.max(30, num('idea_join_timeout_sec', 600)) * 1000,
+    researchStandard: depth('standard', { ...DEFAULT_DEPTHS.standard, searchModel: str('research_model', DEFAULT_DEPTHS.standard.searchModel) }),
+    researchDeep: depth('deep', DEFAULT_DEPTHS.deep),
+    researchMemexMinCoverage: Math.min(1, Math.max(0, num('research_memex_min_coverage', 0.6))),
   };
+  /** research_<depth>_<key> overrides one setting of a depth (models by name, numbers within sane bounds). */
+  function depth(d: 'standard' | 'deep', base: DepthSettings): DepthSettings {
+    const k = (x: string) => `research_${d}_${x}`;
+    const int = (x: string, v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.trunc(num(k(x), v))));
+    const usd = (x: string, v: number, hi: number) => Math.min(hi, Math.max(0, num(k(x), v)));
+    return {
+      planModel: str(k('plan_model'), base.planModel), searchModel: str(k('search_model'), base.searchModel), writeModel: str(k('write_model'), base.writeModel),
+      refs: int('refs', base.refs, 1, 30), rounds: int('rounds', base.rounds, 1, 4), queries: int('queries', base.queries, 1, 10),
+      ceilingUsd: usd('ceiling_usd', base.ceilingUsd, 5), refChars: int('ref_chars', base.refChars, 500, 20000),
+      writeTokens: int('write_tokens', base.writeTokens, 500, 32000), writeReserveUsd: usd('write_reserve_usd', base.writeReserveUsd, 5),
+      searchUsd: usd('search_usd', base.searchUsd, 1),
+    };
+  }
 }
