@@ -277,7 +277,8 @@ export class Api {
       case 'search': {
         const order = str(a, 'order', false);
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
-        const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant' };
+        const includeAll = bool(a, 'all') ?? false;
+        const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant', ...(includeAll ? { includeAll: true } : {}) };
         if (bool(a, 'with_reason')) { const r = await searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p)); return { ...r, hits: await this.withIdeas(p, r.hits) }; }
         return this.withIdeas(p, await search(store, p, str(a, 'q')!, opts, this.embedFor(p)));
       }

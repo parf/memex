@@ -188,6 +188,16 @@ const MEMEX_CSS = `.page-body,
   color: var(--tblr-secondary);
   white-space: nowrap;
 }
+.mmx-search-hidden a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mmx-search-hidden a:hover {
+  color: var(--tblr-body-color);
+}
+.mmx-hit-mark {
+  line-height: 1;
+}
 .mmx-panel {
   width: 260px;
   flex: 0 0 260px;

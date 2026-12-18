@@ -167,7 +167,7 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     ran++;
     let vector = false;
     const wrapped: EmbedQuery | null = embed ? async (q, who) => { const v = await embed(q, who); if (v) { vector = true; model = v.model; } return v; } : null;
-    const hits = await search(store, p, g.q, { limit: 10 }, wrapped);
+    const hits = await search(store, p, g.q, { limit: 10, ignoreVotes: true }, wrapped);
     if (!vector) wordsOnly.push(i + 1);
     const keys: string[] = [];
     for (const h of hits) keys.push((await store.items.internal(h.id))!.source_key);

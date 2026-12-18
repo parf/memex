@@ -24,6 +24,7 @@ import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
+import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
@@ -787,6 +788,7 @@ export class WebUi {
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
       const showArchived = isAdmin && url.searchParams.get('archived') === 'true';
+      const showAll = Boolean(q && url.searchParams.get('all') === 'true');
       const orderParam = url.searchParams.get('order') ?? '';
       const order = q
         ? (orderParam === 'newest' || orderParam === 'important' ? orderParam : 'relevant')
@@ -817,8 +819,12 @@ export class WebUi {
       if (activeTags.length) filterArgs.tag = activeTags;
       if (showArchived) filterArgs.archived = true;
       const args: Record<string, unknown> = { ...filterArgs, limit: pageSize + 1, offset: (pageNum - 1) * pageSize, order };
-      if (q) args.q = q;
-      const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}) };
+      if (q) {
+        args.q = q;
+        args.with_reason = true;
+        if (showAll) args.all = true;
+      }
+      const facetArgs: Record<string, unknown> = { ...filterArgs, ...(q ? { q } : {}), ...(showAll && isAdmin ? { archived: true } : {}) };
       const { since: _s, ...ideaBaseFilters } = facetArgs;
       const [r, fac, srcsRes, stRes, ideasTopRes, ideasNewRes] = await Promise.all([
         call(q ? 'search' : 'feed', args),
@@ -844,7 +850,12 @@ export class WebUi {
         ? (stRes.data as any).recat_per_item_usd as number
         : undefined;
       if (!r.ok) return err(r);
-      const rows = r.data as any[];
+      const rows = Array.isArray(r.data) ? (r.data as any[]) : (Array.isArray((r.data as any)?.hits) ? ((r.data as any).hits as any[]) : []);
+      const searchHidden: HiddenCounts | null = q && !Array.isArray(r.data) && (r.data as any)?.hidden ? ((r.data as any).hidden as HiddenCounts) : null;
+      const hiddenLine = formatHiddenLine(searchHidden);
+      const hiddenRow = q && hiddenLine
+        ? `<div class="mmx-search-hidden text-secondary small mt-2" data-mmx-search-hidden><a href="${esc(toggleHref(url, '/', 'all', 'true'))}" class="link-secondary">${esc(hiddenLine)}</a></div>`
+        : '';
       const hasNext = rows.length > pageSize;
       const items = hasNext ? rows.slice(0, pageSize) : rows;
       const facets: Facets = fac.ok
@@ -863,7 +874,8 @@ export class WebUi {
           }
         }
       }
-      const total = typeof facets.total === 'number' ? facets.total : null;
+      const rawTotal = typeof facets.total === 'number' ? facets.total : null;
+      const total = rawTotal !== null && q && !showAll && searchHidden ? Math.max(items.length, rawTotal - searchHidden.downvoted) : rawTotal;
       const panelCollapsed = cookie(req, 'mx_panel') === '0';
       const closedSections = new Set(decodeURIComponent(cookie(req, 'mx_panel_sec') ?? '').split(',').filter(Boolean));
       const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
@@ -889,6 +901,7 @@ export class WebUi {
         filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea) +
         pagerWrap(topPager, 'top') +
         hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
+        hiddenRow +
         pagerWrap(bottomPager, 'bottom') +
         `</div></div>`;
       return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed, setCookie: setCookies.length ? setCookies : undefined });
@@ -1881,6 +1894,8 @@ function hits(
     const starred = Boolean(h.starred);
     const archived = Boolean(h.archived);
     const demoted = Boolean(h.demoted);
+    const mine = h.vote ?? h.votes?.mine ?? null;
+    const isDownvoted = mine === 'down';
     const isReport = h.kind === 'report';
     const citeCount = typeof h.citations_count === 'number' ? h.citations_count : null;
     const starBtn = form && opts.isAdmin
@@ -1931,6 +1946,7 @@ function hits(
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
             ${sourcesBadge}
             ${researchBadge}
+            ${isDownvoted ? '<span class="badge bg-warning-lt" data-mmx-downvoted-badge>Downvoted</span>' : ''}
             ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
             ${catsHtml}
             ${ideaChips(h.ideas, { max: 3, itemHref: `/item/${h.id}` })}
@@ -1988,6 +2004,9 @@ function hits(
         metaParts.push(`<span>${citeCount} source${citeCount === 1 ? '' : 's'}</span>`);
       }
       if (researchBadge) metaParts.push(researchBadge);
+      if (opts.q && starred) metaParts.push(`<span class="mmx-hit-mark text-warning" title="Starred" aria-label="Starred">${icon('star', true)}</span>`);
+      if (opts.q && mine === 'up') metaParts.push(`<span class="mmx-hit-mark text-success" title="Upvoted" aria-label="Upvoted">${icon('thumb-up', true)}</span>`);
+      if (mine === 'down') metaParts.push('<span class="badge bg-warning-lt" data-mmx-downvoted-badge>Downvoted</span>');
       if (archived) metaParts.push('<span class="badge bg-secondary text-secondary-fg">Archived</span>');
       if (form && opts.isAdmin) {
         metaParts.push(`<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mmx-list-act${starred ? ' text-warning' : ''}" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${starred ? 'unstar' : 'star'}</button></form>`);
