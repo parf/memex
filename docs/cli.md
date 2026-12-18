@@ -26,6 +26,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx original <id>` — print the stored original text/payload.
 - `mmx related <id>` — items linked in either direction.
 - `mmx similar <id>` — semantically similar items.
+- `mmx chat <id> [question]` — ask the model about one item (the answer uses its text); `--action summarize|related|tasks|reply|wiki` runs a one-click action; bare `mmx chat <id>` prints your thread. See [Work with document](items.md#work-with-document).
 - `mmx runs <id>` — research runs for an item.
 - `mmx trace <id>` — job and usage history for an item.
 
