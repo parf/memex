@@ -31,6 +31,7 @@ import type { InMessage } from './executor.js';
 import { adminPrincipal } from '../core/model.js';
 import { LocalNames } from './names.js';
 import { categorizeStep } from '../core/recategorize.js';
+import { rewriteStep } from '../core/rewrite.js';
 import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from '../core/idea-run.js';
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
@@ -99,6 +100,7 @@ export class Core {
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       categorizeStep({ executor: s.triage, model: s.triageModel, maxModelChars: s.maxModelChars, pack: s.recategorizePack }),
       ...ideaSteps({ executor: s.enrich, settings: runSettings(s) }),
+      rewriteStep({ executor: s.enrich, model: s.textModel }),   // M38
     ];
     const ideaDeps = () => ({ store, call: this.ideaCall, settings: runSettings(s), limitUsd: () => this.limitUsd, log });
     this.worker = new Worker(store, this.budget, transport, {
