@@ -212,6 +212,31 @@ test('trial token meta tag is included when webmcp is on', async () => {
   await core.close();
 });
 
+test('ask returns estimate with confirm token when items exist', async () => {
+  const { core, webmcpReq } = await setup();
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'ask-matcha', contentHash: 'ask-matcha-h',
+    title: 'Matcha brewing guide', body: 'The best way to brew matcha is to use a bamboo whisk called a chasen, whisking in a W motion until frothy.',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('matcha'), truncated: false },
+  });
+  const r = await (await webmcpReq({ op: 'ask', args: { question: 'matcha' } })).json();
+  expect(r.ok).toBe(true);
+  expect(r.state).toBe('estimate');
+  expect(typeof r.confirm).toBe('string');
+  expect(r.items_found).toBeGreaterThan(0);
+  expect(typeof r.budget_left_usd).toBe('number');
+  await core.close();
+});
+
+test('ask with empty question is rejected', async () => {
+  const { core, webmcpReq } = await setup();
+  const r = await (await webmcpReq({ op: 'ask', args: { question: '' } })).json();
+  expect(r.ok).toBe(false);
+  expect(r.error).toBe('bad-request');
+  await core.close();
+});
+
 test('CSP includes connect-src self', async () => {
   const { core, h, cookie } = await setup();
   const r = await h(new Request('http://localhost:7377/', { headers: { host: 'localhost:7377', cookie } }));

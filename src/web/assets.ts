@@ -1681,6 +1681,22 @@ const WEBMCP_JS = `(function () {
       }
     },
     {
+      name: 'ask',
+      naturalLanguageProperties: {
+        description: 'Ask a question answered from the user\\'s saved items. Returns items found and a confirm token first; call again with the token to get the answer. Paid.',
+        inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'The question to answer' }, confirm: { type: 'string', description: 'Confirm token from the estimate step' } }, required: ['question'] },
+        annotations: { consequentialHint: true, untrustedContentHint: true }
+      },
+      execute: function (input) {
+        if (input.confirm) return confirmOp(input.confirm).then(function (r) {
+          return r.ok ? r.data : err(r);
+        });
+        return api('ask', { question: input.question }).then(function (r) {
+          return r.ok ? r : err(r);
+        });
+      }
+    },
+    {
       name: 'research',
       naturalLanguageProperties: {
         description: 'Start research on an item. Returns a confirm token first; call again with the token to proceed. Paid.',

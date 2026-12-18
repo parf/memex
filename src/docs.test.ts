@@ -103,6 +103,7 @@ test('docs/README.md links exist, no internal M/D/H IDs in docs/*.md, and Help p
     'shortcuts.md',
     'tags.md',
     'themes.md',
+    'web.md',
   ]);
 
   for (const f of files) {

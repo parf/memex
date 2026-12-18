@@ -46,8 +46,8 @@ type Notice =
   | { kind: 'error-html'; html: string };
 
 const CSP = "default-src 'none'; connect-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
-const WEBMCP_OPS = new Set(['search', 'get', 'add', 'link', 'research', 'rewrite']);
-const WEBMCP_PAID = new Set(['research', 'rewrite']);
+const WEBMCP_OPS = new Set(['search', 'get', 'add', 'link', 'research', 'rewrite', 'ask']);
+const WEBMCP_PAID = new Set(['research', 'rewrite', 'ask']);
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 }
@@ -59,6 +59,7 @@ function webmcpArgs(op: string, raw: Record<string, unknown>): Record<string, un
     case 'link': return { url: String(raw.url ?? ''), research: false, deep: false, ...(raw.note ? { note: String(raw.note) } : {}) };
     case 'research': return { id: Number(raw.id), deep: !!raw.deep };
     case 'rewrite': return { id: Number(raw.id) };
+    case 'ask': return { question: String(raw.question ?? '') };
     default: return {};
   }
 }
@@ -79,6 +80,7 @@ function webmcpOutput(op: string, data: unknown): unknown {
     case 'add': case 'link': return webmcpPick(d, ['id', 'title', 'status']);
     case 'rewrite': return webmcpPick(d, ['id', 'rewrite_id', 'state', 'job']);
     case 'research': return webmcpPick(d, ['id', 'status', 'job']);
+    case 'ask': return webmcpPick(d, ['answer', 'sources', 'cost_usd']);
     default: return d;
   }
 }
@@ -1430,6 +1432,13 @@ export class WebUi {
         if (!d.eligible) return jsonResponse(200, { ok: true, state: 'ineligible', reason: d.reason, id: d.id });
         const tok = mintConfirmToken(sid, op, { id: args.id });
         return jsonResponse(200, { ok: true, state: 'estimate', confirm: tok, estimate_usd: d.cost_usd, id: d.id });
+      }
+      if (op === 'ask') {
+        const r = await call('ask', { question: args.question });
+        if (!r.ok) return jsonResponse(r.error === 'not-found' ? 404 : r.error === 'denied' ? 403 : 400, { ok: false, error: r.error, message: r.message });
+        const d = r.data as Record<string, unknown>;
+        const tok = mintConfirmToken(sid, op, { question: args.question, action: 'go', rid: d.rid, readable: d.readable });
+        return jsonResponse(200, { ok: true, state: 'estimate', confirm: tok, items_found: d.items_found, budget_left_usd: d.budget_left_usd });
       }
       const deep = !!args.deep;
       const tok = mintConfirmToken(sid, op, { id: args.id, deep });
