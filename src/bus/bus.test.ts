@@ -46,8 +46,7 @@ function fakeBus(o: { busy?: boolean; doors?: Doors } = {}) {
     },
     async call(to, body) {
       if (to === S.enrich) return { body: (await handleExecutorMessage('enrich', S.core, d, { from: S.core, body, message_id: 'q' }, S.embedModel))!, messageId: 'q' };
-      sent.push({ to, body, topic: 'memex-reply' });
-      return { body: JSON.stringify({ posted_id: `p${++n}` }), messageId: `r${n}` };
+      throw new Error(`no agent ${to}`);
     },
     async bigfileGet() { return new TextEncoder().encode('big'); },
   };
@@ -1164,7 +1163,7 @@ test('M45: star reply command marks item as starred', async () => {
   await Bun.sleep(20);
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(1);
-  expect(JSON.parse(replies[0].body).text).toContain('Starred:');
+  expect(JSON.parse(replies[0].body).text).toContain('Starred —');
   const us = await core.store.items.userState('owner', itemId);
   expect(us.starred).toBe(true);
   await core.close();

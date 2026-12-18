@@ -305,7 +305,19 @@ export class Core {
     }
     if (this.executors.has(m.from)) return null;      // executors answer on job topics, never command
     if (this.names.same(m.from, this.s.web)) return m.ask ? null : JSON.stringify(await this.relay(m.body));
-    if (m.topic === 'memex-reply') return null;
+    if (m.topic === 'memex-reply') {
+      try {
+        const d = JSON.parse(m.body);
+        const postedId = String(d.posted_id ?? d.message_id ?? d.ts ?? '');
+        const itemId = Number(d.item_id ?? 0);
+        const network = String(d.network ?? '');
+        const chat = String(d.chat ?? '');
+        if (postedId && network && chat) {
+          await this.store.chatPosts.record(network, chat, postedId, itemId || null, d.kind ?? 'reply');
+        }
+      } catch { /* receipt parse failed, mapping not recorded */ }
+      return null;
+    }
     if (this.isAskAgent(m.from) && !m.ask) return this.askReply(m);
     if (m.ask === 'help') return HELP;
     if (m.ask === 'status') return this.answer(await this.api.call(await this.access.ofBusSender(m.from), 'status', {}, 'bus'));
@@ -527,7 +539,7 @@ export class Core {
       const link = itemLink(this.s.webUrl, reportId);
       const cost = extra.research?.run ? await this.store.runs.cost(extra.research.run) : 0;
       await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, report: true } } });
-      await this.chatReply(src, chat, reportText(report.title, link, cost), { itemId, kind: 'research' });
+      await this.chatReply(src, chat, reportText(report.title, link, cost));
       return;
     }
 
@@ -548,36 +560,25 @@ export class Core {
         await this.chatReply(src, chatForKey as ChatExtra, notSavedCommandText(String(triageLabel), this.s.chatHelpUrl));
       } else {
         const link = itemLink(this.s.webUrl, itemId);
-        await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link), { itemId, kind: 'saved' });
+        await this.chatReply(src, chatForKey as ChatExtra, savedText(item.title, link));
       }
     }
   }
 
-  private async chatReply(src: string, chat: ChatExtra, text: string, track?: { itemId: number; kind: string }): Promise<void> {
+  private async chatReply(src: string, chat: ChatExtra, text: string): Promise<void> {
     const row = await this.store.sources.get(src);
     const agent = (row?.settings as any)?.agent as string | undefined;
     if (!agent) return;
     const body = replyBody(chat, text);
-    if (track) {
-      try {
-        const r = await this.bus.call(agent, body, 10000);
-        try {
-          const d = JSON.parse(r.body);
-          const pid = String(d.posted_id ?? d.ts ?? d.message_id ?? '');
-          if (pid) await this.store.chatPosts.record(chat.network, chat.id, pid, track.itemId, track.kind);
-        } catch { /* receipt parse failed */ }
-      } catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
-    } else {
-      try { await this.bus.send(agent, body, { topic: 'memex-reply' }); }
-      catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
-    }
+    try { await this.bus.send(agent, body, { topic: 'memex-reply' }); }
+    catch (e) { this.log(`reply to ${chat.network}:${chat.id}: ${(e as Error).message.slice(0, 120)}`); }
   }
 
   // ---- chat commands (M45, D67) ----
 
   private async chatAsk(src: string, chat: ChatExtra, question: string, p: Principal): Promise<void> {
-    const budget = await this.budget.state();
-    if (budget.left_usd <= 0) { await this.chatReply(src, chat, 'Daily budget used up.'); return; }
+    const rid = await this.budget.reserveCommand('chat-ask');
+    if (rid === false) { await this.chatReply(src, chat, 'Daily budget used up.'); return; }
     const hits = await searchItems(this.store, p, question, { limit: 10 }, this.embedQuery);
     const readable: { id: number; title: string; body: string }[] = [];
     for (const h of hits) {
@@ -589,21 +590,31 @@ export class Core {
       readable.push({ id: item.id, title: item.title, body: (item.body ?? '').slice(0, 2000) });
       if (readable.length >= 5) break;
     }
-    if (readable.length === 0) { await this.chatReply(src, chat, 'No items found that can answer this question.'); return; }
+    if (readable.length === 0) {
+      await this.budget.settleCommand(rid, []);
+      await this.chatReply(src, chat, 'No items found that can answer this question.');
+      return;
+    }
     const context = readable.map(r => `[${r.id}] ${r.title}\n${r.body}`).join('\n\n---\n\n');
-    const instruction = `Answer the question using ONLY the provided context. Be concise (1-3 sentences). If the context doesn't contain the answer, say so. Cite item numbers in brackets like [123].`;
+    const instruction = {
+      name: 'chat-ask', version: 1,
+      text: `Answer the question using ONLY the provided context. Be concise (1-3 sentences). If the context doesn't contain the answer, say so. Cite item numbers in brackets like [123].`,
+    };
     try {
       const r = await this.bus.call(this.s.enrich, JSON.stringify({
         idea_call: true, purpose: 'chat-ask', model: this.s.textModel,
         instruction, text: `Question: ${question}\n\nContext:\n${context}`, timeout_ms: 25000,
       }), 30000);
       const d = JSON.parse(r.body);
+      const usage = (d.usage ?? []).map((u: any) => ({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }));
+      await this.budget.settleCommand(rid, usage);
       let cost = 0;
-      for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
+      for (const u of usage) cost += Number(u.cost ?? 0);
       if (!d.ok) { await this.chatReply(src, chat, 'Could not answer: the model call failed.'); return; }
       const answer = String(d.text ?? '').trim();
       await this.chatReply(src, chat, askAnswerText(answer, readable.map(r => ({ id: r.id, title: r.title })), this.s.webUrl, cost));
     } catch (e) {
+      await this.budget.settleCommand(rid, []);
       await this.chatReply(src, chat, `Could not answer: ${(e as Error).message.slice(0, 100)}`);
     }
   }
@@ -650,7 +661,7 @@ export class Core {
     if (!authorAllowed) return false;
     // reply commands without a reply context → normal text
     if (REPLY_COMMANDS.has(cmd.kind) && !chat.thread) return false;
-    if (needsPrivateChat(cmd.kind)) {
+    if (needsAuth(cmd.kind) || needsPrivateChat(cmd.kind)) {
       if (!isOwnerChat) { await this.chatReply(src, chat, privateChatText()); return true; }
       const chatSourceGroups = await this.store.groups.groupsOfSource(src);
       const ownerOnly = row?.visibility === 'private' && chatSourceGroups.length === 0;
@@ -743,17 +754,19 @@ export class Core {
         }
         this.pendingActions.delete(chatKey);
         if (pending.kind === 'deep') {
-          await this.store.jobs.add(pending.itemId, 'research');
-          this.worker.wake();
-          reply = 'Deep research started.';
+          const r = await this.api.call(p, 'research', { id: pending.itemId, deep: true }, 'bus');
+          reply = r.ok ? 'Deep research started.' : `Error: ${r.message}`;
+        } else if (pending.kind === 'rewrite') {
+          const r = await this.api.call(p, 'rewrite', { id: pending.itemId, action: 'go' }, 'bus');
+          reply = r.ok ? 'Rewrite started.' : `Error: ${r.message}`;
         } else {
-          reply = `Confirmed: ${pending.kind}`;
+          reply = `Unknown pending action: ${pending.kind}`;
         }
         break;
       }
       case 'deep': case 'again': case 'archive': case 'undo': case 'star': case 'rewrite': {
         const post = await this.store.chatPosts.lookup(chat.network, chat.id, chat.thread!);
-        if (!post?.item_id) { reply = 'Could not find the item this replies to.'; break; }
+        if (!post?.item_id) return false;
         const chatKey = `${chat.network}:${chat.id}`;
         reply = await this.handleReplyCommand(cmd.kind, post.item_id, p, chatKey);
         break;
@@ -766,36 +779,39 @@ export class Core {
   }
 
   private async handleReplyCommand(kind: ChatCommandKind, itemId: number, p: Principal, chatKey: string): Promise<string> {
-    const item = await this.store.items.internal(itemId);
-    if (!item) return 'Item not found.';
     const link = itemLink(this.s.webUrl, itemId);
     switch (kind) {
       case 'star': {
-        await this.store.items.setUserState(p.user, itemId, { starred: true });
-        return `Starred: ${item.title} — ${link}`;
+        const r = await this.api.call(p, 'mark', { id: itemId, starred: true }, 'bus');
+        if (!r.ok) return `Error: ${r.message}`;
+        return `Starred — ${link}`;
       }
       case 'archive': {
-        await this.store.items.archive(itemId);
-        return `Archived: ${item.title}`;
+        const r = await this.api.call(p, 'archive', { id: itemId }, 'bus');
+        if (!r.ok) return `Error: ${r.message}`;
+        return `Archived — ${link}`;
       }
       case 'undo': {
-        await this.store.items.unarchive(itemId);
-        return `Restored: ${item.title} — ${link}`;
+        const r = await this.api.call(p, 'unarchive', { id: itemId }, 'bus');
+        if (!r.ok) return `Error: ${r.message}`;
+        return `Restored — ${link}`;
       }
       case 'deep': {
         this.pendingActions.set(chatKey, { kind: 'deep', itemId, expiresAt: Date.now() + 600_000 });
         const budget = await this.budget.state();
-        return `Deep research on "${item.title}" will use ~$${this.budget.estimate('research').toFixed(3)}. Budget left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
+        return `Deep research will use ~$${this.budget.estimate('research').toFixed(3)}. Budget left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
       }
       case 'again': {
-        await this.store.jobs.add(itemId, 'research');
-        this.worker.wake();
-        return `Research restarted: ${item.title}`;
+        const r = await this.api.call(p, 'research', { id: itemId }, 'bus');
+        if (!r.ok) return `Error: ${r.message}`;
+        return `Research restarted — ${link}`;
       }
       case 'rewrite': {
-        await this.store.jobs.add(itemId, 'rewrite');
-        this.worker.wake();
-        return `Rewrite queued: ${item.title}`;
+        const r = await this.api.call(p, 'rewrite', { id: itemId, action: 'estimate' }, 'bus');
+        if (!r.ok) return `Error: ${r.message}`;
+        this.pendingActions.set(chatKey, { kind: 'rewrite', itemId, expiresAt: Date.now() + 600_000 });
+        const budget = await this.budget.state();
+        return `Rewrite will use budget. Left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
       }
       default: return `Command "${kind}" is not yet implemented.`;
     }
