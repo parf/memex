@@ -133,3 +133,86 @@ test('M4: ingest knows no upstream connector (static boundary)', () => {
   const src = readFileSync(join(import.meta.dir, 'ingest.ts'), 'utf8');
   expect(src).not.toMatch(/from\s+['"][^'"]*connectors\//);
 });
+
+test('M39: research request is archived from arrival with only free+research jobs', async () => {
+  const s = await db.open();
+  const r = await ingest(s, cand('req-ingest', 'research: whales', { researchMarker: true }), note, opts);
+  expect(r.status).toBe('stored');
+  expect(r.research).toBe('queued');
+
+  const it = await s.items.internal(r.id!);
+  expect(it!.archived_at).not.toBeNull();
+  expect(it!.research_marker).toBe(true);
+
+  const j = await steps(s, r.id!);
+  expect(j).toEqual(['free', 'research']);
+  expect(j).not.toContain('triage');
+  expect(j).not.toContain('enrich');
+  await s.close();
+});
+
+test('M39: research request not-allowed: archived, only free job, no research', async () => {
+  const noResearch: SourcePolicy = { ...note, acceptsResearch: false };
+  const s = await db.open();
+  const r = await ingest(s, cand('req-no-research', 'research: blocked', { researchMarker: true }), noResearch, opts);
+  expect(r.status).toBe('stored');
+  expect(r.research).toBe('not-allowed');
+
+  const it = await s.items.internal(r.id!);
+  expect(it!.archived_at).not.toBeNull();
+
+  const j = await steps(s, r.id!);
+  expect(j).toEqual(['free']);
+  await s.close();
+});
+
+test('M39: clearResearchMarker unarchives, clears marker, drops research job, sets route', async () => {
+  const s = await db.open();
+  const r = await ingest(s, cand('req-clear-marker', 'research: dolphins', { researchMarker: true }), note, opts);
+  expect(r.research).toBe('queued');
+  expect((await s.items.internal(r.id!))!.archived_at).not.toBeNull();
+  expect((await s.items.internal(r.id!))!.research_marker).toBe(true);
+  // a research job should be queued
+  const jobsBefore = (await s.jobs.ofItem(r.id!)).filter(j => j.step === 'research');
+  expect(jobsBefore.length).toBe(1);
+  expect(jobsBefore[0].state).toBe('ready');
+
+  await s.items.clearResearchMarker(r.id!);
+
+  const after = await s.items.internal(r.id!);
+  expect(after!.archived_at).toBeNull();
+  expect(after!.research_marker).toBe(false);
+  expect(after!.route).toBe('content');
+  expect((after!.extra as any).short_request).toBeUndefined();
+  expect((after!.extra as any).research).toBeUndefined();
+  // research job dropped
+  const jobsAfter = (await s.jobs.ofItem(r.id!)).filter(j => j.step === 'research');
+  expect(jobsAfter[0].state).toBe('dropped');
+  await s.close();
+});
+
+test('M39: clearResearchMarker is a no-op on non-research item', async () => {
+  const s = await db.open();
+  const r = await ingest(s, cand('req-clear-noop', 'just a normal note about dolphins and marine life'), note, opts);
+  expect((await s.items.internal(r.id!))!.research_marker).toBe(false);
+
+  await s.items.clearResearchMarker(r.id!);
+
+  expect((await s.items.internal(r.id!))!.research_marker).toBe(false);
+  await s.close();
+});
+
+test('M39: connector update of archived request does not unarchive it', async () => {
+  const s = await db.open();
+  const r = await ingest(s, cand('req-update', 'research: sharks', { researchMarker: true }), note, opts);
+  expect((await s.items.internal(r.id!))!.archived_at).not.toBeNull();
+
+  // simulate connector update with changed content
+  await s.items.update(r.id!, {
+    contentHash: 'new-hash', title: 'research: sharks edited', body: 'edited text',
+    original: { bytes: enc('edited text'), truncated: false },
+  });
+
+  expect((await s.items.internal(r.id!))!.archived_at).not.toBeNull();
+  await s.close();
+});

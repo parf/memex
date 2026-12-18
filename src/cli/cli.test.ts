@@ -145,7 +145,7 @@ test('M13 CLI completeness: research asked via CLI, suggestion→confirm without
 
   // Show, status, usage, and held-back item confirm release
   expect((await run('show', String(plain.id))).id).toBe(plain.id);
-  expect((await run('status')).items).toBeGreaterThanOrEqual(4);
+  expect((await run('status')).items).toBeGreaterThanOrEqual(3);
   expect(await run('usage')).toHaveProperty('daily_limit_usd');
   const held = await run('add', 'secret', 'AKIA' + 'ABCDEFGHIJKLMNOP');
   expect(held.held).toBe(true);

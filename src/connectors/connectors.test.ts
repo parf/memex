@@ -236,18 +236,25 @@ test('chat: short messages of one author in a row are one item; a resend changes
   const { s, cs } = await withSources();
   const tg = (id: number, text: string, user = '@a') => ({ body: JSON.stringify({ chat: '-100', chat_name: 'G', user_name: user, text, message_id: id }), from: '#telegram/x', topic: 'telegram', tag: '-100', messageId: 'g' + id });
   const O = { ...OPTS, mergeMinutes: 5 };
+  // M39: a short request is archived from arrival…
   const [r1] = await cs.deliver('chat', tg(1, 'stalwart mail server'), O);
+  expect(r1.research).toBeTruthy();
+  expect((await s.items.internal(r1.id!))!.archived_at).not.toBeNull();
+  // …but a follow-up within the merge window joins it, unarchiving it and clearing the marker
   const [r2] = await cs.deliver('chat', tg(2, 'installed on box seven'), O);
   expect(r2).toMatchObject({ status: 'updated', id: r1.id });
   expect((await s.items.get(admin, r1.id!))!.body).toBe('stalwart mail server\ninstalled on box seven');
+  expect((await s.items.internal(r1.id!))!.archived_at).toBeNull();
+  expect(await s.items.get(admin, r1.id!)).toMatchObject({ research_marker: false });
   expect((await cs.deliver('chat', tg(2, 'installed on box seven'), O))[0].status).toBe('unchanged');
+  // an explicit "research:" marker never joins
   const [r3] = await cs.deliver('chat', tg(3, 'research: stalwart'), O);
   expect(r3.id).not.toBe(r1.id);
   const [r4] = await cs.deliver('chat', tg(4, 'hello', '@b'), O);
   expect(r4.id).not.toBe(r1.id);
-  expect(await s.items.count(admin)).toBe(3);
-  // a message that is only a name or a link starts research; small talk and replies do not
-  expect(await s.items.get(admin, r1.id!)).toMatchObject({ research_marker: true });
+  // r3 (explicit marker) is archived; r1 (joined conversation) and r4 (small talk) are live
+  expect(await s.items.count(admin)).toBe(2);
+  expect(await s.items.get(admin, r1.id!)).toMatchObject({ research_marker: false });
   expect(await s.items.get(admin, r4.id!)).toMatchObject({ research_marker: false });
   const [r5] = await cs.deliver('chat', tg(5, 'https://example.org/tool', '@c'), O);
   expect(await s.items.get(admin, r5.id!)).toMatchObject({ research_marker: true });
@@ -259,6 +266,41 @@ test('chat: short messages of one author in a row are one item; a resend changes
   expect(r7.status).toBe('stored');
   expect(r7.id).not.toBe(r1.id);
   expect(r7.id).not.toBe(r3.id);
+  await s.close();
+});
+
+test('M39 chat join: after merge window → separate archived requests; replaced_by blocks join', async () => {
+  const { s, cs } = await withSources();
+  const tg = (id: number, text: string, user = '@a') => ({ body: JSON.stringify({ chat: '-100', chat_name: 'T', user_name: user, text, message_id: id }), from: '#telegram/x', topic: 'telegram', tag: '-100', messageId: 'm39-' + id });
+  const O = { ...OPTS, mergeMinutes: 5 };
+
+  // 1. After merge window → two separate archived requests
+  const [a1] = await cs.deliver('chat', tg(1, 'kubernetes pods'), O);
+  expect((await s.items.internal(a1.id!))!.archived_at).not.toBeNull();
+  // push a1 outside the merge window
+  await s.db.query(`update items set updated_at = now() - interval '10 minutes' where id = $1`, [a1.id]);
+  const [a2] = await cs.deliver('chat', tg(2, 'docker images'), O);
+  expect(a2.id).not.toBe(a1.id); // did NOT join
+  expect((await s.items.internal(a2.id!))!.archived_at).not.toBeNull();
+  expect((await s.items.internal(a1.id!))!.research_marker).toBe(true);
+  expect((await s.items.internal(a2.id!))!.research_marker).toBe(true);
+
+  // 2. replaced_by inside window → no join (request already has a report)
+  const [b1] = await cs.deliver('chat', tg(10, 'react hooks', '@b'), O);
+  expect((await s.items.internal(b1.id!))!.archived_at).not.toBeNull();
+  // simulate takePlace: a report took b1's place
+  const rpt = await s.items.store({
+    kind: 'report', source: 'research', sourceKey: 'rpt-of-b1', contentHash: 'h-rpt-b1',
+    title: 'React Hooks Report', body: 'Report body',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('Report body'), truncated: false },
+  });
+  await s.replacements.takePlace(b1.id!, rpt.id, 'report');
+  // follow-up should NOT join: b1 has replaced_by
+  const [b2] = await cs.deliver('chat', tg(11, 'redux store', '@b'), O);
+  expect(b2.id).not.toBe(b1.id);
+  expect((await s.items.internal(b1.id!))!.extra.replaced_by).toBe(rpt.id);
+
   await s.close();
 });
 

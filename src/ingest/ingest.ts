@@ -133,6 +133,11 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
       jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
     }
     else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
+    // M39: a request is not a document — no enrichment, no triage
+    jobs.length = 0;
+    jobs.push({ step: STEP.free, priority: src.priority ?? 0 });
+    if (research === 'queued') jobs.push({ step: STEP.research, priority: 1 });
+    route = null; // no route decision needed — it stays archived
   }
 
   const r = await store.items.store({
@@ -150,6 +155,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   }, jobs);
   if (!r.created) return { status: 'unchanged', id: r.id }; // a race with the same key: one item
   if (deepEstimate) await store.sources.addToEstimate(deepEstimate, 1, 1, deepCeiling);
+  if (c.researchMarker && !researchMade) await store.items.archive(r.id);
   return { status: 'stored', id: r.id, held, research, ...(researchReason ? { reason: researchReason } : {}), ...(deepEstimate ? { estimate: deepEstimate } : {}) };
 }
 
