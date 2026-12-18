@@ -4,17 +4,18 @@
 import { parseCommand, type Command } from '../bus/commands.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
+import { formatHiddenLine } from '../search/search.js';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
 export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   mmx "<topic>" | mmx <url>               short form: research a topic or web page (quote URLs containing ? or &)
   r <id|url|topic> [--how <text>]         short form for research
-  s <words> [--kind k] [--source s] [--limit n]  short form for search
+  s <words> [--kind k] [--source s] [--limit n] [--all]  short form for search
   add <text> [--research]                 keep a note
   link <url> [--note <text>] [--research] keep a web page (without research unless --research)
   research <id|url|topic>                 research an item, a page or a topic
-  search <words> [--kind k] [--source s] [--limit n]
+  search <words> [--kind k] [--source s] [--limit n] [--all]
   recent [n] | important [n]
   show <id> | original <id> | related <id> | similar <id> | runs <id> | trace <id>
   mark <id> read|unread|star|unstar       vote <id> up|down|none
@@ -60,7 +61,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort']);
-const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived']);
+const BOOL_FLAGS = new Set(['research', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -141,7 +142,10 @@ export function cliRequest(argv: string[]): CliRequest {
   if (cmd.op === 'search' || cmd.op === 'feed') {
     for (const k of ['kind', 'source', 'category'] as const) if (typeof flags[k] === 'string') a[k] = flags[k];
     if (typeof flags.limit === 'string') a.limit = Number(flags.limit);
-    if (cmd.op === 'search') a.with_reason = true;
+    if (cmd.op === 'search') {
+      a.with_reason = true;
+      if (flags.all) a.all = true;
+    }
   }
   if (cmd.op === 'token' && typeof flags.label === 'string') a.label = flags.label;
   if (cmd.op === 'research' && typeof flags.how === 'string') a.how = flags.how;
@@ -298,12 +302,18 @@ function formatGolden(data: any): string {
 export function format(op: string, data: any): string {
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {
     const wordsOnly = op === 'search' && data && !Array.isArray(data) && typeof data.words_only === 'string' ? data.words_only : null;
+    const hiddenLine = op === 'search' && data && !Array.isArray(data) ? formatHiddenLine(data.hidden) : '';
     const list = op === 'search' && data && !Array.isArray(data) && Array.isArray(data.hits) ? data.hits : data;
     const body = !Array.isArray(list) || !list.length ? '(nothing)' : list.map((r: any) => {
       const title = (r.title_by_person ? r.title : (r.ai_title || r.title)) || '(no title)';
-      return `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${one(title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`;
+      const vote = r.vote ?? r.votes?.mine ?? null;
+      const marks = op === 'search'
+        ? [r.starred ? '★' : '', vote === 'up' ? '👍' : '', vote === 'down' ? '[downvoted]' : '', r.archived ? '[archived]' : ''].filter(Boolean).join(' ')
+        : '';
+      const prefix = marks ? `${marks} ` : '';
+      return `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${prefix}${one(title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`;
     }).join('\n');
-    return wordsOnly ? `words only: ${wordsOnly}\n${body}` : body;
+    return [wordsOnly ? `words only: ${wordsOnly}` : '', body, hiddenLine].filter(Boolean).join('\n');
   }
   if (op === 'related') return Array.isArray(data) && data.length ? data.map((r: any) => `${String(r.id).padStart(6)}  ${one(r.title)}  (${r.how})`).join('\n') : '(nothing)';
   if (op === 'runs') {

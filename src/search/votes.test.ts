@@ -90,10 +90,13 @@ test('a demoted item comes after every other item in search and both feed orders
   const e = ids[4];                                       // the newest: first until demoted
   await s.votes.set('owner', e, 'down');
   await s.votes.set('owner', ids[0], 'up');
-  const hits = await search(s, admin, 'oolong');
+  // M41: viewer-downvoted items are hidden by default in search, and placed last when includeAll is true
+  const hitsDefault = await search(s, admin, 'oolong');
+  expect(order(hitsDefault)).not.toContain(e);
+  const hits = await search(s, admin, 'oolong', { includeAll: true });
   expect(order(hits).at(-1)).toBe(e);
   expect(hits.at(-1)).toMatchObject({ demoted: true, votes: { up: 0, down: 1, mine: 'down' } });
-  expect(order(await search(s, admin, 'notes e'))).toContain(e);   // found, not hidden
+  expect(order(await search(s, admin, 'notes e', { includeAll: true }))).toContain(e);   // found with includeAll
   expect(order(await feed(s, admin)).at(-1)).toBe(e);
   expect(order(await feed(s, admin, { order: 'important' })).at(-1)).toBe(e);
   // paging across the demoted boundary: no item twice, none lost, the demoted one on the last page
@@ -119,11 +122,11 @@ test('votes count for everyone who can see the item; a star and its vote belong 
   await s.items.setUserState('other-user', ids[0], { starred: true });   // not visible to other-user: their star stays theirs
   const mine = (await search(s, admin, 'oolong')).find(h => h.id === pub)!;
   expect(mine).toMatchObject({ votes: { up: 0, down: 1, mine: null }, demoted: true, starred: false });
-  const theirs = (await search(s, other, 'shared')).find(h => h.id === pub)!;
+  const theirs = (await search(s, other, 'shared', { includeAll: true })).find(h => h.id === pub)!;
   expect(theirs.votes?.mine).toBe('down');
   await s.items.setUserState('owner', pub, { starred: true });
   expect((await search(s, admin, 'shared'))[0]).toMatchObject({ votes: { up: 1, down: 1, mine: null }, demoted: false, starred: true });
-  expect((await search(s, other, 'shared'))[0]).toMatchObject({ starred: false, votes: { up: 1, down: 1, mine: 'down' } });
+  expect((await search(s, other, 'shared', { includeAll: true }))[0]).toMatchObject({ starred: false, votes: { up: 1, down: 1, mine: 'down' } });
   // similar and related carry no vote fields
   for (const h of await similar(s, admin, ids[0])) expect(h.votes).toBeUndefined();
   await s.close();
@@ -185,7 +188,7 @@ test('a v7 database is upgraded to v8, keeping its items and stars; a kept star 
   expect((await s.items.get(admin, 1))?.title).toBe('Hi');
   expect(await s.votes.tally('owner', 1)).toEqual({ up: 1, down: 0, mine: null });
   await s.votes.set('owner', 1, 'down');
-  expect((await search(s, admin, 'oolong'))[0]).toMatchObject({ id: 1, demoted: true, starred: true });
+  expect((await search(s, admin, 'oolong', { includeAll: true }))[0]).toMatchObject({ id: 1, demoted: true, starred: true });
   await s.close();
 });
 

@@ -7,7 +7,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   add <text>                 keep a note; a note starting with "research:" asks for research
   link <url> [note]          keep a web page (fetched once)
   research <id|url|topic>    research an item, a link or a topic (paid, within the daily limit)
-  search <words>             search everything you may see (JSON with_reason: true adds words_only when keyword-only)
+  search [--all] <words>     search everything you may see (--all includes downvoted & archived)
   recent [n] | important [n] the newest or most important items
   get <id> | original <id> | similar <id> | related <id> | runs <id>
   mark <id> read|unread|star|unstar
@@ -79,7 +79,12 @@ export function parseCommand(body: string): Command {
       if (/^https?:\/\/\S+$/i.test(parts[0])) return { op: 'research', args: { url: parts[0], ...(parts.length > 1 ? { note: rest.slice(parts[0].length).trim() } : {}) } };
       return { op: 'add', args: { text: rest, research: true } };
     }
-    case 'search': if (!rest) throw new Error('usage: search <words>'); return { op: 'search', args: { q: rest } };
+    case 'search': {
+      const all = parts.includes('--all');
+      const q = parts.filter(p => p !== '--all').join(' ').trim();
+      if (!q) throw new Error('usage: search [--all] <words>');
+      return { op: 'search', args: { q, ...(all ? { all: true } : {}) } };
+    }
     case 'recent': case 'feed': return { op: 'feed', args: { order: 'newest', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'important': return { op: 'feed', args: { order: 'important', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'mark': {
