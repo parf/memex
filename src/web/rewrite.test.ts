@@ -261,7 +261,7 @@ test('M38-D: /me Languages settings card reads, saves ordered up to 3, and clear
   expect(me1).toContain('Languages saved.');
   expect(me1).toContain('name="lang1" class="form-select form-select-sm"><option value="">— none —</option><option value="en">English (en)</option><option value="ru" selected>Russian (ru)</option>');
 
-  // 3. Clear all -> defaults back to empty (English)
+  // 3. Clear all -> defaults back to English (['en']) and page shows English selected
   const tok2 = csrfFrom(me1, '/me/languages');
   const save2 = await req('/me/languages', {
     method: 'POST',
@@ -269,7 +269,9 @@ test('M38-D: /me Languages settings card reads, saves ordered up to 3, and clear
     body: new URLSearchParams({ _f: tok2, lang1: '', lang2: '', lang3: '' }),
   });
   expect(save2.status).toBe(303);
-  expect(await core.store.access.languages('boss')).toEqual([]);
+  expect(await core.store.access.languages('boss')).toEqual(['en']);
+  const me2 = await (await req('/me', { headers: adminCookie })).text();
+  expect(me2).toContain('name="lang1" class="form-select form-select-sm"><option value="">— none —</option><option value="en" selected>English (en)</option>');
 
   // 4. Non-admin client can also set their own languages on /me
   const cMe = await (await req('/me', { headers: clientCookie })).text();
