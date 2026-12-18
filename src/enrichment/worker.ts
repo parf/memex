@@ -57,6 +57,8 @@ export interface WorkerOptions {
   log: (m: string) => void;
   /** M37: after each pass, not awaited (an IDEAs run's own call may take minutes) */
   afterTick?: () => Promise<unknown>;
+  /** M40: called after a job finishes, fails terminally or is parked; not awaited. */
+  afterJob?: (itemId: number, step: string, outcome: 'done' | 'failed' | 'parked') => Promise<void>;
 }
 
 export class Worker {
@@ -163,6 +165,7 @@ export class Worker {
         if (!g.ok) {
           if (spec.refused) await spec.refused(ctx, g.reason);
           await this.store.jobs.finish(job.id, { skipped: g.reason });
+          if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
           return null;
         }
       }
@@ -171,12 +174,14 @@ export class Worker {
         const reason = String((payload as { skip: string }).skip);
         if (spec.refused) await spec.refused(ctx, reason);
         await this.store.jobs.finish(job.id, { skipped: reason });
+        if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
         return null;
       }
       const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step) : true;
       if (ok === 'capped') {
         await this.store.jobs.dropCapped(job.id);
         this.o.log(`job ${job.id} ${job.step} dropped: the run reached its estimate`);
+        if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
         return null;
       }
       if (!ok) {
@@ -275,11 +280,13 @@ export class Worker {
       if (!msg.ok) throw Object.assign(new Error(msg.error ?? 'executor failed'), { final: msg.final === true });
       const kept = spec.apply ? await spec.apply(ctx, msg.result) : undefined;
       await this.store.jobs.finish(jobId, kept !== undefined ? kept : summarize(msg.result));
+      if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'done').catch(() => undefined);
     } catch (e) {
       const final = (e as { final?: boolean }).final === true || Boolean(spec.finalError?.(e as Error));
       const out = await this.store.jobs.fail(jobId, (e as Error).message, final ? 0 : this.o.maxAttempts, this.o.baseDelaySec);
       this.o.log(`job ${jobId} ${job.step} ${out}: ${(e as Error).message.slice(0, 200)}`);
       if (out === 'parked' && spec.parked) await spec.parked(ctx, (e as Error).message).catch(() => undefined);
+      if (out === 'parked' && this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
     }
   }
 }

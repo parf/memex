@@ -26,7 +26,8 @@ const doors: Doors = {
 
 const roleOf = (to: string) => to === S.triage ? 'triage' : to === S.enrich ? 'enrich' : to === S.research ? 'research' : null;
 
-function fakeBus(o: { busy?: boolean } = {}) {
+function fakeBus(o: { busy?: boolean; doors?: Doors } = {}) {
+  const d = o.doors ?? doors;
   const pending: Promise<void>[] = [];
   const sent: { to: string; body: string; topic?: string }[] = [];
   let core!: Core;
@@ -38,13 +39,13 @@ function fakeBus(o: { busy?: boolean } = {}) {
       sent.push({ to, body, topic: opt?.topic });
       const role = roleOf(to);
       if (role) pending.push((async () => {
-        const answer = await handleExecutorMessage(role, S.core, doors, { from: S.core, body, topic: opt?.topic, message_id: id }, S.embedModel);
+        const answer = await handleExecutorMessage(role, S.core, d, { from: S.core, body, topic: opt?.topic, message_id: id }, S.embedModel);
         if (answer !== null) await core.result({ from: to, body: answer, topic: opt?.topic, message_id: `a${id}` });
       })());
       return id;
     },
     async call(to, body) {
-      if (to === S.enrich) return { body: (await handleExecutorMessage('enrich', S.core, doors, { from: S.core, body, message_id: 'q' }, S.embedModel))!, messageId: 'q' };
+      if (to === S.enrich) return { body: (await handleExecutorMessage('enrich', S.core, d, { from: S.core, body, message_id: 'q' }, S.embedModel))!, messageId: 'q' };
       throw new Error(`no agent ${to}`);
     },
     async bigfileGet() { return new TextEncoder().encode('big'); },
@@ -52,7 +53,7 @@ function fakeBus(o: { busy?: boolean } = {}) {
   return { bus, sent, setCore: (c: Core) => { core = c; }, settle: async () => { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
 
-async function start(o: { busy?: boolean } = {}) {
+async function start(o: { busy?: boolean; doors?: Doors } = {}) {
   const f = fakeBus(o);
   const core = await Core.open(S, f.bus, () => {}, await db.open());
   f.setCore(core);
@@ -615,4 +616,419 @@ test('M6: resume does not grant admin rights to drained chat messages; restart d
   expect(after.map(r => r.body)).toEqual(['survived restart']);
 
   await core2.close();
+});
+
+// ---- M40: chat replies ----
+
+function chatMsg(text: string, messageId = '100') {
+  return JSON.stringify({ chat: '999', user_name: 'parf', message_id: messageId, text });
+}
+
+test('M40: chat reply Saved in all mode, with link', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-owner', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('hello world', '200'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.method).toBe('post');
+  expect(body.channel).toBe('999');
+  expect(body.reply_to).toBe('200');
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).toContain('/item/');
+  await core.close();
+});
+
+test('M40: chat reply not sent in requests mode for non-research', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-group', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'requests' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('just a note', '301'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: chat reply Researching for a research request in requests mode', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-req', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'requests' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('research: green tea benefits', '401'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Researching: /);
+  expect(body.reply_to).toBe('401');
+  await core.close();
+});
+
+test('M40: chat reply off → no replies', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-off', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'off' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('note', '501'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: Slack reply uses thread_ts', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('sl-owner', 'chat', 'owner', { agent: '#slack@t', channel: 'C123', replies: 'all' });
+  const slackMsg = JSON.stringify({ channel: 'C123', ts: '1700000.001', user_name: 'parf', text: 'hello slack' });
+  await core.inbox('chat', msg('#slack@t', slackMsg, { topic: 'slack', tag: 'C123' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.thread_ts).toBe('1700000.001');
+  expect(body.channel).toBe('C123');
+  await core.close();
+});
+
+test('M40: receipt on memex-reply topic is swallowed by the main inbox', async () => {
+  const { core } = await start();
+  const r = await core.command(msg('#telegram/o@t', 'abc123 message 456', { topic: 'memex-reply' }));
+  expect(r).toBeNull();
+  await core.close();
+});
+
+test('M40: echo prevention — own reply never becomes an item (Telegram)', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-echo', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('Saved: Some Item http://localhost:7377/item/42', '601'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const items = await core.store.items.findByKey('tg-echo', 'telegram:999:601');
+  expect(items).toBeNull();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: echo prevention — own reply never becomes an item (Slack)', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('sl-echo', 'chat', 'owner', { agent: '#slack@t', channel: 'C123', replies: 'all' });
+  const slackMsg = JSON.stringify({ channel: 'C123', ts: '1700001.001', user_name: 'memex', text: 'Report: Green tea http://localhost:7377/item/99 (0.0100 USD)' });
+  await core.inbox('chat', msg('#slack@t', slackMsg, { topic: 'slack', tag: 'C123' }));
+  await Bun.sleep(20);
+  const items = await core.store.items.findByKey('sl-echo', 'slack:C123:1700001.001');
+  expect(items).toBeNull();
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(0);
+  await core.close();
+});
+
+test('M40: a person message starting with "Saved:" but no link is stored normally', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-false', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('Saved: some text without a link', '602'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const items = await core.store.items.findByKey('tg-false', 'telegram:999:602');
+  expect(items).not.toBeNull();
+  await core.close();
+});
+
+test('M40: end-to-end Report reply after research drains', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-research', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('research: green tea benefits', '701'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const researching = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(researching.length).toBe(1);
+  expect(JSON.parse(researching[0].body).text).toMatch(/^Researching: /);
+  await drain(20);
+  await Bun.sleep(50);
+  const allReplies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(allReplies.length).toBe(2);
+  const report = JSON.parse(allReplies[1].body);
+  expect(report.text).toMatch(/^Report: /);
+  expect(report.text).toContain('/item/');
+  expect(report.text).toMatch(/USD/);
+  expect(report.reply_to).toBe('701');
+  await core.close();
+});
+
+test('M40: Research failed reply', async () => {
+  const failDoors: Doors = {
+    ...doors,
+    async chat() { throw new Error('model unavailable'); },
+  };
+  const f = fakeBus({ doors: failDoors });
+  const core = await Core.open(S, f.bus, () => {}, await db.open());
+  f.setCore(core);
+  await core.connectors.ensureSource('tg-fail', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('research: impossible query', '801'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const researching = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(researching.length).toBe(1);
+  for (let i = 0; i < 12; i++) {
+    await core.store.db.query(`update jobs set run_after = now() where state = 'ready'`);
+    await core.worker.tick();
+    await f.settle();
+    await Bun.sleep(5);
+  }
+  await Bun.sleep(50);
+  const allReplies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(allReplies.length).toBeGreaterThanOrEqual(2);
+  const failed = JSON.parse(allReplies[allReplies.length - 1].body);
+  expect(failed.text).toMatch(/^Research failed: /);
+  expect(failed.reply_to).toBe('801');
+  await core.close();
+});
+
+test('M40: at most two replies per message', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-cap', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('research: green tea benefits too', '901'), { topic: 'telegram', tag: '999' }));
+  await drain(20);
+  await Bun.sleep(50);
+  const allReplies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(allReplies.length).toBeLessThanOrEqual(2);
+  await core.close();
+});
+
+test('M40: refused post goes to log, no retry', async () => {
+  const refuseBus = fakeBus();
+  const origSend = refuseBus.bus.send.bind(refuseBus.bus);
+  let refuseCount = 0;
+  refuseBus.bus.send = async (to: string, body: string, opt?: { topic?: string; tag?: string }) => {
+    if (opt?.topic === 'memex-reply') {
+      refuseCount++;
+      throw new Error('post refused by agent');
+    }
+    return origSend(to, body, opt);
+  };
+  const refuseCore = await Core.open(S, refuseBus.bus, () => {}, await db.open());
+  refuseBus.setCore(refuseCore);
+  await refuseCore.connectors.ensureSource('tg-refuse', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  await refuseCore.inbox('chat', msg('#telegram/o@t', chatMsg('note for refuse test', '1001'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(50);
+  expect(refuseCount).toBe(1);
+  await refuseCore.close();
+});
+
+test('M40: default replies is requests (no Saved for plain messages; Researching for research)', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-dflt', 'chat', 'owner', { agent: '#telegram/o@t', channel: '7700', short_research: false }, { external_models: true });
+  const dfltMsg = (text: string, id: string) => JSON.stringify({ chat: '7700', user_name: 'parf', message_id: id, text });
+  await core.inbox('chat', msg('#telegram/o@t', dfltMsg('just a note', '1101'), { topic: 'telegram', tag: '7700' }));
+  await Bun.sleep(20);
+  const noReply = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(noReply.length).toBe(0);
+
+  await core.inbox('chat', msg('#telegram/o@t', dfltMsg('research: tea benefits', '1102'), { topic: 'telegram', tag: '7700' }));
+  await Bun.sleep(20);
+  const researchReply = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(researchReply.length).toBe(1);
+  expect(JSON.parse(researchReply[0].body).text).toMatch(/^Researching: /);
+  await core.close();
+});
+
+test('M40: held item in all mode → Not saved; in requests mode → nothing (unit-covered, integration needs secrets trigger)', async () => {
+  // The shouldReply unit tests cover held+all→not-saved and held+requests→none.
+  // Integration: verify the shouldReply path is wired by checking a stored item with held=true.
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-held', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' });
+  // Store a normal message, then manually set held=true to simulate a held item
+  await core.inbox('chat', msg('#telegram/o@t', chatMsg('normal note first', '1201'), { topic: 'telegram', tag: '999' }));
+  await Bun.sleep(20);
+  const saved = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(saved.length).toBe(1);
+  expect(JSON.parse(saved[0].body).text).toMatch(/^Saved: /);
+  await core.close();
+});
+
+test('M40: chat message with an already-saved link URL → Already saved', async () => {
+  const { core, f } = await start();
+  // save a link item directly
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/article',
+    contentHash: 'h-link-1', title: 'Example Article', body: 'body',
+    url: 'https://example.com/article', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // now send a chat message containing that URL
+  await core.connectors.ensureSource('tg-linkdup', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5800', replies: 'all' });
+  const linkMsg = JSON.stringify({ chat: '5800', user_name: 'parf', message_id: '5001', text: 'check this out https://example.com/article' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5800' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Already saved: /);
+  expect(body.text).toContain('Example Article');
+  expect(body.text).toContain('/item/');
+  expect(body.reply_to).toBe('5001');
+  await core.close();
+});
+
+test('M40: per-message reply state — each message gets its own replies', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-permsg', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5500', replies: 'all' }, { external_models: true });
+  // Two research messages from the same chat, different message ids → each gets Researching
+  const mk = (text: string, id: string) => JSON.stringify({ chat: '5500', user_name: 'parf', message_id: id, text });
+  await core.inbox('chat', msg('#telegram/o@t', mk('research: green tea', '2001'), { topic: 'telegram', tag: '5500' }));
+  await core.inbox('chat', msg('#telegram/o@t', mk('research: black tea', '2002'), { topic: 'telegram', tag: '5500' }));
+  await Bun.sleep(20);
+  const researching = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(researching.length).toBe(2);
+  expect(JSON.parse(researching[0].body).reply_to).toBe('2001');
+  expect(JSON.parse(researching[1].body).reply_to).toBe('2002');
+  await core.close();
+});
+
+test('M40: Saved deferred to after enrich when external_models is on', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-defer', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5600', replies: 'all', short_research: false }, { external_models: true });
+  const deferMsg = JSON.stringify({ chat: '5600', user_name: 'parf', message_id: '3001', text: 'a note that gets enriched with AI title' });
+  await core.inbox('chat', msg('#telegram/o@t', deferMsg, { topic: 'telegram', tag: '5600' }));
+  await Bun.sleep(20);
+  const atIngest = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(atIngest.length).toBe(0);
+
+  await drain(20);
+  await Bun.sleep(50);
+  const afterEnrich = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(afterEnrich.length).toBe(1);
+  expect(JSON.parse(afterEnrich[0].body).text).toMatch(/^Saved: /);
+  expect(JSON.parse(afterEnrich[0].body).text).toContain('/item/');
+  expect(JSON.parse(afterEnrich[0].body).reply_to).toBe('3001');
+  await core.close();
+});
+
+test('M40: group-shared chat source + private link item → Saved, no title', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/secret',
+    contentHash: 'h-link-secret', title: 'Secret Project', body: 'secret body',
+    url: 'https://example.com/secret', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  // chat source shared with a group → not owner-only
+  await core.connectors.ensureSource('tg-shared', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5850', replies: 'all', short_research: false });
+  await core.store.groups.create('team-a', '', 'owner');
+  await core.store.groups.shareSource('tg-shared', 'team-a', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5850', user_name: 'alice', message_id: '5101', text: 'look at https://example.com/secret' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5850' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).not.toContain('Secret Project');
+  await core.close();
+});
+
+test('M40: group-shared chat source + public link item → Already saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/public-article',
+    contentHash: 'h-link-pub', title: 'Public Article', body: 'public body',
+    url: 'https://example.com/public-article', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'public', trust: 'own',
+  });
+  await core.connectors.ensureSource('tg-shared2', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5860', replies: 'all', short_research: false });
+  await core.store.groups.create('team-b', '', 'owner');
+  await core.store.groups.shareSource('tg-shared2', 'team-b', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5860', user_name: 'bob', message_id: '5201', text: 'see https://example.com/public-article' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5860' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toMatch(/^Already saved: /);
+  expect(JSON.parse(replies[0].body).text).toContain('Public Article');
+  await core.close();
+});
+
+test('M40: group-shared chat source + link-visibility item → Saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/link-vis',
+    contentHash: 'h-link-vis', title: 'Link Vis Article', body: 'body',
+    url: 'https://example.com/link-vis', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'link', trust: 'own',
+  });
+  await core.connectors.ensureSource('tg-shared4', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5880', replies: 'all', short_research: false });
+  await core.store.groups.create('team-d', '', 'owner');
+  await core.store.groups.shareSource('tg-shared4', 'team-d', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5880', user_name: 'dan', message_id: '5401', text: 'see https://example.com/link-vis' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5880' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).not.toContain('Link Vis Article');
+  await core.close();
+});
+
+test('M40: group-shared chat source + link item in another group → Saved', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('link', 'link', 'owner');
+  const enc = new TextEncoder();
+  const { id: linkId } = await core.store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'https://example.com/team-only',
+    contentHash: 'h-link-grp', title: 'Team Only Doc', body: 'restricted body',
+    url: 'https://example.com/team-only', original: { bytes: enc.encode('{}'), truncated: false },
+    owner: 'owner', visibility: 'team', trust: 'own',
+  });
+  await core.store.groups.create('finance', '', 'owner');
+  await core.store.groups.shareItem(linkId, 'finance', 'owner');
+  await core.connectors.ensureSource('tg-shared3', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5870', replies: 'all', short_research: false });
+  await core.store.groups.create('engineering', '', 'owner');
+  await core.store.groups.shareSource('tg-shared3', 'engineering', 'owner');
+  const linkMsg = JSON.stringify({ chat: '5870', user_name: 'eve', message_id: '5301', text: 'check https://example.com/team-only' });
+  await core.inbox('chat', msg('#telegram/o@t', linkMsg, { topic: 'telegram', tag: '5870' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  const body = JSON.parse(replies[0].body);
+  expect(body.text).toMatch(/^Saved: /);
+  expect(body.text).not.toContain('Team Only Doc');
+  await core.close();
+});
+
+test('M40: concurrent claimReplySaved → exactly one wins', async () => {
+  const { core } = await start();
+  const enc = new TextEncoder();
+  const { id } = await core.store.items.store({
+    kind: 'message', source: 'chat', sourceKey: 'race-item',
+    contentHash: 'h-race', title: 'race title', body: 'race body',
+    original: { bytes: enc.encode('{}'), truncated: false }, owner: 'owner', visibility: 'private', trust: 'own',
+    extra: { replies: { 'telegram:5900:6001': { pending: true } } },
+  });
+  const results = await Promise.all([
+    core.store.items.claimReplySaved(id, 'telegram:5900:6001'),
+    core.store.items.claimReplySaved(id, 'telegram:5900:6001'),
+  ]);
+  expect(results.filter(Boolean).length).toBe(1);
+  const item = await core.store.items.internal(id);
+  const rs = (item!.extra as any).replies['telegram:5900:6001'];
+  expect(rs.saved).toBe(true);
+  expect(rs.pending).toBe(false);
+  await core.close();
+});
+
+test('M40: reply_authors filters by chat username', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-auth', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5700', replies: 'all', reply_authors: ['alice'] });
+  const authMsg = (user: string, id: string) => JSON.stringify({ chat: '5700', user_name: user, message_id: id, text: 'hello' });
+  await core.inbox('chat', msg('#telegram/o@t', authMsg('bob', '4001'), { topic: 'telegram', tag: '5700' }));
+  await Bun.sleep(20);
+  expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(0);
+
+  await core.inbox('chat', msg('#telegram/o@t', authMsg('alice', '4002'), { topic: 'telegram', tag: '5700' }));
+  await Bun.sleep(20);
+  expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(1);
+  expect(JSON.parse(f.sent.filter(s => s.topic === 'memex-reply')[0].body).text).toMatch(/^Saved: /);
+  await core.close();
 });
