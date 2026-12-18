@@ -5,7 +5,8 @@ import type { Connector } from './contract.js';
 import type { Surface } from '../core/model.js';
 import { hasResearchMarker, hasDeepMarker, researchSubject } from '../research/marker.js';
 
-export interface NoteAdd { text: string; title?: string; note?: string; research?: boolean; deep?: boolean; surface: Surface; addId: string; by: string }
+/** chat (M50): an answer saved from the item's chat, a child of that item, never a research ask whatever its words. */
+export interface NoteAdd { text: string; title?: string; note?: string; research?: boolean; deep?: boolean; surface: Surface; addId: string; by: string; chat?: { item: number; turn: number } }
 
 export const noteConnector: Connector = {
   info: {
@@ -21,15 +22,16 @@ export const noteConnector: Connector = {
     const text = note ? `${rawText}\n\n${note}` : rawText;
     const typedTitle = a.title?.trim() || '';
     const baseTitle = (typedTitle || rawText.split('\n')[0]).slice(0, 200);
-    const marker = Boolean(a.research || a.deep) || hasResearchMarker(baseTitle, rawText);
+    const marker = !a.chat && (Boolean(a.research || a.deep) || hasResearchMarker(baseTitle, rawText));
     // M42: a deep ask is the deep words in the title (ingest holds it behind an estimate)
-    const asked = a.deep ? (hasDeepMarker(baseTitle) ? baseTitle : `research deep: ${hasResearchMarker(baseTitle) ? researchSubject(baseTitle) : baseTitle}`)
+    const asked = a.chat ? baseTitle : a.deep ? (hasDeepMarker(baseTitle) ? baseTitle : `research deep: ${hasResearchMarker(baseTitle) ? researchSubject(baseTitle) : baseTitle}`)
       : a.research && !hasResearchMarker(baseTitle) ? `research: ${baseTitle}` : baseTitle;
     return [{ kind: 'candidate', candidate: {
       kind: 'note', source: 'note', sourceKey: `${a.surface}:${a.addId}`,
       title: asked,
       text, original: new TextEncoder().encode(text), surface: a.surface, researchMarker: marker,
-      extra: { added_by: a.by, ...(note ? { note } : {}), ...(typedTitle ? { title_by_person: true } : {}) },
+      ...(a.chat ? { parentId: a.chat.item } : {}),
+      extra: { added_by: a.by, ...(note ? { note } : {}), ...(typedTitle ? { title_by_person: true } : {}), ...(a.chat ? { chat_of: a.chat } : {}) },
     } }];
   },
 

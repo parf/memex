@@ -151,6 +151,7 @@ export class Core {
       setDailyLimit: usd => { const raised = usd > this.limitUsd; this.limitUsd = usd; if (raised) void this.worker.limitRaised(); },
       wake: () => this.worker.wake(), mergeMinutes: s.mergeMinutes, log,
       ideaRun: runSettings(s),
+      chatCall: this.ideaCall, chatModel: s.textModel, chatMaxChars: s.maxModelChars,
     });
   }
 
