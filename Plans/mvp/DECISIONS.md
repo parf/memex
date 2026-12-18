@@ -226,6 +226,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO: "for messages coming from TG & Slack - you should reply when added / research complete; provide link to final doc; right now - i see no feedback". memex answers the message itself in Telegram or Slack when it is saved and when its research ends, with the link to the final document. The work: [№M40](TODO.md#M40).
 - 📌 D63 Search leaves out what the viewer downvoted or archived, and counts it <a id="D63"></a>
   parf, 2026-12-17, through CEO: "by default we should just report "2 downvoted", "2 archived", and mark starred or upvoted ones". The work: [№M41](TODO.md#M41).
+- 📌 D64 Research is standard by default and deep on request; the daily limit is $5 <a id="D64"></a>
+  parf, 2026-12-17, through CEO, after "research is still just a web page - not a real research": "standard by default, deep on request, raise limit to $5". Standard is about $0.05 to $0.15 a run with about 10 references and a stronger writer; deep is about $0.30 to $1.00 with 15 to 25 references. Fetched pages belong to their report, not to the feed. The daily limit was raised from $1 to $5 by the CEO that evening. The work: [№M42](TODO.md#M42).
 
 ## Decided by the Agent Bus team
 
