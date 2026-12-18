@@ -234,6 +234,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO: "two sets of vectors per item … the second is the most important, it is the quintessence". Besides `title + body` chunks, each summarized item gets one digest vector from its title, summary, tags and the names of its accepted IDEAs (parf: IDEAs are "an additional factor of the quintessence"); search and related items weight the digest higher, with the weight chosen on the golden search set. Categories are not in the digest (CEO; parf agreed). The work: [№M44](TODO.md#M44).
 - 📌 D67 Chats take commands: search, ask, note, replies to memex, status, help <a id="D67"></a>
   parf, 2026-12-17, through CEO: "any short message is a research task"; "/^search|find/i … pass through AI, then our search, and give the results back"; the rest of the command set was proposed by the CEO. A command is answered and never stored; search and ask answer in the owner's own chat only in the first version. The work: [№M45](TODO.md#M45).
+- 📌 D68 What memex did not understand is researched, not asked about <a id="D68"></a>
+  parf, 2026-12-17, through CEO, after memex asked "What is it?" about "research: Orca …": "everything we did not understand is research". An unsure triage of what the owner sent himself starts a standard research; an unsure mail, file or someone else's message is kept as a document (CEO). memex stops asking. The work: [№M43](TODO.md#M43).
 
 ## Decided by the Agent Bus team
 
