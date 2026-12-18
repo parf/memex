@@ -303,12 +303,19 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        const [votes, src, rJobs, references] = await Promise.all([
+        const [votes, src, rJobs, rawRefs] = await Promise.all([
           store.votes.tally(p.user, it.id),
           store.sources.get(it.source),
           store.jobs.researchForItems([it.id]),
           it.kind === 'report' ? store.references.ofReport(it.id) : Promise.resolve([]),
         ]);
+        const refItemIds = [...new Set(rawRefs.map(r => r.item_id).filter((x): x is number => x !== null))];
+        const visibleRefItems = new Set<number>();
+        if (refItemIds.length) {
+          const checks = await Promise.all(refItemIds.map(async rid => [rid, await store.items.get(p, rid)] as const));
+          for (const [rid, vis] of checks) if (vis) visibleRefItems.add(rid);
+        }
+        const references = rawRefs.map(ref => (ref.item_id !== null && !visibleRefItems.has(ref.item_id) ? { ...ref, item_id: null } : ref));
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         const rj = rJobs.get(it.id);
         const research_job = rj

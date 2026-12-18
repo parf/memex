@@ -1161,3 +1161,66 @@ test('M39: non-owner client cannot dismiss another user\'s request', async () =>
   expect(dismiss).toMatchObject({ ok: false });
   await store.close();
 });
+
+test('M42: API get filters references.item_id by caller visibility', async () => {
+  const { store, api, admin } = await setup();
+  const raw = new TextEncoder().encode('body');
+  const reqItem = await store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'm42-api-req', contentHash: 'hm42-api-req',
+    title: 'Request', body: 'Research topic', owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: raw, truncated: false },
+  });
+  const pubSaved = await store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-api-pub', contentHash: 'hm42-api-pub',
+    title: 'Public link', body: 'Public body', url: 'https://example.org/pub',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const privSaved = await store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-api-priv', contentHash: 'hm42-api-priv',
+    title: 'Private link', body: 'Secret body', url: 'https://example.org/priv',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const sharedSaved = await store.items.store({
+    kind: 'page', source: 'link', sourceKey: 'm42-api-shared', contentHash: 'hm42-api-shared',
+    title: 'Team link', body: 'Team body', url: 'https://example.org/team',
+    owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+  const report = await store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'm42-api-rep', contentHash: 'hm42-api-rep',
+    title: 'Public report', body: 'Findings [1][2][3].', parentId: reqItem.id,
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: raw, truncated: false },
+  });
+
+  await store.access.upsertPrincipal({ name: 'alice', user_name: 'alice', role: 'client', sees_private: false, may_research: false });
+  await store.access.upsertPrincipal({ name: 'bob', user_name: 'bob', role: 'client', sees_private: false, may_research: false });
+  await store.groups.create('team', 'Team', 'owner');
+  await store.groups.addMember('team', 'alice', 'owner');
+  await store.groups.shareItem(sharedSaved.id, 'team', 'owner');
+  const alice: Principal = { name: 'alice', user: 'alice', role: 'client', seesPrivate: false, mayResearch: false };
+  const bob: Principal = { name: 'bob', user: 'bob', role: 'client', seesPrivate: false, mayResearch: false };
+
+  const runRow = await store.db.query<{ id: number }>(
+    `insert into research_runs(item_id, started_by, how, subject, mode, state, report_item, created_at, finished_at)
+     values($1,'owner','auto','API refs','standard','done',$2,now(),now()) returning id`,
+    [reqItem.id, report.id],
+  );
+  await store.references.save(Number(runRow.rows[0].id), report.id, [
+    { n: 1, url: 'https://example.org/pub', title: 'Public', read_at: '2026-12-17T00:00:00Z', passages: ['p1'], item_id: pubSaved.id },
+    { n: 2, url: 'https://example.org/priv', title: 'Private', read_at: null, passages: [], item_id: privSaved.id },
+    { n: 3, url: 'https://example.org/team', title: 'Team', read_at: null, passages: [], item_id: sharedSaved.id },
+  ]);
+
+  const adminRes: any = await api.call(admin, 'get', { id: report.id });
+  expect(adminRes.ok).toBe(true);
+  expect(adminRes.data.references.map((r: any) => r.item_id)).toEqual([pubSaved.id, privSaved.id, sharedSaved.id]);
+
+  const aliceRes: any = await api.call(alice, 'get', { id: report.id });
+  expect(aliceRes.ok).toBe(true);
+  expect(aliceRes.data.references.map((r: any) => r.item_id)).toEqual([pubSaved.id, null, sharedSaved.id]);
+
+  const bobRes: any = await api.call(bob, 'get', { id: report.id });
+  expect(bobRes.ok).toBe(true);
+  expect(bobRes.data.references.map((r: any) => r.item_id)).toEqual([pubSaved.id, null, null]);
+
+  await store.close();
+});
