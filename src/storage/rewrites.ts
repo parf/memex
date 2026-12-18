@@ -123,6 +123,9 @@ async function insertRewrite(
   const bodyBytes = new TextEncoder().encode(input.body);
   const hash = contentHash(bodyBytes);
   const extra: Record<string, unknown> = { rewrite: input.rewrite };
+  const origIngest = (orig.extra as any)?.ingest;
+  if (origIngest && typeof origIngest === 'object') extra.ingest = origIngest;
+  const route = orig.route === 'ignore' || orig.route === 'unclear' ? 'content' : (orig.route ?? 'content');
 
   const r = await q.query<{ id: number }>(
     `insert into items(kind, source, source_key, content_hash, title, body, url, author, owner,
@@ -133,7 +136,7 @@ async function insertRewrite(
      input.title, input.body, orig.author,
      orig.owner, orig.visibility, orig.trust,
      JSON.stringify(orig.audience ?? []),
-     JSON.stringify(extra), orig.route ?? 'content', orig.held]);
+     JSON.stringify(extra), route, orig.held]);
   const newId = Number(r.rows[0].id);
 
   await q.query(

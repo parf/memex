@@ -693,3 +693,83 @@ test('external_models=false source: resummarize skips the rewrite', async () => 
   expect(rwEligible).toBeUndefined();
   await s.close();
 });
+
+test('rewrite carries extra.ingest from original', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-ingest', 'text'));
+  await s.items.mergeExtra(orig.id, { ingest: { external_models: false, by: 'user' } });
+
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-ingest'),
+  });
+
+  const rwAfter = await s.items.internal(rwId);
+  expect((rwAfter!.extra as any).ingest?.external_models).toBe(false);
+  expect((rwAfter!.extra as any).ingest?.by).toBe('user');
+  await s.close();
+});
+
+test('rewrite of junk original gets route content', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-junk', 'junk text'));
+  await s.items.setRoute(orig.id, 'ignore', {});
+
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-junk'),
+  });
+
+  const rwAfter = await s.items.internal(rwId);
+  expect(rwAfter!.route).toBe('content');
+  await s.close();
+});
+
+test('rewrite of unclear original gets route content', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-unclear', 'unclear text'));
+  await s.items.setRoute(orig.id, 'unclear', {});
+
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-unclear'),
+  });
+
+  const rwAfter = await s.items.internal(rwId);
+  expect(rwAfter!.route).toBe('content');
+  await s.close();
+});
+
+test('rewrite of normal-route original inherits the route', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-route', 'important text'));
+  await s.items.setRoute(orig.id, 'content', { reason: 'good' });
+
+  const rwId = await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-route'),
+  });
+
+  const rwAfter = await s.items.internal(rwId);
+  expect(rwAfter!.route).toBe('content');
+  await s.close();
+});
+
+test('restoreRemoved refuses when item has replaced_by', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-restore-block', 'text'));
+  await s.rewrites.create(orig.id, {
+    title: 'Clean', body: 'clean',
+    rewrite: rw(orig.id, 'h-rw-restore-block'),
+  });
+
+  // set removed_upstream on the already-archived original (simulating the edge case)
+  await s.db.query(`update items set extra = extra || '{"removed_upstream":"2026-01-01"}'::jsonb where id=$1`, [orig.id]);
+
+  const restored = await s.items.restoreRemoved(orig.id, 'h-rw-restore-block');
+  expect(restored).toBe(false);
+
+  const after = await s.items.internal(orig.id);
+  expect(after!.archived_at).not.toBeNull();
+  await s.close();
+});

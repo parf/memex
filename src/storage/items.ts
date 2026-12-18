@@ -760,6 +760,7 @@ export class Items {
       `update items set archived_at=null, updated_at=now(), source_key=coalesce($4, source_key),
          extra = (extra - 'removed_upstream') || jsonb_build_object('restored_upstream', now())
        where id=$1 and content_hash=$2 and archived_at is not null and extra->>'removed_upstream' is not null
+         and not (extra ? 'replaced_by')
          and ($3::text is null or source=$3) returning id`, [id, hash, key?.source ?? null, key?.key ?? null]);
     return r.rows.length > 0;
   }
