@@ -66,8 +66,10 @@ export function detectLang(text: string): string | null {
   if (n > latin) {
     if (top === 'zh' && scripts.find(s => s[0] === 'ja')![1] > n * 0.1) return 'ja';
     if (top !== 'cyr') return top;
-    if (/[іїєґ]/iu.test(t)) return 'uk';
-    if (/[ўі]/iu.test(t) && !/[и]/iu.test(t.slice(0, 2000))) return 'be';
+    // by share of the letters only Ukrainian (or Belarusian) has: one quoted word does not make a Russian page Ukrainian
+    const uk = count(/[іїєґ]/giu);
+    if (uk >= 3 && uk / cyr > 0.02) return count(/[ў]/giu) / cyr > 0.003 && !/[и]/iu.test(t) ? 'be' : 'uk';
+    if (count(/[ў]/giu) / cyr > 0.003 && count(/[і]/giu) / cyr > 0.01) return 'be';
     return 'ru';
   }
   const words = t.toLowerCase().match(/\p{L}+/gu) ?? [];
@@ -135,10 +137,11 @@ export function fill(i: Instruction, o: RewriteOptions): Instruction {
     ? `Write in ${langName(o.lang)}, the document's own language.`
     : `Write in ${langName(o.lang)}${others.length ? ` (the reader also reads ${others.map(langName).join(', ')}, but this document goes into ${langName(o.lang)})` : ''}.`;
   const how = (o.how ?? '').trim();
+  // function replacers: a "$" in the reader's text is text, never a replacement pattern
   const text = i.text
-    .replace('{language}', langRule)
-    .replace('{length}', LENGTH_TEXT[o.length])
-    .replace('{how}', how ? `The reader adds for this rewrite (it changes form or focus only; rules 1, 5 and 9 still hold): ${how}` : '');
+    .replace('{language}', () => langRule)
+    .replace('{length}', () => LENGTH_TEXT[o.length])
+    .replace('{how}', () => how ? `The reader adds for this rewrite (it changes form or focus only; rules 1, 5 and 9 still hold): ${how}` : '');
   return { ...i, text };
 }
 
@@ -218,13 +221,16 @@ export function rewriteTitle(original: string): string {
 
 // ---- the check for invented facts ----
 
-/** Numbers as digits only ("1,299.00" and "1 299,00" are one number); a lone list marker or ordinal is not a fact. */
-function numbers(s: string): string[] {
-  const out: string[] = [];
-  for (const m of s.matchAll(/\d[\d\s.,'’ ]*\d|\d/gu)) {
-    const raw = m[0].trim().replace(/[.,]$/, '');
-    const digits = raw.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
-    if (digits) out.push(digits);
+/**
+ * Numbers as whole tokens of digits: a separator groups thousands only when exactly three digits follow it ("1,299" and
+ * "1 299" are 1299; "20, 50" is two numbers), a decimal part joins ("3.5" and "3,5" are 35). Each token also gives its
+ * space-separated pieces, so "2024 100" written apart in the source still matches.
+ */
+function numbers(s: string): { token: string; pieces: string[] }[] {
+  const out: { token: string; pieces: string[] }[] = [];
+  for (const m of s.matchAll(/\d+(?:[.,\u00a0\u202f '’]\d{3}(?!\d))*(?:[.,]\d+)?/gu)) {
+    const norm = (x: string) => x.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    out.push({ token: norm(m[0]), pieces: m[0].split(/[\u00a0\u202f ]/).map(norm).filter(Boolean) });
   }
   return out;
 }
@@ -271,8 +277,7 @@ function checkedLines(md: string): string[] {
 export function inventedFacts(rewrite: string, original: { title: string; body: string; url?: string | null; author?: string | null }): string[] {
   const src = [original.title, original.body, original.url ?? '', original.author ?? ''].join('\n');
   const srcFold = fold(src);
-  const srcDigits = new Set(numbers(src));
-  const srcDigitText = numbers(src).join(' ');
+  const srcDigits = new Set(numbers(src).flatMap(n => [n.token, ...n.pieces]));
   const srcUrls = new Set([...src.matchAll(URL_RE)].map(m => normUrl(m[0])));
   const found = new Set<string>();
   for (const line of checkedLines(rewrite)) {
@@ -281,7 +286,7 @@ export function inventedFacts(rewrite: string, original: { title: string; body: 
       if (!srcUrls.has(u) && !srcFold.includes(u)) found.add(`url ${u}`);
     }
     const plain = line.replace(URL_RE, ' ').replace(/^\s*\d+[.)]\s+/, ' ');
-    for (const n of numbers(plain)) if (!srcDigits.has(n) && !srcDigitText.includes(n)) found.add(`number ${n}`);
+    for (const n of numbers(plain)) if (!srcDigits.has(n.token) && !(n.pieces.length > 1 && n.pieces.every(x => srcDigits.has(x)))) found.add(`number ${n.token}`);
     for (const w of names(plain)) if (!srcFold.includes(fold(w))) found.add(`name ${w}`);
   }
   return [...found].slice(0, 50);

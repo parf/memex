@@ -57,6 +57,11 @@ test('invented facts: a planted number, url or name is flagged; ⓘ lines and th
   expect(inventedFacts(clean, original)).toEqual([]);
   const planted = clean.replace('Built by Acme Labs in 2024', 'Built by Acme Labs in 2024 for 499 teams with Jenkins').replace('1. Open the docs.', '1. Open the docs.\nSee https://orca.dev/pricing for more.');
   expect(inventedFacts(planted, original).sort()).toEqual(['name Jenkins', 'number 499', 'url orca.dev/pricing']);
+  // too loose before: a planted 30 hid in 2030 or 1,300; too strict before: "20, 50" and "Dec 17, 2026" were glued into one number
+  const nums = { title: 'Plans', body: 'Valid until 2030. Seats: 1,300. Tiers 20 and 50. Released Dec 17, 2026. Version 3.5.' };
+  expect(inventedFacts('## Key points\n\n- Valid until 2030, for 30 seats.', nums)).toEqual(['number 30']);
+  expect(inventedFacts('## Key points\n\n- Tiers: 20, 50; 1 300 seats; out Dec 17, 2026; v3,5.', nums)).toEqual([]);
+  expect(inventedFacts('## Key points\n\n- About 13 seats.', nums)).toEqual(['number 13']);
   // a name translated into another script cannot be matched: it counts as new (D60)
   expect(inventedFacts('## Key points\n\n- The tool from Яндекс is in Moscow.', { title: 'Инструмент', body: 'Инструмент от Яндекса в Москве.' }))
     .toEqual(['name Moscow']);
@@ -91,6 +96,9 @@ test('parts: nothing dropped, at most the part size, on paragraph borders; plan 
   expect(filled).toContain('very short');
   expect(filled).toContain('focus on pricing');
   expect(filled).not.toMatch(/\{(language|length|how|KEYPOINTS)\}/);
+  // a "$" in the reader's text stays text (no replacement patterns)
+  const dollars = plan('T', 'x', { lang: 'en', source: 'en', list: ['en'], length: 'same', how: "keep the '$' sign, $& and $$" }).calls[0].instruction.text;
+  expect(dollars).toContain("keep the '$' sign, $& and $$");
 });
 
 test('languages: a listed language stays, any other goes into the preferred one; detection by letters and words', () => {
@@ -99,6 +107,8 @@ test('languages: a listed language stays, any other goes into the preferred one;
   expect(detectLang('This is a page about the tool and how it works for you and your team.')).toBe('en');
   expect(detectLang('Das ist die Seite und der Text ist nicht für den Leser mit einer Frage.')).toBe('de');
   expect(detectLang('ok')).toBeNull();
+  // one Ukrainian word quoted in a Russian page does not make it Ukrainian
+  expect(detectLang('Это длинная страница о программе для проверки кода. Она работает быстро и надёжно, а слово «їжа» здесь только пример.')).toBe('ru');
   expect(langList([])).toEqual(['en']);
   expect(langList(['EN', 'ru', 'ru', 'de', 'fr', 'bad'])).toEqual(['en', 'ru', 'de']);
   expect(pickLang(['en', 'ru'], 'ru')).toEqual({ lang: 'ru', source: 'ru', translated: false });
@@ -181,7 +191,7 @@ test('estimate, go through the worker and the executor, the check, go again, und
   const g = await x.call({ action: 'go', id, length: 'shorter', how: 'keep it plain' });
   expect(g.state).toBe('ready');
   expect(x.woke.length).toBe(1);
-  expect(await x.call({ action: 'go', id })).toEqual({ job: g.job, state: 'ready' });          // repeated: the same job
+  expect(await x.call({ action: 'go', id })).toEqual({ id, job: g.job, state: 'ready' });          // repeated: the same job
   expect((await x.call({ action: 'estimate', id })).pending).toEqual({ job: g.job, state: 'ready' });
 
   await x.w.tick(); await Bun.sleep(20);
@@ -208,8 +218,8 @@ test('estimate, go through the worker and the executor, the check, go again, und
   expect(job.state).toBe('done');
   expect(job.result).toEqual({ rewrite: made.id, check: 1 });                     // the text is not kept in the job row
 
-  expect(await x.call({ action: 'go', id })).toEqual({ rewrite_id: made.id, state: 'done' });
-  expect(await x.call({ action: 'go', id: made.id })).toEqual({ rewrite_id: made.id, state: 'done' });
+  expect(await x.call({ action: 'go', id })).toEqual({ id, rewrite_id: made.id, state: 'done' });
+  expect(await x.call({ action: 'go', id: made.id })).toEqual({ id, rewrite_id: made.id, state: 'done' });
   const again = await x.call({ action: 'estimate', id: made.id });                   // a rewrite's id means its original
   expect(again).toMatchObject({ id, eligible: false, reason: `already rewritten (item ${made.id}): undo first`, rewrite: made.id, stale: false });
 
@@ -266,6 +276,11 @@ test('eligibility refusals: research, chat message, held, untrusted, external mo
   await x.store.db.query(`update sources set external_models=false where name='note'`);
   expect(await reason(sw)).toBe('external models are off for its source');
   await x.store.db.query(`update sources set external_models=true where name='note'`);
+  const lk = await x.item('lk', txt());
+  await x.store.items.mergeExtra(lk, { link: { state: 'pending' } });
+  expect(await reason(lk)).toBe('its page is not fetched yet');
+  await x.store.items.mergeExtra(lk, { link: { state: 'fetched' } });
+  expect((await x.call({ action: 'estimate', id: lk })).eligible).toBe(true);
   const arch = await x.item('a', txt());
   await x.store.items.archive(arch);
   expect(await reason(arch)).toBe('archived: unarchive it first');
@@ -298,13 +313,38 @@ test('eligibility refusals: research, chat message, held, untrusted, external mo
   expect((await x.fail({ action: 'nope', id: mine })).message).toBe('action is estimate, go or undo');
 });
 
+test('the poll is estimate: a job that ended without a rewrite shows how; go starts again only when asked', async () => {
+  const x = await setup();
+  const id = await x.item('poll', PAGE + '\nPoll.');
+  const g = await x.call({ action: 'go', id });
+  await x.store.db.query(`update items set held=true where id=$1`, [id]);
+  await x.w.tick(); await Bun.sleep(20);
+  await x.store.db.query(`update items set held=false where id=$1`, [id]);
+  const e1 = await x.call({ action: 'estimate', id });
+  expect(e1.last).toEqual({ job: g.job, state: 'skipped', reason: 'item is held back by the secret scan' });
+  expect(e1.eligible).toBe(true);
+  expect(cliText('rewrite', e1)).toContain(`the last try (job ${g.job}) was skipped: item is held back by the secret scan`);
+  // a cut answer (finish_reason length) fails the job: nothing stored, the original stays
+  const g2 = await x.call({ action: 'go', id });
+  await x.w.tick(); await Bun.sleep(20);
+  const cut = { chat: async () => ({ text: '## Key points\n\n- Orca reviews', model: 'm', cost: 0.001, messageId: 'c', citations: [], finish: 'length' }) } as unknown as Doors;
+  const out = JSON.parse((await handleExecutorMessage('enrich', '#memex', cut, { from: '#memex', body: JSON.stringify(x.sent[0].body), topic: `job:${g2.job}`, message_id: 'z' }, 'emb'))!);
+  expect(out).toMatchObject({ ok: false, error: "the answer was cut at the model's output limit" });
+  expect(out.usage.length).toBe(1);
+  await x.store.db.query(`update jobs set attempts=5 where id=$1`, [g2.job]);
+  await x.w.onResult(g2.job, JSON.stringify(out));
+  expect(x.rw.made.length).toBe(0);
+  expect((await x.store.items.internal(id))!.archived_at).toBeNull();
+  expect((await x.call({ action: 'estimate', id })).last).toMatchObject({ job: g2.job, state: 'failed' });
+});
+
 test('the daily limit: a rewrite over it waits, nothing is sent', async () => {
   const x = await setup({ limit: 0.000001 });
   const id = await x.item('w', PAGE);
   const g = await x.call({ action: 'go', id });
   await x.w.tick(); await Bun.sleep(20);
   expect(x.sent.length).toBe(0);
-  expect(await x.call({ action: 'go', id })).toEqual({ job: g.job, state: 'waiting' });
+  expect(await x.call({ action: 'go', id })).toEqual({ id, job: g.job, state: 'waiting' });
 });
 
 test('a long document: parts, one Key points call over them, Key points once on top', async () => {
@@ -350,7 +390,7 @@ test('the command line and the bus words', () => {
   const est = { id: 454, eligible: true, lang: 'en', source_lang: 'ru', translated: true, length: 'same', chars: 900, chunks: 1, cost_usd: 0.005, cost_label: 'up to 0.0050 USD' };
   expect(cliText('rewrite', est)).toBe('item 454: 900 characters, 1 part, into en, translated from ru, same size: up to 0.0050 USD\nrun the same command with --go to rewrite it');
   expect(cliText('rewrite', { ...est, eligible: false, reason: 'already rewritten (item 9): undo first', rewrite: 9 })).toContain('no rewrite: already rewritten (item 9): undo first (undo: mmx rewrite 9 --undo)');
-  expect(cliText('rewrite', { job: 3, state: 'waiting' })).toContain('rewrite going: job 3 (waiting)');
+  expect(cliText('rewrite', { id: 454, job: 3, state: 'waiting' })).toBe('rewrite going: job 3 (waiting) — run "mmx rewrite 454" to see how it goes');
   expect(cliText('rewrite', { rewrite_id: 9, state: 'done' })).toContain('rewrite: item 9');
   expect(cliText('rewrite', { original: 454 })).toBe('the rewrite is removed; item 454 is back');
 });

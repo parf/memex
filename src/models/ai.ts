@@ -29,7 +29,9 @@ export async function chat(bus: Bus, ai: string, model: string, messages: { role
   const citations: { url: string; title: string }[] = [];
   for (const a of msg.annotations ?? []) if (a?.type === 'url_citation' && a.url_citation?.url) citations.push({ url: a.url_citation.url, title: a.url_citation.title ?? '' });
   for (const u of d.citations ?? []) if (typeof u === 'string' && !citations.some(c => c.url === u)) citations.push({ url: u, title: '' });
-  return { text: String(msg.content ?? ''), citations, cost: Number(d.usage?.cost ?? 0), model: String(d.model ?? model), messageId: r.messageId };
+  // finish: why the answer ended, when #ai passes it on ('length' = cut at the output limit; M38 refuses such a rewrite)
+  const finish = typeof d.choices?.[0]?.finish_reason === 'string' ? String(d.choices[0].finish_reason) : null;
+  return { text: String(msg.content ?? ''), citations, cost: Number(d.usage?.cost ?? 0), model: String(d.model ?? model), messageId: r.messageId, finish };
 }
 
 /** Vectors through #ai: the model is always named (M0: no default embedding model on #ai). */

@@ -406,20 +406,17 @@ function grantLine(g: any): string {
 
 const LENGTH_WORDS: Record<string, string> = { 'very-short': 'very short', shorter: 'shorter', same: 'same size', elaborate: 'elaborate' };
 
-/** M38: the estimate (and what to run next), the job going, the rewrite made, or the original back. */
+/** M38: the estimate (and what to run next, and how the last try ended), the job going, the rewrite made, or the original back. */
 function formatRewrite(d: any): string {
   if (d?.original !== undefined) return `the rewrite is removed; item ${d.original} is back`;
   if (d?.rewrite_id !== undefined) return `rewrite: item ${d.rewrite_id} (the original is archived; undo: mmx rewrite ${d.rewrite_id} --undo)`;
-  if (d?.job !== undefined && d?.chars === undefined) return `rewrite going: job ${d.job} (${d.state})${d.error ? `: ${d.error}` : ''} — run the same command again to see the result`;
+  if (d?.job !== undefined && d?.chars === undefined) return `rewrite going: job ${d.job} (${d.state}) — run "mmx rewrite ${d.id}" to see how it goes`;
   const lang = d.translated && d.source_lang ? `${d.lang}, translated from ${d.source_lang}` : d.lang;
   const head = `item ${d.id}: ${d.chars} characters, ${d.chunks} ${d.chunks === 1 ? 'part' : 'parts'}, into ${lang}, ${LENGTH_WORDS[d.length] ?? d.length}: ${d.cost_label}`;
-  if (d.pending) return `${head}
-a rewrite is going: job ${d.pending.job} (${d.pending.state})`;
-  if (!d.eligible) return `${head}
-no rewrite: ${d.reason}${d.rewrite ? ` (undo: mmx rewrite ${d.rewrite} --undo)` : ''}`;
-  return `${head}${d.stale ? `
-its rewrite (item ${d.rewrite}) is stale: --go makes it again` : ''}
-run the same command with --go to rewrite it`;
+  if (d.pending) return `${head}\na rewrite is going: job ${d.pending.job} (${d.pending.state})`;
+  const last = d.last ? `\nthe last try (job ${d.last.job}) ${d.last.state === 'skipped' ? 'was skipped' : 'failed'}: ${d.last.reason}` : '';
+  if (!d.eligible) return `${head}${last}\nno rewrite: ${d.reason}${d.rewrite && !d.stale ? ` (undo: mmx rewrite ${d.rewrite} --undo)` : ''}`;
+  return `${head}${last}${d.stale ? `\nits rewrite (item ${d.rewrite}) is stale: --go makes it again` : ''}\nrun the same command with --go to rewrite it`;
 }
 
 function formatAgents(data: any): string {
