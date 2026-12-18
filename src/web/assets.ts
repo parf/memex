@@ -873,6 +873,13 @@ header.navbar .mmx-tip[data-tip]::after,
 }
 .mmx-prop-doc:last-child { border-bottom: 0; }
 .mmx-prop-doc:hover { background: color-mix(in srgb, var(--tblr-bg-surface-secondary) 45%, transparent); }
+.mmx-select-all {
+  background: var(--tblr-bg-surface-secondary);
+  border-bottom: 1px solid var(--tblr-border-color-translucent);
+  cursor: pointer;
+  user-select: none;
+}
+.mmx-select-all[hidden] { display: none !important; }
 .mmx-prop-more-box {
   margin-top: 0.35rem;
   padding: 0.5rem 0.7rem;
@@ -1002,6 +1009,58 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       e.returnValue = '';
     });
     updateReviewCount();
+  }
+
+  // 1d. Progressive "Select all" checkboxes (data-mmx-select-all="<checkbox-name>")
+  // Never changes row checkboxes on load; only syncs its own checked/indeterminate state from them.
+  var selectAllMasters = document.querySelectorAll('input[type="checkbox"][data-mmx-select-all]');
+  if (selectAllMasters.length) {
+    var targetsOf = function (master) {
+      var name = master.getAttribute('data-mmx-select-all');
+      if (!name) return [];
+      var scope = master.closest('[data-mmx-select-scope]') || master.closest('form') || document;
+      var all = scope.querySelectorAll('input[type="checkbox"]');
+      var out = [];
+      for (var i = 0; i < all.length; i++) {
+        var cb = all[i];
+        if (cb === master || cb.getAttribute('name') !== name) continue;
+        if (cb.disabled || cb.hidden || cb.closest('[hidden]')) continue;
+        out.push(cb);
+      }
+      return out;
+    };
+    var syncSelectAll = function (master) {
+      var rows = targetsOf(master);
+      var checked = 0;
+      for (var i = 0; i < rows.length; i++) if (rows[i].checked) checked++;
+      master.checked = rows.length > 0 && checked === rows.length;
+      master.indeterminate = checked > 0 && checked < rows.length;
+    };
+    var syncAllInForm = function (form) {
+      var root = form || document;
+      var list = root.querySelectorAll('input[type="checkbox"][data-mmx-select-all]');
+      for (var i = 0; i < list.length; i++) syncSelectAll(list[i]);
+    };
+    for (var i = 0; i < selectAllMasters.length; i++) {
+      var m = selectAllMasters[i];
+      var wrap = m.closest('.mmx-select-all');
+      if (wrap) wrap.hidden = false;
+      syncSelectAll(m);
+    }
+    document.addEventListener('change', function (e) {
+      var t = e.target;
+      if (!(t instanceof HTMLInputElement) || t.type !== 'checkbox') return;
+      var form = t.closest('form');
+      if (t.hasAttribute('data-mmx-select-all')) {
+        var next = t.checked;
+        t.indeterminate = false;
+        var rows = targetsOf(t);
+        for (var j = 0; j < rows.length; j++) rows[j].checked = next;
+        syncAllInForm(form);
+        return;
+      }
+      if (t.name) syncAllInForm(form);
+    });
   }
 
   // 2. Extensible shortcut hook (e.g. for sidebar Ctrl+B / "\\")

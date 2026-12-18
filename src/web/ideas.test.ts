@@ -9,7 +9,8 @@ import { Core, type CoreBus } from '../bus/core';
 import { advance, runInline, type ModelCall } from '../core/idea-run';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
-import { ideaChips, ideaReviewView } from './ideas';
+import { ideaChips, ideaReviewView, ideaSuggestionsCard } from './ideas';
+import { serveAsset } from './assets';
 import { ALL_ICON_NAMES, FILLED_ICONS, buildIconBundle } from './icons';
 import type { IdeaBrief, IdeaOps } from '../core/ideas-api';
 
@@ -933,4 +934,240 @@ test('gateway catch-all logs method, path, message and stack to stderr while ret
   } finally {
     spy.mockRestore();
   }
+});
+
+test('select-all markup on /ideas/suggestions and /ideas/review (progressive enhancement, M36/M37 rules) and theme CSS', async () => {
+  // /ideas/suggestions: non-empty list has hidden Select all with no name and nothing checked
+  const sugHtml = ideaSuggestionsCard(
+    {
+      suggestions: [
+        { idea: { id: 1, name: 'local indexing' }, item: 10, title: 'Doc A', created_at: '2026-12-10T00:00:00Z', quote: null, how: 'model', score: 0.9 },
+        { idea: { id: 1, name: 'local indexing' }, item: 11, title: 'Doc B', created_at: '2026-12-11T00:00:00Z', quote: null, how: 'name', score: 0.8 },
+      ],
+      total: 2,
+    },
+    () => 'tok1',
+    '/ideas/suggestions',
+  );
+  expect(sugHtml).toContain('mmx-select-all" hidden>');
+  expect(sugHtml).toContain('data-mmx-select-all="pair"');
+  expect(sugHtml).not.toMatch(/<input[^>]*data-mmx-select-all[^>]*\bname=/);
+  expect(sugHtml).not.toMatch(/<input[^>]*data-mmx-select-all[^>]*\bchecked\b/);
+  expect(sugHtml).not.toMatch(/<input[^>]*name=pair[^>]*\bchecked\b/);
+
+  // Empty suggestions list omits select-all
+  const emptySugHtml = ideaSuggestionsCard({ suggestions: [], total: 0 }, () => 'tok1', '/ideas/suggestions');
+  expect(emptySugHtml).not.toContain('data-mmx-select-all');
+
+  // /ideas/review: proposal with documents has hidden Select all; proposal with 0 documents omits it; docs start checked
+  const revHtml = ideaReviewView(
+    {
+      proposals: [
+        {
+          id: 201,
+          name: 'topic one',
+          other_names: [],
+          meaning: 'Meaning.',
+          parent: null,
+          documents: [
+            { item: 10, title: 'Doc A', kind: 'note', created_at: '2026-12-10T00:00:00Z', quote: null, own_note: false },
+            { item: 11, title: 'Doc B', kind: 'note', created_at: '2026-12-11T00:00:00Z', quote: null, own_note: false },
+          ],
+          why: 'sources',
+          run: 7,
+          created_at: '2026-12-17T00:00:00Z',
+        },
+        {
+          id: 202,
+          name: 'topic empty',
+          other_names: [],
+          meaning: '',
+          parent: null,
+          documents: [],
+          why: 'sources',
+          run: 7,
+          created_at: '2026-12-17T00:00:00Z',
+        },
+      ],
+      total: 2,
+    },
+    [],
+    () => 'tok2',
+  );
+  expect(revHtml).toContain('mmx-select-all" hidden>');
+  expect(revHtml).toContain('data-mmx-select-all="doc_201"');
+  expect(revHtml).not.toContain('data-mmx-select-all="doc_202"');
+  expect(revHtml).not.toMatch(/<input[^>]*data-mmx-select-all[^>]*\bname=/);
+  expect(revHtml).toMatch(/name="doc_201" value="10" checked/);
+  expect(revHtml).toMatch(/name="doc_201" value="11" checked/);
+
+  // CSS hides .mmx-select-all[hidden] even with d-flex and uses Tabler theme vars for light + dark
+  const css = await serveAsset('/assets/memex.css')!.text();
+  expect(css).toContain('.mmx-select-all[hidden] { display: none !important; }');
+  expect(css).toContain('var(--tblr-bg-surface-secondary)');
+});
+
+test('memex.js select-all script toggles visible checkboxes, tracks indeterminate state, and never ticks on load', async () => {
+  const js = await serveAsset('/assets/memex.js')!.text();
+
+  // Minimal DOM harness to execute MEMEX_JS select-all behavior directly
+  class FakeEl {
+    tagName = 'DIV';
+    attrs = new Map<string, string>();
+    classes = new Set<string>();
+    children: FakeEl[] = [];
+    parent: FakeEl | null = null;
+    hidden = false;
+    constructor(tag = 'DIV', attrs: Record<string, string> = {}, classes: string[] = []) {
+      this.tagName = tag.toUpperCase();
+      for (const [k, v] of Object.entries(attrs)) this.attrs.set(k, v);
+      for (const c of classes) this.classes.add(c);
+      if (this.attrs.has('hidden')) this.hidden = true;
+    }
+    append(...kids: FakeEl[]) {
+      for (const k of kids) { k.parent = this; this.children.push(k); }
+      return this;
+    }
+    getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+    hasAttribute(k: string) { return this.attrs.has(k); }
+    matches(sel: string): boolean {
+      if (sel === '[hidden]') return this.hidden;
+      if (sel === '.mmx-select-all') return this.classes.has('mmx-select-all');
+      if (sel === 'form') return this.tagName === 'FORM';
+      if (sel === '[data-mmx-select-scope]') return this.attrs.has('data-mmx-select-scope');
+      if (sel === 'input[type="checkbox"]') return this instanceof FakeInput && this.type === 'checkbox';
+      if (sel === 'input[type="checkbox"][data-mmx-select-all]') return this instanceof FakeInput && this.type === 'checkbox' && this.attrs.has('data-mmx-select-all');
+      return false;
+    }
+    closest(sel: string): FakeEl | null {
+      let cur: FakeEl | null = this;
+      while (cur) { if (cur.matches(sel)) return cur; cur = cur.parent; }
+      return null;
+    }
+    querySelectorAll(sel: string): FakeEl[] {
+      const out: FakeEl[] = [];
+      const walk = (n: FakeEl) => {
+        for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel: string): FakeEl | null { return this.querySelectorAll(sel)[0] ?? null; }
+    addEventListener() {}
+  }
+  class FakeInput extends FakeEl {
+    type = 'checkbox';
+    checked = false;
+    indeterminate = false;
+    disabled = false;
+    get name() { return this.attrs.get('name') ?? ''; }
+    constructor(attrs: Record<string, string> = {}, checked = false) {
+      super('INPUT', attrs);
+      this.checked = checked;
+    }
+  }
+  class FakeForm extends FakeEl {
+    constructor() { super('FORM'); }
+  }
+
+  function runScript(root: FakeEl) {
+    const listeners: Record<string, ((e: any) => void)[]> = {};
+    const doc = {
+      querySelectorAll: (s: string) => root.querySelectorAll(s),
+      querySelector: (s: string) => root.querySelector(s),
+      getElementById: () => null,
+      addEventListener: (ev: string, fn: (e: any) => void) => { (listeners[ev] ??= []).push(fn); },
+      activeElement: null,
+      documentElement: { setAttribute() {}, removeAttribute() {}, classList: { toggle() {} } },
+    };
+    const win: any = { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }) };
+    const run = new Function('document', 'window', 'HTMLElement', 'Element', 'Node', 'HTMLInputElement', 'HTMLTextAreaElement', 'HTMLFormElement', js);
+    run(doc, win, FakeEl, FakeEl, FakeEl, FakeInput, FakeEl, FakeForm);
+    return (target: FakeInput) => {
+      for (const fn of listeners['change'] ?? []) fn({ target });
+    };
+  }
+
+  // Scenario 1: /ideas/suggestions (all unchecked on load + one hidden row)
+  const sugRoot = new FakeEl();
+  const sugForm = new FakeForm();
+  const sugWrap = new FakeEl('LABEL', { hidden: '' }, ['mmx-select-all']);
+  const sugMaster = new FakeInput({ 'data-mmx-select-all': 'pair' }, false);
+  sugWrap.append(sugMaster);
+  const p1 = new FakeInput({ name: 'pair', value: '1:10' }, false);
+  const p2 = new FakeInput({ name: 'pair', value: '1:11' }, false);
+  const hiddenRow = new FakeEl('LABEL', { hidden: '' });
+  const pHidden = new FakeInput({ name: 'pair', value: '1:12' }, false);
+  hiddenRow.append(pHidden);
+  sugForm.append(sugWrap, p1, p2, hiddenRow);
+  sugRoot.append(sugForm);
+
+  const fireSugChange = runScript(sugRoot);
+  // Load: unhidden, nothing ticked, not indeterminate
+  expect(sugWrap.hidden).toBe(false);
+  expect(p1.checked).toBe(false);
+  expect(p2.checked).toBe(false);
+  expect(pHidden.checked).toBe(false);
+  expect(sugMaster.checked).toBe(false);
+  expect(sugMaster.indeterminate).toBe(false);
+
+  // Tick Select all -> ticks visible rows only
+  sugMaster.checked = true;
+  fireSugChange(sugMaster);
+  expect(p1.checked).toBe(true);
+  expect(p2.checked).toBe(true);
+  expect(pHidden.checked).toBe(false);
+  expect(sugMaster.checked).toBe(true);
+  expect(sugMaster.indeterminate).toBe(false);
+
+  // Untick one row -> indeterminate
+  p1.checked = false;
+  fireSugChange(p1);
+  expect(sugMaster.checked).toBe(false);
+  expect(sugMaster.indeterminate).toBe(true);
+
+  // Untick Select all -> unticks all visible rows
+  sugMaster.checked = false;
+  fireSugChange(sugMaster);
+  expect(p1.checked).toBe(false);
+  expect(p2.checked).toBe(false);
+  expect(sugMaster.checked).toBe(false);
+  expect(sugMaster.indeterminate).toBe(false);
+
+  // Scenario 2: /ideas/review (two proposals, docs start ticked by M37's rule)
+  const revRoot = new FakeEl();
+  const revForm = new FakeForm();
+  const w1 = new FakeEl('LABEL', { hidden: '' }, ['mmx-select-all']);
+  const m1 = new FakeInput({ 'data-mmx-select-all': 'doc_101' }, false);
+  w1.append(m1);
+  const d1a = new FakeInput({ name: 'doc_101', value: '10' }, true);
+  const d1b = new FakeInput({ name: 'doc_101', value: '11' }, true);
+  const w2 = new FakeEl('LABEL', { hidden: '' }, ['mmx-select-all']);
+  const m2 = new FakeInput({ 'data-mmx-select-all': 'doc_102' }, false);
+  w2.append(m2);
+  const d2a = new FakeInput({ name: 'doc_102', value: '12' }, true);
+  revForm.append(w1, d1a, d1b, w2, d2a);
+  revRoot.append(revForm);
+
+  const fireRevChange = runScript(revRoot);
+  expect(w1.hidden).toBe(false);
+  expect(w2.hidden).toBe(false);
+  expect(m1.checked).toBe(true);
+  expect(m1.indeterminate).toBe(false);
+  expect(m2.checked).toBe(true);
+  expect(m2.indeterminate).toBe(false);
+
+  // Untick m1 -> unticks only doc_101, leaves doc_102 checked
+  m1.checked = false;
+  fireRevChange(m1);
+  expect(d1a.checked).toBe(false);
+  expect(d1b.checked).toBe(false);
+  expect(d2a.checked).toBe(true);
+  expect(m2.checked).toBe(true);
+
+  // Tick one doc_101 -> m1 indeterminate
+  d1a.checked = true;
+  fireRevChange(d1a);
+  expect(m1.checked).toBe(false);
+  expect(m1.indeterminate).toBe(true);
 });
