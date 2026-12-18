@@ -1693,13 +1693,20 @@ function filterBar(
       `</div></details>`;
   }
 
+  const activeFiltersRow = hasFilters
+    ? `<div class="mmx-active-filters d-flex flex-wrap align-items-center gap-2 mt-2" data-mmx-active-filters>` +
+        `<span class="mmx-active-filters-label">Filters:</span>` +
+        `${activeIdeaChip}${activeTagChips}` +
+        `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` +
+      `</div>`
+    : '';
+
   return `<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mmx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}${activeIdeaChip}${activeTagChips}
-    ${hasFilters ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` : ''}
+    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
     ${viewSwitch}${reviewMenu}
-  </div></div>`;
+  </div>${activeFiltersRow}</div>`;
 }
 
 export function pageNumbers(current: number, totalPages: number | null): (number | '…')[] {
