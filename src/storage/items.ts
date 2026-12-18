@@ -8,7 +8,7 @@ import { BUILTIN_SOURCE_TITLES } from '../core/sources.js';
 import { scopeDays } from '../core/scope.js';
 import { demotedSql } from './votes.js';
 import { ideaFilterSql } from './ideas.js';
-import { purgeFromRuns } from './idea-runs.js';
+import { purgeItem, purgeTables } from './purge.js';
 
 type Q = PGlite | Transaction;
 
@@ -178,8 +178,21 @@ export class Items {
     await this.db.transaction(async tx => {
       await insertOriginal(tx, id, u.contentHash, u.original);
       await tx.query(`update items set content_hash=$2, title=$3, body=$4, held=coalesce($5, held), patterns_version=coalesce($6, patterns_version),
-        extra = (extra || $7::jsonb) - 'removed_upstream', archived_at=null, updated_at=now() where id=$1`,
+        extra = (extra || $7::jsonb) - 'removed_upstream',
+        archived_at = case when extra ? 'replaced_by' then archived_at else null end,
+        updated_at=now() where id=$1`,
         [id, u.contentHash, u.title, u.body, u.held ?? null, u.patternsVersion ?? null, JSON.stringify(u.extra ?? {})]);
+      // M38: a connector update of a replaced original marks its REWRITE stale when the hash changed
+      const after = (await tx.query<{ extra: any }>(`select extra from items where id=$1`, [id])).rows[0]?.extra;
+      if (after?.replaced_by && after?.replaced_kind === 'rewrite') {
+        const rwId = Number(after.replaced_by);
+        const rwItem = (await tx.query<{ extra: any }>(`select extra from items where id=$1`, [rwId])).rows[0];
+        if (rwItem?.extra?.rewrite && rwItem.extra.rewrite.original_hash !== u.contentHash) {
+          await tx.query(`update items set extra = jsonb_set(extra, '{rewrite,stale}', 'true'::jsonb), updated_at=now() where id=$1`, [rwId]);
+        } else if (rwItem?.extra?.rewrite?.stale && rwItem.extra.rewrite.original_hash === u.contentHash) {
+          await tx.query(`update items set extra = extra #- '{rewrite,stale}', updated_at=now() where id=$1`, [rwId]);
+        }
+      }
       for (const j of jobs) await requeue(tx, id, j.step, j.priority ?? 0, j.heldBy ?? null);
     });
   }
@@ -837,27 +850,11 @@ export class Items {
 
   /** Remove one item everywhere memex keeps it (Secrets.md: purge). Children lose their parent link. */
   async purge(id: number): Promise<boolean> {
-    return this.db.transaction(async tx => {
-      const exists = await tx.query(`select 1 from items where id=$1`, [id]);
-      if (!exists.rows.length) return false;
-      await tx.query(`delete from related where other_id=$1`, [id]);
-      await purgeFromRuns(tx, id);                                   // M37: before its jobs go
-      for (const t of await purgeTables(tx)) await tx.query(`delete from ${t} where item_id=$1`, [id]);
-      await tx.query(`update usage set item_id=null where item_id=$1`, [id]);
-      await tx.query(`update items set parent_id=null where parent_id=$1`, [id]);
-      await tx.query(`delete from items where id=$1`, [id]);
-      return true;
-    });
+    return this.db.transaction(async tx => purgeItem(tx, id));
   }
 
   /** Purge also reaches into the tables later subsystems add; they name the item column item_id. */
   async tablesWithItemId(): Promise<string[]> { return purgeTables(this.db); }
-}
-
-async function purgeTables(q: Q): Promise<string[]> {
-  const r = await q.query<{ table_name: string }>(
-    `select table_name from information_schema.columns where column_name='item_id' and table_schema='public' and table_name not in ('usage') order by table_name`);
-  return r.rows.map(x => x.table_name);
 }
 
 async function findKey(q: Q, source: string, key: string): Promise<number | null> {
