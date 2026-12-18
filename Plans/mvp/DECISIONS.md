@@ -224,6 +224,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO, on item 319: "original research query should be archived; new document should take its place - keep link to original", then "this research tasks are not a real documents - they have 0-value to end users". A request is kept archived only as the record of what was asked; it is never enriched, counted or shown as a document; its report stands in its place and the two link to each other. The work: [№M39](TODO.md#M39).
 - 📌 D62 memex replies in the chat a message came from <a id="D62"></a>
   parf, 2026-12-17, through CEO: "for messages coming from TG & Slack - you should reply when added / research complete; provide link to final doc; right now - i see no feedback". memex answers the message itself in Telegram or Slack when it is saved and when its research ends, with the link to the final document. The work: [№M40](TODO.md#M40).
+- 📌 D63 Search leaves out what the viewer downvoted or archived, and counts it <a id="D63"></a>
+  parf, 2026-12-17, through CEO: "by default we should just report "2 downvoted", "2 archived", and mark starred or upvoted ones". The work: [№M41](TODO.md#M41).
 
 ## Decided by the Agent Bus team
 
