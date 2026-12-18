@@ -37,8 +37,8 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx archive <id>` / `mmx unarchive <id>` — archive or restore an item.
 - `mmx purge <id>` — permanently delete an item.
 - `mmx junk` / `mmx unclear` / `mmx proposals` — view the Junk, Unclear, or Proposals folders.
-- `mmx noindex <id>` / `mmx index <id>` — leave an item out of search, the feed and AI enrichment (its vectors are deleted at once), or bring it back (its enrichment waits behind an estimate). The item's owner or an admin; a research request cannot be indexed: its report is the document.
-- `mmx admin noindex-pass [--dry-run|--yes]` — once, for an existing base: flag stored research requests and Junk out of the index and drop their vectors and AI summaries, tags and categories (people's own picks stay). Without `--yes` it only prints the counts.
+- `mmx noindex <id>` / `mmx index <id>` — leave an item out of search, the feed and AI enrichment (its vectors are deleted at once), or bring it back (its enrichment waits behind an estimate). The item's owner or an admin; a request you typed cannot be indexed (its report is the document); one the research planner decided turns back into a document, and its run stops if it has not started.
+- `mmx admin noindex-pass [--dry-run|--yes]` — once, for an existing base: flag stored research requests and Junk out of the index and drop their vectors and AI summaries, tags and categories (people's own picks stay); old Unclear items lose their vectors and go to the research planner (about $0.002 each). Without `--yes` it only prints the counts and the cost.
 - `mmx idea "<name>" [--item <id>] [--quote <text>] [--meaning <text>]` — add an IDEA by hand (final at once; matches existing documents for review in Suggested documents).
 - `mmx ideas [--since <period>] [--sort count|name|newest] [--archived] [--limit n]` — list your IDEAs with item counts and added dates (`--since` accepts `1w`..`5y` and `all`).
 - `mmx ideas suggest [go <run> | status [<run>] | stop <run>]` — count and estimate an automatic IDEA suggestion run, start it with `go <run>`, check progress with `status`, or stop it with `stop <run>`.

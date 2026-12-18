@@ -20,6 +20,7 @@ import { runTriage, runDecide, type ResearchDoors } from '../research/work';
 import { searchWithReason, feed, similar, related } from '../search/search';
 import { DEFAULT_DEPTHS } from '../research/rules';
 import { INDEX_ESTIMATE_SOURCE, REQUEST_NOT_DOCUMENT } from './noindex';
+import { ESTIMATE_USD } from '../models/instructions';
 
 const db = sharedStore();
 afterAll(() => db.close());
@@ -356,8 +357,8 @@ test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes)
   expect(cliRequest(['admin', 'noindex-pass', '--yes']).cmd).toEqual({ op: 'noindexpass', args: { yes: true } });
   expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes and --dry-run are for admin noindex-pass');
   expect(cliText('noindex', { id: 5, noindex: 'manual', chunks_deleted: 3 })).toBe('item 5 is out of the index: 3 vector rows deleted');
-  expect(cliText('noindexpass', { applied: false, requests: 2, ignore: 3, chunks: 9, summaries: 4, tags: 4, categories: 5 }))
-    .toBe('noindex pass (dry run): requests 2, junk (ignore) 3, vector rows 9, AI summaries 4, AI tag lists 4, model categories 5\nto apply: mmx admin noindex-pass --yes');
+  expect(cliText('noindexpass', { applied: false, requests: 2, ignore: 3, unclear: 1, decide_usd: 0.002, chunks: 9, summaries: 4, tags: 4, categories: 5 }))
+    .toBe('noindex pass (dry run): requests 2, junk (ignore) 3, unclear to decide 1 (~0.0020 USD), vector rows 9, AI summaries 4, AI tag lists 4, model categories 5\nto apply: mmx admin noindex-pass --yes');
 });
 
 // ---- the one-time pass ----
@@ -377,14 +378,14 @@ test('done when: the one-time pass shows the counts first, applies in batches, k
   const keep = await add(s, 'keep', 'a real document that stays', { route: 'content' } as any);
   await s.vectors.putChunks(keep.id!, MODEL, 'h', [{ ord: 0, text: 'k', vector: vec(0.7) }]);
   const dry = await api.call(admin, 'noindexpass', {});
-  expect(dry).toEqual({ ok: true, data: { applied: false, requests: 0, ignore: 3, chunks: 6, summaries: 2, tags: 2, categories: 2, apply: 'mmx admin noindex-pass --yes' } });
+  expect(dry).toEqual({ ok: true, data: { applied: false, requests: 0, ignore: 3, unclear: 0, decide_usd: 0, chunks: 6, summaries: 2, tags: 2, categories: 2, apply: 'mmx admin noindex-pass --yes' } });
   expect((await s.items.internal(ig[0]))!.noindex).toBeNull();               // a dry run changes nothing
   expect(await chunkRows(s, ig[0])).toBe(2);
   const logs: string[] = [];
   (api as any).d.log = (m: string) => logs.push(m);
   const done = await api.call(admin, 'noindexpass', { yes: true });
   expect(done).toMatchObject({ ok: true, data: { applied: true, ignore: 3, chunks: 6 } });
-  expect(logs.some(l => l.startsWith(`noindex-pass by ${admin.name}: {"requests":0,"ignore":3,"chunks":6`))).toBe(true);
+  expect(logs.some(l => l.startsWith(`noindex-pass by ${admin.name}: {"requests":0,"ignore":3,"unclear":0,"chunks":6`))).toBe(true);
   for (const id of ig) {
     const it = (await s.items.internal(id))!;
     expect(it.noindex).toBe('junk');
@@ -593,5 +594,73 @@ test('category counts for suggestions leave out what is not indexed', async () =
   }
   await s.db.query(`update items set extra = jsonb_set(extra, '{enrich,categorize,list}', '[{"category":"ai","weight":1}]')`);
   expect((await s.categories.mainCategoryCounts()).find(x => x.name === 'ai')?.n).toBe(1);
+  await s.close();
+});
+
+// ---- CTO delta: undo a decided request; stored Unclear goes to decide ----
+
+const apiOn = (s: Store) => new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: new Connectors(s, [noteConnector]), budget: new Budget(s, () => 1), maxOriginalBytes: 1 << 20, wake: () => {} });
+
+test('index on a DECIDED request turns it back into a document; its run stops when nothing was paid yet', async () => {
+  const { s, t, w } = await decideSetup({ left: 0.01 });                    // the run waits behind an estimate: unpaid
+  const r = await add(s, 'ud', 'Orca the new terminal thing');
+  await pass(s, w, t, 'note', { p: 0.5, decide: '{"as":"request","why":"x"}' });
+  expect((await s.items.internal(r.id!))!.noindex).toBe('request');
+  const res = await apiOn(s).call(admin, 'index', { id: r.id! });
+  expect(res).toMatchObject({ ok: true, data: { noindex: null, was: 'decided request', run: 'stopped' } });
+  const it = (await s.items.internal(r.id!))!;
+  expect(it).toMatchObject({ noindex: null, research_marker: false, archived_at: null, route: 'content' });
+  expect((it.extra as any).research).toMatchObject({ state: 'stopped' });
+  expect((it.extra as any).decided).toMatchObject({ as: 'request', undone_by: admin.name });
+  const jobs = await s.jobs.ofItem(r.id!);
+  expect(jobs.find(j => j.step === 'research')).toMatchObject({ state: 'dropped' });
+  expect(jobs.find(j => j.step === 'enrich')).toBeDefined();               // enrich behind an estimate
+  expect((await s.requests.active('owner')).map(x => x.id)).not.toContain(r.id!);
+  await s.close();
+});
+
+test('index on a decided request whose run was already sent keeps the run (its report stays a normal report)', async () => {
+  const { s, t, w } = await decideSetup();
+  const r = await add(s, 'uk', 'Orca the new terminal thing');
+  await pass(s, w, t, 'note', { p: 0.58, decide: '{"as":"request","why":"x"}', stop: ['research'] });
+  expect(t.sent.filter(m => m.body.step === 'research').length).toBe(1);
+  const res = await apiOn(s).call(admin, 'index', { id: r.id! });
+  expect(res).toMatchObject({ ok: true, data: { noindex: null, run: 'kept' } });
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'research')).toMatchObject({ state: 'running' });
+  expect((await s.items.internal(r.id!))!).toMatchObject({ noindex: null, research_marker: false });
+  await s.close();
+});
+
+test('index on a TYPED request stays refused', async () => {
+  const { s } = await decideSetup();
+  const r = await add(s, 'ty', 'research: terminal emulators', { researchMarker: true });
+  expect((await s.items.internal(r.id!))!.noindex).toBe('request');
+  expect(await apiOn(s).call(admin, 'index', { id: r.id! })).toMatchObject({ ok: false, error: 'bad-request', message: REQUEST_NOT_DOCUMENT });
+  expect((await s.items.internal(r.id!))!).toMatchObject({ noindex: 'request', research_marker: true });
+  await s.close();
+});
+
+test('done when: an unclear item has no chunks rows: the pass counts stored Unclear, deletes its vectors and sends it to decide', async () => {
+  const { s } = await decideSetup();
+  const mk = async (k: string, byPerson: boolean) => {
+    const r = await add(s, k, `an old unclear item ${k}`);
+    await s.items.setRoute(r.id!, 'unclear', { label: 'note', by: byPerson ? 'owner' : 'triage' }, byPerson);
+    await s.vectors.putChunks(r.id!, MODEL, 'h', [{ ord: 0, text: k, vector: vec(0.4) }]);
+    return r.id!;
+  };
+  const tri = await mk('u1', false), own = await mk('u2', true);
+  const dry = await apiOn(s).call(admin, 'noindexpass', {});
+  expect(dry).toMatchObject({ ok: true, data: { applied: false, unclear: 1, decide_usd: ESTIMATE_USD.decide } });
+  expect((dry as any).data.chunks).toBeGreaterThanOrEqual(1);
+  expect(await chunkRows(s, tri)).toBe(1);                                  // a dry run changes nothing
+  const run = await apiOn(s).call(admin, 'noindexpass', { yes: true });
+  expect(run).toMatchObject({ ok: true, data: { applied: true, unclear: 1, decide_queued: 1 } });
+  expect(await chunkRows(s, tri)).toBe(0);
+  expect((await s.items.internal(tri))!).toMatchObject({ route: null, noindex: null });
+  expect((await s.jobs.ofItem(tri)).find(j => j.step === 'decide')).toMatchObject({ state: 'ready' });
+  // a person's own Unclear stays as it is
+  expect((await s.items.internal(own))!.route).toBe('unclear');
+  expect((await s.jobs.ofItem(own)).map(j => j.step)).not.toContain('decide');
+  expect((await apiOn(s).call(admin, 'noindexpass', {}) as any).data.unclear).toBe(0);   // idempotent
   await s.close();
 });

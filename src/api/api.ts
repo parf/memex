@@ -24,7 +24,7 @@ import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { normTags } from '../core/tags.js';
 import { validateLanguages } from '../core/languages.js';
-import { requestResearch, holdDeepResearch } from '../research/steps.js';
+import { requestResearch, holdDeepResearch, DECIDE_STEP } from '../research/steps.js';
 import { validateSettings } from '../secrets/scan.js';
 import { backup, checkBackup, status, trace } from '../ops/ops.js';
 import { isDemoted } from '../storage/votes.js';
@@ -434,7 +434,14 @@ export class Api {
           const r = await store.items.setNoindex(it.id, 'manual', p.name);
           return { id: it.id, noindex: 'manual', chunks_deleted: r?.chunks ?? 0 };
         }
-        if (cur.noindex === 'request') throw new Bad('bad-request', REQUEST_NOT_DOCUMENT);
+        if (cur.noindex === 'request') {
+          // D68: the planner's reading is undone by a person; a request someone typed stays a request
+          const ex = cur.extra as { decided?: { as?: string }; noindex?: { by?: string } };
+          if (ex.decided?.as !== 'request' || ex.noindex?.by !== DECIDE_STEP) throw new Bad('bad-request', REQUEST_NOT_DOCUMENT);
+          const { stopped } = await store.items.undoDecidedRequest(it.id, p.name);
+          const now = (await store.items.internal(it.id))!;
+          return { id: it.id, noindex: null, was: 'decided request', run: stopped ? 'stopped' : 'kept', ...(await this.holdEnrich(now, p)) };
+        }
         if (!cur.noindex && cur.route !== 'ignore') return { id: it.id, noindex: null, note: 'indexed already' };
         // junk becomes content by this choice (a person's route sticks); a person's own flag simply goes
         if (cur.route === 'ignore' || cur.route === 'unclear') await store.items.setRoute(it.id, 'content', { by: p.name }, true);
@@ -447,7 +454,8 @@ export class Api {
         const apply = bool(a, 'yes') === true;
         const counts = await store.items.noindexPass({ apply });
         if (apply) this.d.log?.(`noindex-pass by ${p.name}: ${JSON.stringify(counts)}`);
-        return { applied: apply, ...counts, ...(apply ? {} : { apply: 'mmx admin noindex-pass --yes' }) };
+        const decideUsd = Number((counts.unclear * (ESTIMATE_USD.decide ?? 0.002)).toFixed(4));   // stored Unclear goes to decide
+        return { applied: apply, ...counts, decide_usd: decideUsd, ...(apply ? { decide_queued: counts.unclear } : { apply: 'mmx admin noindex-pass --yes' }) };
       }
       case 'category': {
         const it = await this.item(p, a);

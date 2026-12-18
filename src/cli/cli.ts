@@ -375,7 +375,7 @@ export function format(op: string, data: any): string {
   if (op === 'idea') return formatIdea(data);
   if (op === 'rewrite') return formatRewrite(data);
   if (op === 'noindexpass') {
-    const n = `requests ${data.requests}, junk (ignore) ${data.ignore}, vector rows ${data.chunks}, AI summaries ${data.summaries}, AI tag lists ${data.tags}, model categories ${data.categories}`;
+    const n = `requests ${data.requests}, junk (ignore) ${data.ignore}, unclear to decide ${data.unclear ?? 0} (~${Number(data.decide_usd ?? 0).toFixed(4)} USD), vector rows ${data.chunks}, AI summaries ${data.summaries}, AI tag lists ${data.tags}, model categories ${data.categories}`;
     return data.applied ? `noindex pass done: ${n}` : `noindex pass (dry run): ${n}
 to apply: mmx admin noindex-pass --yes`;
   }

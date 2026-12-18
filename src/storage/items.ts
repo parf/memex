@@ -620,6 +620,24 @@ export class Items {
   }
 
   /**
+   * M43, D68: a request the planner decided (not typed) back to a document: no marker, live, indexed, route
+   * content (a person's). Its run stops when no paid call was made yet (its job not running or done); otherwise
+   * the report stays, as a normal report. Returns whether the run was stopped.
+   */
+  async undoDecidedRequest(id: number, by: string): Promise<{ stopped: boolean }> {
+    return this.db.transaction(async tx => {
+      const j = await tx.query(`update jobs set state='dropped', updated_at=now() where item_id=$1 and step='research' and state in ('ready','waiting','held') returning id`, [id]);
+      const stopped = (j.affectedRows ?? 0) > 0;
+      await tx.query(`update items set research_marker=false, archived_at=null, noindex=null, route='content', updated_at=now(),
+          extra = (extra - 'noindex') || jsonb_build_object('route', jsonb_build_object('by', $2::text, 'by_person', true, 'reason', 'not a request'),
+            'decided', coalesce(extra->'decided', '{}'::jsonb) || jsonb_build_object('undone_by', $2::text, 'undone_at', now()))
+            || case when $3 then jsonb_build_object('research', coalesce(extra->'research', '{}'::jsonb) || '{"state": "stopped"}'::jsonb) else '{}'::jsonb end
+        where id=$1`, [id, by, stopped]);
+      return { stopped };
+    });
+  }
+
+  /**
    * M43, D68: the research planner read an item as a research request: it becomes one as M39 keeps them (the
    * marker, archived from now, out of the index, no vectors), so research-runs, dismiss and retry see it.
    */
@@ -679,10 +697,26 @@ export class Items {
            count(*) filter (where ${AI_CAT})::int categories,
            coalesce(sum((select count(*) from chunks c where c.item_id = i.id)), 0)::int chunks
          from items i where ${target}`)).rows[0];
-      return { requests: r.requests ?? 0, ignore: r.ignore ?? 0, chunks: r.chunks, summaries: r.summaries, tags: r.tags, categories: r.categories };
+      const u = (await this.db.query<{ n: number; chunks: number }>(
+        `select count(*)::int n, coalesce(sum((select count(*) from chunks c where c.item_id = i.id)), 0)::int chunks from items i where ${UNCLEAR_PASS}`)).rows[0];
+      return { requests: r.requests ?? 0, ignore: r.ignore ?? 0, unclear: u.n, chunks: r.chunks + u.chunks, summaries: r.summaries, tags: r.tags, categories: r.categories };
     };
     const before = await count();
     if (!o.apply) return before;
+    // stored Unclear (triage's, from before D68): no vectors, and the research planner decides it now
+    for (;;) {
+      const ids = (await this.db.query<{ id: number }>(`select i.id from items i where ${UNCLEAR_PASS} order by i.id limit $1`, [batch])).rows.map(x => Number(x.id));
+      if (!ids.length) break;
+      await this.db.transaction(async tx => {
+        await tx.query(`update items i set route = null, updated_at = now(),
+            extra = jsonb_set(i.extra, '{route}', coalesce(i.extra->'route', '{}'::jsonb) || '{"unsure": true, "by_pass": "noindex-pass"}'::jsonb)
+          where i.id = any($1::bigint[])`, [ids]);
+        await tx.query(`delete from chunks where item_id = any($1::bigint[])`, [ids]);
+        await tx.query(`delete from related where (item_id = any($1::bigint[]) or other_id = any($1::bigint[])) and how = 'vector'`, [ids]);
+        for (const id of ids) await requeue(tx, id, 'decide');
+      });
+      if (ids.length < batch) break;
+    }
     // one item at a time inside a batch, so a failure part way leaves every finished item whole
     for (;;) {
       const ids = (await this.db.query<{ id: number }>(
@@ -986,7 +1020,10 @@ const NOINDEX_PASS: { key: 'requests' | 'ignore'; reason: NoindexReason; where: 
   { key: 'ignore', reason: 'junk', where: `i.route = 'ignore'` },
 ];
 
-export interface NoindexPassCounts { requests: number; ignore: number; chunks: number; summaries: number; tags: number; categories: number }
+export interface NoindexPassCounts { requests: number; ignore: number; unclear: number; chunks: number; summaries: number; tags: number; categories: number }
+
+/** M43, D68: stored Unclear items triage left (a person's own Unclear stays): the pass sends them to decide. */
+const UNCLEAR_PASS = `i.route = 'unclear' and i.noindex is null and i.archived_at is null and coalesce(i.extra #>> '{route,by_person}', 'false') = 'false'`;
 
 /** M43: an item out of the index keeps no vectors: its chunks and the related items made from them. */
 export async function dropIndex(q: Q, id: number): Promise<number> {
