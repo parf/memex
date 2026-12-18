@@ -228,6 +228,8 @@ Plans/MVP
   parf, 2026-12-17, through CEO: "by default we should just report "2 downvoted", "2 archived", and mark starred or upvoted ones". The work: [№M41](TODO.md#M41).
 - 📌 D64 Research is standard by default and deep on request; the daily limit is $5 <a id="D64"></a>
   parf, 2026-12-17, through CEO, after "research is still just a web page - not a real research": "standard by default, deep on request, raise limit to $5". Standard is about $0.05 to $0.15 a run with about 10 references and a stronger writer; deep is about $0.30 to $1.00 with 15 to 25 references. A fetched page is not kept: a reference is only its address, title, time and the quoted passages (parf: "do not keep junk in DB"); stored reference pages are reduced to that once. The daily limit was raised from $1 to $5 by the CEO that evening. The work: [№M42](TODO.md#M42).
+- 📌 D65 Only documents are indexed and enriched; junk and requests carry a flag <a id="D65"></a>
+  parf, 2026-12-17, through CEO: research requests and junk notes must be told apart from documents and "mark all these junk records with a flag that they must not go to context indexing". One `indexable` flag with a reason (request, junk, manual) gates embeddings, AI enrichment, search, related items and counts; a free check flags obvious junk before any paid call; research reports stay documents. The work: [№M43](TODO.md#M43).
 
 ## Decided by the Agent Bus team
 
