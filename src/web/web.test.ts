@@ -3203,3 +3203,100 @@ test('M6 paused chat web & status: chat source page shows downtime/pause note; h
 
   await core.close();
 });
+
+test('filter-row: active filters render on their own line under the top row with one Clear, absent at defaults', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', {
+    method: 'POST',
+    body: new URLSearchParams({ token: admin }),
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  const stored = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'fr-1', contentHash: 'h-fr-1',
+    title: 'Orca open-source release', body: 'Orca ships open-source models.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    extra: { enrich: { categorize: { category: 'tech' }, summarize: { title: 'Orca open-source release', summary: 'Orca ships open-source models.', tags: ['open-source'] } } },
+    original: { bytes: new TextEncoder().encode('orca'), truncated: false },
+  });
+  const ideaId = await core.store.ideas.create({ owner: 'owner', name: 'open weights', state: 'final', origin: 'person', by: 'owner' });
+  await core.store.ideas.setPair({ idea: ideaId, item: stored.id, state: 'accepted', how: 'person', origin: 'person', by: 'owner' });
+
+  const extractFilterBar = (html: string) => {
+    const start = html.indexOf('<div class="mmx-filter-bar');
+    expect(start).toBeGreaterThan(-1);
+    const activeIdx = html.indexOf('<div class="mmx-active-filters', start);
+    const topEnd = activeIdx > -1 ? activeIdx : html.indexOf('</div></div>', start);
+    return {
+      topRow: html.slice(start, topEnd),
+      activeRow: activeIdx > -1 ? html.slice(activeIdx, html.indexOf('</div></div>', activeIdx) + 6) : '',
+    };
+  };
+
+  // 1. Default feed & non-filter params (since/order/view): no active-filters line, no Clear anywhere
+  for (const path of ['/', '/feed', '/?since=1m&order=important&view=list']) {
+    const html = await (await req(path, { headers: cookie })).text();
+    expect(html).not.toContain('data-mmx-active-filters');
+    expect(html).not.toContain('mmx-active-filters-label');
+    expect(html).not.toContain('>Clear</a>');
+  }
+
+  // 2. Tag + q filter: top row has ONLY its controls; active-filters row sits directly under it with "Filters:", chip, and exactly one Clear
+  const tagQHtml = await (await req('/?q=orca&tag=open-source', { headers: cookie })).text();
+  const tagQ = extractFilterBar(tagQHtml);
+  expect(tagQ.topRow).toContain('aria-label="Starred only"');
+  expect(tagQ.topRow).toContain('aria-label="Include archived"');
+  expect(tagQ.topRow).toContain('data-mmx-view-switch');
+  expect(tagQ.topRow).toContain('data-mmx-review-menu');
+  expect(tagQ.topRow).not.toContain('Remove tag');
+  expect(tagQ.topRow).not.toContain('Clear</a>');
+  expect(tagQ.activeRow).toContain('data-mmx-active-filters');
+  expect(tagQ.activeRow).toContain('>Filters:</span>');
+  expect(tagQ.activeRow).toContain('aria-label="Remove tag open-source"');
+  expect(tagQ.activeRow).toContain('#open-source');
+  expect(tagQ.activeRow).toContain('Clear</a>');
+  expect(tagQHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+  // Side panel & narrow-width "⋯" menu have no Clear
+  const panelPart = tagQHtml.slice(tagQHtml.indexOf('<aside id="mmx-facets-drawer"'), tagQHtml.indexOf('</aside>'));
+  expect(panelPart).not.toContain('Clear');
+  const moreMenuStart = tagQ.topRow.indexOf('<details class="mmx-more-menu d-sm-none">');
+  const moreMenuPart = tagQ.topRow.slice(moreMenuStart, tagQ.topRow.indexOf('</details>', moreMenuStart));
+  expect(moreMenuPart).not.toContain('Clear');
+
+  // 3. Source-only filter: active-filters line present with Filters: and one Clear
+  const srcHtml = await (await req('/?source=note', { headers: cookie })).text();
+  const srcBar = extractFilterBar(srcHtml);
+  expect(srcBar.topRow).not.toContain('Clear</a>');
+  expect(srcBar.activeRow).toContain('data-mmx-active-filters');
+  expect(srcBar.activeRow).toContain('>Filters:</span>');
+  expect(srcBar.activeRow).toContain('Clear</a>');
+  expect(srcHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  // 4. q-only filter: active-filters line present with Filters: and one Clear
+  const qOnlyHtml = await (await req('/?q=orca', { headers: cookie })).text();
+  const qBar = extractFilterBar(qOnlyHtml);
+  expect(qBar.topRow).not.toContain('Clear</a>');
+  expect(qBar.activeRow).toContain('data-mmx-active-filters');
+  expect(qBar.activeRow).toContain('>Filters:</span>');
+  expect(qBar.activeRow).toContain('Clear</a>');
+  expect(qOnlyHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  // 5. IDEA-scoped feed (/ and /feed): idea chip + Clear on the active-filters line, not top row
+  const ideaHtml = await (await req(`/feed?idea=${ideaId}&since=all`, { headers: cookie })).text();
+  const ideaBar = extractFilterBar(ideaHtml);
+  expect(ideaBar.topRow).not.toContain('Remove idea');
+  expect(ideaBar.topRow).not.toContain('Clear</a>');
+  expect(ideaBar.activeRow).toContain('data-mmx-active-filters');
+  expect(ideaBar.activeRow).toContain('>Filters:</span>');
+  expect(ideaBar.activeRow).toContain('aria-label="Remove idea open weights"');
+  expect(ideaBar.activeRow).toContain('href="/" class="btn btn-outline-secondary btn-sm memex-icon-btn"');
+  expect(ideaHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  // 6. CSS includes active-filters styles
+  const css = await (await req('/assets/memex.css')).text();
+  expect(css).toContain('.mmx-active-filters');
+  expect(css).toContain('.mmx-active-filters-label');
+
+  await core.close();
+});

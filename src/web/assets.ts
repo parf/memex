@@ -178,6 +178,16 @@ const MEMEX_CSS = `.page-body,
 .mmx-search-form {
   min-width: 12rem;
 }
+.mmx-active-filters {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--tblr-border-color-translucent);
+}
+.mmx-active-filters-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--tblr-secondary);
+  white-space: nowrap;
+}
 .mmx-panel {
   width: 260px;
   flex: 0 0 260px;
