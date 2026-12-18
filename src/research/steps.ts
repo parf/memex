@@ -59,6 +59,14 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     name: 'triage', paid: true, executor: s.triageExecutor, leaseSec: 180,
     async build(ctx) {
       if (ctx.item.source === 'research') return { skip: 'made by a research run' };
+      // checked again at send time (as enrich and categorize do): the source's switch when it has a row; the
+      // item then goes to content, as when the worker's gate refuses it
+      const src = await ctx.store.sources.get(ctx.item.source);
+      if (src && !src.external_models) {
+        const reason = 'external models are off for its source';
+        await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' });
+        return { skip: reason };
+      }
       return triagePayload(ctx.item, s, s.labels?.category ?? await loadCategories(ctx.store));
     },
     async refused(ctx, reason) { await ctx.store.items.setRoute(ctx.item.id, 'content', { reason, by: 'ingest' }); },
