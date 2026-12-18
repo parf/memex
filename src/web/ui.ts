@@ -241,12 +241,20 @@ export class WebUi {
           return P('Add', '<div class="alert alert-danger" role="alert">Enter a link, topic, or note.</div>' + addView(form, { text, title, note, category }, cats), 400, '/add');
         }
         const plan = classifyAddInput(text, action, note);
-        const common = { ...(title ? { title } : {}), ...(category ? { category } : {}), ...(plan.note ? { note: plan.note } : {}) };
+        const deep = v('depth') === 'deep';
+        const common = { ...(title ? { title } : {}), ...(category ? { category } : {}), ...(plan.note ? { note: plan.note } : {}), ...(deep && plan.research ? { deep: true } : {}) };
         const r = plan.op === 'link'
           ? await call('link', { url: plan.url, research: plan.research, ...common })
           : await call('add', { text: plan.text, research: plan.research, ...common });
         // no id: it was there already and is not the reader's to see; back to the feed
-        return r.ok ? redirect((r.data as any).id ? `/item/${(r.data as any).id}` : '/') : err(r);
+        if (!r.ok) return err(r);
+        const d = r.data as any;
+        if (!d?.id) return redirect('/');
+        if (d.research === 'waiting' && Number(d.estimate) > 0) {
+          const cl = typeof d.cost_label === 'string' && d.cost_label ? `&deep_cost=${encodeURIComponent(d.cost_label)}` : '';
+          return redirect(`/item/${d.id}?deep_est=${Number(d.estimate)}${cl}`);
+        }
+        return redirect(`/item/${d.id}`);
       }
       const itemRewriteUndo = path.match(/^\/item\/(\d+)\/rewrite\/undo$/);
       if (itemRewriteUndo) {
@@ -304,6 +312,7 @@ export class WebUi {
         if (op === 'route') args.route = v('route');
         if (op === 'category') args.category = v('category');
         if (op === 'vote') args.value = v('value');
+        if (op === 'research' && v('depth') === 'deep') args.deep = true;
         let itemTitle = `#${id}`;
         if (op === 'archive' || op === 'unarchive') {
           const prev = await call('get', { id });
@@ -323,8 +332,13 @@ export class WebUi {
         if (op === 'vote' || op === 'mark') {
           return redirect(safeLocalBackWithAnchor(back, `/item/${id}`, id));
         }
-        if (op === 'research' && back) {
-          return redirect(safeLocalBackWithAnchor(back, `/item/${id}`, id));
+        if (op === 'research') {
+          const rd = r.data as any;
+          if (rd?.research === 'waiting' && Number(rd?.estimate) > 0) {
+            const cl = typeof rd.cost_label === 'string' && rd.cost_label ? `&deep_cost=${encodeURIComponent(rd.cost_label)}` : '';
+            return redirect(`/item/${id}?deep_est=${Number(rd.estimate)}${cl}`);
+          }
+          if (back) return redirect(safeLocalBackWithAnchor(back, `/item/${id}`, id));
         }
         return redirect(`/item/${id}`);
       }
@@ -1095,17 +1109,26 @@ export class WebUi {
       const rawCites: any[] = Array.isArray(item.extra?.citations) ? item.extra.citations : [];
       const citeIds: number[] = [...new Set(
         rawCites
-          .map(c => typeof c?.url === 'string' ? /^memex:item\/(\d+)$/.exec(c.url)?.[1] : null)
-          .filter((x): x is string => Boolean(x))
-          .map(Number)
-      )].slice(0, 20);
+          .flatMap(c => {
+            const ids: number[] = [];
+            if (typeof c?.url === 'string') {
+              const m = /^memex:item\/(\d+)$/.exec(c.url);
+              if (m) ids.push(Number(m[1]));
+            }
+            if (Number.isSafeInteger(Number(c?.item_id)) && Number(c?.item_id) > 0) ids.push(Number(c.item_id));
+            return ids;
+          }),
+      )].slice(0, 30);
       const rwMeta = rewriteMetaOf(item.extra);
       const replacedBy = replacedByRewriteId(item.extra);
       const rewriteFormOpen = url.searchParams.get('rewrite') === '1';
       const reqLengthRaw = url.searchParams.get('length') ?? '';
       const reqLength = isLength(reqLengthRaw) ? reqLengthRaw : undefined;
       const reqLang = (url.searchParams.get('lang') ?? '').trim().toLowerCase() || undefined;
-      const [rel, runs, dups, parentRuns, parentItemRes, citedRes, rwEstRes, rwOrigRes, rwTargetRes] = await Promise.all([
+      const waitingEstId = item.extra?.research?.state === 'waiting' && Number(item.extra?.research?.estimate) > 0
+        ? Number(item.extra.research.estimate)
+        : null;
+      const [rel, runs, dups, parentRuns, parentItemRes, citedRes, rwEstRes, rwOrigRes, rwTargetRes, stRes] = await Promise.all([
         call('related', { id }),
         call('runs', { id }),
         call('duplicates', { id }),
@@ -1115,7 +1138,15 @@ export class WebUi {
         isAdmin ? call('rewrite', { action: 'estimate', id, ...(rewriteFormOpen && reqLength ? { length: reqLength } : {}), ...(rewriteFormOpen && reqLang ? { lang: reqLang } : {}) }) : Promise.resolve(null),
         rwMeta ? call('get', { id: rwMeta.of }) : Promise.resolve(null),
         replacedBy ? call('get', { id: replacedBy }) : Promise.resolve(null),
+        isAdmin && waitingEstId ? getStatus() : Promise.resolve(null),
       ]);
+      let deepPending: { estimate: number; costLabel: string } | null = null;
+      if (isAdmin && waitingEstId) {
+        const estRow = stRes?.ok ? ((stRes.data as any)?.estimates ?? []).find((x: any) => Number(x.id) === waitingEstId) : null;
+        if (estRow) {
+          deepPending = { estimate: waitingEstId, costLabel: upTo(Number(estRow.cost_usd ?? 0)) };
+        }
+      }
       const rewriteEst = rwEstRes?.ok ? (rwEstRes.data as RewriteEstimate) : null;
       if (url.searchParams.get('rewriting') === '1' && rewriteEst?.rewrite && !rewriteEst.stale && !rewriteEst.pending) {
         return redirect(`/item/${rewriteEst.rewrite}`);
@@ -1159,7 +1190,7 @@ export class WebUi {
         origTitle: rewriteOrigTitle,
         targetTitle: rewriteTargetTitle,
       };
-      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft, rewriteCtx), 200, '/', true);
+      return P(itemTitle, noticeHtml + itemView(item, rel.ok ? rel.data as any[] : [], runs.ok ? runs.data as any[] : [], form, reportRun, dups.ok ? dups.data as any[] : [], citedItems, catList, { isAdmin, canVote, view }, itemGroups, backUrl, parentTitle, existingIdeas, ideaDraft, rewriteCtx, deepPending), 200, '/', true);
     }
     if (path === '/add') {
       const cr = await call('categories');
@@ -2236,12 +2267,18 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
   }
 }
 
-function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: boolean): string {
+function renderResearchBlock(
+  it: any,
+  runs: any[],
+  form: () => string,
+  isAdmin: boolean,
+  deepPending: { estimate: number; costLabel: string } | null = null,
+): string {
   const e = it.extra ?? {};
   const curRoute: string = it.route ?? '';
   const job = it.research_job as { id?: number; state: string; wait_reason?: string | null; error?: string | null } | undefined;
-  const er = e.research as { state?: string; reason?: string | null } | undefined;
-  const show = curRoute === 'research' || curRoute === 'research-suggested' || runs.length > 0 || Boolean(job) || Boolean(er);
+  const er = e.research as { state?: string; reason?: string | null; depth?: string; estimate?: number } | undefined;
+  const show = curRoute === 'research' || curRoute === 'research-suggested' || runs.length > 0 || Boolean(job) || Boolean(er) || Boolean(deepPending);
   if (!show) return '';
 
   const doneRuns = runs.filter(r => r.report_item !== null);
@@ -2250,13 +2287,29 @@ function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: 
   // Pending / terminal status line
   let statusHtml = '';
   let statusCls = 'text-secondary';
-  if (job?.state === 'running') {
-    statusHtml = 'Researching…';
+  if (deepPending && isAdmin) {
+    statusHtml = `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-deep-confirm>` +
+      `<span>Deep research waiting for confirmation (<strong data-mmx-deep-cost>${esc(deepPending.costLabel)}</strong>)</span>` +
+      `<span class="btn-list">` +
+        `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=estimate value="${deepPending.estimate}"><input type=hidden name=yes value="true"><input type=hidden name=back value="/item/${it.id}"><button class="btn btn-primary btn-sm">Confirm</button></form>` +
+        `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=estimate value="${deepPending.estimate}"><input type=hidden name=yes value="false"><input type=hidden name=back value="/item/${it.id}"><button class="btn btn-outline-secondary btn-sm">Decline</button></form>` +
+      `</span></div>`;
+    statusCls = 'text-warning';
+  } else if (job?.state === 'running') {
+    statusHtml = er?.depth === 'deep' ? 'Deep researching…' : 'Researching…';
     statusCls = 'text-azure';
   } else if (job?.state === 'waiting') {
     statusHtml = job.wait_reason === 'daily_limit'
       ? 'Waiting: daily limit reached (resumes at 00:00)'
       : `Waiting: ${esc(job.wait_reason || 'paused')}`;
+    statusCls = 'text-warning';
+  } else if (job?.state === 'ready') {
+    statusHtml = er?.depth === 'deep' ? 'Deep research queued' : 'Research queued';
+    statusCls = 'text-azure';
+  } else if (er?.state === 'waiting') {
+    statusHtml = er.estimate
+      ? `Deep research waiting for confirmation · <a href="/confirm">Confirm</a>`
+      : 'Deep research waiting for page fetch';
     statusCls = 'text-warning';
   } else if (job?.state === 'held' || (!job && (er?.state === 'suggested' || (curRoute === 'research-suggested' && doneRuns.length === 0)))) {
     statusHtml = `Waiting for your confirm · <a href="/confirm">Confirm</a>`;
@@ -2271,8 +2324,8 @@ function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: 
   } else if (er?.state === 'not-allowed') {
     statusHtml = 'Not researched: external models off for this source';
     statusCls = 'text-secondary';
-  } else if (job?.state === 'ready' || (!job && (er?.state === 'queued' || (curRoute === 'research' && doneRuns.length === 0)))) {
-    statusHtml = 'Research queued';
+  } else if (!job && (er?.state === 'queued' || (curRoute === 'research' && doneRuns.length === 0))) {
+    statusHtml = er?.depth === 'deep' ? 'Deep research queued' : 'Research queued';
     statusCls = 'text-azure';
   } else if (doneRuns.length === 0 && runs.length > 0) {
     const last = runs[runs.length - 1];
@@ -2289,6 +2342,8 @@ function renderResearchBlock(it: any, runs: any[], form: () => string, isAdmin: 
     const sourcesCount = typeof r.report_citations_count === 'number' ? r.report_citations_count : 0;
     const fetchedCount = refs.filter(ref => typeof ref.url === 'string' && !ref.url.startsWith('memex:')).length;
     const meta: string[] = [];
+    const runDepth = typeof r.depth === 'string' && r.depth ? r.depth : (typeof er?.depth === 'string' && er.depth ? er.depth : '');
+    if (runDepth) meta.push(runDepth);
     if (sourcesCount > 0) meta.push(`${sourcesCount} source${sourcesCount === 1 ? '' : 's'}`);
     if (fetchedCount > 0) meta.push(`${fetchedCount} page${fetchedCount === 1 ? '' : 's'} fetched`);
     const cost = fmtUsdShort(r.cost_usd);
@@ -2326,6 +2381,7 @@ function itemView(
   existingIdeas: readonly IdeaBrief[] = [],
   ideaDraft: AddIdeaDraft | null = null,
   rewriteCtx: ItemRewriteCtx | null = null,
+  deepPending: { estimate: number; costLabel: string } | null = null,
 ): string {
   const e = it.extra ?? {};
   const sum = e.enrich?.summarize;
@@ -2341,13 +2397,34 @@ function itemView(
   };
   const btn = (action: string, label: string, extra = '', cls = 'btn btn-outline-secondary btn-sm memex-icon-btn', title = '', shortcut = '') =>
     `<form method=post action="/item/${it.id}/${action}" class="memex-inline">${hidden(form())}${extra}<button class="${cls}"${title ? ` title="${esc(title)}"` : ''}${shortcut ? ` data-shortcut-action="${shortcut}"` : ''}>${label}</button></form>`;
-  const cites: { url: string; title?: string; picked_from?: string }[] = Array.isArray(e.citations) ? e.citations : [];
+  const cites: { url: string; title?: string; read_at?: string; passages?: string[]; item_id?: number | null; picked_from?: string }[] = Array.isArray(e.citations) ? e.citations : [];
   const citeTitleByUrl = new Map<string, string>();
   for (const c of cites) if (c.url && c.title) citeTitleByUrl.set(c.url, c.title);
-  const runCost = reportRun ? fmtCost(reportRun.cost_usd) : null;
+  const rs = e.research_settings as { depth?: string; plan_model?: string; search_model?: string; write_model?: string; refs?: number; rounds?: number; ceiling_usd?: number } | undefined;
+  const reportDepth = rs?.depth || (typeof e.depth === 'string' ? e.depth : '') || (typeof e.mode === 'string' ? e.mode : '');
+  const spentCost = fmtUsdShort(e.spent_usd) ?? (reportRun ? fmtCost(reportRun.cost_usd) : null);
+  const runModels = rs ? [rs.plan_model, rs.search_model, rs.write_model].filter(Boolean) : [];
+  const runDetailHtml = rs && (runModels.length || rs.refs || rs.rounds)
+    ? `<details class="mmx-run-detail mt-1 small text-secondary" data-mmx-run-detail><summary>Run details</summary><div class="mt-1">${[
+        rs.depth ? `depth: ${esc(rs.depth)}` : '',
+        spentCost ? `spent: ${esc(spentCost)}` : '',
+        rs.plan_model ? `plan: <code>${esc(rs.plan_model)}</code>` : '',
+        rs.search_model ? `search: <code>${esc(rs.search_model)}</code>` : '',
+        rs.write_model ? `write: <code>${esc(rs.write_model)}</code>` : '',
+        rs.refs ? `refs cap: ${esc(rs.refs)}` : '',
+        rs.rounds ? `rounds: ${esc(rs.rounds)}` : '',
+      ].filter(Boolean).join(' · ')}</div></details>`
+    : '';
   const parentLinkText = parentTitle || `#${it.parent_id}`;
-  const parent = it.parent_id ? `<div class="alert alert-info mb-3" role="alert"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">${esc(parentLinkText)}</a>${e.mode ? ` <span class="badge bg-azure-lt ms-1">${esc(e.mode)}</span>` : ''}${runCost ? ` · <span class="text-secondary">cost: ${esc(runCost)}</span>` : ''}</div>` : '';
-  const sources = cites.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map((c, idx) => {
+  const parent = it.parent_id
+    ? `<div class="alert alert-info mb-3 d-block" role="alert"><div class="text-break"><strong>${it.kind === 'report' ? 'Research for' : 'Part of'}:</strong> <a href="/item/${esc(it.parent_id)}" class="alert-link">${esc(parentLinkText)}</a>${reportDepth ? ` <span class="badge bg-azure-lt ms-1">${esc(reportDepth)}</span>` : ''}${spentCost ? ` · <span class="text-secondary">cost: ${esc(spentCost)}</span>` : ''}</div>${runDetailHtml}</div>`
+    : (runDetailHtml ? `<div class="alert alert-info mb-3 d-block" role="alert">${runDetailHtml}</div>` : '');
+  const renderPassages = (passages: unknown) => {
+    const list = Array.isArray(passages) ? passages.map(x => String(x ?? '').trim()).filter(Boolean) : [];
+    if (!list.length) return '';
+    return `<details class="mmx-cite-passages mt-1"><summary class="text-secondary small">${list.length} quoted passage${list.length === 1 ? '' : 's'}</summary><div class="mt-1">${list.map(p => `<blockquote class="mmx-idea-quote mb-1">${esc(p)}</blockquote>`).join('')}</div></details>`;
+  };
+  const sources = cites.length ? `<div class="card mb-3" data-mmx-sources><div class="card-header"><h3 class="card-title">Sources</h3></div><div class="card-body"><ol class="mb-0">${cites.map((c, idx) => {
     const cidAttr = `id="cite-${idx + 1}"`;
     const m = /^memex:item\/(\d+)$/.exec(c.url);
     if (m) {
@@ -2356,15 +2433,25 @@ function itemView(
       if (resolved === null) return `<li ${cidAttr} class="mb-2"><span class="text-secondary">#${cid} (not visible)</span></li>`;
       const title = resolved?.title || c.title || c.url;
       const excerpt = resolved?.excerpt ? `<div class="text-secondary small mt-1">${esc(resolved.excerpt)}</div>` : '';
-      return `<li ${cidAttr} class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}</li>`;
+      return `<li ${cidAttr} class="mb-2"><a href="/item/${cid}" class="fw-medium">${esc(title)}</a> <span class="badge bg-secondary-lt">in memex</span>${excerpt}${renderPassages(c.passages)}</li>`;
     }
     const pickedFromLabel = c.picked_from ? (citeTitleByUrl.get(c.picked_from) || c.picked_from) : '';
     const picked = pickedFromLabel ? ` <span class="badge bg-azure-lt">picked from ${esc(pickedFromLabel)}</span>` : '';
-    return `<li ${cidAttr} class="mb-2"><a href="${esc(c.url)}" rel="noreferrer noopener">${esc(c.title || c.url)}</a>${picked} <span class="text-secondary small">${esc(c.url)}</span></li>`;
+    const savedId = Number.isSafeInteger(Number(c.item_id)) && Number(c.item_id) > 0 ? Number(c.item_id) : null;
+    const savedLink = savedId && citedItems.get(savedId) !== null
+      ? ` <a href="/item/${savedId}" class="badge bg-secondary-lt text-reset text-decoration-none">in memex</a>`
+      : '';
+    const readDate = c.read_at ? (shortMonthDay(c.read_at) || String(c.read_at).slice(0, 10)) : null;
+    const readHtml = readDate ? ` <span class="text-secondary small" title="${esc(c.read_at)}">· read ${esc(readDate)}</span>` : '';
+    const safeUrl = safeHttpUrl(c.url);
+    const titleHtml = safeUrl
+      ? `<a href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(c.title || c.url)}</a>`
+      : `<span>${esc(c.title || c.url)}</span>`;
+    return `<li ${cidAttr} class="mb-2">${titleHtml}${picked}${savedLink}${readHtml} <span class="text-secondary small">${esc(c.url)}</span>${renderPassages(c.passages)}</li>`;
   }).join('')}</ol></div></div>` : '';
   const fails: { url: string; reason?: string }[] = Array.isArray(e.failed) ? e.failed : Array.isArray(e.research?.failed) ? e.research.failed.map((u: string) => ({ url: u })) : [];
   const failedList = fails.length ? `<div class="alert alert-danger mb-3" role="alert"><h4 class="alert-title">Failed to open</h4><ul class="mb-0">${fails.map(f => `<li>${esc(f.url)}${f.reason ? ` <span class="text-secondary">${esc(f.reason)}</span>` : ''}</li>`).join('')}</ul></div>` : '';
-  const research = renderResearchBlock(it, runs, form, perms.isAdmin);
+  const research = renderResearchBlock(it, runs, form, perms.isAdmin, deepPending);
   const runTs = (r: any): number => {
     const raw = r.finished_at || r.report_created_at || r.created_at;
     if (!raw) return 0;
@@ -2377,9 +2464,16 @@ function itemView(
     : null;
   const lastResearchedDate = lastRun ? shortMonthDay(lastRun.finished_at || lastRun.report_created_at || lastRun.created_at) : null;
   const researchAgainTip = lastResearchedDate ? `Last researched ${lastResearchedDate}` : 'Already researched';
-  const researchBtnHtml = lastRun
+  const researchPrimaryBtn = lastRun
     ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mmx-tip" data-tip="${esc(researchAgainTip)}" aria-label="${esc(`Research again (${researchAgainTip})`)}">${icon('flask')}Research again</button></form>`
     : btn('research', `${icon('flask')}Research this`, '', 'btn btn-outline-primary btn-sm memex-icon-btn');
+  const researchDepthMenu = `<details class="mmx-more-menu d-inline-block" data-mmx-research-depth-menu>` +
+    `<summary class="btn btn-outline-primary btn-sm px-2" aria-label="Research depth" title="Standard or Deep research">▾</summary>` +
+    `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
+      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="standard"><button class="dropdown-item">Standard (default)</button></form>` +
+      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="deep"><button class="dropdown-item">Deep (asks to confirm)</button></form>` +
+    `</div></details>`;
+  const researchBtnHtml = `<span class="d-inline-flex align-items-center gap-1" data-mmx-research-control>${researchPrimaryBtn}${researchDepthMenu}</span>`;
   const routeChoices: string[] = [...ALL_ROUTES];
   if (curRoute && !routeChoices.includes(curRoute)) routeChoices.push(curRoute);
   const routeForm = `<form method=post action="/item/${it.id}/route" class="d-flex align-items-center gap-2">${hidden(form())}<label class="form-label mb-0 small text-secondary" for="item-route">Route</label><select id="item-route" name=route class="form-select form-select-sm w-auto" data-autosubmit>${routeChoices.map(r => `<option value="${esc(r)}"${curRoute === r ? ' selected' : ''}${SETTABLE_ROUTES.has(r) ? '' : ' disabled'}>${esc(routeLabel(r))}</option>`).join('')}</select><noscript><button class="btn btn-outline-secondary btn-sm">Set</button></noscript></form>`;
@@ -2507,9 +2601,13 @@ function addView(form: () => string, vals: { text?: string; title?: string; note
         <textarea id="add-note" name="note" class="form-control" rows="2" placeholder="Optional context or why this matters">${esc(vals.note ?? '')}</textarea>
       </div>
     </details>
-    <div class="btn-list">
+    <div class="btn-list align-items-center">
       <button name="action" value="add" class="btn btn-primary memex-icon-btn">${icon('plus')}Add</button>
       <button name="action" value="research" class="btn btn-outline-primary memex-icon-btn">${icon('flask')}Research</button>
+      <select name="depth" class="form-select form-select-sm w-auto" aria-label="Research depth" data-mmx-research-depth>
+        <option value="standard" selected>Standard</option>
+        <option value="deep">Deep</option>
+      </select>
     </div>
   </form></div></div>`;
 }

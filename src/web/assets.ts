@@ -954,6 +954,10 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-undo-pop {
   min-width: 14rem;
 }
+.mmx-run-detail summary,
+.mmx-cite-passages summary {
+  cursor: pointer;
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
