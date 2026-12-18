@@ -20,7 +20,7 @@ export interface IngestResult {
 }
 
 import { hasDeepMarker } from '../research/marker.js';
-import { DEFAULT_DEPTHS } from '../research/rules.js';
+import { DEFAULT_DEPTHS, deepNeedsConfirm } from '../research/rules.js';
 import { freeJunkReason } from './junk.js';
 
 export interface IngestOptions {
@@ -31,6 +31,8 @@ export interface IngestOptions {
   holdPaid?: number | null;
   /** M42: what a deep research run may spend, quoted by its estimate (research_deep_ceiling_usd); the default depth's when absent */
   deepCeilingUsd?: number;
+  /** D74: deep research asks to confirm only when its estimate exceeds this (default $1; 0 = always) */
+  deepConfirmAboveUsd?: number;
   /**
    * Re-derive the text of a known item from the same original (a better converter, fetch-text): the same
    * original is no longer "unchanged" when the new text differs from the stored one; then it is an update,
@@ -115,6 +117,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
   let research: IngestResult['research'] = null;
   let researchReason: string | undefined;
   let deepEstimate: number | null = null;
+  let deepRequested = false;
   const deepCeiling = o.deepCeilingUsd ?? DEFAULT_DEPTHS.deep.ceilingUsd;
   // M43: the free check, before any paid call: obvious junk is flagged out of the index and goes to Junk
   const junk = !c.route && !researchMade && !c.researchMarker
@@ -144,9 +147,15 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     else if (held) { research = 'suggested'; researchReason = 'held back by the secret scan'; }
     else if (!right) { research = 'suggested'; researchReason = 'the caller may not start research'; }
     else if (hasDeepMarker(c.title, c.text)) {
-      deepEstimate = await store.sources.openEstimate('research', `deep research: ${c.source}:${c.sourceKey}`.slice(0, 300));   // DEEP_ESTIMATE_SOURCE
-      research = 'waiting'; researchReason = `deep research costs up to ${deepCeiling.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
-      jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
+      deepRequested = true;
+      if (deepNeedsConfirm(deepCeiling, o.deepConfirmAboveUsd)) {
+        deepEstimate = await store.sources.openEstimate('research', `deep research: ${c.source}:${c.sourceKey}`.slice(0, 300));   // DEEP_ESTIMATE_SOURCE
+        research = 'waiting'; researchReason = `deep research costs up to ${deepCeiling.toFixed(2)} USD; confirm estimate ${deepEstimate} yes`;
+        jobs.push({ step: STEP.research, priority: 1, heldBy: deepEstimate });
+      } else {
+        research = 'queued';
+        jobs.push({ step: STEP.research, priority: 1 });
+      }
     }
     else { research = 'queued'; jobs.push({ step: STEP.research, priority: 1 }); }
     if (pureRequest) {
@@ -180,7 +189,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
       ...(inheritedCat ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: inheritedCat } } : {}),
       ...(sourceCatExtra ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: sourceCatExtra } } : {}),
       ingest: { external_models: externalModels, truncated, scan_hits: scan.hits.map(h => h.kind), by: o.by?.name ?? null },
-      ...(research ? { research: { state: research, reason: researchReason ?? null, ...(deepEstimate ? { depth: 'deep', estimate: deepEstimate } : {}) } } : {}),
+      ...(research ? { research: { state: research, reason: researchReason ?? null, ...(deepRequested ? { depth: 'deep' } : {}), ...(deepEstimate ? { estimate: deepEstimate } : {}) } } : {}),
     },
     original: { bytes: original, truncated, meta: c.originalMeta },
   }, jobs);
