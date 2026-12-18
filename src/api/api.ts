@@ -550,7 +550,10 @@ export class Api {
         const id = num(a, 'id')!;
         try {
           if (action === 'estimate') return await rewriteEstimate(store, p, id, a);
-          if (action === 'go') return await rewriteGo(store, p, id, a, this.d.wake);
+          if (action === 'go') {
+            if ((await this.d.budget.state()).left_usd <= 0) throw new Bad('bad-request', 'the daily limit is reached');
+            return await rewriteGo(store, p, id, a, this.d.wake);
+          }
           if (action === 'undo') return await rewriteUndo(store, p, id);
         } catch (e) { if (e instanceof RewriteBad) throw new Bad(e.code, e.message); throw e; }
         throw new Bad('bad-request', 'action is estimate, go or undo');

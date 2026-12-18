@@ -26,7 +26,7 @@ import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
 import { researchSubject } from '../research/marker.js';
-import { itemMoreMenu, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
+import { itemMoreMenu, improveRow, ADD_TOC_HOW, rewriteHint, rewriteFormCard, rewritePendingBanner, rewriteBanners, languagesCard, rewriteMetaOf, replacedByRewriteId } from './rewrite.js';
 import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
@@ -377,9 +377,11 @@ export class WebUi {
       const itemRewrite = path.match(/^\/item\/(\d+)\/rewrite$/);
       if (itemRewrite) {
         const id = Number(itemRewrite[1]);
-        const length = (v('length') ?? '').trim();
+        const preset = (v('preset') ?? '').trim();
+        const isAddToc = preset === 'add-toc';
+        const length = isAddToc ? 'same' : (v('length') ?? '').trim();
         const lang = (v('lang') ?? '').trim();
-        const how = (v('how') ?? '').trim();
+        const how = isAddToc ? ADD_TOC_HOW : (v('how') ?? '').trim();
         const args: Record<string, unknown> = { action: 'go', id };
         if (length) args.length = length;
         if (lang) args.lang = lang;
@@ -387,7 +389,8 @@ export class WebUi {
         const r = await call('rewrite', args);
         if (!r.ok) {
           if (r.error === 'denied' || r.error === 'not-found') return err(r);
-          return redirect(`/item/${id}?rewrite=1&rewrite_err=${encodeURIComponent(r.message)}`);
+          const openForm = v('from_form') === '1' ? 'rewrite=1&' : '';
+          return redirect(`/item/${id}?${openForm}rewrite_err=${encodeURIComponent(r.message)}`);
         }
         const d = r.data as any;
         if (d?.state === 'done' && Number(d?.rewrite_id) > 0) return redirect(`/item/${Number(d.rewrite_id)}`);
@@ -3052,6 +3055,10 @@ function itemView(
   });
   const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
   const rwMenuHtml = itemMoreMenu(it.id, rwEst, perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null);
+  const improveRowHtml = improveRow(it.id, rwEst, form);
+  const rwErrBannerHtml = rewriteCtx?.error && !rewriteCtx.formOpen
+    ? `<div class="alert alert-danger py-2 mb-3 small" role="alert" data-mmx-rewrite-err>${esc(rewriteCtx.error)}</div>`
+    : '';
   const rwFormHtml = rewriteCtx?.formOpen && rwEst?.eligible
     ? rewriteFormCard(it.id, rwEst, form, {
         length: rwMeta?.length,
@@ -3073,6 +3080,8 @@ function itemView(
     ${it.held ? '<span class="badge bg-danger text-danger-fg">held back</span>' : ''}
     ${(it as { noindex?: string | null }).noindex ? '<span class="badge bg-secondary-lt" title="Not in search, the feed or AI enrichment">not indexed</span>' : ''}
   </div>
+  ${improveRowHtml}
+  ${rwErrBannerHtml}
   ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
   ${parent}
   ${replacedByReportHtml}
