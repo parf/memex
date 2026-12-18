@@ -5,8 +5,13 @@ import type { Principal } from '../core/model.js';
 import { filterSql, visibleSql, requeue, type ListOptions } from './items.js';
 
 export interface Chunk { ord: number; text: string; vector: number[] }
-/** M44 (D66): an item's vector sets. `body`: chunks of title + body; `digest`: one vector of its quintessence. */
-export type VSet = 'body' | 'digest';
+/**
+ * M44 (D66): an item's vector sets. `body`: chunks of title + body; `digest`: one vector of its quintessence (title,
+ * summary, tags), for every viewer; `digest_owner`: the same with the owner's IDEA names, for the owner's own search.
+ */
+export type VSet = 'body' | 'digest' | 'digest_owner';
+/** The owner person (an admin, not a bus agent, as for IDEAs) reads `digest_owner` on their own items. */
+const isOwnerPerson = (p: Principal) => p.role === 'admin' && !p.name.startsWith('#');
 export interface VectorHit { id: number; distance: number; chunk: string }
 
 /** M43: related and similar items are never junk (route ignore, also before the one-time pass flags it) nor out of the index. */
@@ -52,6 +57,7 @@ export class Vectors {
    * M44: with a digest weight above 0 an item's digest counts too: its rank is the better of the body distance and
    * the digest's similarity times the weight; `distance` stays the raw best of the two (for the cut-off). Weight 0 is
    * the body alone, as before. The digest's own text is never shown: a digest-only hit shows the item's summary.
+   * The owner person searching their own items reads `digest_owner` (with their IDEA names); everyone else `digest`.
    */
   async search(p: Principal, model: string, v: number[], o: ListOptions = {}, k = 20, digestWeight = 0): Promise<VectorHit[]> {
     const params: unknown[] = [vec(v), model, v.length];
@@ -67,6 +73,8 @@ export class Vectors {
          order by distance limit $${params.length}`, params);
       return r.rows.map((x: any) => ({ id: Number(x.id), distance: Number(x.distance), chunk: x.chunk }));
     }
+    params.push(isOwnerPerson(p) ? p.user : null);
+    const ui = params.length;
     params.push(digestWeight, k);
     const wi = params.length - 1;
     const r = await this.db.query<any>(
@@ -78,7 +86,7 @@ export class Vectors {
        g as (
          select i.id, (c.emb <=> $1::vector) d, coalesce(i.extra #>> '{enrich,summarize,summary}', '') summary
          from chunks c join items i on i.id = c.item_id
-         where c.model = $2 and c.dims = $3 and c.vset = 'digest' and ${where})
+         where c.model = $2 and c.dims = $3 and c.vset = case when i.owner = $${ui}::text then 'digest_owner' else 'digest' end and ${where})
        select coalesce(b.id, g.id) id, least(coalesce(b.d, 2), coalesce(g.d, 2)) distance,
               least(coalesce(b.d, 2), coalesce(1 - (1 - g.d) * $${wi}::float8, 2)) rank, coalesce(b.chunk, g.summary) chunk
        from b full join g on g.id = b.id
@@ -128,8 +136,8 @@ export class Vectors {
   }
 
   /** M44: the input hash of an item's digest for this model, or null when it has none. */
-  async digestHash(itemId: number, model: string): Promise<string | null> {
-    const r = await this.db.query<{ input_hash: string }>(`select input_hash from chunks where item_id=$1 and model=$2 and vset='digest' limit 1`, [itemId, model]);
+  async digestHash(itemId: number, model: string, vset: 'digest' | 'digest_owner' = 'digest'): Promise<string | null> {
+    const r = await this.db.query<{ input_hash: string }>(`select input_hash from chunks where item_id=$1 and model=$2 and vset=$3 limit 1`, [itemId, model, vset]);
     return r.rows[0]?.input_hash ?? null;
   }
 

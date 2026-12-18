@@ -308,7 +308,7 @@ function goldenScores(r: any): string {
     const verdict = s.pass === true ? 'pass' : s.pass === false ? 'fail' : r.state === 'complete' ? 'no verdict' : '';
     return `recall@10 ${s.recallAt10 ?? 'n/a'}, MRR ${s.mrr ?? 'n/a'} over ${s.queries ?? 0} queries (needs ≥ ${s.threshold?.recallAt10} and ≥ ${s.threshold?.mrr})${r.state === 'complete' && verdict ? `: ${verdict}` : ''}`
       + (s.note ? `\n  ${s.note}` : '') + (r.misses?.length ? `\n  missed at positions ${r.misses.map((m: any) => `${m.position} (${m.found}/${m.of})`).join(', ')}` : '')
-      + (Array.isArray(s.sweep) ? `\n  digest weight sweep:\n${s.sweep.map((x: any) => `    ${String(x.digest_weight).padEnd(5)} recall@10 ${x.recallAt10 ?? 'n/a'}, MRR ${x.mrr ?? 'n/a'}${x.words_only ? ` (${x.words_only} on words only)` : ''}`).join('\n')}` : '');
+      + (Array.isArray(s.sweep) ? `\n  digest weight sweep (as the owner${s.sweep[0]?.viewer ? '; another viewer' : ''}):\n${s.sweep.map((x: any) => `    ${String(x.digest_weight).padEnd(5)} recall@10 ${x.recallAt10 ?? 'n/a'}, MRR ${x.mrr ?? 'n/a'}${x.viewer ? `; viewer recall@10 ${x.viewer.recallAt10 ?? 'n/a'}, MRR ${x.viewer.mrr ?? 'n/a'}` : ''}${x.words_only ? ` (${x.words_only} on words only)` : ''}`).join('\n')}` : '');
   }
   const lines = [
     `route ${pct(s.route?.correct)} of ${s.route?.cases ?? 0} cases${s.route?.unclear ? ` (${s.route.unclear} misses were unclear: the threshold, not the model)` : ''} — ${s.route?.threshold ?? ''}`,
@@ -405,7 +405,7 @@ to apply: mmx admin noindex-pass --yes`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx pages repair go"' : ''}`;
   }
   if (op === 'digestbackfill') {
-    const head = `${data.items} summarized items have no digest vector (${data.model}): ~${Number(data.cost_usd).toFixed(4)} USD`;
+    const head = `${data.items} summarized items lack digest vectors (${data.vectors ?? data.items} to make, ${data.model}): up to ~${Number(data.cost_usd).toFixed(4)} USD`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin digest-backfill --yes"' : ''}`;
   }
   if (op === 'extractpass') {

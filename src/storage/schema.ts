@@ -438,9 +438,10 @@ alter table principals add constraint languages_max3 check (cardinality(language
   `alter table items add column if not exists noindex text check (noindex in ('request','junk','manual'));
 create index if not exists items_noindex on items(noindex) where noindex is not null;`,
 
-  // v21 (M44, D66; after M45's v19 and M42 part 2's v20): two vector sets per item. 'body' chunks of title + body as before;
-  // one 'digest' vector of title, summary, tags and the owner's accepted IDEA names. Only one set is compared at once.
-  `alter table chunks add column if not exists vset text not null default 'body' check (vset in ('body','digest'));
+  // v21 (M44, D66; after M45's v19 and M42 part 2's v20): vector sets per item. 'body' chunks of title + body as before;
+  // 'digest', one vector of title, AI title, summary and tags (every viewer's search, related items); 'digest_owner', the
+  // same with the owner's accepted IDEA names (the owner's own search only: a private name never moves anyone else's).
+  `alter table chunks add column if not exists vset text not null default 'body' check (vset in ('body','digest','digest_owner'));
 alter table chunks drop constraint if exists chunks_item_id_model_ord_key;
 create unique index if not exists chunks_item_model_vset_ord on chunks(item_id, model, vset, ord);`,
 ];

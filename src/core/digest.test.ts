@@ -58,7 +58,7 @@ async function pass(s: Store, w: Worker, t: Loop, sums: (text: string) => Sum | 
     for (const m of batch) {
       let out;
       if (m.body.step === DIGEST_STEP) {
-        digests.push(m.body.payload.digest);
+        for (const d of m.body.payload.digests) digests.push(`${d.vset}: ${d.text}`);
         out = await runDigestJob({ embed: async (model, input) => ({ vectors: input.map(fakeVec), cost: 0.00001, model, messageId: 'e' }) }, m.body.payload);
       } else {
         const p = m.body.payload, sum = sums(p.text);
@@ -77,8 +77,8 @@ async function add(s: Store, key: string, text: string, o: Record<string, unknow
   await s.jobs.add(r.id!, 'enrich');
   return r;
 }
-const digestRow = async (s: Store, id: number) =>
-  (await s.db.query<{ text: string; input_hash: string }>(`select text, input_hash from chunks where item_id=$1 and vset='digest'`, [id])).rows;
+const digestRow = async (s: Store, id: number, vset: 'digest' | 'digest_owner' = 'digest') =>
+  (await s.db.query<{ text: string; input_hash: string }>(`select text, input_hash from chunks where item_id=$1 and vset=$2`, [id, vset])).rows;
 const bodyRows = async (s: Store, id: number) => (await s.db.query<{ n: number }>(`select count(*)::int n from chunks where item_id=$1 and vset='body'`, [id])).rows[0].n;
 const digestJob = async (s: Store, id: number) => (await s.jobs.ofItem(id)).find(j => j.step === DIGEST_STEP);
 const apiOn = (s: Store, digestWeight = 0) => new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: new Connectors(s, [noteConnector]),
@@ -135,24 +135,30 @@ test('done when: a tag change and an accepted IDEA re-embed the digest; a pendin
   const a = await add(s, 'a2', 'Notes on airship hangars and mooring masts.');
   await pass(s, w, t, isAirship);
   const h0 = (await digestRow(s, a.id!))[0].input_hash;
-  // the tags change (a resummarize: the summary is made again with other tags)
+  // with no IDEA both sets hold the same text
+  expect((await digestRow(s, a.id!, 'digest_owner'))[0].text).toBe((await digestRow(s, a.id!))[0].text);
+  // the tags change (a resummarize: the summary is made again with other tags): both sets are made again
   await s.items.mergeExtra(a.id!, { enrich: { ...((await s.items.internal(a.id!))!.extra as any).enrich, summarize: { ...AIRSHIP, instruction: 'summarize@0' } } });
   await s.jobs.add(a.id!, 'enrich');
   await pass(s, w, t, () => ({ ...AIRSHIP, tags: ['zeppelin', 'mooring'] }));
   const r1 = (await digestRow(s, a.id!))[0];
   expect(r1.text).toContain('Tags: zeppelin, mooring');
   expect(r1.input_hash).not.toBe(h0);
-  // an IDEA accepted on it by its owner: in the digest by its name
+  expect((await digestRow(s, a.id!, 'digest_owner'))[0].text).toContain('Tags: zeppelin, mooring');
+  // an IDEA accepted on it by its owner: only the owner's digest is made again, with its name; every viewer's stays
   const idea = await s.ideas.create({ owner: 'owner', name: 'Lighter than air', state: 'final', origin: 'person', by: 'owner' });
   await s.ideas.setPair({ idea, item: a.id!, state: 'accepted', how: 'person', origin: 'person', by: 'owner' });
   expect(await digestJob(s, a.id!)).toMatchObject({ state: 'ready' });
-  expect(await pass(s, w, t)).toHaveLength(1);
-  const r2 = (await digestRow(s, a.id!))[0];
-  expect(r2.text).toContain('IDEAs: Lighter than air');
-  // renamed: the digest follows the name
+  const sent = await pass(s, w, t);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toStartWith('digest_owner: ');
+  expect((await digestRow(s, a.id!, 'digest_owner'))[0].text).toContain('IDEAs: Lighter than air');
+  expect((await digestRow(s, a.id!))[0]).toEqual(r1);                           // every viewer's digest has no IDEA names
+  // renamed: the owner's digest follows the name
   await s.ideas.rename('owner', idea, 'Airship era', false);
   await pass(s, w, t);
-  expect((await digestRow(s, a.id!))[0].text).toContain('IDEAs: Airship era');
+  expect((await digestRow(s, a.id!, 'digest_owner'))[0].text).toContain('IDEAs: Airship era');
+  expect((await digestRow(s, a.id!))[0]).toEqual(r1);
   // a suggestion waiting for review queues nothing and changes nothing
   const sug = await s.ideas.create({ owner: 'owner', name: 'Hydrogen', state: 'final', origin: 'person', by: 'owner' });
   await s.ideas.setPair({ idea: sug, item: a.id!, state: 'suggested', how: 'model', origin: 'model' });
@@ -162,7 +168,7 @@ test('done when: a tag change and an accepted IDEA re-embed the digest; a pendin
   const bob = await s.ideas.create({ owner: 'bob', name: 'Bob private topic', state: 'final', origin: 'person', by: 'bob' });
   await s.ideas.setPair({ idea: bob, item: a.id!, state: 'accepted', how: 'person', origin: 'person', by: 'bob' });
   await pass(s, w, t);
-  expect((await digestRow(s, a.id!))[0].text).not.toContain('Bob private topic');
+  for (const v of ['digest', 'digest_owner'] as const) expect((await digestRow(s, a.id!, v))[0].text).not.toContain('Bob private topic');
   await s.close();
 });
 
@@ -250,17 +256,18 @@ test('admin digest-backfill: count and cost first; --yes queues once; flagged, u
     if (sum) await s.items.mergeExtra(r.id!, { enrich: { summarize: { title: 'T', summary: `summary ${k}`, tags: [] } } });
     return r.id!;
   };
-  const a = await mk('a', true), b = await mk('b', true), none = await mk('c', false), flagged = await mk('d', true);
+  const a = await mk('a', true), b = await mk('b', true), both = await mk('e', true), none = await mk('c', false), flagged = await mk('d', true);
   await s.items.setNoindex(flagged, 'manual', 'owner');
-  await s.vectors.putChunks(b, MODEL, 'h', [{ ord: 0, text: 'd', vector: fakeVec('d') }], 'digest');   // has one already
+  await s.vectors.putChunks(b, MODEL, 'h', [{ ord: 0, text: 'd', vector: fakeVec('d') }], 'digest');   // has every viewer's, not the owner's
+  for (const v of ['digest', 'digest_owner'] as const) await s.vectors.putChunks(both, MODEL, 'h', [{ ord: 0, text: 'd', vector: fakeVec('d') }], v);
   const dry = await api.call(admin, 'digestbackfill', {});
-  expect(dry).toMatchObject({ ok: true, data: { model: MODEL, items: 1, queued: 0, cost_usd: ESTIMATE_USD.digest } });
+  expect(dry).toMatchObject({ ok: true, data: { model: MODEL, items: 2, vectors: 3, queued: 0, cost_usd: Number((3 * ESTIMATE_USD.digest).toFixed(6)) } });
   expect(await digestJob(s, a)).toBeUndefined();
   const run = await api.call(admin, 'digestbackfill', { yes: true });
-  expect(run).toMatchObject({ ok: true, data: { items: 1, queued_now: 1 } });
-  expect(await digestJob(s, a)).toMatchObject({ state: 'ready' });
-  for (const id of [b, none, flagged]) expect(await digestJob(s, id)).toBeUndefined();
-  expect(await api.call(admin, 'digestbackfill', { yes: true })).toMatchObject({ ok: true, data: { items: 1, queued: 1, queued_now: 0 } });
+  expect(run).toMatchObject({ ok: true, data: { items: 2, queued_now: 2 } });
+  for (const id of [a, b]) expect(await digestJob(s, id)).toMatchObject({ state: 'ready' });
+  for (const id of [both, none, flagged]) expect(await digestJob(s, id)).toBeUndefined();
+  expect(await api.call(admin, 'digestbackfill', { yes: true })).toMatchObject({ ok: true, data: { items: 2, queued: 2, queued_now: 0 } });
   const client: Principal = { name: 'tok', user: 'owner', role: 'client', seesPrivate: true, mayResearch: false };
   expect(await api.call(client, 'digestbackfill', {})).toMatchObject({ ok: false, error: 'denied' });
   await s.close();
@@ -294,10 +301,10 @@ test('words: admin digest-backfill and golden --digest-weights, from the bus and
   expect(() => parseCommand('admin digest-backfill now')).toThrow('admin digest-backfill [--yes]');
   expect(cliRequest(['admin', 'digest-backfill', '--yes']).cmd).toEqual({ op: 'digestbackfill', args: { yes: true } });
   expect(() => cliRequest(['search', 'x', '--digest-weights', '0,1'])).toThrow('--digest-weights is for golden search');
-  expect(cliText('digestbackfill', { model: MODEL, items: 3, queued: 0, cost_usd: 0.0003 })).toBe(`3 summarized items have no digest vector (${MODEL}): ~0.0003 USD — run "mmx admin digest-backfill --yes"`);
+  expect(cliText('digestbackfill', { model: MODEL, items: 3, vectors: 5, queued: 0, cost_usd: 0.0005 })).toBe(`3 summarized items lack digest vectors (5 to make, ${MODEL}): up to ~0.0005 USD — run "mmx admin digest-backfill --yes"`);
   expect(cliText('golden', { id: 4, state: 'complete', kind: 'search', scores: { recallAt10: 1, mrr: 0.9, queries: 2, threshold: { recallAt10: 0.8, mrr: 0.75 }, pass: true,
     sweep: [{ digest_weight: 0, recallAt10: 0.9, mrr: 0.8 }, { digest_weight: 1.2, recallAt10: 1, mrr: 0.9 }] } }))
-    .toContain('digest weight sweep:\n    0     recall@10 0.9, MRR 0.8\n    1.2   recall@10 1, MRR 0.9');
+    .toContain('digest weight sweep (as the owner):\n    0     recall@10 0.9, MRR 0.8\n    1.2   recall@10 1, MRR 0.9');
 });
 
 test('when the weight goes live (or back to 0) the core builds related items again, once; at 0 nothing is queued', async () => {
@@ -325,5 +332,34 @@ test('when the weight goes live (or back to 0) the core builds related items aga
   expect(await rel()).toContain(b.id!);                                         // now from the digests
   expect(await open(1.2)).toEqual([]);                                          // once
   expect(await open(0)).toEqual(['digest: weight 1.2 -> 0; related items of 2 items queued to be built again']);
+  await s.close();
+});
+
+test('a private IDEA name moves only its owner\'s search: at weight 1.2 a client\'s results and related items stay the same', async () => {
+  const s = await db.open();
+  const t = new Loop(), w = worker(s, t, 1.2);
+  const a = await add(s, 'p1', 'Grandfather and the airship.', { visibility: 'public' });
+  const b = await add(s, 'p2', 'The airship gondola at the museum.', { visibility: 'public' });
+  for (let i = 0; i < 4; i++) await add(s, 'pf' + i, `Filler note ${i} about gardening.`, { visibility: 'public' });
+  await pass(s, w, t, isAirship);
+  const client: Principal = { name: 'tok-client', user: 'owner', role: 'client', seesPrivate: true, mayResearch: false };
+  const other = adminPrincipal('other-owner');
+  const view = async (p: Principal) => ({
+    search: (await searchWithReason(s, p, 'teapot', { limit: 10, ignoreVotes: true }, embedQuery, weightsWith(1.2))).hits.map(h => [h.id, h.score]),
+    zeppelin: (await searchWithReason(s, p, 'zeppelin', { limit: 10, ignoreVotes: true }, embedQuery, weightsWith(1.2))).hits.map(h => [h.id, h.score]),
+    similar: (await similar(s, p, a.id!, 10, 1.2)).map(h => [h.id, h.score]),
+    related: (await s.vectors.related(p, a.id!)).map(r => [r.id, r.score, r.how]),
+  });
+  const before = { client: await view(client), other: await view(other), owner: await view(admin) };
+  expect(before.owner.search.map(x => x[0])).not.toContain(a.id!);
+  // the owner accepts an IDEA whose private name ("Teapot …") is nowhere in the item's words, summary or tags
+  const idea = await s.ideas.create({ owner: 'owner', name: 'Teapot secrets', state: 'final', origin: 'person', by: 'owner' });
+  await s.ideas.setPair({ idea, item: a.id!, state: 'accepted', how: 'person', origin: 'person', by: 'owner' });
+  await pass(s, w, t);
+  expect(await view(client)).toEqual(before.client);
+  expect(await view(other)).toEqual(before.other);
+  const owner = await view(admin);
+  expect(owner.search.map(x => x[0])[0]).toBe(a.id!);                         // the owner finds it by the IDEA's name
+  expect(owner.related).toEqual(before.owner.related);                         // related items read every viewer's digest
   await s.close();
 });

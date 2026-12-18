@@ -573,17 +573,18 @@ export class Items {
    * M44: summarized, indexed items with no digest for this embedding model (the backfill's list), and how many of
    * them already have a digest job waiting. Items whose source keeps external models off are left out.
    */
-  async digestsMissing(model: string): Promise<{ ids: number[]; queued: number }> {
-    const r = await this.db.query<{ id: number; queued: boolean }>(
-      `select i.id::int id, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'digest' and j.state in ('ready','running','held')) queued
+  async digestsMissing(model: string): Promise<{ ids: number[]; queued: number; sets: number }> {
+    const r = await this.db.query<{ id: number; queued: boolean; sets: number }>(
+      `select i.id::int id, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'digest' and j.state in ('ready','running','held')) queued,
+         (select 2 - count(distinct c.vset)::int from chunks c where c.item_id = i.id and c.model = $1 and c.vset in ('digest','digest_owner')) sets
        from items i left join sources s on s.name = i.source
        where i.archived_at is null and not i.held and ${indexableSql('i')}
          and coalesce(i.route, 'content') not in ('ignore','unclear')
          and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''
          and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) and coalesce(s.external_models, true)
-         and not exists (select 1 from chunks c where c.item_id = i.id and c.model = $1 and c.vset = 'digest')
+         and (select count(distinct c.vset) from chunks c where c.item_id = i.id and c.model = $1 and c.vset in ('digest','digest_owner')) < 2
        order by i.id`, [model]);
-    return { ids: r.rows.filter(x => !x.queued).map(x => x.id), queued: r.rows.filter(x => x.queued).length };
+    return { ids: r.rows.filter(x => !x.queued).map(x => x.id), queued: r.rows.filter(x => x.queued).length, sets: r.rows.reduce((n, x) => n + x.sets, 0) };
   }
 
   async pagesToExtract(): Promise<{ id: number; source: string; queued: boolean }[]> {

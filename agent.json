@@ -393,7 +393,7 @@
     },
     "digest_weight": {
       "type": "string",
-      "help": "How much an item's digest vector (title, summary, tags, accepted IDEAs) counts beside its text in search and related items; 0 = the text alone (default). Set from a measured golden search sweep"
+      "help": "How much an item's digest vector (title, summary, tags; the owner's accepted IDEAs only in the owner's own search) counts beside its text in search and related items; 0 = the text alone (default). Set from a measured golden search sweep"
     },
     "junk_days": {
       "type": "int",

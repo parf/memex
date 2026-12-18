@@ -68,7 +68,7 @@ async function pass(s: Store, w: Worker, t: Loop, route = 'note', o: { p?: numbe
       if (o.stop?.includes(m.body.step)) { t.sent.push(m); continue; }
       const out = m.body.step === 'triage' ? await runTriage(triageDoors(route, o.p ?? 0.9), m.body.payload)
         : m.body.step === 'decide' ? await runDecide(decideDoors(o.decide ?? '{"as":"document","why":"x"}'), m.body.payload)
-        : m.body.step === 'digest' ? { result: { vector: vec(0.5), embed_model: MODEL, input_hash: m.body.payload.input_hash, text: m.body.payload.digest }, usage: [] }
+        : m.body.step === 'digest' ? { result: { embed_model: MODEL, digests: m.body.payload.digests.map((d: any) => ({ ...d, vector: vec(0.5) })) }, usage: [] }
         : { result: { summary: { title: 'AI title', summary: 'An AI summary.', tags: ['t1'] }, text_model: 'text', embed_model: MODEL, chunks: [{ ord: 0, text: 'chunk', vector: vec(0.5) }] }, usage: [] };
       await w.onResult(jobIdOf(m.topic)!, JSON.stringify({ ok: true, ...out }));
     }
@@ -462,7 +462,7 @@ test('D68: a mail triage is unsure of goes to the planner; a document is content
   await pass(s, w, t, 'note', { p: 0.58, decide: '```json\n{"as":"document","why":"a message with content"}\n```' });
   expect((await s.items.internal(m.id!))!).toMatchObject({ route: 'content', noindex: null });
   expect(await decided(s, m.id!)).toMatchObject({ as: 'document' });
-  expect(await chunkRows(s, m.id!)).toBe(2);                               // enriched as a document: its body chunk and (M44) its digest
+  expect(await chunkRows(s, m.id!)).toBe(3);                               // enriched as a document: its body chunk and (M44) its two digests
   const j = await add(s, 'j1', 'asdf qwer zxcv');
   await pass(s, w, t, 'note', { p: 0.4, decide: '{"as":"junk","why":"keyboard mash"}' });
   expect((await s.items.internal(j.id!))!).toMatchObject({ route: 'ignore', noindex: 'junk' });

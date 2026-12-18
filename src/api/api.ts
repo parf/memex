@@ -876,9 +876,10 @@ export class Api {
         // M44, once: the digest for every summarized item that has none; without yes the count and cost only
         const model = this.d.embedModel ?? '';
         if (!model) throw new Bad('failed', 'no embedding model is configured');
-        const { ids, queued } = await store.items.digestsMissing(model);
-        const costUsd = Number(((ids.length + queued) * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
-        const base = { model, items: ids.length + queued, queued, cost_usd: costUsd, cost_label: upTo(costUsd) };
+        // both sets (every viewer's and the owner's); an item with no IDEA has one text for both, embedded once
+        const { ids, queued, sets } = await store.items.digestsMissing(model);
+        const costUsd = Number((sets * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
+        const base = { model, items: ids.length + queued, vectors: sets, queued, cost_usd: costUsd, cost_label: upTo(costUsd) };
         if (!bool(a, 'yes')) return base;
         await store.tx(async tx => { for (const id of ids) await requeue(tx, id, 'digest'); });
         this.d.log?.(`digest-backfill by ${p.name}: ${ids.length} queued`);
@@ -1203,7 +1204,9 @@ export class Api {
       try {
         const left = async () => (await budget.state()).left_usd;
         const r = sweepList
-          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList)
+          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList,
+            // the same queries as a non-owner viewer of the same user's items: every viewer's digest, no IDEA names
+            { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false })
           : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights);
         const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
         await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));

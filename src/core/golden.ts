@@ -204,9 +204,11 @@ export function sweepWeights(v: unknown): number[] {
 /**
  * M44: the set scored once per digest weight, each query embedded once (its vector reused for every weight), so a
  * sweep costs what one run costs. `main` is the run at `base` (the configured weight); `sweep` one row per weight.
+ * Run as the owner it measures the owner's digest (with IDEA names); `viewer`, if given, scores each weight again as
+ * a non-owner (every viewer's digest), from the same vectors.
  */
 export async function runSearchSweep(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined,
-  leftUsd: (() => Promise<number>) | undefined, base: SearchWeights, weights: number[]) {
+  leftUsd: (() => Promise<number>) | undefined, base: SearchWeights, weights: number[], viewer?: Principal) {
   const cache = new Map<string, Awaited<ReturnType<EmbedQuery>>>();
   const cached: EmbedQuery | null = embed ? async (q, who, onReason) => {
     if (cache.has(q)) return cache.get(q)!;
@@ -215,10 +217,12 @@ export async function runSearchSweep(store: Store, p: Principal, set: GoldenQuer
     return v;
   } : null;
   const main = await runSearch(store, p, set, cached, leftUsd, base);
-  const sweep: { digest_weight: number; recallAt10: number | null; mrr: number | null; pass: boolean | null; words_only: number }[] = [];
+  const sweep: { digest_weight: number; recallAt10: number | null; mrr: number | null; pass: boolean | null; words_only: number; viewer?: { recallAt10: number | null; mrr: number | null } }[] = [];
   for (const dw of weights) {
     const r = dw === base.digestWeight ? main : await runSearch(store, p, set, cached, undefined, { ...base, digestWeight: dw });
-    sweep.push({ digest_weight: dw, recallAt10: r.scores.recallAt10, mrr: r.scores.mrr, pass: r.scores.pass, words_only: r.scores.words_only.length });
+    const v = viewer ? await runSearch(store, viewer, set, cached, undefined, { ...base, digestWeight: dw }) : null;
+    sweep.push({ digest_weight: dw, recallAt10: r.scores.recallAt10, mrr: r.scores.mrr, pass: r.scores.pass, words_only: r.scores.words_only.length,
+      ...(v ? { viewer: { recallAt10: v.scores.recallAt10, mrr: v.scores.mrr } } : {}) });
   }
   return { ...main, sweep };
 }

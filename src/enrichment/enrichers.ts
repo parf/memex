@@ -129,20 +129,30 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
     name: DIGEST_STEP, paid: true, executor: s.enrichExecutor, leaseSec: 120, indexes: true,
     async build(ctx) {
       if (ctx.item.route === 'ignore' || ctx.item.route === 'unclear') return { skip: `routed to ${ctx.item.route}` };
+      // two texts: every viewer's (no IDEA names) and the owner's (with the owner's accepted IDEA head names)
+      const pub = digestText(ctx.item, []);
+      if (!pub) return { skip: 'no summary yet' };
       const ideas = ((await ctx.store.ideas.ofItems(ctx.item.owner, [ctx.item.id])).get(ctx.item.id) ?? []).map(x => x.name);
-      const text = digestText(ctx.item, ideas);
-      if (!text) return { skip: 'no summary yet' };
-      const hash = digestHash(text);
-      if ((await ctx.store.vectors.digestHash(ctx.item.id, s.embedModel)) === hash) return { skip: 'unchanged since the last run' };
+      const own = digestText(ctx.item, ideas)!;
+      const digests: { vset: 'digest' | 'digest_owner'; text: string; input_hash: string }[] = [];
+      for (const [vset, text] of [['digest', pub], ['digest_owner', own]] as const) {
+        const hash = digestHash(text);
+        if ((await ctx.store.vectors.digestHash(ctx.item.id, s.embedModel, vset)) !== hash) digests.push({ vset, text, input_hash: hash });
+      }
+      if (!digests.length) return { skip: 'unchanged since the last run' };
       const src = await ctx.store.sources.get(ctx.item.source);
       if (src && !src.external_models) return { skip: 'external models are off for its source' };
-      return { digest: text, input_hash: hash, embed_model: s.embedModel };
+      return { digests, embed_model: s.embedModel };
     },
     async apply(ctx, r) {
       if (r?.skipped) return;
-      if (!Array.isArray(r?.vector)) throw new Error('digest: the answer has no vector');
-      await ctx.store.vectors.putChunks(ctx.item.id, String(r.embed_model), String(r.input_hash), [{ ord: 0, text: String(r.text ?? ''), vector: checkVector(r.vector) }], 'digest');
-      if ((s.digestWeight ?? 0) > 0) await ctx.store.jobs.add(ctx.item.id, 'link');   // related reads the digest only then
+      if (!Array.isArray(r?.digests) || !r.digests.length) throw new Error('digest: the answer has no vectors');
+      for (const d of r.digests as { vset: string; vector: unknown; input_hash: string; text: string }[]) {
+        if (d.vset !== 'digest' && d.vset !== 'digest_owner') throw new Error(`digest: unknown set ${d.vset}`);
+        await ctx.store.vectors.putChunks(ctx.item.id, String(r.embed_model), String(d.input_hash), [{ ord: 0, text: String(d.text ?? ''), vector: checkVector(d.vector) }], d.vset);
+      }
+      // related items read every viewer's digest, and only with a weight above 0
+      if ((s.digestWeight ?? 0) > 0 && r.digests.some((d: { vset: string }) => d.vset === 'digest')) await ctx.store.jobs.add(ctx.item.id, 'link');
     },
   };
 
@@ -171,13 +181,15 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
 
 export const DIGEST_STEP = 'digest';
 
-/** The executor side of the digest step: one short embedding. */
-export async function runDigestJob(doors: Pick<EnrichDoors, 'embed'>, p: { digest: string; embed_model: string; input_hash: string }) {
-  const r = await doors.embed(p.embed_model, [p.digest]);
-  if (r.vectors.length !== 1) throw new Error(`embed: ${r.vectors.length} vectors for one digest`);
+/** The executor side of the digest step: one embedding call; the same text for both sets is embedded once. */
+export async function runDigestJob(doors: Pick<EnrichDoors, 'embed'>, p: { digests: { vset: string; text: string; input_hash: string }[]; embed_model: string }) {
+  const texts = [...new Set(p.digests.map(d => d.text))];
+  const r = await doors.embed(p.embed_model, texts);
+  if (r.vectors.length !== texts.length) throw new Error(`embed: ${r.vectors.length} vectors for ${texts.length} digests`);
+  const of = new Map(texts.map((t, i) => [t, r.vectors[i].map(x => Math.round(x * 1e5) / 1e5)]));
   return {
-    result: { vector: r.vectors[0].map(x => Math.round(x * 1e5) / 1e5), embed_model: p.embed_model, input_hash: p.input_hash, text: p.digest },
-    usage: [{ purpose: 'embed-digest', model: r.model, cost: r.cost, inputChars: p.digest.length, messageId: r.messageId }],
+    result: { embed_model: p.embed_model, digests: p.digests.map(d => ({ vset: d.vset, input_hash: d.input_hash, text: d.text, vector: of.get(d.text)! })) },
+    usage: [{ purpose: 'embed-digest', model: r.model, cost: r.cost, inputChars: texts.join('').length, messageId: r.messageId }],
   };
 }
 
