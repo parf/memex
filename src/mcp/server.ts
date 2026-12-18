@@ -3,6 +3,8 @@
 // (H30), never of the bus: on the bus it would act as the person, who is the admin. Item text comes
 // back as inert, labelled data with where it came from.
 
+import { formatHiddenLine } from '../search/search.js';
+
 export type CallApi = (op: string, args: Record<string, unknown>) => Promise<{ status: number; body: any }>;
 
 const VERSION = '0.2.0';
@@ -18,7 +20,7 @@ export const TOOLS = [
   },
   {
     name: 'mmx_search', description: 'Search what this client may see in memex. Returns ids, titles, sources and snippets.',
-    inputSchema: { type: 'object', properties: { query: { type: 'string' }, kind: { type: 'string', enum: ['mail', 'message', 'file', 'page', 'note', 'report'] }, source: { type: 'string' }, limit: { type: 'number' } }, required: ['query'] },
+    inputSchema: { type: 'object', properties: { query: { type: 'string' }, kind: { type: 'string', enum: ['mail', 'message', 'file', 'page', 'note', 'report'] }, source: { type: 'string' }, limit: { type: 'number' }, all: { type: 'boolean', description: 'include downvoted and archived items' } }, required: ['query'] },
   },
   {
     name: 'mmx_get', description: 'One item: its text, summary, where it came from, and related items.',
@@ -108,7 +110,7 @@ export class McpServer {
         else throw new Error('give id, url or topic');
         break;
       case 'mmx_search':
-        op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), limit: Math.min(Number(a.limit ?? 10), 50), with_reason: true };
+        op = 'search'; args = { q: String(a.query ?? ''), ...(a.kind ? { kind: String(a.kind) } : {}), ...(a.source ? { source: String(a.source) } : {}), ...(a.all ? { all: true } : {}), limit: Math.min(Number(a.limit ?? 10), 50), with_reason: true };
         break;
       case 'mmx_get': op = 'get'; args = { id: Number(a.id) }; break;
       case 'mmx_status': op = 'status'; args = {}; break;
@@ -130,9 +132,16 @@ export class McpServer {
     if (name === 'mmx_search') {
       const rawHits = Array.isArray(data) ? data : Array.isArray(data?.hits) ? data.hits : [];
       const wordsOnly = !Array.isArray(data) && typeof data?.words_only === 'string' ? data.words_only : null;
+      const hiddenLine = !Array.isArray(data) ? formatHiddenLine(data?.hidden) : '';
       const note = wordsOnly ? `words only: ${wordsOnly}\n` : '';
-      const list = rawHits.map((h: any) => ({ id: h.id, title: h.title, kind: h.kind, source: h.source, url: h.url, created_at: h.created_at, summary: h.summary ?? null, snippet: String(h.snippet ?? '').replace(/<\/?b>/g, '') }));
-      return { content: [{ type: 'text', text: list.length ? `${note}${INERT}\n<memex-results>\n${JSON.stringify(list, null, 1)}\n</memex-results>` : `${note}No items found.` }] };
+      const tail = hiddenLine ? `\n${hiddenLine}` : '';
+      const list = rawHits.map((h: any) => ({
+        id: h.id, title: h.title, kind: h.kind, source: h.source, url: h.url, created_at: h.created_at,
+        summary: h.summary ?? null, snippet: String(h.snippet ?? '').replace(/<\/?b>/g, ''),
+        starred: Boolean(h.starred), vote: h.vote ?? h.votes?.mine ?? null,
+        ...(h.archived ? { archived: true } : {}),
+      }));
+      return { content: [{ type: 'text', text: list.length ? `${note}${INERT}\n<memex-results>\n${JSON.stringify(list, null, 1)}\n</memex-results>${tail}` : `${note}No items found.${tail}` }] };
     }
     return { content: [{ type: 'text', text: JSON.stringify(data) }] };
   }

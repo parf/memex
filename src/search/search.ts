@@ -48,6 +48,7 @@ export interface Hit {
   tags?: string[]; citations_count?: number;
   research_status?: { state: string; reason?: string | null };
   read?: boolean; starred?: boolean; archived?: boolean;
+  vote?: VoteValue | null;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
 }
 
@@ -100,23 +101,43 @@ function toHit(
     ...(researchStatus ? { research_status: researchStatus } : {}),
     read: state?.read ?? false, starred: state?.starred ?? false,
     ...(r.archived_at ? { archived: true } : {}),
-    ...(tally !== null ? { votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
+    ...(tally !== null ? { vote: tally?.mine ?? null, votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
   };
 }
 
 /** Demoted hits after the others, then by score, then newest. */
 const byRank = (a: Hit, b: Hit) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.score - a.score || b.id - a.id;
 
-export interface SearchAnswer { hits: Hit[]; words_only?: WordsOnlyReason }
+export interface HiddenCounts { downvoted: number; archived: number }
+export interface SearchOptions extends ListOptions {
+  order?: 'relevant' | 'newest' | 'important';
+  includeDownvoted?: boolean;
+  includeAll?: boolean;
+  ignoreVotes?: boolean;
+}
+export interface SearchAnswer { hits: Hit[]; hidden: HiddenCounts; words_only?: WordsOnlyReason }
+
+/** Format hidden search counts into one quiet line (e.g. "2 downvoted · 2 archived"); empty when both are 0. */
+export function formatHiddenLine(hidden?: Partial<HiddenCounts> | null): string {
+  if (!hidden) return '';
+  const parts: string[] = [];
+  if (hidden.downvoted && hidden.downvoted > 0) parts.push(`${hidden.downvoted} downvoted`);
+  if (hidden.archived && hidden.archived > 0) parts.push(`${hidden.archived} archived`);
+  return parts.join(' · ');
+}
 
 export async function searchWithReason(
-  store: Store, p: Principal, q: string, o: ListOptions & { order?: 'relevant' | 'newest' | 'important' } = {},
+  store: Store, p: Principal, q: string, o: SearchOptions = {},
   embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS,
 ): Promise<SearchAnswer> {
   const limit = Math.min(o.limit ?? 20, 100);
   const offset = o.offset ?? 0;
+  const canSeeArchived = p.role === 'admin';
+  const showArchived = canSeeArchived && Boolean(o.includeArchived || o.includeAll);
+  const showDownvoted = Boolean(o.includeDownvoted || o.includeAll || o.ignoreVotes);
   const poolLimit = Math.min((offset + limit) * 3, 500);
-  const pool = { ...o, limit: poolLimit, offset: 0 };
+  // Query archived items too (strictly inside visibleSql) when the viewer may see them so hidden.archived is exact.
+  const pool = { ...o, includeArchived: !o.ignoreVotes && canSeeArchived, limit: poolLimit, offset: 0 };
   const kw = await store.items.searchText(p, q, pool);
   let vec: { id: number; distance: number; chunk: string }[] = [];
   let wordsOnly: WordsOnlyReason | undefined;
@@ -142,22 +163,30 @@ export async function searchWithReason(
   // rows for vector-only hits come through the read function (already filtered)
   const rows = new Map<number, ItemRow>(kw.map(r => [r.id, r]));
   for (const id of scores.keys()) if (!rows.has(id)) { const r = await store.items.get(p, id); if (r) rows.set(id, r); else scores.delete(id); }
+  const ids = [...scores.keys()];
   const [states, tallies, sourceTitles, rJobs] = await Promise.all([
-    store.items.userStates(p.user, [...scores.keys()]),
-    store.votes.tallies(p.user, [...scores.keys()]),
+    o.ignoreVotes ? Promise.resolve(new Map<number, { read: boolean; starred: boolean }>()) : store.items.userStates(p.user, ids),
+    o.ignoreVotes ? Promise.resolve(new Map<number, Tally>()) : store.votes.tallies(p.user, ids),
     sourceTitleMap(store),
-    store.jobs.researchForItems([...scores.keys()]),
+    store.jobs.researchForItems(ids),
   ]);
+  let hiddenDownvoted = 0;
+  let hiddenArchived = 0;
   const hits: Hit[] = [];
   for (const [id, s] of scores) {
     const r = rows.get(id)!;
+    const isArchived = Boolean(r.archived_at);
+    const tally = o.ignoreVotes ? undefined : tallies.get(id);
+    const isViewerDownvoted = !o.ignoreVotes && tally?.mine === 'down';
+    if (isArchived && !showArchived) { hiddenArchived++; continue; }
+    if (isViewerDownvoted && !showDownvoted) { hiddenDownvoted++; continue; }
     const e = ex(r).enrich ?? {};
     // relevance from the item as it is now (demotions only), never the stored importance with its bonuses
     const relevance = searchRelevance({ trusted: r.trust === 'trusted', nearCopy: Boolean(e.dedup?.near_copy_of), ignored: r.route === 'ignore' });
-    let score = s.score + w.importance * relevance + VOTES.searchWeight * voteBonus(tallies.get(id));
+    let score = s.score + w.importance * relevance + (o.ignoreVotes ? 0 : VOTES.searchWeight * voteBonus(tally));
     if (e.dedup?.near_copy_of) score -= w.nearCopyPenalty; // a duplicate ranks below its original
     if (r.route === 'ignore') score -= w.nearCopyPenalty;
-    hits.push(toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), tallies.get(id), sourceTitles, rJobs.get(id)));
+    hits.push(toHit(r, s.snippet, Math.round(score * 1e6) / 1e6, s.via, states.get(id), o.ignoreVotes ? null : tally, sourceTitles, rJobs.get(id)));
   }
   if (o.order === 'newest') {
     hits.sort((a, b) => Number(a.demoted ?? false) - Number(b.demoted ?? false) || b.id - a.id);
@@ -168,11 +197,15 @@ export async function searchWithReason(
   } else {
     hits.sort(byRank);
   }
-  return { hits: hits.slice(o.offset ?? 0, (o.offset ?? 0) + limit), ...(wordsOnly ? { words_only: wordsOnly } : {}) };
+  return {
+    hits: hits.slice(offset, offset + limit),
+    hidden: { downvoted: hiddenDownvoted, archived: hiddenArchived },
+    ...(wordsOnly ? { words_only: wordsOnly } : {}),
+  };
 }
 
 export async function search(
-  store: Store, p: Principal, q: string, o: ListOptions & { order?: 'relevant' | 'newest' | 'important' } = {},
+  store: Store, p: Principal, q: string, o: SearchOptions = {},
   embed?: EmbedQuery | null, w: SearchWeights = DEFAULT_WEIGHTS,
 ): Promise<Hit[]> {
   return (await searchWithReason(store, p, q, o, embed, w)).hits;
