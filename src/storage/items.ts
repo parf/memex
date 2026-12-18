@@ -94,15 +94,41 @@ export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string
 }
 
 /**
+ * M47 (D70): the keyword half's weights, `ts_rank` weights of the title and AI title (a), the summary and tags (b)
+ * and the body (d). All 0: the keyword half as before M47 (title and body as exact words, no word forms).
+ */
+export interface KeywordWeights { a: number; b: number; d: number }
+export const OLD_KEYWORD: KeywordWeights = { a: 0, b: 0, d: 0 };
+export const keywordForms = (k: KeywordWeights) => k.a > 0 || k.b > 0 || k.d > 0;
+
+/**
+ * M47: the keyword match of `q` (a parameter placeholder), one fragment for search, the facet counts, the IDEA counts
+ * and the research lookup, so they stay on one basis. With word forms: any stemming configuration of kw_config or
+ * 'simple' matches; an item not yet indexed (kw null, before the reindex) matches on its old words.
+ */
+export function keywordMatchSql(k: KeywordWeights, q: string, alias = 'i'): string {
+  const old = `${alias}.tsv @@ websearch_to_tsquery('simple',${q})`;
+  return keywordForms(k) ? `(${alias}.kw @@ mmx_kwq(${q}) or (${alias}.kw is null and ${old}))` : old;
+}
+
+/** M47: the keyword rank of a match: `ts_rank` with the weights (the array is {D,C,B,A}; nothing is weighted C). */
+export function keywordRankSql(k: KeywordWeights, q: string, alias = 'i'): string {
+  const old = `ts_rank(${alias}.tsv, websearch_to_tsquery('simple',${q}))`;
+  if (!keywordForms(k)) return old;
+  const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;
+  return `coalesce(ts_rank(array[${w(k.d)},${w(k.d)},${w(k.b)},${w(k.a)}]::float4[], ${alias}.kw, mmx_kwq(${q})), ${old})`;
+}
+
+/**
  * The condition the facet counts use: the feed's filters, and under `q` a keyword match (words only, an
  * approximation of the hybrid search). The IDEA counts (M36) use it too, so they count as the tags do.
  */
-export function facetWhere(p: Principal, o: ListOptions & { q?: string }, params: unknown[]): string {
+export function facetWhere(p: Principal, o: ListOptions & { q?: string }, params: unknown[], k: KeywordWeights = OLD_KEYWORD): string {
   const base = filterSql(p, o, params);
   const q = o.q?.trim() || '';
   if (!q) return base;
   params.push(q);
-  return `i.tsv @@ websearch_to_tsquery('simple',$${params.length}) and ${base}`;
+  return `${keywordMatchSql(k, `$${params.length}`)} and ${base}`;
 }
 
 /** Filters shared by the feed, search and counts. */
@@ -152,6 +178,8 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
 }
 
 export class Items {
+  /** M47: the keyword weights search, the facets and the IDEA counts use (the core sets them from the settings). */
+  keyword: KeywordWeights = OLD_KEYWORD;
   constructor(private db: PGlite) {}
 
   /**
@@ -343,7 +371,7 @@ export class Items {
   /**
    * Visibility-filtered item counts per source, category (+ uncategorized), kind, route, and total.
    * Each facet dimension applies all OTHER active filters plus optional keyword query `q`.
-   * Note: under `q`, counts use keyword match (`tsv @@ websearch_to_tsquery`) as an approximation
+   * Note: under `q`, counts use keyword match (keywordMatchSql, the same as search's) as an approximation
    * of hybrid search (keyword + vector), keeping facet counts and result-range `total` on the same basis.
    */
   async facets(
@@ -360,7 +388,7 @@ export class Items {
     total: number;
   }> {
     const q = o.q?.trim() || '';
-    const buildWhere = (opts: ListOptions, params: unknown[]) => facetWhere(p, { ...opts, q }, params);
+    const buildWhere = (opts: ListOptions, params: unknown[]) => facetWhere(p, { ...opts, q }, params, this.keyword);
 
     // Total matching ALL active filters
     const tp: unknown[] = [];
@@ -530,17 +558,64 @@ export class Items {
     return r.rows.map((x: any) => ({ ...x, id: Number(x.id) }));
   }
 
-  /** Full-text search inside the visibility filter (Search.md: full text first). */
-  async searchText(p: Principal, q: string, o: ListOptions = {}): Promise<(ItemRow & { snippet: string; score: number })[]> {
+  /**
+   * Full-text search inside the visibility filter (Search.md: full text first). M47: with keyword weights, word forms
+   * in every configuration and the weighted fields; the snippet is the summary when the body itself has no match.
+   */
+  async searchText(p: Principal, q: string, o: ListOptions = {}, k: KeywordWeights = this.keyword): Promise<(ItemRow & { snippet: string; score: number })[]> {
     const params: unknown[] = [q];
     const where = filterSql(p, o, params);
     params.push(Math.min(o.limit ?? 20, 200));
+    const forms = keywordForms(k);
+    const headline = forms
+      ? `mmx_kwheadline(i.body, $1)`
+      : `ts_headline('simple', i.body, websearch_to_tsquery('simple',$1), 'MaxFragments=1,MaxWords=25,MinWords=8')`;
     const r = await this.db.query<any>(
-      `select ${COLS}, ts_rank(i.tsv, websearch_to_tsquery('simple',$1)) score,
-         ts_headline('simple', i.body, websearch_to_tsquery('simple',$1), 'MaxFragments=1,MaxWords=25,MinWords=8') snippet
-       from items i where i.tsv @@ websearch_to_tsquery('simple',$1) and ${where}
+      `select ${COLS}, ${keywordRankSql(k, '$1')} score, ${headline} snippet
+       from items i where ${keywordMatchSql(k, '$1')} and ${where}
        order by score desc, i.id desc limit $${params.length}`, params);
-    return r.rows.map(norm);
+    const rows = r.rows.map(norm);
+    if (forms) for (const x of rows) {
+      const sum = (x.extra as any)?.enrich?.summarize?.summary;
+      if (!String(x.snippet ?? '').includes('<b>') && typeof sum === 'string' && sum.trim()) x.snippet = sum.trim().slice(0, 240);
+    }
+    return rows;
+  }
+
+  /** M47: the stemming configurations the keyword index is built with (kw_config). */
+  async keywordConfigs(): Promise<string[]> {
+    return (await this.db.query<{ configs: string[] }>(`select configs from kw_config where id = 1`)).rows[0]?.configs ?? [];
+  }
+
+  /** M47: set them (names checked against pg_ts_config; 'simple' is always there). True when they changed. */
+  async setKeywordConfigs(names: string[]): Promise<boolean> {
+    const known = new Set((await this.db.query<{ n: string }>(`select cfgname n from pg_ts_config`)).rows.map(r => r.n));
+    const list = [...new Set(names)].filter(n => n !== 'simple' && known.has(n));
+    if (list.join(',') === (await this.keywordConfigs()).join(',')) return false;
+    await this.db.query(`insert into kw_config(id, configs) values (1, $1) on conflict (id) do update set configs = excluded.configs`, [list]);
+    return true;
+  }
+
+  /** M47: items whose keyword index is missing or was built with other configurations, and all items. */
+  async keywordStale(): Promise<{ items: number; stale: number; configs: string[] }> {
+    const configs = await this.keywordConfigs();
+    const r = await this.db.query<{ items: number; stale: number }>(
+      `select count(*)::int items, count(*) filter (where kw is null or kw_cfg is distinct from $1)::int stale from items`, [configs.join(',')]);
+    return { ...r.rows[0], configs };
+  }
+
+  /**
+   * M47: rebuild the keyword index of up to `limit` items after id `after` (the trigger builds it): the stale ones,
+   * or with `all` every one. Returns the last id done, or null when there is nothing left.
+   */
+  async keywordRebuild(after: number, limit: number, all = false): Promise<{ last: number | null; done: number }> {
+    const cfg = (await this.keywordConfigs()).join(',');
+    const r = await this.db.query<{ id: number }>(
+      `update items set kw_cfg = null where id in (
+         select id from items where id > $1 ${all ? '' : 'and (kw is null or kw_cfg is distinct from $3)'} order by id limit $2)
+       returning id`, all ? [after, limit] : [after, limit, cfg]);
+    if (!r.rows.length) return { last: null, done: 0 };
+    return { last: Math.max(...r.rows.map(x => Number(x.id))), done: r.rows.length };
   }
 
   async originals(p: Principal, id: number): Promise<{ id: number; size: number; truncated: boolean; meta: unknown; content_hash: string; created_at: string }[]> {
@@ -575,6 +650,24 @@ export class Items {
    * skips M42 research references, skips M43 flagged/replaced items, skips items already extracted
    * with the model, and skips sources with external_models off).
    */
+  /**
+   * M44: summarized, indexed items with no digest for this embedding model (the backfill's list), and how many of
+   * them already have a digest job waiting. Items whose source keeps external models off are left out.
+   */
+  async digestsMissing(model: string): Promise<{ ids: number[]; queued: number; sets: number }> {
+    const r = await this.db.query<{ id: number; queued: boolean; sets: number }>(
+      `select i.id::int id, exists (select 1 from jobs j where j.item_id = i.id and j.step = 'digest' and j.state in ('ready','running','held')) queued,
+         (select 2 - count(distinct c.vset)::int from chunks c where c.item_id = i.id and c.model = $1 and c.vset in ('digest','digest_owner')) sets
+       from items i left join sources s on s.name = i.source
+       where i.archived_at is null and not i.held and ${indexableSql('i')}
+         and coalesce(i.route, 'content') not in ('ignore','unclear')
+         and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''
+         and coalesce((i.extra->'ingest'->>'external_models')::boolean, true) and coalesce(s.external_models, true)
+         and (select count(distinct c.vset) from chunks c where c.item_id = i.id and c.model = $1 and c.vset in ('digest','digest_owner')) < 2
+       order by i.id`, [model]);
+    return { ids: r.rows.filter(x => !x.queued).map(x => x.id), queued: r.rows.filter(x => x.queued).length, sets: r.rows.reduce((n, x) => n + x.sets, 0) };
+  }
+
   async pagesToExtract(): Promise<{ id: number; source: string; queued: boolean }[]> {
     const r = await this.db.query<{ id: number | string; source: string; queued: boolean }>(
       `select i.id, i.source,
@@ -931,6 +1024,12 @@ export class Items {
     await this.db.query(`update items set extra = extra || $2::jsonb, updated_at=now() where id=$1`, [id, JSON.stringify(withCatList(patch))]);
   }
 
+  async setResearch(id: number, patch: Record<string, unknown>): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(extra, '{research}', coalesce(extra->'research', '{}'::jsonb) || $2::jsonb, true), updated_at=now() where id=$1`,
+      [id, JSON.stringify(patch)]);
+  }
+
   async claimReplySaved(id: number, messageKey: string): Promise<boolean> {
     const r = await this.db.query<{ id: number }>(
       `update items set extra = jsonb_set(
@@ -1128,6 +1227,19 @@ async function insertOriginal(q: Q, itemId: number, hash: string, o: NewItem['or
  * update or a plain jobs.add must never release paid work); a running job is marked to rerun, and
  * Jobs.finish sends that rerun back to held while its estimate is waiting.
  */
+/**
+ * M44: queue the digest of these items, only where one can be made (a summary, indexed, not junk or unclear): an
+ * IDEA or tag change on any other item queues nothing, and leaves no trace in the job counts.
+ */
+export async function queueDigest(q: Q, ids: number[]): Promise<number> {
+  if (!ids.length) return 0;
+  const r = await q.query<{ id: number }>(
+    `select id::int id from items i where i.id = any($1::bigint[]) and ${indexableSql('i')} and coalesce(i.route, 'content') not in ('ignore','unclear')
+       and coalesce(i.extra #>> '{enrich,summarize,summary}', '') <> ''`, [ids]);
+  for (const x of r.rows) await requeue(q, x.id, 'digest');
+  return r.rows.length;
+}
+
 export async function requeue(q: Q, itemId: number, step: string, priority = 0, heldBy: number | null = null): Promise<void> {
   const fresh = heldBy ? 'held' : 'ready';
   await q.query(

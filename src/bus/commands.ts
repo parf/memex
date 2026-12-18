@@ -27,6 +27,9 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   rewrite <id> [go|undo] (clean Markdown as a new item, the original archived; the owner or an admin; without go: the estimate),
   noindex <id> (out of search, the feed and AI enrichment; its vectors go), index <id> (back in; its enrich waits behind an estimate),
   admin noindex-pass [yes] (once: stored requests and junk out of the index; without yes the counts only),
+  admin digest-backfill [yes] (once: a digest vector for every summarized item; without yes the count and cost only),
+  admin reindex [yes] (the keyword index built again for every item; without yes the counts only),
+  admin ref-cleanup [yes] (once: backfill research_references from stored reports and delete old reference pages),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -213,11 +216,23 @@ export function parseCommand(body: string): Command {
       return { op: 'repairpages', args };
     }
     case 'admin': {
-      // one-time passes, a dry run (the counts) unless yes: M43 noindex-pass, M46 extract-pass
-      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes]';
+      // one-time passes, a dry run (the counts) unless yes: M43 noindex-pass, M46 extract-pass, M42 ref-cleanup, M44 digest-backfill
+      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes] | admin ref-cleanup [--yes] | admin digest-backfill [--yes] | admin reindex [--yes]';
+      if (parts[0] === 'reindex') {
+        if (parts.length > 2 || (parts[1] && parts[1] !== 'yes' && parts[1] !== '--yes')) throw new Error(usage);
+        return { op: 'reindex', args: parts[1] ? { yes: true } : {} };
+      }
+      if (parts[0] === 'digest-backfill') {
+        if (parts.length > 2 || (parts[1] && parts[1] !== 'yes' && parts[1] !== '--yes')) throw new Error(usage);
+        return { op: 'digestbackfill', args: parts[1] ? { yes: true } : {} };
+      }
       if (parts[0] === 'noindex-pass') {
         if (parts.length > 2 || (parts[1] && !['yes', '--yes', '--dry-run', 'dry-run'].includes(parts[1]))) throw new Error(usage);
         return { op: 'noindexpass', args: parts[1] === 'yes' || parts[1] === '--yes' ? { yes: true } : {} };
+      }
+      if (parts[0] === 'ref-cleanup') {
+        if (parts.length > 2 || (parts[1] && !['yes', '--yes', '--dry-run', 'dry-run'].includes(parts[1]))) throw new Error(usage);
+        return { op: 'refcleanup', args: parts[1] === 'yes' || parts[1] === '--yes' ? { yes: true } : {} };
       }
       if (parts[0] !== 'extract-pass') throw new Error(usage);
       const rest = parts.slice(1);

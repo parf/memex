@@ -11,13 +11,14 @@ import { ROUTES, ROLES, isIndexable, type Role } from '../core/model.js';
 import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
 import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
-import type { ListOptions } from '../storage/items.js';
+import { requeue, type ListOptions } from '../storage/items.js';
+import type { ResearchReference } from '../storage/references.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
-import { search, searchWithReason, feed, similar, related, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
-import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
+import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
+import { itemSet, querySet, itemsEstimate, searchEstimate, runItems, runSearch, runSearchSweep, sweepWeights, sweepKeyword, keywordLabel, searchWeights, triageInstruction, setHash, type TriageDoor } from '../core/golden.js';
 import { listOf } from '../core/catlist.js';
 import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesYaml, previewCategoryImpact, CATEGORIES_META_KEY } from '../core/categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
@@ -36,6 +37,53 @@ import { RECAT_SOURCE, runCost, serially, notEligible, upTo, scopeIds, scopeText
 
 export type ApiError = 'denied' | 'bad-request' | 'not-found' | 'failed';
 export type ApiResult = { ok: true; data: unknown } | { ok: false; error: ApiError; message: string };
+
+export interface MaskedReference {
+  n: number;
+  url: string | null;
+  title: string | null;
+  read_at: string | null;
+  passages: string[];
+  item_id: number | null;
+  picked_from?: string;
+  hidden?: true;
+}
+
+export async function maskReferences(
+  store: Pick<Store, 'items'>,
+  p: Principal,
+  refs: readonly (ResearchReference & { picked_from?: string })[],
+): Promise<MaskedReference[]> {
+  if (!refs.length) return [];
+  const idsToCheck = new Set<number>();
+  for (const ref of refs) {
+    const m = /^memex:item\/(\d+)$/.exec(ref.url);
+    if (m) idsToCheck.add(Number(m[1]));
+    if (ref.item_id !== null) idsToCheck.add(ref.item_id);
+  }
+  const visible = new Set<number>();
+  if (idsToCheck.size) {
+    const checks = await Promise.all([...idsToCheck].map(async id => [id, await store.items.get(p, id)] as const));
+    for (const [id, vis] of checks) if (vis) visible.add(id);
+  }
+  return refs.map(ref => {
+    const m = /^memex:item\/(\d+)$/.exec(ref.url);
+    if (m) {
+      const cid = Number(m[1]);
+      if (!visible.has(cid)) {
+        return { n: ref.n, url: null, title: null, read_at: null, passages: [], item_id: null, hidden: true };
+      }
+      if (ref.item_id !== null && !visible.has(ref.item_id)) {
+        return { ...ref, item_id: null };
+      }
+      return ref;
+    }
+    if (ref.item_id !== null && !visible.has(ref.item_id)) {
+      return { ...ref, item_id: null, title: ref.url };
+    }
+    return ref;
+  });
+}
 
 export interface ApiDeps {
   store: Store;
@@ -61,6 +109,10 @@ export interface ApiDeps {
   setDailyLimit?: (usd: number) => void;
   /** M31: a re-categorize costing more than this (or more than today's remaining budget) waits for a confirm. */
   recategorizeConfirmAboveUsd?: number;
+  /** M44: the digest's weight in search and similar items (digest_weight); 0 or absent = the body alone. */
+  digestWeight?: number;
+  /** M44: the embedding model digests are made with (the backfill counts the items with none for it). */
+  embedModel?: string;
   /** M31: items per bulk categorize call; the estimate uses the packed cost when over 1 */
   recategorizePack?: number;
   /** M37: the settings of an IDEAs run; absent where runs are not offered */
@@ -195,7 +247,9 @@ export class Api {
       const data = await this.run(p, op, args ?? {}, surface);
       const ideaRead = (op === 'idea' && ['get', 'suggestions', 'proposals', 'suggest-status'].includes(String(args?.action ?? '')))
         || (op === 'rewrite' && (args?.action ?? 'estimate') === 'estimate')   // M38: an estimate is a read
-        || (op === 'noindexpass' && args?.yes !== true);                      // M43: a dry run is a read
+        || (op === 'noindexpass' && args?.yes !== true)                       // M43: a dry run is a read
+        || (op === 'refcleanup' && args?.yes !== true)                       // M42: a dry run is a read
+        || (op === 'reindex' && args?.yes !== true);                         // M47: a dry run is a read
       if (AUDITED.has(op) && !ideaRead) await this.d.store.access.audit(p.name, op, op === 'idea' ? null : target(args), auditDetail(op, args ?? {}));
       return { ok: true, data };
     } catch (e) {
@@ -232,7 +286,7 @@ export class Api {
     const ids: number[] = [];
     for (let off = 0; ids.length < limit; off += 100) {
       const page = Math.min(100, limit - ids.length);
-      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.embedFor(p))
+      const hits = q ? await search(this.d.store, p, q, { ...o, order, limit: page, offset: off }, this.embedFor(p), this.weights)
         : await feed(this.d.store, p, { ...o, order: order as 'newest' | 'important', limit: page, offset: off });
       for (const h of hits) if (!ids.includes(h.id)) ids.push(h.id);
       if (hits.length < page) break;
@@ -292,8 +346,8 @@ export class Api {
         if (order && order !== 'relevant' && order !== 'newest' && order !== 'important') throw new Bad('bad-request', 'order is relevant, newest or important');
         const includeAll = bool(a, 'all') ?? false;
         const opts = { ...filters(a, p), order: (order as 'relevant' | 'newest' | 'important') ?? 'relevant', ...(includeAll ? { includeAll: true } : {}) };
-        if (bool(a, 'with_reason')) { const r = await searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p)); return { ...r, hits: await this.withIdeas(p, r.hits) }; }
-        return this.withIdeas(p, await search(store, p, str(a, 'q')!, opts, this.embedFor(p)));
+        if (bool(a, 'with_reason')) { const r = await searchWithReason(store, p, str(a, 'q')!, opts, this.embedFor(p), this.weights); return { ...r, hits: await this.withIdeas(p, r.hits) }; }
+        return this.withIdeas(p, await search(store, p, str(a, 'q')!, opts, this.embedFor(p), this.weights));
       }
       case 'feed': {
         const order = str(a, 'order', false);
@@ -302,11 +356,26 @@ export class Api {
       }
       case 'get': {
         const it = await this.item(p, a);
-        const [votes, src, rJobs] = await Promise.all([
+        const [votes, src, rJobs, rawRefs] = await Promise.all([
           store.votes.tally(p.user, it.id),
           store.sources.get(it.source),
           store.jobs.researchForItems([it.id]),
+          it.kind === 'report' ? store.references.ofReport(it.id) : Promise.resolve([]),
         ]);
+        const fallbackRefs = !rawRefs.length && it.kind === 'report' && Array.isArray((it.extra as any)?.citations)
+          ? ((it.extra as any).citations as any[])
+              .filter(c => c && typeof c.url === 'string')
+              .map((c, i) => ({
+                n: i + 1,
+                url: String(c.url),
+                title: typeof c.title === 'string' ? c.title : '',
+                read_at: typeof c.read_at === 'string' ? c.read_at : null,
+                passages: Array.isArray(c.passages) ? c.passages.map((x: unknown) => String(x ?? '')) : [],
+                item_id: Number.isSafeInteger(Number(c.item_id)) && Number(c.item_id) > 0 ? Number(c.item_id) : null,
+                ...(typeof c.picked_from === 'string' && c.picked_from ? { picked_from: c.picked_from } : {}),
+              }))
+          : [];
+        const references = await maskReferences(store, p, rawRefs.length ? rawRefs : fallbackRefs);
         const source_title = typeof src?.settings?.title === 'string' && src.settings.title ? src.settings.title : (BUILTIN_SOURCE_TITLES[it.source] ?? null);
         const rj = rJobs.get(it.id);
         const research_job = rj
@@ -316,6 +385,7 @@ export class Api {
           ...it, source_title, categories: listOf((it.extra as any)?.enrich?.categorize),
           state: await store.items.userState(p.user, it.id), votes, demoted: isDemoted(votes),
           originals: await store.items.originals(p, it.id),
+          ...(references.length ? { references } : {}),
           ...(research_job ? { research_job } : {}),
           ...(await this.itemIdeas(p, it.id)),
         };
@@ -327,7 +397,7 @@ export class Api {
         try { return { id: it.id, size: bytes.length, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) }; }
         catch { return { id: it.id, size: bytes.length, base64: Buffer.from(bytes).toString('base64') }; }
       }
-      case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10); }
+      case 'similar': { const it = await this.item(p, a); return similar(store, p, it.id, num(a, 'k', false) ?? 10, this.weights.digestWeight); }
       case 'related': { const it = await this.item(p, a); return this.withIdeas(p, await related(store, p, it.id, num(a, 'k', false) ?? 10)); }
       case 'duplicates': { const it = await this.item(p, a); return store.items.duplicates(p, it.id, num(a, 'k', false) ?? 20); }
       case 'facets': {
@@ -882,6 +952,36 @@ export class Api {
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
       }
+      case 'reindex': {
+        // M47: the keyword index built again for every item (the trigger builds it); without yes the counts only
+        const st = await store.items.keywordStale();
+        const base = { items: st.items, stale: st.stale, languages: st.configs, weights: keywordLabel(store.items.keyword) };
+        if (!bool(a, 'yes')) return base;
+        const t0 = Date.now();
+        let after = 0, done = 0;
+        for (;;) {
+          const r = await store.items.keywordRebuild(after, 200, true);
+          if (r.last === null) break;
+          after = r.last; done += r.done;
+        }
+        const ms = Date.now() - t0;
+        this.d.log?.(`reindex by ${p.name}: ${done} items in ${ms} ms`);
+        return { ...base, stale: 0, rebuilt: done, ms };
+      }
+      case 'digestbackfill': {
+        // M44, once: the digest for every summarized item that has none; without yes the count and cost only
+        const model = this.d.embedModel ?? '';
+        if (!model) throw new Bad('failed', 'no embedding model is configured');
+        // both sets (every viewer's and the owner's); an item with no IDEA has one text for both, embedded once
+        const { ids, queued, sets } = await store.items.digestsMissing(model);
+        const costUsd = Number((sets * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
+        const base = { model, items: ids.length + queued, vectors: sets, queued, cost_usd: costUsd, cost_label: upTo(costUsd) };
+        if (!bool(a, 'yes')) return base;
+        await store.tx(async tx => { for (const id of ids) await requeue(tx, id, 'digest'); });
+        this.d.log?.(`digest-backfill by ${p.name}: ${ids.length} queued`);
+        this.d.wake?.();
+        return { ...base, queued_now: ids.length };
+      }
       case 'extractpass': {
         // M46: one-time pass over stored page documents (skips M42 research references & M43 flagged/replaced items)
         const rows = await store.items.pagesToExtract();
@@ -896,6 +996,16 @@ export class Api {
         for (const id of ids) await store.jobs.add(id, 'extract');
         this.d.wake?.();
         return { ...base, queued_now: ids.length };
+      }
+      case 'refcleanup': {
+        // M42: one-time backfill of research_references from extra.citations, then delete old reference page items
+        if (!bool(a, 'yes')) {
+          const counts = await store.references.backfillDry();
+          return { ...counts, applied: false, apply: 'mmx admin ref-cleanup --yes' };
+        }
+        const counts = await store.references.backfill();
+        this.d.log?.(`ref-cleanup by ${p.name}: ${JSON.stringify(counts)}`);
+        return { ...counts, applied: true };
       }
       case 'renamecategory': {
         const raw = a.from;
@@ -925,7 +1035,7 @@ export class Api {
     if (!p.mayResearch) {
       // a finished run stays as it is; only the owner may start it again
       if (state === 'done' || state === 'capped') return { research: state, id: it.id };
-      await this.d.store.items.mergeExtra(it.id, { research: { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name } });
+      await this.d.store.items.setResearch(it.id, { state: 'suggested', reason: 'asked by a caller without the research right', by: p.name });
       return { research: 'suggested', id: it.id };
     }
     if (deep) return this.waiting(it.id, await holdDeepResearch(this.d.store, it, how ?? 'topic', p.name, this.d.deepCeilingUsd));
@@ -933,6 +1043,9 @@ export class Api {
     this.d.wake?.();
     return { research: 'queued', id: it.id };
   }
+
+  /** M44: the search weights, with the configured digest weight (0 = the body alone). */
+  private get weights() { return weightsWith(this.d.digestWeight ?? 0); }
 
   /**
    * M43: an item back in the index gets its enrich behind an estimate, confirmed at once when small and the caller
@@ -1188,11 +1301,25 @@ export class Api {
         handedOff = true;
         return { go: true, run, state: 'running', ...base, see: 'golden history' };
       }
-      const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null, weights: searchWeights(), by: p.name });
+      // M44: a sweep scores the set at several digest weights, each query embedded once
+      let sweepList: number[] | null = null;
+      if (a.digest_weights !== undefined) { try { sweepList = sweepWeights(a.digest_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
+      // M47: and at several keyword weights
+      let kwList: ReturnType<typeof sweepKeyword> | null = null;
+      if (a.kw_weights !== undefined) { try { kwList = sweepKeyword(a.kw_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
+      if (kwList && !sweepList) sweepList = [this.weights.digestWeight];
+      const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null,
+        weights: { ...searchWeights(this.weights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}) }, by: p.name });
       const started = (await store.golden.get(run))!.started_at;
       try {
-        const r = await runSearch(store, p, queries!, this.embedFor(p), async () => (await budget.state()).left_usd);
-        await store.golden.progress(run, r.scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
+        const left = async () => (await budget.state()).left_usd;
+        const r = sweepList
+          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList,
+            // the same queries as a non-owner viewer of the same user's items: every viewer's digest, no IDEA names
+            { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false }, kwList ?? undefined)
+          : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights);
+        const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
+        await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
         await store.golden.setModel(run, r.model);
         await store.golden.finish(run, r.stop ? 'incomplete' : 'complete', r.stop);
       } catch (e) {

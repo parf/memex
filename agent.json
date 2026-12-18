@@ -391,6 +391,26 @@
       "type": "string",
       "help": "Triage less sure than this (0..1) puts an item in the Unclear folder; default 0.6"
     },
+    "search_languages": {
+      "type": "string",
+      "help": "Languages the keyword index knows word forms in (codes like en,ru or Postgres configuration names); empty = the owner's languages, else English and Russian"
+    },
+    "search_weight_a": {
+      "type": "string",
+      "help": "Keyword weight (0..1) of the title and AI title; with b and d all 0 (default) the keyword search is as before. Set from a measured golden search --kw-weights sweep"
+    },
+    "search_weight_b": {
+      "type": "string",
+      "help": "Keyword weight (0..1) of the summary and tags; see search_weight_a"
+    },
+    "search_weight_d": {
+      "type": "string",
+      "help": "Keyword weight (0..1) of the body; see search_weight_a"
+    },
+    "digest_weight": {
+      "type": "string",
+      "help": "How much an item's digest vector (title, summary, tags; the owner's accepted IDEAs only in the owner's own search) counts beside its text in search and related items; 0 = the text alone (default). Set from a measured golden search sweep"
+    },
     "junk_days": {
       "type": "int",
       "help": "Days before Junk (route ignore) is purged, unless starred; default 30"

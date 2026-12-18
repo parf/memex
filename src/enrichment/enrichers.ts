@@ -6,6 +6,7 @@ import type { StepContext, StepSpec } from './worker.js';
 import { simhash, explicitLinks } from './text.js';
 import { SUMMARIZE, id as instrId } from '../models/instructions.js';
 import { cut, checkSummary, checkVector, cleanSummary } from '../models/guard.js';
+import { digestText, digestHash } from '../core/digest.js';
 
 export interface EnrichSettings {
   enrichExecutor: string;
@@ -14,6 +15,8 @@ export interface EnrichSettings {
   maxModelChars: number;
   textModel: string;
   embedModel: string;
+  /** M44: the digest's weight in search and related items; 0 (the default) reads the body alone, as before M44. */
+  digestWeight?: number;
 }
 
 type Extra = Record<string, any>;
@@ -81,10 +84,11 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       // M43: junk and unclear items get no AI enrichment (unclear waits for a person, found by its words meanwhile)
       if (ctx.item.route === 'ignore' || ctx.item.route === 'unclear') return { skip: `routed to ${ctx.item.route}` };
       const sum = enrichOf(ctx.item.extra).summarize;
-      const emb = await ctx.store.vectors.chunkInfo(ctx.item.id);
+      const emb = await ctx.store.vectors.chunkInfo(ctx.item.id, 'body');
       const sumFresh = sum && (sum.by_person || (sum.input_hash === ctx.item.content_hash && sum.instruction === instrId(SUMMARIZE)));
       const embFresh = emb.some(c => c.model === s.embedModel && c.input_hash === ctx.item.content_hash);
-      if (sumFresh && embFresh) return { skip: 'unchanged since the last run' }; // H24: a re-run skips unchanged input
+      // M44: the digest follows the summary; its own step skips when its text has not changed
+      if (sumFresh && embFresh) { if (sum) await ctx.store.jobs.add(ctx.item.id, DIGEST_STEP); return { skip: 'unchanged since the last run' }; } // H24: a re-run skips unchanged input
       // checked again at send time, as categorize does: the worker's gate reads the item's stamp from its arrival,
       // and a queued job can wait for hours behind the daily limit while the source's switch is turned off.
       // The source's switch when it has a row; an item with no source row goes by its own flag.
@@ -110,7 +114,45 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
         await ctx.store.vectors.putChunks(ctx.item.id, r.embed_model, ctx.item.content_hash, chunks);
         await ctx.store.jobs.add(ctx.item.id, 'link');
       }
+      // M44: the digest is made from the summary as it is now (a person's included), in its own small job
+      if (enrichOf(ctx.item.extra).summarize?.summary) await ctx.store.jobs.add(ctx.item.id, DIGEST_STEP);
       await rank(ctx);
+    },
+  };
+
+  /**
+   * M44 (D66) digest: one vector of the item's quintessence (title, summary, tags, the owner's accepted IDEA names),
+   * on the enrich executor. Queued after a summary and on every change of its parts; the text is made when the job
+   * runs, and an unchanged one is not embedded again, so a queued job costs nothing then.
+   */
+  const digest: StepSpec = {
+    name: DIGEST_STEP, paid: true, executor: s.enrichExecutor, leaseSec: 120, indexes: true,
+    async build(ctx) {
+      if (ctx.item.route === 'ignore' || ctx.item.route === 'unclear') return { skip: `routed to ${ctx.item.route}` };
+      // two texts: every viewer's (no IDEA names) and the owner's (with the owner's accepted IDEA head names)
+      const pub = digestText(ctx.item, []);
+      if (!pub) return { skip: 'no summary yet' };
+      const ideas = ((await ctx.store.ideas.ofItems(ctx.item.owner, [ctx.item.id])).get(ctx.item.id) ?? []).map(x => x.name);
+      const own = digestText(ctx.item, ideas)!;
+      const digests: { vset: 'digest' | 'digest_owner'; text: string; input_hash: string }[] = [];
+      for (const [vset, text] of [['digest', pub], ['digest_owner', own]] as const) {
+        const hash = digestHash(text);
+        if ((await ctx.store.vectors.digestHash(ctx.item.id, s.embedModel, vset)) !== hash) digests.push({ vset, text, input_hash: hash });
+      }
+      if (!digests.length) return { skip: 'unchanged since the last run' };
+      const src = await ctx.store.sources.get(ctx.item.source);
+      if (src && !src.external_models) return { skip: 'external models are off for its source' };
+      return { digests, embed_model: s.embedModel };
+    },
+    async apply(ctx, r) {
+      if (r?.skipped) return;
+      if (!Array.isArray(r?.digests) || !r.digests.length) throw new Error('digest: the answer has no vectors');
+      for (const d of r.digests as { vset: string; vector: unknown; input_hash: string; text: string }[]) {
+        if (d.vset !== 'digest' && d.vset !== 'digest_owner') throw new Error(`digest: unknown set ${d.vset}`);
+        await ctx.store.vectors.putChunks(ctx.item.id, String(r.embed_model), String(d.input_hash), [{ ord: 0, text: String(d.text ?? ''), vector: checkVector(d.vector) }], d.vset);
+      }
+      // related items read every viewer's digest, and only with a weight above 0
+      if ((s.digestWeight ?? 0) > 0 && r.digests.some((d: { vset: string }) => d.vset === 'digest')) await ctx.store.jobs.add(ctx.item.id, 'link');
     },
   };
 
@@ -121,7 +163,7 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
       // related items must be visible to the item's owner: search as the owner
       const owner = ctx.item.owner;
       const p = { name: 'link-enricher', user: owner, role: 'agent' as const, seesPrivate: true, mayResearch: false };
-      const near = (await ctx.store.vectors.similar(p, ctx.item.id, 8)).filter(n => n.distance <= s.relatedDistance);
+      const near = (await ctx.store.vectors.similar(p, ctx.item.id, 8, { digest: (s.digestWeight ?? 0) > 0 })).filter(n => n.distance <= s.relatedDistance);
       await ctx.store.vectors.setRelated(ctx.item.id, 'vector', near.map(n => ({ id: n.id, score: 1 - n.distance })));
       const { wikilinks, urls } = explicitLinks(ctx.item.body);
       const keys = [...urls, ...wikilinks.flatMap(w => [w, `${w}.md`])];
@@ -134,7 +176,21 @@ export function enrichSteps(s: EnrichSettings): StepSpec[] {
     },
   };
 
-  return [free, enrich, link];
+  return [free, enrich, link, digest];
+}
+
+export const DIGEST_STEP = 'digest';
+
+/** The executor side of the digest step: one embedding call; the same text for both sets is embedded once. */
+export async function runDigestJob(doors: Pick<EnrichDoors, 'embed'>, p: { digests: { vset: string; text: string; input_hash: string }[]; embed_model: string }) {
+  const texts = [...new Set(p.digests.map(d => d.text))];
+  const r = await doors.embed(p.embed_model, texts);
+  if (r.vectors.length !== texts.length) throw new Error(`embed: ${r.vectors.length} vectors for ${texts.length} digests`);
+  const of = new Map(texts.map((t, i) => [t, r.vectors[i].map(x => Math.round(x * 1e5) / 1e5)]));
+  return {
+    result: { embed_model: p.embed_model, digests: p.digests.map(d => ({ vset: d.vset, input_hash: d.input_hash, text: d.text, vector: of.get(d.text)! })) },
+    usage: [{ purpose: 'embed-digest', model: r.model, cost: r.cost, inputChars: texts.join('').length, messageId: r.messageId }],
+  };
 }
 
 /** The executor side of the enrich step: one text call for title/summary/tags, one embed call. */

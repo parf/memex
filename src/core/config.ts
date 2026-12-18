@@ -50,6 +50,9 @@ export interface Settings {
   mailExternalModels: boolean; // the owner's answer for the mail source (H34), asked once at setup
   mailManageSubscription: boolean; // create/reuse #imap forward subscription at start (off by default)
   unclearBelow: number;    // a triage label less sure than this goes to the Unclear folder
+  digestWeight: number;    // M44: the digest vector's weight in search and related items; 0 = the body alone (as before)
+  searchLanguages: string; // M47: the keyword index's languages (codes or configuration names); '' = the owner's, else en,ru
+  keywordWeights: { a: number; b: number; d: number };   // M47: ts_rank weights of title (a), summary and tags (b), body (d); all 0 = as before
   junkDays: number;        // Junk is purged after this many days
   mergeMinutes: number;    // chat messages of one author closer than this are one item
   askAgent: string;        // the chat agent (e.g. #telegram/<owner>) memex asks the owner through; empty = no asking
@@ -114,6 +117,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
   if (env.AGENT_BUS_CONFIG) {
     try { cfg = JSON.parse(env.AGENT_BUS_CONFIG); } catch { throw new Error('memex: AGENT_BUS_CONFIG is not JSON'); }
   }
+  const unit = (x: number) => Math.min(1, Math.max(0, x));
   const num = (k: string, d: number) => { const v = Number(cfg[k]); return cfg[k] !== undefined && cfg[k] !== '' && Number.isFinite(v) ? v : d; };
   const str = (k: string, d: string) => (typeof cfg[k] === 'string' ? (cfg[k] as string) : d);
   const list = (k: string): string[] => (Array.isArray(cfg[k]) ? (cfg[k] as unknown[]).map(String) : typeof cfg[k] === 'string' ? (cfg[k] as string).split(',') : [])
@@ -152,6 +156,9 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     mailExternalModels: cfg.mail_external_models === true || cfg.mail_external_models === 'yes',
     mailManageSubscription: cfg.mail_manage_subscription === true || cfg.mail_manage_subscription === 'yes',
     unclearBelow: num('unclear_below', 0.6),
+    digestWeight: Math.max(0, num('digest_weight', 0)),
+    searchLanguages: str('search_languages', ''),
+    keywordWeights: { a: unit(num('search_weight_a', 0)), b: unit(num('search_weight_b', 0)), d: unit(num('search_weight_d', 0)) },
     junkDays: num('junk_days', 30),
     mergeMinutes: num('merge_minutes', 5),
     askAgent: str('ask_agent', ''),

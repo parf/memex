@@ -557,7 +557,8 @@ test('research display (M26 T2b): cited memex items show visibility-checked exce
   expect(clientHtml).toContain('picked from Seed Page');
   expect(clientHtml).toContain('picked from https://example.org/unlisted');
   expect(clientHtml).toContain('Escaped &lt;b&gt;oolong&lt;/b&gt; summary excerpt.');
-  expect(clientHtml).toContain(`#${privNote.id} (not visible)`);
+  expect(clientHtml).toContain('#5 (not visible)');
+  expect(clientHtml).not.toContain(`#${privNote.id} (not visible)`);
   expect(clientHtml).not.toContain('Top Secret Recipe');
   expect(clientHtml).not.toContain('Confidential secret blend details');
   await core.close();
@@ -986,7 +987,8 @@ test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<
   expect(clientRep).toContain('SHARED-REF-EXCERPT');
   expect(clientRep).not.toContain('DIARY-SECRET');
   expect(clientRep).not.toContain('PARENT-REQ-SECRET');
-  expect(clientRep).toContain(`#${privCite.id} (not visible)`);
+  expect(clientRep).toContain('#1 (not visible)');
+  expect(clientRep).not.toContain(`#${privCite.id} (not visible)`);
 
   // Unsharing sharedCite immediately hides its excerpt on the report page
   const scAdminHtml2 = await (await req(`/item/${sharedCite.id}`, { headers: adminCookie })).text();
@@ -997,7 +999,8 @@ test('M28 web UI: /groups CRUD, /item/<id>/share with report warning, /sources/<
   })).status).toBe(303);
   const clientRepAfter = await (await req(`/item/${rep.id}`, { headers: clientCookie })).text();
   expect(clientRepAfter).not.toContain('SHARED-REF-EXCERPT');
-  expect(clientRepAfter).toContain(`#${sharedCite.id} (not visible)`);
+  expect(clientRepAfter).toContain('#2 (not visible)');
+  expect(clientRepAfter).not.toContain(`#${sharedCite.id} (not visible)`);
 
   // Reader (member of `team`) sees Shared Folder Doc in /feed.xml; absent after removemember
   const rss = await (await req('/feed.xml', { headers: rssAuth })).text();

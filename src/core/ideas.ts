@@ -81,7 +81,7 @@ export class IdeaService {
   private async briefs(p: Principal, rows: IdeaRow[], all: { ideas: IdeaRow[]; names: NameRow[] }, o: ListOptions & { q?: string }): Promise<IdeaBrief[]> {
     const byId = new Map(all.ideas.map(r => [r.id, r]));
     const head = (id: number): IdeaRow => { let r = byId.get(id)!; const seen = new Set<number>(); while (r.merged_into && !seen.has(r.id)) { seen.add(r.id); r = byId.get(r.merged_into) ?? r; } return r; };
-    const counts = await this.repo.counts(rows.map(r => r.id), params => facetWhere(p, o, params));
+    const counts = await this.repo.counts(rows.map(r => r.id), params => facetWhere(p, o, params, this.store.items.keyword));
     const others = (id: number) => all.names.filter(n => n.idea_id === id && !n.main).map(n => n.name);
     const brief = (r: IdeaRow): IdeaBrief => {
       const members = new Set([r.id, ...all.ideas.filter(x => x.merged_into !== null && head(x.id).id === r.id && x.id !== r.id).map(x => x.id)]);
@@ -135,7 +135,7 @@ export class IdeaService {
     const idea = await this.brief(p, row.id, o);
     const all = await this.repo.all(p.user);
     const nameOf = new Map(all.ideas.map(r => [r.id, r.name]));
-    const docs = await this.repo.documents(row.id, params => facetWhere(p, o, params), limit, offset);
+    const docs = await this.repo.documents(row.id, params => facetWhere(p, o, params, this.store.items.keyword), limit, offset);
     return {
       idea,
       documents: docs.map(d => {
