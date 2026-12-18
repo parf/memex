@@ -121,6 +121,7 @@ test('backfill extracts citations from report extra and deletes old reference pa
   expect(dry.runs).toBe(1);
   expect(dry.refs).toBe(2);
   expect(dry.pages).toBe(1);
+  expect(dry.kept).toBe(0);
   expect(await s.references.ofRun(runId)).toHaveLength(0);
 
   // real run
@@ -128,6 +129,7 @@ test('backfill extracts citations from report extra and deletes old reference pa
   expect(result.runs).toBe(1);
   expect(result.refs).toBe(2);
   expect(result.pages).toBe(1);
+  expect(result.kept).toBe(0);
 
   const refs = await s.references.ofRun(runId);
   expect(refs).toHaveLength(2);
@@ -144,6 +146,78 @@ test('backfill extracts citations from report extra and deletes old reference pa
   expect(result2.runs).toBe(0);
   expect(result2.refs).toBe(0);
   expect(result2.pages).toBe(0);
+  expect(result2.kept).toBe(0);
+
+  await s.close();
+});
+
+test('backfill extracts passages from old memex:item/N page items', async () => {
+  const s = await db.open();
+  const req = await s.items.store(item('ref-req-pass', { researchMarker: true }));
+  const pageItem = await s.items.store({
+    ...item('ref-page-pass', { kind: 'page' as any, source: 'research' }),
+    body: 'The quick brown fox jumps over the lazy dog. Machine learning models are trained on large datasets. Neural networks have many layers for deep learning.',
+    url: 'https://example.org/page-pass',
+  });
+  const report = await s.items.store({
+    ...item('ref-rpt-pass', { kind: 'report' as any, source: 'research' }),
+    body: 'According to the source, machine learning models are trained on large datasets [1]. Neural networks enable deep learning [1].',
+    extra: { citations: [
+      { url: `memex:item/${pageItem.id}`, title: 'Page', read_at: null, passages: [] },
+    ] },
+  });
+  await s.db.query(
+    `insert into research_runs(item_id, started_by, how, subject, mode, state, report_item, created_at, finished_at)
+     values($1,'owner','auto','pass-test','standard','done',$2,now(),now())`, [req.id, report.id]);
+  const runId = Number((await s.db.query<{ id: number }>(`select id from research_runs where item_id=$1`, [req.id])).rows[0].id);
+
+  await s.references.backfill();
+
+  const refs = await s.references.ofRun(runId);
+  expect(refs).toHaveLength(1);
+  expect(refs[0].passages.length).toBeGreaterThan(0);
+  expect(refs[0].passages.some(p => p.includes('machine learning') || p.includes('Machine learning'))).toBe(true);
+
+  await s.close();
+});
+
+test('backfill keeps person-touched research pages and counts them', async () => {
+  const s = await db.open();
+  const req = await s.items.store(item('ref-req-kept', { researchMarker: true }));
+  const report = await s.items.store({
+    ...item('ref-rpt-kept', { kind: 'report' as any, source: 'research' }),
+    extra: { citations: [] },
+  });
+  await s.db.query(
+    `insert into research_runs(item_id, started_by, how, subject, mode, state, report_item, created_at, finished_at)
+     values($1,'owner','auto','kept-test','standard','done',$2,now(),now())`, [req.id, report.id]);
+
+  // starred page: should NOT be purged
+  const starred = await s.items.store({ ...item('ref-page-starred', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/starred' });
+  await s.items.setUserState('owner', starred.id, { starred: true });
+
+  // untouched page: should be purged
+  await s.items.store({ ...item('ref-page-untouched', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/untouched' });
+
+  // voted page: should NOT be purged
+  const voted = await s.items.store({ ...item('ref-page-voted', { kind: 'page' as any, source: 'research' }), url: 'https://example.org/voted' });
+  await s.votes.set('owner', voted.id, 'up');
+
+  const dry = await s.references.backfillDry();
+  expect(dry.pages).toBe(1);
+  expect(dry.kept).toBe(2);
+
+  const result = await s.references.backfill();
+  expect(result.pages).toBe(1);
+  expect(result.kept).toBe(2);
+
+  // starred and voted pages survive
+  expect(await s.items.internal(starred.id)).not.toBeNull();
+  expect(await s.items.internal(voted.id)).not.toBeNull();
+
+  // untouched page is gone
+  const remaining = (await s.db.query(`select id from items where kind='page' and source='research'`)).rows;
+  expect(remaining).toHaveLength(2);
 
   await s.close();
 });
