@@ -23,7 +23,7 @@ Click **Research** (or **Research again** once a run exists) to start a fresh re
 
 Admins can change an item's route (`Content`, `Task`, `Unclear`, `Junk`, `Ignore`) directly from the **Route** selector on the item page. A route set by a person is kept and not overwritten by later triage.
 
-Only documents are indexed (vectors, AI summary, tags, categories, related items). Small talk ("ok", "thanks") and memex's own replies echoed back go to Junk at once, with no model call. When triage is not sure what an item is, the research planner reads it and decides: a document (kept and enriched), a research request (researched; the request itself is not indexed, its report is) or junk. The item menu's **Leave out of the index** takes an item out by hand; **Back in the index** returns it.
+Only documents are indexed (vectors, AI summary, tags, categories, related items). A summarized document has two kinds of vectors: chunks of its text, and one digest of its title, summary, tags and the names of its owner's accepted IDEAs; the digest is made again when any of those change. Small talk ("ok", "thanks") and memex's own replies echoed back go to Junk at once, with no model call. When triage is not sure what an item is, the research planner reads it and decides: a document (kept and enriched), a research request (researched; the request itself is not indexed, its report is) or junk. The item menu's **Leave out of the index** takes an item out by hand; **Back in the index** returns it.
 
 ## Part of (parent items)
 
