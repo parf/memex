@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { validateLanguages, pickLanguage, effectiveLanguages, isLanguageCode } from './languages';
+import { validateLanguages, pickLanguage, effectiveLanguages, isLanguageCode, languageOwner } from './languages';
 
 // ---- validateLanguages ----
 
@@ -87,4 +87,33 @@ test('rejects fake codes', () => {
   expect(isLanguageCode('zz')).toBe(false);
   expect(isLanguageCode('eng')).toBe(false);
   expect(isLanguageCode('')).toBe(false);
+});
+
+// ---- languageOwner ----
+
+test('languageOwner: admin role maps to owner', async () => {
+  const store = { access: { principal: async (n: string) => n === 'web-admin' ? { role: 'admin' } : null } };
+  expect(await languageOwner(store, 'web-admin', 'parf')).toBe('parf');
+  expect(await languageOwner(store, 'admin', 'parf')).toBe('parf');
+});
+
+test('languageOwner: client role keeps its own name', async () => {
+  const store = { access: { principal: async () => ({ role: 'client' }) } };
+  expect(await languageOwner(store, 'claude-code', 'parf')).toBe('claude-code');
+});
+
+test('languageOwner: agent (#) maps to owner', async () => {
+  const store = { access: { principal: async () => ({ role: 'agent' }) } };
+  expect(await languageOwner(store, '#memex/research', 'parf')).toBe('parf');
+});
+
+test('languageOwner: null/undefined maps to owner', async () => {
+  const store = { access: { principal: async () => null } };
+  expect(await languageOwner(store, null, 'parf')).toBe('parf');
+  expect(await languageOwner(store, undefined, 'parf')).toBe('parf');
+});
+
+test('languageOwner: unknown principal (no row) maps to owner', async () => {
+  const store = { access: { principal: async () => null } };
+  expect(await languageOwner(store, 'unknown-person', 'parf')).toBe('parf');
 });

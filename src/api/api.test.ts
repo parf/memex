@@ -1005,3 +1005,105 @@ test('M6 + M4: removing a chat source while a background drain is in flight stor
 
   await store.close();
 });
+
+// ---- M38: settings operation (languages) ----
+
+test('settings languages: round trip, validation, empty-set clears to default', async () => {
+  const { store, api, admin } = await setup();
+  const r1 = await api.call(admin, 'settings', { action: 'languages' });
+  expect(r1).toMatchObject({ ok: true, data: { languages: ['en'] } });
+
+  const r2 = await api.call(admin, 'settings', { action: 'languages', set: ['ru', 'en'] });
+  expect(r2).toMatchObject({ ok: true, data: { languages: ['ru', 'en'] } });
+
+  const r3 = await api.call(admin, 'settings', { action: 'languages' });
+  expect(r3).toMatchObject({ ok: true, data: { languages: ['ru', 'en'] } });
+
+  const r4 = await api.call(admin, 'settings', { action: 'languages', set: [] });
+  expect(r4).toMatchObject({ ok: true, data: { languages: [] } });
+  const r5 = await api.call(admin, 'settings', { action: 'languages' });
+  expect(r5).toMatchObject({ ok: true, data: { languages: ['en'] } });
+
+  await store.close();
+});
+
+test('settings languages: rejects 4 codes, bad codes, non-array', async () => {
+  const { store, api, admin } = await setup();
+
+  const r1 = await api.call(admin, 'settings', { action: 'languages', set: ['en', 'ru', 'de', 'fr'] });
+  expect(r1).toMatchObject({ ok: false, error: 'bad-request' });
+
+  const r2 = await api.call(admin, 'settings', { action: 'languages', set: ['zz'] });
+  expect(r2).toMatchObject({ ok: false, error: 'bad-request' });
+
+  const r3 = await api.call(admin, 'settings', { action: 'languages', set: 'en' });
+  expect(r3).toMatchObject({ ok: false, error: 'bad-request' });
+
+  await store.close();
+});
+
+test('settings languages: CLI admin and web token share the owner list', async () => {
+  const { store, api, admin } = await setup();
+  await api.call(admin, 'settings', { action: 'languages', set: ['ru', 'en'] });
+
+  const webToken: Principal = { name: 'web-client', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true };
+  await store.access.upsertPrincipal({ name: 'web-client', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+  const r = await api.call(webToken, 'settings', { action: 'languages' });
+  expect(r).toMatchObject({ ok: true, data: { languages: ['ru', 'en'] } });
+
+  await api.call(webToken, 'settings', { action: 'languages', set: ['de'] });
+  const r2 = await api.call(admin, 'settings', { action: 'languages' });
+  expect(r2).toMatchObject({ ok: true, data: { languages: ['de'] } });
+
+  await store.close();
+});
+
+test('settings languages: a client token keeps its own list separate', async () => {
+  const { store, api, admin } = await setup();
+  await store.access.upsertPrincipal({ name: 'claude-code', user_name: 'owner', role: 'client', sees_private: false, may_research: false });
+
+  const c = client();
+  await api.call(admin, 'settings', { action: 'languages', set: ['ru'] });
+  await api.call(c, 'settings', { action: 'languages', set: ['de'] });
+
+  const r1 = await api.call(admin, 'settings', { action: 'languages' });
+  expect(r1).toMatchObject({ ok: true, data: { languages: ['ru'] } });
+
+  const r2 = await api.call(c, 'settings', { action: 'languages' });
+  expect(r2).toMatchObject({ ok: true, data: { languages: ['de'] } });
+
+  await store.close();
+});
+
+test('settings languages: #agent with admin row is keyed to its own row, not the owner', async () => {
+  const { store, api, admin } = await setup();
+  await store.access.upsertPrincipal({ name: '#bot/test', user_name: 'owner', role: 'admin', sees_private: true, may_research: true });
+
+  await api.call(admin, 'settings', { action: 'languages', set: ['ru'] });
+  const agentAdmin: Principal = { name: '#bot/test', user: 'owner', role: 'admin', seesPrivate: true, mayResearch: true };
+  // agent admin reads its own row, not the owner's
+  const r1 = await api.call(agentAdmin, 'settings', { action: 'languages' });
+  expect(r1).toMatchObject({ ok: true, data: { languages: ['en'] } });
+  // agent admin write is denied
+  const r2 = await api.call(agentAdmin, 'settings', { action: 'languages', set: ['de'] });
+  expect(r2).toMatchObject({ ok: false, error: 'denied' });
+
+  await store.close();
+});
+
+test('settings languages: roles agent/reader/capture are denied', async () => {
+  const { store, api } = await setup();
+  const roles = [
+    { name: '#bot/agent', role: 'agent', seesPrivate: false, mayResearch: true },
+    { name: 'reader1', role: 'reader', seesPrivate: false, mayResearch: false },
+    { name: 'capture1', role: 'capture', seesPrivate: false, mayResearch: false },
+  ];
+  for (const r of roles) {
+    await store.access.upsertPrincipal({ name: r.name, user_name: 'owner', role: r.role, sees_private: r.seesPrivate, may_research: r.mayResearch });
+    const p: Principal = { name: r.name, user: 'owner', role: r.role as any, seesPrivate: r.seesPrivate, mayResearch: r.mayResearch };
+    const result = await api.call(p, 'settings', { action: 'languages' });
+    expect(result).toMatchObject({ ok: false, error: 'denied' });
+  }
+
+  await store.close();
+});

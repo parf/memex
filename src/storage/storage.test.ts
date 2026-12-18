@@ -321,12 +321,12 @@ test('M38 migration v16 -> v17 adds principals.languages; languages getter/sette
   expect(SCHEMA_VERSION).toBe(17);
   const s = await Store.open(d);
   expect(await s.schemaVersion()).toBe(17);
-  expect(await s.access.languages('admin')).toEqual([]);
+  expect(await s.access.languages('admin')).toEqual(['en']);
   expect(await s.access.setLanguages('admin', ['ru', 'en'])).toBe(true);
   expect(await s.access.languages('admin')).toEqual(['ru', 'en']);
   expect(await s.access.setLanguages('admin', [])).toBe(true);
-  expect(await s.access.languages('admin')).toEqual([]);
-  expect(await s.access.languages('nonexistent')).toEqual([]);
+  expect(await s.access.languages('admin')).toEqual(['en']);
+  expect(await s.access.languages('nonexistent')).toEqual(['en']);
   expect(await s.access.setLanguages('nonexistent', ['fr'])).toBe(false);
   await s.close();
 });

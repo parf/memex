@@ -180,10 +180,15 @@ export class AccessRepo {
 
   async languages(name: string): Promise<string[]> {
     const r = await this.db.query<{ languages: string[] }>(`select languages from principals where name=$1`, [name]);
-    return r.rows[0]?.languages ?? [];
+    const list = r.rows[0]?.languages;
+    if (!list || !list.length) return ['en'];
+    const valid = list.filter(c => /^[a-z]{2}$/.test(c));
+    return valid.length ? valid : ['en'];
   }
 
   async setLanguages(name: string, languages: string[]): Promise<boolean> {
+    for (const c of languages) if (!/^[a-z]{2}$/.test(c)) throw new Error(`invalid language code: ${String(c).slice(0, 20)}`);
+    if (languages.length > 3) throw new Error('at most 3 languages');
     const r = await this.db.query(`update principals set languages=$2, updated_at=now() where name=$1`, [name, languages]);
     return (r.affectedRows ?? 0) > 0;
   }

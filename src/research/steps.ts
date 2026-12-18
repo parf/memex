@@ -13,6 +13,7 @@ import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import type { SourcePolicy } from '../core/model.js';
 import type { FetchedPage } from './work.js';
+import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
   triageExecutor: string; researchExecutor: string;
@@ -127,9 +128,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
           if (known.length >= 5 || budget <= 0) break;
         }
       }
-      // M38: requester's language list; for an agent or schedule, use the owner's
-      const requester = extra.ingest?.by ?? extra.added_by ?? it.source;
-      const langPrincipal = typeof requester === 'string' && requester.startsWith('#') ? 'admin' : (requester || 'admin');
+      const requester = extra.research?.by ?? extra.ingest?.by;
+      const langPrincipal = await languageOwner(ctx.store, requester, it.owner);
       const languages = await ctx.store.access.languages(langPrincipal);
       return {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(it.body, 4000).text : '', mode, links, have, known,

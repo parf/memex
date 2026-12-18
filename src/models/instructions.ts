@@ -89,7 +89,7 @@ Write a concise, factual report in Markdown with these sections:
 ## Limits and open points
 ## What makes it different
 Cite sources inline as [n], numbered as your citations. Every claim in Key facts cites at least one source.
-Write the report in the language stated in Report language. Quotes from sources stay in their original language; add a translation in parentheses next to any quote whose language is not in the reader's list.`,
+Write the report in the language given in the Report language setting. Quotes from sources stay in their original language; translate into the report language in parentheses any quote whose language is not in the reader's languages setting.`,
 };
 
 export const RESEARCH_LINK: Instruction = {
@@ -104,7 +104,7 @@ Write a concise, factual report in Markdown with these sections:
 ## Limits and open points
 ## What makes it different
 Every claim cites the reference it rests on as [n]. Do not invent references and do not cite web addresses that are not given.
-Write the report in the language stated in Report language. Quotes from sources stay in their original language; add a translation in parentheses next to any quote whose language is not in the reader's list.`,
+Write the report in the language given in the Report language setting. Quotes from sources stay in their original language; translate into the report language in parentheses any quote whose language is not in the reader's languages setting.`,
 };
 
 export const RESEARCH_PICK: Instruction = {
