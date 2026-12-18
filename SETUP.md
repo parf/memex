@@ -95,6 +95,7 @@ and every agent as a principal with its own scope.
 | `ask_agent`, `ask_chat`, `ask_per_day` | memex asks you about Unclear items in this chat (one round an hour at most) and posts a daily digest there; reply to a post with note, task, junk, research or purge (allow `#memex` to send to the chat agent) | none, none, 10 |
 | `linear` | on `#memex/research`: read linear.app issue links through a `#linear` agent (issue, labels and comments as Markdown), with the usual fetch as fallback; allow `#memex/research` to send to it | false |
 | `tinyfish` | on `#memex/research`: read pages through a `#tinyfish` agent (TinyFetch: JS rendered, Markdown), with `#fetch` as fallback; allow `#memex/research` to send to it | false |
+| `web_url` | base URL for item links in chat replies | `http://localhost:7377` |
 
 Settings may name a secret; they never hold one. memex refuses a setting that looks like a key.
 
@@ -151,6 +152,12 @@ mmx source add notes folder --external-models no --accepts-research no \
 In a chat source, a message that is only a link, or only a name or short phrase (up to six words, not a
 reply, not "ok"/"thanks"), starts research; the same author's next lines within `merge_minutes` are added
 to it. Turn this off with `"short_research": false` in the source settings.
+
+Chat replies: memex can reply in the chat when it stores an item or finishes research. Set `"replies"` in
+the source settings: `all` (every stored message gets a reply), `requests` (only research requests and
+results; the default), or `off`.  Set `"reply_authors"` to a list of chat user names or ids to limit
+replies to those authors; leave it empty (the default) to reply to everyone.  Links in replies point to
+`web_url` (default `http://localhost:7377`).
 
 Then subscribe `#memex/folder.in@<realm>` to that FileScan agent, and grant `#memex` maintainer rights on it
 so memex can read `status` and notice when FileScan is paused:

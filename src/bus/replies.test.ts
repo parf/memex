@@ -1,5 +1,5 @@
 import { test, expect, describe } from 'bun:test';
-import { shouldReply, shouldReplyResearch, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, replyCount, itemLink, isOwnReply, type ReplyState, type ReplyMode } from './replies.js';
+import { shouldReplyIngest, shouldReplySaved, shouldReplyResearch, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, replyCount, itemLink, isOwnReply, messageKey, type ReplyState, type ReplyMode } from './replies.js';
 
 describe('reply texts', () => {
   test('savedText', () => expect(savedText('My Title', 'http://x/item/1')).toBe('Saved: My Title http://x/item/1'));
@@ -20,6 +20,11 @@ describe('itemLink', () => {
   test('no trailing slash', () => expect(itemLink('http://x', 42)).toBe('http://x/item/42'));
 });
 
+describe('messageKey', () => {
+  test('telegram', () => expect(messageKey({ network: 'telegram', id: '123', name: 'Chat', message: '456', thread: null })).toBe('telegram:123:456'));
+  test('slack', () => expect(messageKey({ network: 'slack', id: 'C1', name: '#chan', message: '1700000.000', thread: '1699999.000' })).toBe('slack:C1:1700000.000'));
+});
+
 describe('replyCount', () => {
   test('undefined is 0', () => expect(replyCount(undefined)).toBe(0));
   test('empty is 0', () => expect(replyCount({})).toBe(0));
@@ -28,20 +33,28 @@ describe('replyCount', () => {
   test('researching+report is 2', () => expect(replyCount({ researching: true, report: true })).toBe(2));
 });
 
-describe('shouldReply', () => {
-  const base = { mode: 'all' as ReplyMode, status: 'stored', held: false, research: null, replyState: undefined };
+describe('shouldReplyIngest', () => {
+  const base = { mode: 'all' as ReplyMode, status: 'stored', held: false, research: null, replyState: undefined, hasEnrich: false };
 
-  test('stored + all → saved', () => expect(shouldReply(base).kind).toBe('saved'));
-  test('stored + requests → none', () => expect(shouldReply({ ...base, mode: 'requests' }).kind).toBe('none'));
-  test('stored + off → none', () => expect(shouldReply({ ...base, mode: 'off' }).kind).toBe('none'));
-  test('duplicate + all → already-saved', () => expect(shouldReply({ ...base, status: 'duplicate' }).kind).toBe('already-saved'));
-  test('unchanged → none (replay)', () => expect(shouldReply({ ...base, status: 'unchanged' }).kind).toBe('none'));
-  test('held + all → not-saved', () => expect(shouldReply({ ...base, held: true }).kind).toBe('not-saved'));
-  test('held + requests → none', () => expect(shouldReply({ ...base, held: true, mode: 'requests' }).kind).toBe('none'));
-  test('research queued → researching', () => expect(shouldReply({ ...base, research: 'queued' }).kind).toBe('researching'));
-  test('research queued + requests → researching', () => expect(shouldReply({ ...base, research: 'queued', mode: 'requests' }).kind).toBe('researching'));
-  test('already replied saved → no double', () => expect(shouldReply({ ...base, replyState: { saved: true } }).kind).toBe('none'));
-  test('at cap → none', () => expect(shouldReply({ ...base, replyState: { saved: true, researching: true } }).kind).toBe('none'));
+  test('stored + all + no enrich → saved', () => expect(shouldReplyIngest(base).kind).toBe('saved'));
+  test('stored + all + has enrich → none (waits)', () => expect(shouldReplyIngest({ ...base, hasEnrich: true }).kind).toBe('none'));
+  test('stored + requests → none', () => expect(shouldReplyIngest({ ...base, mode: 'requests' }).kind).toBe('none'));
+  test('stored + off → none', () => expect(shouldReplyIngest({ ...base, mode: 'off' }).kind).toBe('none'));
+  test('duplicate + all → already-saved', () => expect(shouldReplyIngest({ ...base, status: 'duplicate' }).kind).toBe('already-saved'));
+  test('unchanged → none (replay)', () => expect(shouldReplyIngest({ ...base, status: 'unchanged' }).kind).toBe('none'));
+  test('held + all → not-saved', () => expect(shouldReplyIngest({ ...base, held: true }).kind).toBe('not-saved'));
+  test('held + requests → none', () => expect(shouldReplyIngest({ ...base, held: true, mode: 'requests' }).kind).toBe('none'));
+  test('research queued → researching', () => expect(shouldReplyIngest({ ...base, research: 'queued' }).kind).toBe('researching'));
+  test('research queued + requests → researching', () => expect(shouldReplyIngest({ ...base, research: 'queued', mode: 'requests' }).kind).toBe('researching'));
+  test('already replied saved → no double', () => expect(shouldReplyIngest({ ...base, replyState: { saved: true } }).kind).toBe('none'));
+  test('at cap → none', () => expect(shouldReplyIngest({ ...base, replyState: { saved: true, researching: true } }).kind).toBe('none'));
+});
+
+describe('shouldReplySaved', () => {
+  test('all mode, no prior → true', () => expect(shouldReplySaved({ mode: 'all', replyState: undefined })).toBe(true));
+  test('requests mode → false', () => expect(shouldReplySaved({ mode: 'requests', replyState: undefined })).toBe(false));
+  test('already saved → false', () => expect(shouldReplySaved({ mode: 'all', replyState: { saved: true } })).toBe(false));
+  test('at cap → false', () => expect(shouldReplySaved({ mode: 'all', replyState: { researching: true, report: true } })).toBe(false));
 });
 
 describe('shouldReplyResearch', () => {

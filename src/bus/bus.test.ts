@@ -838,3 +838,52 @@ test('M40: held item in all mode → Not saved; in requests mode → nothing (un
   expect(JSON.parse(saved[0].body).text).toMatch(/^Saved: /);
   await core.close();
 });
+
+test('M40: per-message reply state — each message gets its own replies', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-permsg', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5500', replies: 'all' }, { external_models: true });
+  // Two research messages from the same chat, different message ids → each gets Researching
+  const mk = (text: string, id: string) => JSON.stringify({ chat: '5500', user_name: 'parf', message_id: id, text });
+  await core.inbox('chat', msg('#telegram/o@t', mk('research: green tea', '2001'), { topic: 'telegram', tag: '5500' }));
+  await core.inbox('chat', msg('#telegram/o@t', mk('research: black tea', '2002'), { topic: 'telegram', tag: '5500' }));
+  await Bun.sleep(20);
+  const researching = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(researching.length).toBe(2);
+  expect(JSON.parse(researching[0].body).reply_to).toBe('2001');
+  expect(JSON.parse(researching[1].body).reply_to).toBe('2002');
+  await core.close();
+});
+
+test('M40: Saved deferred to after enrich when external_models is on', async () => {
+  const { core, f, drain } = await start();
+  await core.connectors.ensureSource('tg-defer', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5600', replies: 'all', short_research: false }, { external_models: true });
+  const deferMsg = JSON.stringify({ chat: '5600', user_name: 'parf', message_id: '3001', text: 'a note that gets enriched with AI title' });
+  await core.inbox('chat', msg('#telegram/o@t', deferMsg, { topic: 'telegram', tag: '5600' }));
+  await Bun.sleep(20);
+  const atIngest = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(atIngest.length).toBe(0);
+
+  await drain(20);
+  await Bun.sleep(50);
+  const afterEnrich = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(afterEnrich.length).toBe(1);
+  expect(JSON.parse(afterEnrich[0].body).text).toMatch(/^Saved: /);
+  expect(JSON.parse(afterEnrich[0].body).text).toContain('/item/');
+  expect(JSON.parse(afterEnrich[0].body).reply_to).toBe('3001');
+  await core.close();
+});
+
+test('M40: reply_authors filters by chat username', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-auth', 'chat', 'owner', { agent: '#telegram/o@t', channel: '5700', replies: 'all', reply_authors: ['alice'] });
+  const authMsg = (user: string, id: string) => JSON.stringify({ chat: '5700', user_name: user, message_id: id, text: 'hello' });
+  await core.inbox('chat', msg('#telegram/o@t', authMsg('bob', '4001'), { topic: 'telegram', tag: '5700' }));
+  await Bun.sleep(20);
+  expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(0);
+
+  await core.inbox('chat', msg('#telegram/o@t', authMsg('alice', '4002'), { topic: 'telegram', tag: '5700' }));
+  await Bun.sleep(20);
+  expect(f.sent.filter(s => s.topic === 'memex-reply').length).toBe(1);
+  expect(JSON.parse(f.sent.filter(s => s.topic === 'memex-reply')[0].body).text).toMatch(/^Saved: /);
+  await core.close();
+});

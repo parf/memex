@@ -35,16 +35,17 @@ import { rewriteStep } from '../core/rewrite.js';
 import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from '../core/idea-run.js';
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
-import { shouldReply, shouldReplyResearch, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
+import { shouldReplyIngest, shouldReplySaved, shouldReplyResearch, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
 
-function chatFromDelivery(d: Delivery): ChatExtra | null {
+function chatFromDelivery(d: Delivery): (ChatExtra & { author: string }) | null {
   try {
     const m = JSON.parse(d.body);
     const slack = d.topic === 'slack' || 'ts' in m;
     const chatId = String(slack ? m.channel : m.chat);
     const id = slack ? m.ts : String(m.message_id);
     const where = slack ? `#${m.channel_name ?? chatId}` : (m.chat_name ?? chatId);
-    return { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread: m.thread_ts ?? m.reply_to ?? null };
+    const author = String(m.user_name ?? m.user ?? '');
+    return { network: slack ? 'slack' : 'telegram', id: chatId, name: where, message: id, thread: m.thread_ts ?? m.reply_to ?? null, author };
   } catch { return null; }
 }
 
@@ -396,65 +397,89 @@ export class Core {
   }
 
   // ---- chat replies (M40, D62) ----
+  // Reply state is per message, keyed by messageKey(chat) in extra.replies.
 
-  private async chatReplyMode(src: string): Promise<ReplyMode> {
-    const row = await this.store.sources.get(src);
-    const v = (row?.settings as any)?.replies;
-    if (v === 'all' || v === 'off') return v;
-    return 'requests';
+  private chatSourceSettings(row: { settings: unknown } | null): { mode: ReplyMode; authors: string[] } {
+    const s = (row?.settings ?? {}) as Record<string, unknown>;
+    const v = s.replies;
+    const mode: ReplyMode = v === 'all' || v === 'off' ? v : 'requests';
+    const authors = Array.isArray(s.reply_authors) ? (s.reply_authors as string[]) : [];
+    return { mode, authors };
   }
 
-  private async chatReplies(src: string, rs: { status: string; id: number | null; held?: boolean; research?: string | null }[], d: Delivery): Promise<void> {
-    const mode = await this.chatReplyMode(src);
+  private async chatReplies(src: string, rs: { status: string; id: number | null; held?: boolean; research?: string | null; reason?: string }[], d: Delivery): Promise<void> {
+    const row = await this.store.sources.get(src);
+    const { mode, authors } = this.chatSourceSettings(row);
     if (mode === 'off') return;
     const chat = chatFromDelivery(d);
     if (!chat) return;
+    if (authors.length && !authors.includes(chat.author)) return;
+    const hasEnrich = row?.external_models ?? false;
     for (const r of rs) {
       if (r.status === 'refused' && r.id === null) {
-        if (mode === 'all') await this.chatReply(src, chat, notSavedText((r as any).reason ?? 'refused'));
+        if (mode === 'all') await this.chatReply(src, chat, notSavedText(r.reason ?? 'refused'));
         continue;
       }
       if (r.id === null) continue;
       const item = await this.store.items.internal(r.id);
       if (!item) continue;
-      const replyState = (item.extra as any)?.reply as ReplyState | undefined;
-      const decision = shouldReply({ mode, status: r.status, held: r.held ?? item.held, research: (r.research as string) ?? null, replyState });
-      if (decision.kind === 'none') continue;
-      const link = itemLink(this.s.webUrl, r.id);
-      let text: string;
-      switch (decision.kind) {
-        case 'saved': text = savedText(item.title, link); break;
-        case 'already-saved': text = alreadySavedText(item.title, link); break;
-        case 'researching': text = researchingText(item.title); break;
-        case 'not-saved': text = notSavedText(r.held ? 'held for review' : (r as any).reason ?? 'refused'); break;
-        default: continue;
+      const extra = (item.extra ?? {}) as Record<string, any>;
+      const mk = messageKey(chat);
+      const replies = (extra.replies ?? {}) as Record<string, ReplyState>;
+      const rs1 = replies[mk];
+      const decision = shouldReplyIngest({ mode, status: r.status, held: r.held ?? item.held, research: (r.research as string) ?? null, replyState: rs1, hasEnrich });
+      if (decision.kind !== 'none') {
+        const link = itemLink(this.s.webUrl, r.id);
+        let text: string;
+        switch (decision.kind) {
+          case 'saved': text = savedText(item.title, link); break;
+          case 'already-saved': text = alreadySavedText(item.title, link); break;
+          case 'researching': text = researchingText(item.title); break;
+          case 'not-saved': text = notSavedText(r.held ? 'held for review' : r.reason ?? 'refused'); break;
+          default: continue;
+        }
+        const flag = decision.kind === 'not-saved' ? 'not_saved' : decision.kind === 'already-saved' ? 'saved' : decision.kind;
+        await this.store.items.mergeExtra(r.id, { replies: { ...replies, [mk]: { ...rs1, [flag]: true } } });
+        await this.chatReply(src, chat, text);
       }
-      const flag = decision.kind === 'not-saved' ? 'not_saved' : decision.kind === 'already-saved' ? 'saved' : decision.kind;
-      await this.store.items.mergeExtra(r.id, { reply: { ...replyState, [flag]: true } });
-      await this.chatReply(src, chat, text);
+      if (!extra.chat) await this.store.items.mergeExtra(r.id, { chat });
     }
   }
 
-  private async afterJob(itemId: number, step: string, outcome: 'done' | 'failed' | 'parked'): Promise<void> {
-    if (step !== 'research') return;
+  private async afterJob(itemId: number, step: string, _outcome: 'done' | 'failed' | 'parked'): Promise<void> {
+    if (step !== 'research' && step !== 'enrich') return;
     const item = await this.store.items.internal(itemId);
     if (!item) return;
-    const chat = (item.extra as any)?.chat as ChatExtra | undefined;
+    const extra = (item.extra ?? {}) as Record<string, any>;
+    const chat = extra.chat as ChatExtra | undefined;
     if (!chat) return;
     const src = item.source;
-    const mode = await this.chatReplyMode(src);
+    const row = await this.store.sources.get(src);
+    const { mode, authors } = this.chatSourceSettings(row);
     if (mode === 'off') return;
-    const replyState = (item.extra as any)?.reply as ReplyState | undefined;
-    const extra = item.extra as Record<string, any>;
-    const rs = extra.research?.state;
-    const researchState = rs === 'failed' ? 'failed' : rs === 'capped' ? 'capped' : rs === 'done' ? 'done' : 'failed';
-    const decision = shouldReplyResearch({ mode, state: researchState as 'done' | 'capped' | 'failed', replyState });
+    if (authors.length && !authors.includes((chat as any).author ?? '')) return;
+    const mk = messageKey(chat);
+    const replies = (extra.replies ?? {}) as Record<string, ReplyState>;
+    const rs1 = replies[mk];
+
+    if (step === 'enrich') {
+      if (!shouldReplySaved({ mode, replyState: rs1 })) return;
+      const link = itemLink(this.s.webUrl, itemId);
+      await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, saved: true } } });
+      await this.chatReply(src, chat, savedText(item.title, link));
+      return;
+    }
+
+    // step === 'research'
+    const rs2 = extra.research?.state;
+    const researchState: 'done' | 'capped' | 'failed' = rs2 === 'done' ? 'done' : rs2 === 'capped' ? 'capped' : 'failed';
+    const decision = shouldReplyResearch({ mode, state: researchState, replyState: rs1 });
     if (decision.kind === 'none') return;
     if (decision.kind === 'failed') {
       let raw = extra.research?.reason;
       if (!raw) raw = await this.store.jobs.lastError(itemId, 'research');
       const reason = scanText(String(raw ?? 'unknown error').slice(0, 200)).masked;
-      await this.store.items.mergeExtra(itemId, { reply: { ...replyState, failed: true } });
+      await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, failed: true } } });
       await this.chatReply(src, chat, researchFailedText(reason));
       return;
     }
@@ -464,7 +489,7 @@ export class Core {
     if (!report) return;
     const link = itemLink(this.s.webUrl, reportId);
     const cost = extra.research?.run ? await this.store.runs.cost(extra.research.run) : 0;
-    await this.store.items.mergeExtra(itemId, { reply: { ...replyState, report: true } });
+    await this.store.items.mergeExtra(itemId, { replies: { ...replies, [mk]: { ...rs1, report: true } } });
     await this.chatReply(src, chat, reportText(report.title, link, cost));
   }
 

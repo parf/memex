@@ -12,7 +12,7 @@ interface TelegramMsg { chat: string; chat_name?: string; user?: number | string
 export const chatConnector: Connector = {
   info: {
     name: 'chat', help: 'Messages of one Slack channel or Telegram chat, forwarded into #memex/chat.in. Edits and removals are not forwarded upstream; Telegram replays after downtime, Slack does not; messages during a pause are kept and stored on resume.',
-    settings: { agent: '#slack or #telegram/<owner>', channel: 'channel or chat id', members: 'who is in the chat (recorded, H57)', short_research: 'a message that is only a link or a short name/phrase starts research (default true)', replies: 'all | requests | off — which stored messages get a reply in the chat (default requests)' },
+    settings: { agent: '#slack or #telegram/<owner>', channel: 'channel or chat id', members: 'who is in the chat (recorded, H57)', short_research: 'a message that is only a link or a short name/phrase starts research (default true)', replies: 'all | requests | off — which stored messages get a reply in the chat (default requests)', reply_authors: 'chat user ids or usernames whose messages get replies; empty (default) means everyone' },
     secrets: [], can: { push: true, catchUp: false, editsRemovals: false },
     defaults: { externalModels: false, acceptsResearch: true, visibility: 'private' }, stateVersion: 1,
   },

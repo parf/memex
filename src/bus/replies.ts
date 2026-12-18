@@ -1,6 +1,8 @@
 // Bus: chat replies (M40, D62). When memex stores a message from Telegram or Slack, or finishes
 // research on it, it replies in the same chat. Pure module: reply texts, decision logic, at-most-once
 // state. The core sends through the source's own chat agent.
+// Reply state is per message: each chat message gets its own replies (at most two), keyed by
+// network:chat:message_id. The state lives on the item at extra.replies[messageKey].
 
 export type ReplyMode = 'all' | 'requests' | 'off';
 
@@ -24,6 +26,10 @@ export interface ReplyState {
   report?: boolean;
   failed?: boolean;
   not_saved?: boolean;
+}
+
+export function messageKey(chat: ChatExtra): string {
+  return `${chat.network}:${chat.id}:${chat.message}`;
 }
 
 export function itemLink(webUrl: string, id: number): string {
@@ -61,7 +67,7 @@ export function notSavedText(reason: string): string {
   return `Not saved: ${short(reason, 160)}`;
 }
 
-/** How many replies this item has already received. */
+/** How many replies this message has already received. */
 export function replyCount(state: ReplyState | undefined): number {
   if (!state) return 0;
   let n = 0;
@@ -71,13 +77,14 @@ export function replyCount(state: ReplyState | undefined): number {
   return n;
 }
 
-/** Whether a reply should be sent for this ingest outcome. */
-export function shouldReply(o: {
+/** Whether a reply should be sent at ingest time (not for 'saved' — that waits for enrich). */
+export function shouldReplyIngest(o: {
   mode: ReplyMode;
   status: string;
   held: boolean;
   research: string | null;
   replyState: ReplyState | undefined;
+  hasEnrich: boolean;
 }): { kind: 'saved' | 'already-saved' | 'researching' | 'not-saved' | 'none'; } {
   if (o.mode === 'off') return { kind: 'none' };
   const count = replyCount(o.replyState);
@@ -94,7 +101,7 @@ export function shouldReply(o: {
   }
 
   if (o.status === 'stored') {
-    if (o.mode === 'all' && !o.replyState?.saved) return { kind: 'saved' };
+    if (o.mode === 'all' && !o.replyState?.saved && !o.hasEnrich) return { kind: 'saved' };
     return { kind: 'none' };
   }
 
@@ -104,6 +111,16 @@ export function shouldReply(o: {
   }
 
   return { kind: 'none' };
+}
+
+/** Whether a "Saved" reply should be sent after the enrich step finishes. */
+export function shouldReplySaved(o: {
+  mode: ReplyMode;
+  replyState: ReplyState | undefined;
+}): boolean {
+  if (o.mode !== 'all') return false;
+  if (replyCount(o.replyState) >= 2) return false;
+  return !o.replyState?.saved;
 }
 
 /** Whether a reply should be sent when research finishes. */
