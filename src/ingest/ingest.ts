@@ -5,6 +5,7 @@ import { isPureRequest, type Candidate, type Principal, type SourcePolicy } from
 import { contentHash } from '../core/hash.js';
 import { scanText } from '../secrets/scan.js';
 import type { Store } from '../storage/db.js';
+import { resolveSourceCategories, sourceCatEntries } from '../core/source-categories.js';
 
 export type IngestStatus = 'stored' | 'updated' | 'unchanged' | 'duplicate' | 'refused';
 
@@ -156,6 +157,17 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     }
   }
 
+  // M48: set source categories at ingest for items that won't get a triage call
+  let sourceCatExtra: Record<string, unknown> | null = null;
+  if (!paidAllowed && !inheritedCat && !junk) {
+    const srcRow = await store.sources.get(c.source);
+    const sc = resolveSourceCategories(srcRow?.settings as any, (c.extra as any)?.path);
+    if (sc) {
+      const list = sourceCatEntries(sc.categories);
+      sourceCatExtra = { category: list[0]?.category ?? null, list, scores: null, by: 'source', at: new Date().toISOString() };
+    }
+  }
+
   const r = await store.items.store({
     kind: c.kind, source: c.source, sourceKey: c.sourceKey, contentHash: hash,
     title: titleScan.masked.slice(0, 500), body: bodyScan.masked, url: c.url ?? null, author: c.author ?? null,
@@ -166,6 +178,7 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
       ...(c.extra ?? {}),
       ...(junk ? { route: { reason: junk, by: 'free check', by_person: false }, noindex: { reason: 'junk', by: 'free check', at: new Date().toISOString() } } : {}),
       ...(inheritedCat ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: inheritedCat } } : {}),
+      ...(sourceCatExtra ? { enrich: { ...((c.extra as any)?.enrich ?? {}), categorize: sourceCatExtra } } : {}),
       ingest: { external_models: externalModels, truncated, scan_hits: scan.hits.map(h => h.kind), by: o.by?.name ?? null },
       ...(research ? { research: { state: research, reason: researchReason ?? null, ...(deepEstimate ? { depth: 'deep', estimate: deepEstimate } : {}) } } : {}),
     },

@@ -867,6 +867,24 @@ export class Items {
     return Boolean(w.affectedRows);
   }
 
+  /** M48: count items of a source that are eligible for source-category application (not archived, no person's pick). */
+  async countSourceCatEligible(source: string): Promise<number> {
+    const r = await this.db.query<{ n: number }>(
+      `select count(*)::int n from items where source=$1 and archived_at is null
+       and coalesce((extra #>> '{enrich,categorize,by_person}'), '') = ''`, [source]);
+    return Number(r.rows[0]?.n ?? 0);
+  }
+
+  /** M48: fetch a batch of source-category-eligible items (not archived, no person's pick), keyset-paged by id. */
+  async sourceCatBatch(source: string, afterId: number, limit: number): Promise<{ id: number; extra: any }[]> {
+    const r = await this.db.query<{ id: number; extra: any }>(
+      `select id, extra from items where source=$1 and archived_at is null
+       and coalesce((extra #>> '{enrich,categorize,by_person}'), '') = ''
+       and id > $3
+       order by id limit $2`, [source, limit, afterId]);
+    return r.rows;
+  }
+
   /**
    * Only categories that exist stay in any item's list (archived items too); `category` becomes the new
    * first entry. A person's pick of a removed category is no longer pinned, so triage may set one. Every

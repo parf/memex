@@ -6,6 +6,7 @@ import { LOW_WEIGHT, type ScopeSql, type EstimateRow } from '../storage/categori
 import type { StepSpec } from '../enrichment/worker.js';
 import { categoryList, CAT_UNSCORED, type CatEntry } from './catlist.js';
 import { loadCategories, CATEGORIES_META_KEY, formatCategoriesYaml, parseCategoriesYaml } from './categories.js';
+import { resolveSourceCategories } from './source-categories.js';
 import { CATEGORIZE, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { cut } from '../models/guard.js';
 
@@ -156,6 +157,8 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
       // under a name no connector holds) goes by its own flag, as resummarize does
       const src = await ctx.store.sources.get(ctx.item.source);
       if (src && !src.external_models) return { skip: 'external models are off for its source' };
+      const sc = resolveSourceCategories(src?.settings as any, (ctx.item.extra as any)?.path);
+      if (sc?.mode === 'fixed') return { skip: 'source has fixed categories' };
       const c = cut(`Kind: ${ctx.item.kind}\nFrom: ${ctx.item.author ?? ''}\nTitle: ${ctx.item.title}\n\n${ctx.item.body}`, Math.min(o.maxModelChars, 6000));
       return { text: c.text, cut: c.cut, model: o.model, instruction: CATEGORIZE, labels: { category: o.labels ?? await loadCategories(ctx.store) } };
     },
@@ -163,12 +166,17 @@ export function categorizeStep(o: { executor: string; model: string; maxModelCha
       if (r?.skipped) return;
       const known = Object.keys(o.labels ?? await loadCategories(ctx.store));
       const scores: Record<string, number> | null = r.scores ?? null;
-      // an answer outside the list with no scores is refused (the job retries), never stored as "no category"
       if (!scores && !known.includes(r?.category)) throw new Error(`categorize: ${String(r?.category).slice(0, 40)} is not a stored category`);
-      const list: CatEntry[] = scores ? categoryList(scores, known) : [{ category: r.category, weight: CAT_UNSCORED }];
+      let list: CatEntry[] = scores ? categoryList(scores, known) : [{ category: r.category, weight: CAT_UNSCORED }];
+      // M48: add-mode source categories are merged in front of the model's list
+      const src = await ctx.store.sources.get(ctx.item.source);
+      const sc = resolveSourceCategories(src?.settings as any, (ctx.item.extra as any)?.path);
+      if (sc?.mode === 'add') {
+        const { mergeSourceAndModel } = await import('./source-categories.js');
+        list = mergeSourceAndModel(sc.categories, list);
+      }
       const val = { category: list[0]?.category ?? null, list, scores, model: r.model, instruction: typeof r.instruction === 'string' ? r.instruction : instrId(CATEGORIZE), input_hash: ctx.item.content_hash,
-        at: new Date().toISOString(), recategorized: ctx.job.id };
-      // a person's pick that landed while the job was queued wins: the write is guarded
+        at: new Date().toISOString(), recategorized: ctx.job.id, ...(sc?.mode === 'add' ? { by: 'source' } : {}) };
       const w = await ctx.store.items.setCategorizeUnlessPerson(ctx.item.id, val);
       if (w) await ctx.store.items.inheritCategories(ctx.item.id, { refresh: true });
     },
