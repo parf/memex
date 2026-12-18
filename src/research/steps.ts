@@ -234,7 +234,7 @@ export function requestUrl(it: { url?: string | null; body?: string | null; titl
 }
 
 /** May a model read this item (the rule for every model call): trusted, not held, its source's external models on. */
-async function modelMayRead(store: StepContext['store'], k: { trust: string; held: boolean; extra: Record<string, unknown>; source: string }): Promise<boolean> {
+export async function modelMayRead(store: StepContext['store'], k: { trust: string; held: boolean; extra: Record<string, unknown>; source: string }): Promise<boolean> {
   if (!mayCallModel(k).ok) return false;
   const src = await store.sources.get(k.source);
   return !(src && !src.external_models);

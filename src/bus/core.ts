@@ -14,7 +14,7 @@ import { folderConnector, FOLDER_OK } from '../connectors/folder.js';
 import { chatConnector } from '../connectors/chat.js';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker.js';
 import { enrichSteps, importance, RANK_INSTRUCTION } from '../enrichment/enrichers.js';
-import { researchSteps } from '../research/steps.js';
+import { researchSteps, modelMayRead } from '../research/steps.js';
 import { Access } from '../access/access.js';
 import { Api, type ApiResult } from '../api/api.js';
 import { SURFACES, type Surface } from '../core/model.js';
@@ -28,7 +28,7 @@ import { checkBackupDir } from '../ops/backup-path.js';
 import type { EmbedQuery } from '../search/search.js';
 import { parseCommand, HELP } from './commands.js';
 import type { InMessage } from './executor.js';
-import { adminPrincipal } from '../core/model.js';
+import { adminPrincipal, type Principal } from '../core/model.js';
 import { LocalNames } from './names.js';
 import { categorizeStep } from '../core/recategorize.js';
 import { rewriteStep } from '../core/rewrite.js';
@@ -36,7 +36,7 @@ import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from 
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, isOwnReply, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
-import { parseChatCommand, needsPrivateChat, needsAuth, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
+import { parseChatCommand, needsPrivateChat, needsAuth, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, askAnswerText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { search as searchItems, feed as feedItems } from '../search/search.js';
@@ -561,6 +561,55 @@ export class Core {
 
   // ---- chat commands (M45, D67) ----
 
+  private async chatAsk(src: string, chat: ChatExtra, question: string, p: Principal): Promise<void> {
+    const budget = await this.budget.state();
+    if (budget.left_usd <= 0) { await this.chatReply(src, chat, 'Daily budget used up.'); return; }
+    const hits = await searchItems(this.store, p, question, { limit: 10 }, this.embedQuery);
+    const readable: { id: number; title: string; body: string }[] = [];
+    for (const h of hits) {
+      const item = await this.store.items.internal(h.id);
+      if (!item) continue;
+      const extra = (item.extra ?? {}) as Record<string, unknown>;
+      const ok = await modelMayRead(this.store, { trust: item.trust, held: item.held, extra, source: item.source });
+      if (!ok) continue;
+      readable.push({ id: item.id, title: item.title, body: (item.body ?? '').slice(0, 2000) });
+      if (readable.length >= 5) break;
+    }
+    if (readable.length === 0) { await this.chatReply(src, chat, 'No items found that can answer this question.'); return; }
+    const context = readable.map(r => `[${r.id}] ${r.title}\n${r.body}`).join('\n\n---\n\n');
+    const instruction = `Answer the question using ONLY the provided context. Be concise (1-3 sentences). If the context doesn't contain the answer, say so. Cite item numbers in brackets like [123].`;
+    try {
+      const r = await this.bus.call(this.s.enrich, JSON.stringify({
+        idea_call: true, purpose: 'chat-ask', model: this.s.textModel,
+        instruction, text: `Question: ${question}\n\nContext:\n${context}`, timeout_ms: 25000,
+      }), 30000);
+      const d = JSON.parse(r.body);
+      let cost = 0;
+      for (const u of d.usage ?? []) { await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId }); cost += Number(u.cost ?? 0); }
+      if (!d.ok) { await this.chatReply(src, chat, 'Could not answer: the model call failed.'); return; }
+      const answer = String(d.text ?? '').trim();
+      await this.chatReply(src, chat, askAnswerText(answer, readable.map(r => ({ id: r.id, title: r.title })), this.s.webUrl, cost));
+    } catch (e) {
+      await this.chatReply(src, chat, `Could not answer: ${(e as Error).message.slice(0, 100)}`);
+    }
+  }
+
+  private async rewriteSearchQuery(raw: string): Promise<string> {
+    if ((await this.budget.state()).left_usd <= 0) return raw;
+    try {
+      const instruction = 'Rewrite this search query for a knowledge base. Fix spelling, add synonyms and translations (the user may search in English or Russian). Return JSON: {"query":"rewritten query"}. Keep it short, use only the user\'s words and close synonyms. Do not add unrelated terms.';
+      const r = await this.bus.call(this.s.enrich, JSON.stringify({ idea_call: true, purpose: 'search-rewrite', model: this.s.textModel, instruction, text: raw, timeout_ms: 10000 }), 15000);
+      const d = JSON.parse(r.body);
+      if (!d.ok) return raw;
+      for (const u of d.usage ?? []) await this.store.usage.record({ ...u, itemId: null, messageId: u.messageId ?? r.messageId });
+      try {
+        const parsed = JSON.parse(d.text);
+        if (typeof parsed.query === 'string' && parsed.query.trim()) return parsed.query.trim();
+      } catch { /* JSON parse failed, use raw */ }
+    } catch { /* model call failed, use raw */ }
+    return raw;
+  }
+
   private async chatCommand(src: string, d: Delivery): Promise<boolean> {
     let m: any;
     try { m = JSON.parse(d.body); } catch { return false; }
@@ -576,9 +625,11 @@ export class Core {
     const isOwnerChat = mode === 'all';
     const authorAllowed = authors.length === 0 ? isOwnerChat : authors.includes(chat.author || '');
     if (!authorAllowed) return false;
-    if (needsPrivateChat(cmd.kind) && !isOwnerChat) {
-      await this.chatReply(src, chat, privateChatText());
-      return true;
+    if (needsPrivateChat(cmd.kind)) {
+      if (!isOwnerChat) { await this.chatReply(src, chat, privateChatText()); return true; }
+      const chatSourceGroups = await this.store.groups.groupsOfSource(src);
+      const ownerOnly = row?.visibility === 'private' && chatSourceGroups.length === 0;
+      if (!ownerOnly) { await this.chatReply(src, chat, privateChatText()); return true; }
     }
     const owner = row?.owner ?? this.s.owner;
     const p = adminPrincipal(owner);
@@ -621,10 +672,16 @@ export class Core {
         reply = recentText(hits.map(h => ({ id: h.id, title: h.title })), this.s.webUrl);
         break;
       }
+      case 'ask': {
+        if (!cmd.args) { reply = 'Usage: ask <question>'; break; }
+        void this.chatAsk(src, chat, cmd.args, p).catch(e => this.log(`ask: ${(e as Error).message.slice(0, 160)}`));
+        return true;
+      }
       case 'search': {
         if (!cmd.args) { reply = 'Usage: search <query>'; break; }
+        const q = await this.rewriteSearchQuery(cmd.args);
         const PAGE = 5;
-        const all = await searchItems(this.store, p, cmd.args, { limit: PAGE + 1 }, this.embedQuery);
+        const all = await searchItems(this.store, p, q, { limit: PAGE + 1 }, this.embedQuery);
         const page = all.slice(0, PAGE);
         const total = all.length > PAGE ? PAGE + 1 : page.length;
         reply = searchResultText(

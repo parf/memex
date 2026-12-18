@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { parseChatCommand, helpText, statusText, searchResultText, recentText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText } from './chat-commands';
+import { parseChatCommand, helpText, statusText, searchResultText, recentText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText, askAnswerText } from './chat-commands';
 import { isOwnReply } from './replies';
 
 // ---- parser ----
@@ -174,4 +174,18 @@ test('notSavedCommandText is caught by isOwnReply', () => {
 
 test('privateChatText is caught by isOwnReply', () => {
   expect(isOwnReply(privateChatText())).toBe(true);
+});
+
+test('askAnswerText is caught by isOwnReply', () => {
+  const t = askAnswerText('Green tea is healthy.', [{ id: 1, title: 'Tea' }], 'http://localhost:7377', 0.01);
+  expect(isOwnReply(t)).toBe(true);
+});
+
+test('askAnswerText format', () => {
+  const t = askAnswerText('Answer here.', [{ id: 1, title: 'A' }, { id: 2, title: 'B' }], 'http://l', 0.015);
+  expect(t).toContain('Answer here.');
+  expect(t).toContain('Sources:');
+  expect(t).toContain('/item/1');
+  expect(t).toContain('/item/2');
+  expect(t).toContain('$0.015');
 });

@@ -1131,3 +1131,19 @@ test('M45: note command saves via note connector, no research', async () => {
   expect(researchJobs).toBe(0);
   await core.close();
 });
+
+test('M45: replies=all on a group-shared chat → "use the private chat", no results', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-shared', 'chat', 'owner', { agent: '#telegram/o@t', channel: '993', replies: 'all' });
+  await core.store.groups.create('team', '', 'owner');
+  await core.store.groups.shareSource('tg-shared', 'team', 'owner');
+  const before = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '993', user_name: 'parf', message_id: '1100', text: 'find test' }), { topic: 'telegram', tag: '993' }));
+  await Bun.sleep(20);
+  const replies = f.sent.filter(s => s.topic === 'memex-reply');
+  expect(replies.length).toBe(1);
+  expect(JSON.parse(replies[0].body).text).toContain('private chat');
+  const after = (await core.store.items.count(adminPrincipal('owner'))).valueOf();
+  expect(after).toBe(before);
+  await core.close();
+});

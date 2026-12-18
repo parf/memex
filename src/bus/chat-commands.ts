@@ -125,3 +125,13 @@ export function recentText(items: { id: number; title: string }[], webUrl: strin
 export function notSavedCommandText(reason: string, chatHelpUrl: string): string {
   return `Not saved: ${reason}. Commands: ${chatHelpUrl}`;
 }
+
+export function askAnswerText(answer: string, sources: { id: number; title: string }[], webUrl: string, cost: number): string {
+  const lines = [answer];
+  if (sources.length > 0) {
+    lines.push('', 'Sources:');
+    for (const s of sources) lines.push(`· ${s.title} — ${webUrl}/item/${s.id}`);
+  }
+  if (cost > 0) lines.push(`\n($${cost.toFixed(3)})`);
+  return lines.join('\n');
+}
