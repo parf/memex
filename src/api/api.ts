@@ -27,7 +27,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
-import { normTags } from '../core/tags.js';
+import { normTags, filterTags } from '../core/tags.js';
 import { validateLanguages } from '../core/languages.js';
 import { requestResearch, startDeepResearch, DECIDE_STEP } from '../research/steps.js';
 import { deepNeedsConfirm } from '../research/rules.js';
@@ -1071,6 +1071,107 @@ export class Api {
         const counts = await store.references.backfill();
         this.d.log?.(`ref-cleanup by ${p.name}: ${JSON.stringify(counts)}`);
         return { ...counts, applied: true };
+      }
+      case 'tagcleanup': {
+        const source = str(a, 'source', false);
+        if (source && !(await store.sources.get(source))) throw new Bad('not-found', `no source ${source}`);
+
+        // Art. 4: --undo restores tags_before from the last tag-cleanup pass
+        if (bool(a, 'undo')) {
+          const BATCH = 200;
+          let undoCount = 0;
+          if (!bool(a, 'yes')) {
+            let after = 0;
+            for (;;) {
+              const rows = await store.items.undoTagCleanup(source, after, BATCH);
+              if (!rows.length) break;
+              undoCount += rows.length;
+              after = rows[rows.length - 1].id;
+              if (rows.length < BATCH) break;
+            }
+            return { items_undoable: undoCount, applied: false, apply: source ? `mmx admin tag-cleanup --undo --source ${source} --yes` : 'mmx admin tag-cleanup --undo --yes' };
+          }
+          const turn = turns();
+          let after = 0;
+          for (;;) {
+            const rows = await store.items.undoTagCleanup(source, after, BATCH);
+            if (!rows.length) break;
+            for (const row of rows) {
+              await store.items.restoreTags(row.id, row.oldTags);
+              await store.jobs.add(row.id, 'digest');
+              undoCount++;
+              await turn();
+            }
+            after = rows[rows.length - 1].id;
+            if (rows.length < BATCH) break;
+          }
+          if (undoCount > 0) this.d.wake?.();
+          this.d.log?.(`tag-cleanup undo by ${p.name}: ${undoCount} items restored${source ? ` (source ${source})` : ''}`);
+          return { items_restored: undoCount, applied: true };
+        }
+
+        const tagRows = await store.items.tagCounts(source);
+        const dropped: { tag: string; count: number; reason: string }[] = [];
+        const merged: { from: string; to: string; count: number }[] = [];
+        const kept: string[] = [];
+        for (const r of tagRows) {
+          const filtered = filterTags([r.tag]);
+          if (!filtered.length) {
+            dropped.push({ tag: r.tag, count: r.count, reason: 'junk' });
+          } else if (filtered[0] !== r.tag) {
+            merged.push({ from: r.tag, to: filtered[0], count: r.count });
+          } else {
+            kept.push(r.tag);
+          }
+        }
+        const BATCH = 200;
+        let touchedEstimate = 0;
+        {
+          let after = 0;
+          for (;;) {
+            const rows = await store.items.tagCleanupBatch(source, after, BATCH);
+            if (!rows.length) break;
+            for (const row of rows) {
+              const cleaned = filterTags(row.tags, { kind: row.kind, source: row.source, category: row.category });
+              if (JSON.stringify(cleaned) !== JSON.stringify(row.tags)) touchedEstimate++;
+            }
+            after = rows[rows.length - 1].id;
+            if (rows.length < BATCH) break;
+          }
+        }
+        const digestCostUsd = Number((touchedEstimate * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
+        // Art. 7: person's path tags shown but not changed
+        const personPaths = await store.items.personPathTags(source);
+        const base = {
+          ...(source ? { source } : {}),
+          tags_dropped: dropped, tags_merged: merged, tags_kept: kept.length,
+          items_touched: touchedEstimate,
+          digest_cost_usd: digestCostUsd, digest_cost_label: upTo(digestCostUsd),
+          ...(personPaths.length ? { person_path_tags: personPaths, person_path_note: 'your own tags (not changed)' } : {}),
+        };
+        if (!bool(a, 'yes')) return { ...base, applied: false, apply: source ? `mmx admin tag-cleanup --source ${source} --yes` : 'mmx admin tag-cleanup --yes' };
+        const passId = randomBytes(6).toString('hex');
+        const turn = turns();
+        let changed = 0;
+        let afterId = 0;
+        for (;;) {
+          const rows = await store.items.tagCleanupBatch(source, afterId, BATCH);
+          if (!rows.length) break;
+          for (const row of rows) {
+            const cleaned = filterTags(row.tags, { kind: row.kind, source: row.source, category: row.category });
+            if (JSON.stringify(cleaned) !== JSON.stringify(row.tags)) {
+              await store.items.setTagsOnly(row.id, cleaned, passId);
+              await store.jobs.add(row.id, 'digest');
+              changed++;
+            }
+            await turn();
+          }
+          afterId = rows[rows.length - 1].id;
+          if (rows.length < BATCH) break;
+        }
+        if (changed > 0) this.d.wake?.();
+        this.d.log?.(`tag-cleanup by ${p.name}: ${changed} items cleaned${source ? ` (source ${source})` : ''}`);
+        return { ...base, applied: true, items_changed: changed };
       }
       case 'enrichmissing': {
         const source = str(a, 'source', false);

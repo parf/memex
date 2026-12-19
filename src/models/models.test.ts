@@ -73,7 +73,7 @@ test('outputs are checked; over-long input is cut and says so', () => {
   expect(checkVector([0.1, 0.2], 2)).toEqual([0.1, 0.2]);
   expect(() => checkVector([0.1, 'x'])).toThrow(InvalidModelOutput);
   expect(id(TRIAGE)).toBe('triage@2');
-  expect(id(SUMMARIZE)).toBe('summarize@3');
+  expect(id(SUMMARIZE)).toBe('summarize@4');
   expect(SUMMARIZE.text).toContain('first sentence');
   expect(SUMMARIZE.text).toContain("Lead with the item's MAIN POINT");
   expect(SUMMARIZE.text).toContain('Never lead with a side detail');
