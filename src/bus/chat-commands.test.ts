@@ -180,6 +180,22 @@ test('runsText (research list, item 479) is caught by isOwnReply, in every state
     expect(isOwnReply(note)).toBe(false);
 });
 
+test('every list reply is caught by isOwnReply (recent, search pages, ask without sources); a pasted memex link is a note', () => {
+  const u = 'https://memex.example';
+  expect(recentText([{ id: 3, title: 'Green tea' }, { id: 4, title: 'Orca' }], u)).toBe(`Recent:\nGreen tea — ${u}/item/3\nOrca — ${u}/item/4`);
+  expect(isOwnReply(recentText([{ id: 3, title: 'Green tea' }], u))).toBe(true);
+  expect(searchResultText([], 5, 5, u, 'q')).toBe('No more results.');
+  expect(isOwnReply(searchResultText([], 5, 5, u, 'q'))).toBe(true);
+  expect(isOwnReply(searchResultText([{ id: 1, title: 'A', summary: 'B', starred: false, vote: 1 }], 5, 9, u, 'q'))).toBe(true);
+  for (const cost of [0, 0.01]) {
+    const t = askAnswerText('Tea is good.', [], u, cost);
+    expect(t).toContain('\n\nSources: none');
+    expect(isOwnReply(t)).toBe(true);
+  }
+  for (const note of [`Green tea — ${u}/item/3`, `look at this — ${u}/item/3\nand this — ${u}/item/4`, 'Recent: a trip to Oslo', 'No more results from the lab', 'Sources: none of them agree'])
+    expect(isOwnReply(note)).toBe(false);
+});
+
 test('notSavedCommandText is caught by isOwnReply', () => {
   expect(isOwnReply(notSavedCommandText('junk', 'https://example.com'))).toBe(true);
 });

@@ -110,7 +110,7 @@ export interface SearchHit {
 }
 
 export function searchResultText(hits: SearchHit[], offset: number, total: number, webUrl: string, query: string): string {
-  if (hits.length === 0 && offset === 0) return 'Nothing found.';
+  if (hits.length === 0) return offset === 0 ? 'Nothing found.' : 'No more results.';
   const lines = hits.map(h => {
     const icon = h.starred ? '★' : (h.vote > 0 ? '👍' : '·');
     const link = `${webUrl}/item/${h.id}`;
@@ -124,7 +124,8 @@ export function searchResultText(hits: SearchHit[], offset: number, total: numbe
 
 export function recentText(items: { id: number; title: string }[], webUrl: string): string {
   if (items.length === 0) return 'No items saved recently.';
-  return items.map(i => `${i.title} — ${webUrl}/item/${i.id}`).join('\n');
+  // the header marks the list as memex's own: an echo is never stored as a note (art. 6)
+  return ['Recent:', ...items.map(i => `${i.title} — ${webUrl}/item/${i.id}`)].join('\n');
 }
 
 export function runsText(rs: { id: number; title: string; state: string; reason: string | null }[], webUrl: string): string {
@@ -141,7 +142,7 @@ export function askAnswerText(answer: string, sources: { id: number; title: stri
   if (sources.length > 0) {
     lines.push('', 'Sources:');
     for (const s of sources) lines.push(`· ${s.title} — ${webUrl}/item/${s.id}`);
-  }
+  } else lines.push('', 'Sources: none');   // art. 3: no source cited; and it marks the answer as memex's own (art. 6)
   if (cost > 0) lines.push(`\n($${cost.toFixed(3)})`);
   return lines.join('\n');
 }
