@@ -4,7 +4,7 @@
 import { categoryList, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import type { StepContext, StepSpec } from '../enrichment/worker.js';
 import { ingest } from '../ingest/ingest.js';
-import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH_DECIDE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
+import { DEFAULT_LABELS, LABEL_ROUTE, TRIAGE, RESEARCH_DECIDE, RESEARCH, RESEARCH_LINK, RESEARCH_PICK, RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, RESEARCH_SUBJECT, EXTRACT, ESTIMATE_USD, id as instrId } from '../models/instructions.js';
 import { loadCategories } from '../core/categories.js';
 import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
 import { cut, checkChoice, mayCallModel } from '../models/guard.js';
@@ -13,7 +13,9 @@ import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import { isPureRequest, type SourcePolicy } from '../core/model.js';
 import type { RealPayload } from './work.js';
-import { DEFAULT_DEPTHS, DEFAULT_DEEP_CONFIRM_ABOVE_USD, TIME_BUDGET_MS, deepNeedsConfirm, depthOf, isDepth, stripDeep, terms, coverage, type Depth, type DepthSettings } from './rules.js';
+import { DEFAULT_DEPTHS, DEFAULT_DEEP_CONFIRM_ABOVE_USD, TIME_BUDGET_MS, deepNeedsConfirm, depthOf, isDepth, stripDeep, terms, coverage, forkPlan, FORK_NARROW_SHOWN, NO_PAGE, type Depth, type DepthSettings, type SubjectCandidate } from './rules.js';
+import type { Store } from '../storage/db.js';
+import type { InternalItem } from '../enrichment/worker.js';
 import { languageOwner } from '../core/languages.js';
 
 export interface ResearchSettings {
@@ -33,6 +35,8 @@ export interface ResearchSettings {
   labels?: { route: Record<string, string>; category: Record<string, string> };
   /** M43, D68: today's remaining budget; a request the planner found waits behind an estimate when the day is short */
   leftUsd?: () => Promise<number>;
+  /** M53: ask the owner which of a request's candidates to research (the M24 chat question); absent: the web only */
+  askOwner?: (itemId: number, text: string) => Promise<void>;
 }
 
 /** M43, D68: the planner's answer about an item triage could not place, checked by code; null when broken. */
@@ -266,7 +270,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
       const payload: RealPayload = {
         run, subject, body: ['note', 'mail', 'file', 'message'].includes(it.kind) ? cut(stripDeep(it.body), 4000).text : '', mode, depth, cfg, budgetUsd,
         timeBudgetMs: TIME_BUDGET_MS[depth], links, have, known, languages,
-        instructions: { plan: RESEARCH_PLAN, search: RESEARCH_SEARCH, gap: RESEARCH_GAP, write: RESEARCH_WRITE, pick: RESEARCH_PICK },
+        instructions: { plan: RESEARCH_PLAN, search: RESEARCH_SEARCH, gap: RESEARCH_GAP, write: RESEARCH_WRITE, pick: RESEARCH_PICK, subject: RESEARCH_SUBJECT },
+        child: Boolean((extra as { fork_of?: unknown }).fork_of),   // M53: a fork's child never forks again (depth 1)
         extract: { model: s.extractModel ?? s.textModel, instruction: EXTRACT, minLineRatio: s.extractMinLineRatio ?? 0.95, minParagraphRatio: s.extractMinParagraphRatio ?? 0.5, estimateUsd: ESTIMATE_USD.extract ?? 0.003 },
       };
       return payload;
@@ -281,6 +286,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
     async apply(ctx, r) {
       const it = ctx.item;
       const run = (await ctx.store.runs.running(it.id))!;
+      if (r.fork) { await applyFork(ctx.store, it, run.id, r.fork as { name: string; candidates: SubjectCandidate[] }, s); return; }
       if (!r.report) {
         await ctx.store.runs.finish(run.id, 'failed', null, [], (r.notes ?? []).join('; '));
         await ctx.store.items.setResearch(it.id, { state: 'failed', reason: (r.notes ?? []).join('; ').slice(0, 300), run: run.id });
@@ -332,6 +338,80 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
   };
 
   return [triage, research, decide];
+}
+
+// ---- M53 (D77): one subject per report ----
+
+/** The chat question for a request whose name means several things (the owner answers with numbers). */
+export function chooseQuestion(name: string, cands: SubjectCandidate[]): string {
+  return `I found ${cands.length} different "${name}". Which one? Reply with numbers, e.g. "2" or "1 3".\n`
+    + cands.map((c, i) => `${i + 1}. ${c.name}${c.line ? ` — ${c.line}` : ''} ${c.url ?? NO_PAGE}`).join('\n');
+}
+
+/**
+ * The run found that the request names several things: 2–3 are researched each (children, linked from a fork note
+ * that takes the request's place); 4–5 are put to the owner; more make him narrow the request. Nothing mixed is written.
+ */
+async function applyFork(store: Store, it: InternalItem, run: number, fork: { name: string; candidates: SubjectCandidate[] }, s: ResearchSettings): Promise<void> {
+  const n = fork.candidates.length;
+  const plan = forkPlan(n);
+  if (plan === 'auto' || plan === 'one') {
+    const r = await forkInto(store, it, fork.name, fork.candidates.map((c, i) => ({ ...c, n: i + 1 })), s.maxOriginalBytes, run);
+    await store.runs.finish(run, 'done', r.note, [], `forked into ${r.children.length}: ${fork.candidates.map(c => c.name).join('; ')}`.slice(0, 500));
+    return;
+  }
+  const shown = plan === 'narrow' ? fork.candidates.slice(0, FORK_NARROW_SHOWN) : fork.candidates;
+  const reason = plan === 'ask' ? `Found ${n} different "${fork.name}": pick one or more to research` : `Found ${n} different "${fork.name}": narrow the request`;
+  await store.runs.finish(run, 'done', null, [], reason);
+  await store.items.setResearch(it.id, { state: plan === 'ask' ? 'choose' : 'narrow', run, name: fork.name, candidates: shown, total: n, reason });
+  if (plan === 'ask' && s.askOwner) await s.askOwner(it.id, chooseQuestion(fork.name, shown)).catch(() => undefined);
+}
+
+/**
+ * One child request per candidate (a pure request like its parent: archived, researched at standard depth under the
+ * daily limit, never forking again), and the fork note in the parent's place: one line per candidate with the page it
+ * was found at and a link to its research. The note is an index, not content: out of the index (no vectors, digest or
+ * IDEAs). `n`: the candidate's number in the run's list (a child's key; a pick never makes the same child twice).
+ */
+export async function forkInto(store: Store, parent: InternalItem, name: string, cands: (SubjectCandidate & { n: number })[], maxOriginalBytes: number, run: number | null = null): Promise<{ note: number; children: number[] }> {
+  const pr = (parent.extra as Extra).research ?? {};
+  const by = String((pr as { by?: unknown }).by ?? (parent.extra as Extra).ingest?.by ?? parent.owner);
+  const src = await store.sources.get(parent.source);
+  const policy: SourcePolicy = { name: parent.source, owner: parent.owner, visibility: parent.visibility as SourcePolicy['visibility'], externalModels: Boolean(src?.external_models ?? true), acceptsResearch: true };
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const children: number[] = [];
+  for (const c of cands) {
+    const title = `research: ${name} — ${c.name}`.slice(0, 200);
+    const text = `${title}\n\n${c.line}${c.url ? `\n\nFound at ${c.url}` : `\n\n${NO_PAGE}`}`;
+    const r = await ingest(store, {
+      kind: 'note', source: parent.source, sourceKey: `fork:${parent.id}:${c.n}`, title, text, original: enc(text), researchMarker: true,
+      trust: parent.trust as 'trusted' | 'untrusted', parentId: parent.id, extra: { fork_of: parent.id, fork_candidate: { name: c.name, line: c.line, url: c.url } },
+    }, policy, { maxOriginalBytes });
+    if (!r.id) continue;
+    await store.items.setResearch(r.id, { how: 'fork', by, depth: 'standard', fork_of: parent.id });
+    children.push(r.id);
+  }
+  // art. 4: an earlier report of the request (one that mixed them) is archived and linked, never deleted
+  const pure = isPureRequest({ researchMarker: parent.research_marker, kind: parent.kind, url: parent.url ?? undefined, extra: parent.extra as Record<string, unknown> });
+  const prev = pure ? await store.replacements.of(parent.id) : null;
+  // model words are data (art. 6): no Markdown of theirs; a thing without a page is marked as the AI's (art. 3)
+  const md = (t: string) => t.replace(/([\\`*_[\]()<>#!|~])/g, '\\$1');
+  const lines = cands.map((c, i) => `- **${md(c.name)}**${c.line ? ` — ${md(c.line)}` : ''}${c.url ? ` Found at <${c.url}>.` : ` ${NO_PAGE}`}${children[i] ? ` Research: [#${children[i]}](/item/${children[i]})` : ''}`);
+  const body = `Found ${cands.length} different "${md(name)}". Each is researched on its own:\n\n${lines.join('\n')}`
+    + (prev ? `\n\nThe earlier report, which mixed them, is archived: [#${prev.id}](/item/${prev.id})` : '');
+  const rp: SourcePolicy = { name: 'research', owner: parent.owner, visibility: parent.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: false };
+  const note = await ingest(store, {
+    kind: 'report', source: 'research', sourceKey: `fork:${parent.id}:note:${children.join('-')}`, title: `Found ${cands.length} different "${name}"`.slice(0, 200), text: body,
+    original: enc(body), parentId: parent.id, inheritFrom: parent.id,
+    extra: { fork: { of: parent.id, name, children, candidates: cands.map(({ n: _n, ...c }) => c), ...(prev ? { earlier: prev.id } : {}) }, request_item: parent.id, ...(run ? { research_run: run } : {}) },
+  }, rp, { maxOriginalBytes });
+  await store.items.setNoindex(note.id!, 'request', 'memex');   // an index of the children, not content (D65)
+  if (pure) {
+    if (prev) { await store.replacements.swap(parent.id, prev.id, note.id!); await store.items.archive(prev.id); }
+    else await store.replacements.takePlace(parent.id, note.id!, 'report');
+  }
+  await store.items.setResearch(parent.id, { state: 'forked', report: note.id, children, name, ...(run ? { run } : {}) });
+  return { note: note.id!, children };
 }
 
 /** Start research on an item now (a confirmed suggestion, or "research this"): writes the job. */

@@ -61,7 +61,7 @@ export class Vectors {
    */
   async search(p: Principal, model: string, v: number[], o: ListOptions = {}, k = 20, digestWeight = 0, noOwnerDigest?: boolean): Promise<VectorHit[]> {
     const params: unknown[] = [vec(v), model, v.length];
-    const where = filterSql(p, o, params);
+    const where = filterSql(p, o, params, 'i', true);   // search: only indexed items (M53: no fork note)
     if (!(digestWeight > 0)) {
       params.push(k);
       const r = await this.db.query<any>(
