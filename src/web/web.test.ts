@@ -830,7 +830,7 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
 
   const clientItem1 = await (await req(`/item/${second.id}`, { headers: clientCookie })).text();
   expect(clientItem1).toContain(`action="/item/${second.id}/vote"`);
-  expect(clientItem1).toContain('Research this');
+  expect(clientItem1).toContain('Research');
   expect(clientItem1).not.toContain(`action="/item/${second.id}/mark"`);
   expect(clientItem1).not.toContain(`action="/item/${second.id}/archive"`);
   expect(clientItem1).not.toContain(`action="/item/${second.id}/route"`);
@@ -1551,14 +1551,14 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(feedHtml).toContain('/assets/memex.js');
   expect(feedHtml).toContain('data-tip="Include archived"');
   expect(feedHtml).toContain('Archived</a>');
-  expect(feedHtml).toContain('memex-card-actions');
+  expect(feedHtml).toContain('mmx-more-menu');
   expect(feedHtml).toContain('icon-tabler-plus');
   expect(feedHtml).toContain('icon-tabler-star');
   expect(feedHtml).toContain('icon-tabler-eye');
   expect(feedHtml).toContain('icon-tabler-archive');
   expect(feedHtml).toContain('icon-tabler-trash');
-  expect(feedHtml).toContain('aria-label="Archive" title="Archive (e)"');
-  expect(feedHtml).toContain('aria-label="Delete" title="Delete"');
+  expect(feedHtml).toContain('Archive</button>');
+  expect(feedHtml).toContain('Delete</a>');
   expect(feedHtml).not.toContain('★');
   expect(feedHtml).not.toContain('👍');
   expect(feedHtml).not.toContain('👎');
@@ -1587,13 +1587,13 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(withArchived).toContain(`href="/item/${a.id}"`);
   expect(withArchived).toContain('>Archived</span>');
   expect(withArchived).toContain('icon-tabler-archive-off');
-  expect(withArchived).toContain('aria-label="Unarchive" title="Unarchive (e)"');
+  expect(withArchived).toContain('Unarchive</button>');
 
   // Non-admin client cannot see Show archived switch or archived items even with ?archived=true
   const clientFeed = await (await req('/?archived=true', { headers: clientCookie })).text();
   expect(clientFeed).not.toContain('data-tip="Include archived"');
   expect(clientFeed).not.toContain(`href="/item/${a.id}"`);
-  expect(clientFeed).not.toContain('memex-card-actions');
+  expect(clientFeed).not.toContain('data-shortcut-action="archive"');
 
   // 5. Archived item page directly at /item/N shows Archived badge + Unarchive button + data-autosubmit selects
   const archivedPage = await (await req(`/item/${a.id}`, { headers: adminCookie })).text();
@@ -1749,8 +1749,8 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
   expect(feedHtml).toContain('data-shortcut-open');
   expect(feedHtml).toContain('title="Add (a)"');
   expect(feedHtml).toContain('title="Star (s)"');
-  expect(feedHtml).toContain('title="Mark read (r)"');
-  expect(feedHtml).toContain('title="Archive (e)"');
+  expect(feedHtml).toContain('Mark read</button>');
+  expect(feedHtml).toContain('Archive</button>');
   expect(feedHtml).toContain('title="Upvote (+)"');
   expect(feedHtml).toContain('title="Downvote: hide from search (-)"');
   expect(feedHtml).toContain('data-shortcut-action="star"');
@@ -2437,7 +2437,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   await core.store.db.query(`insert into jobs(item_id, step, state) values($1, 'research', 'ready')`, [queuedId]);
   const queuedHtml = await (await req(`/item/${queuedId}`, { headers: cookie })).text();
   expect(queuedHtml).toContain('Research queued');
-  expect(queuedHtml).toContain('Research this</button>');
+  expect(queuedHtml).toContain('Research</button>');
 
   // Running
   const runningId = await mkItem('rv-running', 'Running research topic');

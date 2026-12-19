@@ -2771,12 +2771,14 @@ function feedCards(
       ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-toggle mmx-toggle-star mmx-tip${starred ? ' mmx-act-pressed' : ''}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
       : (starred ? `<span class="badge bg-yellow-lt mmx-tip" data-tip="Starred" aria-label="Starred">${icon('star', true)}</span>` : '');
     const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, opts.canVote, true) : '';
-    const adminActions = form && opts.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
-      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-secondary" aria-label="${unread ? 'Mark read' : 'Mark unread'}" title="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-tip="${unread ? 'Mark read (r)' : 'Mark unread (r)'}" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')}</button></form>` +
-      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-secondary" aria-label="${archived ? 'Unarchive' : 'Archive'}" title="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-tip="${archived ? 'Unarchive (e)' : 'Archive (e)'}" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')}</button></form>` +
-      `<form method=post action="/item/${h.id}/research" class="memex-inline">${hidden(form())}${backField}<button class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-secondary" aria-label="Research this" title="Research this" data-tip="Research this">${icon('flask')}</button></form>` +
-      `<a href="/item/${h.id}/delete${delBack}" class="btn btn-sm btn-icon mmx-act-btn mmx-tip btn-outline-danger" aria-label="Delete" title="Delete" data-tip="Delete">${icon('trash')}</a>` +
-      `</span>` : '';
+    const cardMoreMenu = form && opts.isAdmin ? `<details class="mmx-more-menu d-inline-block">` +
+      `<summary class="btn btn-sm btn-icon btn-ghost-secondary mmx-tip" data-tip="More" aria-label="More actions">${icon('dots-vertical')}</summary>` +
+      `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+      `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="dropdown-item" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')} ${unread ? 'Mark read' : 'Mark unread'}</button></form>` +
+      `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="dropdown-item" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')} ${archived ? 'Unarchive' : 'Archive'}</button></form>` +
+      `<form method=post action="/item/${h.id}/research" class="memex-inline">${hidden(form())}${backField}<button class="dropdown-item">${icon('flask')} Research</button></form>` +
+      `<a href="/item/${h.id}/delete${delBack}" class="dropdown-item text-danger">${icon('trash')} Delete</a>` +
+      `</div></details>` : '';
     const summaryHtml = opts.q && h.snippet
       ? `<p class="mmx-summary mmx-clamp-3 mb-2">${highlightSnippet(String(h.snippet))}</p>`
       : (h.summary || h.snippet ? `<p class="mmx-summary mmx-clamp-3 mb-2">${esc(String(h.summary || h.snippet).replace(/<\/?b>/g, ''))}</p>` : '');
@@ -2815,7 +2817,7 @@ function feedCards(
         <div class="mmx-card-head d-flex align-items-start gap-2 mb-1">
           <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(h.kind))}" aria-label="${esc(kindLabel(h.kind))}">${kindIcon(h.kind)}</span>
           <h3 class="mmx-title mmx-clamp-2 flex-grow-1">${unread ? '<span class="visually-hidden">Unread </span>' : ''}<a data-shortcut-open href="/item/${h.id}" class="text-reset">${esc(displayHitTitle(h))}</a></h3>
-          <div class="mmx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${adminActions}${starBtn}</div>
+          <div class="mmx-card-head-acts d-inline-flex align-items-center gap-1">${votesHtml}${starBtn}${cardMoreMenu}</div>
         </div>
         ${cardUrlHtml}
         ${summaryHtml}
@@ -3254,7 +3256,7 @@ function itemView(
   const researchAgainTip = lastResearchedDate ? `Last researched ${lastResearchedDate}` : 'Already researched';
   const researchPrimaryBtn = lastRun
     ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mmx-tip" data-tip="${esc(researchAgainTip)}" aria-label="${esc(`Research again (${researchAgainTip})`)}">${icon('flask')}Research again</button></form>`
-    : btn('research', `${icon('flask')}Research this`, '', 'btn btn-outline-primary btn-sm memex-icon-btn');
+    : btn('research', `${icon('flask')}Research`, '', 'btn btn-outline-primary btn-sm memex-icon-btn');
   const researchDepthMenu = `<details class="mmx-more-menu d-inline-block" data-mmx-research-depth-menu>` +
     `<summary class="btn btn-outline-primary btn-sm px-2" aria-label="Research depth" title="Standard or Deep research">▾</summary>` +
     `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
