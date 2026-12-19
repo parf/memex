@@ -41,6 +41,7 @@ export const ALL_ICON_NAMES = [
   'list',
   'bulb',
   'pencil',
+  'info-circle',
 ] as const;
 
 export type IconName = (typeof ALL_ICON_NAMES)[number];

@@ -1629,7 +1629,8 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(clientDel.status).toBe(403);
 
   const delConfirm = await (await req(`/item/${b.id}/delete?back=%2F%3Fsource%3Dnote`, { headers: adminCookie })).text();
-  expect(delConfirm).toContain('Delete for good? This removes the text, the original and the vectors');
+  expect(delConfirm).toContain(`Delete item ${b.id} 'Second Item To Delete' permanently?`);
+  expect(delConfirm).toContain('This removes the text, the original and the vectors. This cannot be undone.');
   expect(delConfirm).toContain('Second Item To Delete');
   const delTok = delConfirm.match(new RegExp(`action="/item/${b.id}/delete"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
   const delPost = await req(`/item/${b.id}/delete`, {

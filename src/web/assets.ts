@@ -977,6 +977,30 @@ header.navbar .mmx-tip[data-tip]::after,
   min-width: 18rem;
   max-width: min(24rem, 90vw);
 }
+.mmx-lang-info-pop {
+  width: 20rem;
+  max-width: calc(100vw - 2rem);
+  white-space: normal;
+  left: 0;
+  right: auto;
+}
+.mmx-info-btn {
+  width: 1.25rem;
+  height: 1.25rem;
+  min-width: 1.25rem;
+  min-height: 1.25rem;
+  vertical-align: -0.15em;
+}
+@media (max-width: 575.98px) {
+  .mmx-more-menu[open] > .mmx-more-dropdown.mmx-lang-info-pop {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    top: auto;
+    width: auto;
+    max-width: none;
+  }
+}
 .mmx-run-detail summary,
 .mmx-cite-passages summary {
   cursor: pointer;

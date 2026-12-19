@@ -45,17 +45,28 @@ export function replacedByRewriteId(extra: Record<string, unknown> | null | unde
 }
 
 /** Item action bar "…" menu: only rendered when there is an eligible action (quietest, zero noise). */
-export function itemMoreMenu(itemId: number, est: RewriteEstimate | null, idx?: { noindex: string | null; hidden: string } | null): string {
+export function itemMoreMenu(
+  itemId: number,
+  est: RewriteEstimate | null,
+  idx?: { noindex: string | null; hidden: string } | null,
+  deleteHref?: string | null,
+): string {
   // M43: out of the index and back (not for a request: its report is the document)
   const index = !idx || idx.noindex === 'request' ? ''
     : `<form method=post action="/item/${itemId}/${idx.noindex ? 'index' : 'noindex'}" class="m-0">${idx.hidden}<button class="dropdown-item d-flex align-items-center gap-2" data-mmx-noindex>` +
       `${icon(idx.noindex ? 'eye' : 'eye-off')}${idx.noindex ? 'Back in the index' : 'Leave out of the index'}</button></form>`;
-  if (!est?.eligible && !index) return '';
+  const del = deleteHref
+    ? `<a href="${esc(deleteHref)}" class="dropdown-item text-danger d-flex align-items-center gap-2" data-mmx-item-delete>${icon('trash')}Delete</a>`
+    : '';
+  if (!est?.eligible && !index && !del) return '';
+  const hasAbove = Boolean(est?.eligible || index);
   return `<details class="mmx-more-menu d-inline-block" data-mmx-item-menu>` +
     `<summary class="btn btn-outline-secondary btn-sm btn-icon mmx-tip" aria-label="More actions" data-tip="More actions">…</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       (est?.eligible ? `<a href="/item/${itemId}?rewrite=1" class="dropdown-item d-flex align-items-center gap-2" data-mmx-rewrite-open>${icon('pencil')}Rewrite…</a>` : '') +
       index +
+      (del && hasAbove ? '<div class="dropdown-divider"></div>' : '') +
+      del +
     `</div></details>`;
 }
 
@@ -274,8 +285,13 @@ export function languagesCard(
           <select id="mmx-lang-3" name="lang3" class="form-select form-select-sm">${langOptions(l3, true)}</select>
         </div>
       </div>
-      <div class="form-hint mb-3">Up to 3 languages in order. The first is your preferred language; leave all empty for English. Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
-      <button class="btn btn-primary btn-sm">Save languages</button>
+      <div class="form-hint mb-3">Choose up to 3 languages. The first is preferred. Leave all blank for English.
+        <details class="mmx-more-menu d-inline-block ms-1" data-mmx-lang-info>
+          <summary class="btn btn-ghost-secondary btn-sm btn-icon p-0 mmx-info-btn" aria-label="How language rules work" title="How language rules work">${icon('info-circle')}</summary>
+          <div class="dropdown-menu mmx-more-dropdown p-2 small text-body mmx-lang-info-pop">Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
+        </details>
+      </div>
+      <button class="btn btn-primary btn-sm">Save</button>
     </form>
   </div></div>`;
 }

@@ -125,13 +125,15 @@ export function userBlock(
 /** /me: the session's principal, scope and the operations it may call. */
 export function meView(d: { operations?: string[]; you?: Who }): string {
   const y = d.you;
-  const ops = (d.operations ?? []).map(o => `<span class="badge bg-secondary-lt">${esc(o)}</span>`).join(' ');
+  const opsList = d.operations ?? [];
+  const ops = opsList.map(o => `<span class="badge bg-secondary-lt">${esc(o)}</span>`).join(' ');
   return card('Signed in', `<div class="card-body"><dl class="row mb-0">
     <dt class="col-sm-3">name</dt><dd class="col-sm-9">${esc(y?.name ?? '')}</dd>
     <dt class="col-sm-3">role</dt><dd class="col-sm-9"><span class="badge bg-azure-lt">${esc(y?.role ?? '')}</span></dd>
     <dt class="col-sm-3">sees private items</dt><dd class="col-sm-9">${yesNo(y?.sees_private)}</dd>
     <dt class="col-sm-3">may start research</dt><dd class="col-sm-9">${yesNo(y?.may_research)}</dd>
-  </dl></div><div class="card-footer text-secondary small">The name and role in the header are read at sign-in and refreshed when this page opens. What each request may do is always decided by memex at the time of the request.</div>`) + card('May do', `<div class="card-body"><div class="d-flex flex-wrap gap-1">${ops || '<span class="text-secondary">nothing</span>'}</div></div>`);
+  </dl></div><div class="card-footer text-secondary small">Your name and role refresh at sign-in and when you open this page. Memex checks permissions on every request.</div>`) +
+    card(`Permissions (${opsList.length})`, `<div class="card-body"><details data-mmx-me-perms><summary class="small text-secondary">Show commands</summary><div class="d-flex flex-wrap gap-1 mt-2">${ops || '<span class="text-secondary">nothing</span>'}</div></details></div>`);
 }
 
 export const ISSUABLE_ROLES = ['client', 'capture', 'reader', 'agent', 'admin'] as const;
