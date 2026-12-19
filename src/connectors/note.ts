@@ -3,7 +3,7 @@
 // same text added again on purpose is a new one.
 import type { Connector } from './contract.js';
 import type { Surface } from '../core/model.js';
-import { hasResearchMarker, hasDeepMarker, researchSubject } from '../research/marker.js';
+import { hasResearchMarker, hasDeepMarker, researchSubject, isCommandWord } from '../research/marker.js';
 
 /** chat (M50): an answer saved from the item's chat, a child of that item, never a research ask whatever its words. */
 export interface NoteAdd { text: string; title?: string; note?: string; research?: boolean; deep?: boolean; surface: Surface; addId: string; by: string; chat?: { item: number; turn: number } }
@@ -25,7 +25,8 @@ export const noteConnector: Connector = {
     const marker = !a.chat && (Boolean(a.research || a.deep) || hasResearchMarker(baseTitle, rawText));
     // M42: a deep ask is the deep words in the title (ingest holds it behind an estimate)
     const asked = a.chat ? baseTitle : a.deep ? (hasDeepMarker(baseTitle) ? baseTitle : `research deep: ${hasResearchMarker(baseTitle) ? researchSubject(baseTitle) : baseTitle}`)
-      : a.research && !hasResearchMarker(baseTitle) ? `research: ${baseTitle}` : baseTitle;
+      // an explicit research of a command word came quoted ("research \"list\""): the title keeps the quotes (item 479)
+      : a.research && !hasResearchMarker(baseTitle) ? `research: ${isCommandWord(baseTitle) ? `"${baseTitle}"` : baseTitle}` : baseTitle;
     return [{ kind: 'candidate', candidate: {
       kind: 'note', source: 'note', sourceKey: `${a.surface}:${a.addId}`,
       title: asked,

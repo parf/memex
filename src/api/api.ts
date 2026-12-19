@@ -358,6 +358,13 @@ export class Api {
       case 'research': {
         if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
         if (a.pick !== undefined) return this.pickCandidates(p, await this.item(p, a), a.pick);   // M53: the owner's pick
+        if (bool(a, 'dismiss')) {
+          // a suggestion (or a failed run) the owner does not want: it goes, no research runs, the note stays (art. 4)
+          const it = await this.item(p, a);
+          if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss');
+          if (!await store.requests.dismiss(it.id)) throw new Bad('bad-request', 'item is not a suggested, failed or capped request');
+          return { id: it.id, research: 'dismissed' };
+        }
         return this.researchItem(p, await this.item(p, a), str(a, 'how', false), bool(a, 'deep') ?? false);
       }
       case 'research-runs': return store.requests.active(p.user, num(a, 'limit', false) ?? 50);
@@ -606,7 +613,14 @@ export class Api {
         } catch (e) { if (e instanceof RewriteBad) throw new Bad(e.code, e.message); throw e; }
         throw new Bad('bad-request', 'action is estimate, go or undo');
       }
-      case 'archive': { const it = await this.item(p, a); await store.items.archive(it.id); return { id: it.id, archived: true }; }
+      case 'archive': {
+        const it = await this.item(p, a);
+        await store.items.archive(it.id);
+        // a request is archived from the start (M39), so the strip cannot read "archived": archiving it by hand
+        // dismisses its open suggestion or failure (a queued or running run is not touched); the note stays
+        await store.requests.dismiss(it.id);
+        return { id: it.id, archived: true };
+      }
       case 'unarchive': { const it = await this.item(p, a); await store.items.unarchive(it.id); return { id: it.id, archived: false }; }
       case 'undo': {
         const it = await this.item(p, a);
@@ -672,7 +686,7 @@ export class Api {
             if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss or retry');
           }
           if (action === 'dismiss') {
-            if (!await store.requests.dismiss(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
+            if (!await store.requests.dismiss(id)) throw new Bad('bad-request', 'item is not a suggested, failed or capped request');
             return { item: id, research: 'dismissed' };
           }
           if (action === 'retry') {

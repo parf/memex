@@ -395,6 +395,10 @@ function formatGolden(data: any): string {
 export function format(op: string, data: any): string {
   if (op === 'chatitem' || op === 'chathistory') return chatText(data);   // M50
   if (op === 'chatclear') return `cleared ${data?.cleared ?? 0} turn(s)`;
+  if (op === 'research-runs') {   // "mmx research list" (item 479): the open and recent research requests
+    const rs = Array.isArray(data) ? data : [];
+    return rs.length ? rs.map((r: any) => `${String(r.id).padStart(6)}  ${String(r.state).padEnd(9)} ${one(String(r.title ?? ''))}${r.limit_wait || r.reason ? `  (${one(String(r.limit_wait || r.reason)).slice(0, 100)})` : ''}`).join('\n') : 'no open research requests';
+  }
   if (op === 'chatsave') return `saved as note ${data?.note_id}`;
   if (op === 'golden' && data?.explain) return explainText(data);   // M47 tune
   if (op === 'search' || op === 'feed' || op === 'similar' || op === 'suggestions' || op === 'folder') {

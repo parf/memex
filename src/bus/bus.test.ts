@@ -1416,3 +1416,36 @@ test('M45: undo research request already running — cannot stop', async () => {
   expect(job.rows[0].state).toBe('running');
   await core.close();
 });
+
+// ---- item 479 (parf, 2026-12-19): short chat commands run, never stored, never researched ----
+
+test('chat: "list" is the recent list and "research list" the research runs; answered in the chat, no item, no research', async () => {
+  const { core, f } = await start();
+  await core.connectors.ensureSource('tg-cmd', 'chat', 'owner', { agent: '#telegram/o@t', channel: '999', replies: 'all' }, { external_models: true });
+  const add = async (t: string) => JSON.parse((await core.command(msg('parf', `add ${t}`)))!).id as number;
+  await add('green tea keeps well');
+  const req = (await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'sug-1', contentHash: 'h-sug-1', title: 'research: orca', body: 'research: orca', owner: 'owner', visibility: 'private',
+    trust: 'trusted', researchMarker: true, extra: { research: { state: 'suggested', reason: 'the caller may not start research' } }, original: { bytes: new TextEncoder().encode('x'), truncated: false },
+  }, [])).id;
+  const count = async () => (await core.store.db.query<{ n: number }>(`select count(*)::int n from items`)).rows[0].n;
+  const before = await count();
+  const say = async (text: string, id: string) => {
+    await core.inbox('chat', msg('#telegram/o@t', chatMsg(text, id), { topic: 'telegram', tag: '999' }));
+    await Bun.sleep(20);
+    const r = f.sent.filter(s => s.topic === 'memex-reply').pop();
+    return JSON.parse(r!.body).text as string;
+  };
+  expect(await say('list', '900')).toContain('green tea keeps well');
+  expect(await say('research list', '901')).toContain(`suggested: research: orca — ${S.webUrl}/item/${req}`);
+  expect(await say('research: ls', '902')).toContain('suggested: research: orca');
+  expect(await count()).toBe(before);                                                  // nothing stored
+  // in a shared chat (replies: requests) "research: list" is still a command: pointed to the private chat, never a Research
+  await core.connectors.ensureSource('tg-grp', 'chat', 'owner', { agent: '#telegram/o@t', channel: '777', replies: 'requests' }, { external_models: true });
+  await core.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '777', user_name: 'parf', message_id: '903', text: 'research: list' }), { topic: 'telegram', tag: '777' }));
+  await Bun.sleep(20);
+  expect(JSON.parse(f.sent.filter(s => s.topic === 'memex-reply').pop()!.body).text).toBe('Use the private chat for this command.');
+  expect(await count()).toBe(before);
+  expect((await core.store.db.query<{ n: number }>(`select count(*)::int n from jobs where step='research'`)).rows[0].n).toBe(0);
+  await core.close();
+});

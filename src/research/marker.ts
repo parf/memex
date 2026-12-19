@@ -19,6 +19,20 @@ export function hasResearchMarker(title: string, body = ''): boolean {
   return !/^\s*>/.test(first) && MARKER.test(first) && !/^(?:re|fwd?|aw|wg)\s*:/i.test(title.trim());
 }
 
+/** Item 479: the words that list research runs ("research list"); the chat and bus parsers read them from here. */
+export const RESEARCH_LIST_WORDS: readonly string[] = ['list', 'ls', 'runs', 'queue', 'history', 'status'];
+/**
+ * Item 479: words that read as a command, never a research subject on their own (unquoted): the research list words,
+ * the words that need an item, and the chat command words. One list for ingest, the chat parser and the bus parser.
+ */
+export const COMMAND_WORDS: ReadonlySet<string> = new Set([...RESEARCH_LIST_WORDS,
+  'help', 'show', 'stop', 'cancel', 'dismiss', 'retry',
+  'recent', 'today', 'search', 'find', 'ask', 'note', 'more', 'again', 'archive', 'undo', 'star', 'rewrite', 'yes']);
+/** A research subject that is one bare command word ("list", not "\"list\"" nor "list of terminals"). */
+export const isCommandWord = (subject: string): boolean => COMMAND_WORDS.has(subject.trim().replace(/[.!?]+$/, '').toLowerCase());
+/** How to research such a word itself: in quotes; it works from a shell and on the bus. */
+export const quotedResearchHint = (w: string): string => `research '"${w}"'`;
+
 /** The subject of a research request: the marker removed. */
 export function researchSubject(title: string, body = ''): string {
   if (MARKER.test(title)) return title.replace(MARKER, '').trim();
