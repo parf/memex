@@ -542,11 +542,11 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
     owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
     extra: { enrich: { summarize: { title: 'Tool Benchmark', summary: 'Benchmarks report 0.42 s.', tags: ['tools'], instruction: 'summarize@2' } } },
   });
-  // 2) Already v3 (skipped)
+  // 2) Already v4 (skipped)
   await store.items.store({
     kind: 'note', source: 'note', sourceKey: 'st-2', contentHash: 'h-st-2', title: 'Fresh Item', body: 'Fresh body',
     owner: 'owner', visibility: 'private', trust: 'trusted', original: { bytes: raw, truncated: false },
-    extra: { enrich: { summarize: { title: 'Fresh Item', summary: 'Already updated.', tags: [], instruction: 'summarize@3' } } },
+    extra: { enrich: { summarize: { title: 'Fresh Item', summary: 'Already updated.', tags: [], instruction: 'summarize@4' } } },
   });
   // 3) Person-edited v1 summary (skipped)
   await store.items.store({
@@ -596,7 +596,7 @@ test('M32 resummarize: selects stale v1 items, holds jobs behind estimate until 
   // Queue mode creates an estimate and holds jobs (zero ready jobs before confirm)
   const qRes: any = await api.call(admin, 'resummarize', { stale: true });
   expect(qRes.ok).toBe(true);
-  expect(qRes.data).toMatchObject({ items: 2, calls: 2, state: 'waiting', instruction: 'summarize@3' });
+  expect(qRes.data).toMatchObject({ items: 2, calls: 2, state: 'waiting', instruction: 'summarize@4' });
   expect(qRes.data.estimate).toBeGreaterThan(0);
   const jobsBefore = await store.jobs.ofItem(stale.id);
   expect(jobsBefore).toHaveLength(1);
@@ -701,7 +701,7 @@ test('since relative time scope (1w..1y, all): feed, search, facets follow it; t
     kind: 'note', source: 'note', sourceKey: 'sc-2', contentHash: 'sch-2', title: 'Old Oolong', body: 'oolong old note',
     owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('oolong old note'), truncated: false },
   });
-  await store.items.mergeExtra(recent.id, { enrich: { summarize: { title: 'Recent Oolong', summary: 's', tags: ['fresh-tag'] } } });
+  await store.items.mergeExtra(recent.id, { enrich: { summarize: { title: 'Recent Oolong', summary: 's', tags: ['fresh-tag', 'vintage-tag'] } } });
   await store.items.mergeExtra(old.id, { enrich: { summarize: { title: 'Old Oolong', summary: 's', tags: ['vintage-tag'] } } });
   // Push `old` back 45 days (outside 2w/1m, inside 2m/3m)
   await store.db.query(`update items set created_at = now() - interval '45 days' where id = $1`, [old.id]);

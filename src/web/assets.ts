@@ -314,6 +314,10 @@ const MEMEX_CSS = `.page-body,
   font-weight: 500;
   border-inline-start-color: var(--tblr-primary);
 }
+[data-mmx-sec="topTags"] .mmx-facet-link.active,
+[data-mmx-sec="newTags"] .mmx-facet-link.active {
+  border-inline-start-color: transparent;
+}
 .mmx-facet-label {
   display: inline-flex;
   align-items: center;
