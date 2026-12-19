@@ -40,10 +40,14 @@ export class Requests {
    * Active and failed research requests visible to the given principal.
    * Returns items whose research.state is queued, running, suggested, failed or capped.
    */
-  async active(owner: string, limit = 50): Promise<{ id: number; title: string; body: string; state: string; reason: string | null; created_at: string }[]> {
+  async active(owner: string, limit = 50): Promise<{ id: number; title: string; body: string; state: string; reason: string | null; created_at: string; limit_wait: string | null }[]> {
+    // limit_wait: the run's job waits for the daily limit (its words in numbers), though the request reads running
     const r = await this.db.query<any>(
       `select id, title, body, extra->'research'->>'state' as state,
-              extra->'research'->>'reason' as reason, created_at
+              extra->'research'->>'reason' as reason, created_at,
+              (select coalesce(j.error, 'Daily limit reached. Raise the limit in Settings or retry tomorrow.') from jobs j
+                where j.item_id = items.id and j.step = 'research' and j.state = 'waiting' and j.wait_reason = 'daily_limit'
+                order by j.id desc limit 1) as limit_wait
        from items
        where ${PURE_REQUEST_SQL}
          and owner = $1

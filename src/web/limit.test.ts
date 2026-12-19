@@ -105,3 +105,46 @@ test('chat ask over the limit: the refusal in numbers (not "No items found"), an
   expect((r as any).message).toMatch(/^Daily limit: spent \$0\.00 \+ this question up to \$[\d.]+ would pass \$0\.0001\. Raise the limit in Settings or retry tomorrow\.$/);
   await core.close();
 });
+
+test('the limit form: no CSRF token or a client is refused, the limit unchanged', async () => {
+  const { core, req, admin, client } = await setup();
+  const before = (await core.budget.state()).daily_limit_usd;
+  const noTok = await req('/config/limit', { method: 'POST', headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ usd: '1' }) });
+  expect(noTok.status).toBeGreaterThanOrEqual(400);
+  const page = await (await req('/status', { headers: client })).text();
+  const tok = page.match(/name=_f value="([^"]+)"/)![1];
+  const asClient = await req('/config/limit', { method: 'POST', headers: { ...client, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f: tok, usd: '1' }) });
+  expect(asClient.status).toBe(403);
+  expect((await core.budget.state()).daily_limit_usd).toBe(before);
+  await core.close();
+});
+
+test('research over the limit through the worker: the feed says why in numbers; raising the limit in Settings lets it go', async () => {
+  const { core, req, admin } = await setup();
+  const owner = adminPrincipal('owner');
+  await core.api.call(owner, 'limit', { usd: 0.01 });                               // below a standard run's ceiling
+  const it = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'lim-req', contentHash: 'hlim-req', title: 'research: local embeddings', body: 'research: local embeddings',
+    owner: 'owner', visibility: 'public', trust: 'trusted', researchMarker: true, extra: { research: { state: 'queued', how: 'marker', by: 'owner', depth: 'standard' } },
+    original: { bytes: new TextEncoder().encode('lim'), truncated: false },
+  });
+  await core.store.items.archive(it.id);
+  await core.store.db.query(`delete from jobs where item_id=$1`, [it.id]);
+  await core.store.jobs.add(it.id, 'research', 1);
+  await core.worker.tick(); await Bun.sleep(50);
+  const job = (await core.store.jobs.ofItem(it.id)).find(j => j.step === 'research')!;
+  expect(job).toMatchObject({ state: 'waiting', wait_reason: 'daily_limit' });
+  expect(job.error).toBe('Daily limit: spent $0.00 + this run up to $0.15 would pass $0.01. Raise the limit in Settings or retry tomorrow.');
+  const feed = await (await req('/', { headers: admin })).text();
+  expect(feed).toContain('data-mmx-research-entry="limit"');
+  expect(feed).toContain('⚠ Daily limit: spent $0.00 + this run up to $0.15 would pass $0.01. Raise the limit in Settings or retry tomorrow.');
+  expect(feed).toContain('href="/config/limit"');
+  expect(feed).not.toContain('Researching: <a');
+  const tok = (await (await req('/config/limit', { headers: admin })).text()).match(/action="\/config\/limit"[^]*?name=_f value="([^"]+)"/)![1];
+  await req('/config/limit', { method: 'POST', headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ _f: tok, usd: '10' }) });
+  const after = (await core.store.jobs.ofItem(it.id)).find(j => j.step === 'research')!;
+  expect(after.state).not.toBe('waiting');                                          // released by the raise, not at midnight
+  expect(String(after.error ?? '')).not.toContain('Daily limit');
+  expect(await (await req('/', { headers: admin })).text()).not.toContain('data-mmx-research-entry="limit"');
+  await core.close();
+});

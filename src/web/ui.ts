@@ -2815,7 +2815,7 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
     case 'running':
       return mk('bg-azure-lt', 'Researching…', 'Researching…');
     case 'waiting': {
-      const tip = st.reason === 'daily_limit' ? 'Daily limit reached (resumes at 00:00)' : (st.reason || 'Research waiting');
+      const tip = st.reason === 'daily_limit' ? 'Daily limit reached. Raise the limit in Settings or retry tomorrow.' : (st.reason || 'Research waiting');
       return mk('bg-warning-lt', tip, 'Research waiting');
     }
     case 'held':
@@ -2843,6 +2843,8 @@ interface ActiveResearchRun {
   state: 'queued' | 'running' | 'waiting' | 'suggested' | 'failed' | 'capped';
   reason: string | null;
   created_at: string;
+  /** its job waits for the daily limit: the words in numbers (it goes on by itself when the limit is raised) */
+  limit_wait?: string | null;
   estimate?: number | null;
   cost_label?: string | null;
 }
@@ -2857,6 +2859,12 @@ function researchRunsStrip(
   if (!runs.length) return '';
   const rows = runs.map(r => {
     const subj = researchSubject(r.title || '', r.body || '') || r.title || r.body || `#${r.id}`;
+    if (r.limit_wait) {
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="limit">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-danger">— ⚠ ${esc(r.limit_wait.slice(0, 240))}</span></span></span>` +
+        (opts.isAdmin ? `<a href="/config/limit" class="btn btn-outline-primary btn-sm py-0 px-2">Raise the limit</a>` : '') +
+        `</div>`;
+    }
     if (r.state === 'failed' || r.state === 'capped') {
       const reason = String(r.reason || (r.state === 'capped' ? 'it stopped early' : 'unknown error')).slice(0, 140);
       return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="failed">` +

@@ -935,7 +935,8 @@ export class Api {
         if (!sel.ids.length) throw new Bad('bad-request', filter ? 'none of the filtered items is eligible with an AI summary'
           : mode === 'expand' ? 'no category holds over 30% of items (or none of its items has an AI summary)' : 'no uncategorized or weakly categorized item with an AI summary to suggest from');
         if (!this.d.suggestCategories) throw new Bad('failed', 'suggestions are not available on this surface');
-        if ((await this.d.budget.state()).left_usd < cost) throw new Bad('failed', 'today\'s remaining budget is below the cost of a suggestion');
+        const over = await this.d.budget.wouldPass(cost, 'these suggestions');
+        if (over) throw new Bad('failed', over);
         const r = await this.d.suggestCategories(suggestInput(sel));
         let checked;
         try { checked = checkProposals(r.text, sel.categories, sel.ids, { mode: sel.mode, stats: sel.stats }); } catch (e) { throw new Bad('failed', `${(e as Error).message}; nothing stored (spent ${r.cost.toFixed(4)} USD)`); }
