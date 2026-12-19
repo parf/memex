@@ -142,19 +142,6 @@ const MEMEX_CSS = `.page-body,
   justify-content: center;
   gap: 0.25rem;
 }
-.memex-card-actions {
-  opacity: 0;
-  transition: opacity 0.12s ease-in-out;
-}
-.list-group-item:hover .memex-card-actions,
-.list-group-item:focus-within .memex-card-actions,
-.list-group-item.memex-card-selected .memex-card-actions,
-.mmx-card:hover .memex-card-actions,
-.mmx-card:focus-within .memex-card-actions,
-.mmx-card.memex-card-selected .memex-card-actions,
-.memex-card-actions:focus-within {
-  opacity: 1;
-}
 .mmx-act-pressed {
   opacity: 1 !important;
 }
@@ -398,6 +385,10 @@ const MEMEX_CSS = `.page-body,
   min-width: 11rem;
   z-index: 1050;
 }
+.mmx-more-menu.mmx-menu-up[open] > .mmx-more-dropdown {
+  top: auto;
+  bottom: calc(100% + 0.25rem);
+}
 .mmx-more-menu:not([open]) > .mmx-more-dropdown {
   display: none;
 }
@@ -410,12 +401,17 @@ const MEMEX_CSS = `.page-body,
   color: var(--tblr-secondary);
 }
 .mmx-list {
-  overflow: hidden;
+  overflow: visible;
 }
 .mmx-list-row {
+  position: relative;
   padding: 0.28rem 0.65rem;
   border-bottom: 1px solid var(--tblr-border-color-translucent);
+  border-inline-start: 3px solid transparent;
   line-height: 1.3;
+}
+.mmx-list-row.mmx-unread {
+  border-inline-start-color: var(--tblr-primary);
 }
 .mmx-list-row:last-child {
   border-bottom: 0;
@@ -427,9 +423,24 @@ const MEMEX_CSS = `.page-body,
 }
 .mmx-list-line1 {
   display: grid;
-  grid-template-columns: 1.85rem auto minmax(0, 1fr);
+  grid-template-columns: 1.85rem auto minmax(0, 1fr) auto auto;
   column-gap: 0.35rem;
   align-items: baseline;
+}
+.mmx-list-toggle {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  color: var(--tblr-secondary);
+  padding: 0.1rem;
+}
+.mmx-list-toggle:hover,
+.mmx-list-toggle:focus-visible {
+  color: var(--tblr-body-color);
+}
+.mmx-list-more {
+  position: static;
 }
 .mmx-list-title-wrap {
   min-width: 0;
@@ -456,7 +467,7 @@ const MEMEX_CSS = `.page-body,
   color: var(--tblr-orange, #f76707);
 }
 .mmx-list-title {
-  color: var(--tblr-body-color);
+  color: var(--mmx-title-read);
   text-decoration: none;
   font-size: 0.92rem;
 }
@@ -487,26 +498,16 @@ const MEMEX_CSS = `.page-body,
   align-items: center;
   gap: 0.3rem;
 }
-.mmx-list-act {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  cursor: pointer;
-  font-size: inherit;
-}
-.mmx-list-act:hover {
-  text-decoration: underline;
-  color: var(--tblr-body-color);
-}
 .mmx-card.mmx-archived {
   border-style: dashed;
 }
 :root {
   --mmx-title-unread: #1a56a8;
+  --mmx-title-read: #6b5b95;
 }
 [data-bs-theme="dark"] {
   --mmx-title-unread: #6ea8fe;
+  --mmx-title-read: #a89cc8;
 }
 [data-bs-theme="dark"] .mmx-tip[data-tip]::after {
   background: #0f172a;
@@ -627,12 +628,14 @@ header.navbar .mmx-tip[data-tip]::after,
   font-size: 1.0625rem;
   line-height: 1.35;
   font-weight: 500;
-  color: var(--tblr-body-color);
+  color: var(--mmx-title-read);
   margin: 0;
   min-width: 0;
   flex: 1 1 0%;
 }
-.mmx-card.mmx-unread .mmx-title {
+.mmx-title a { color: inherit; }
+.mmx-card.mmx-unread .mmx-title,
+.mmx-list-row.mmx-unread .mmx-list-title {
   color: var(--mmx-title-unread, var(--tblr-primary));
 }
 .mmx-summary {
@@ -705,18 +708,28 @@ header.navbar .mmx-tip[data-tip]::after,
     opacity: 1;
   }
   .mmx-card .mmx-act-btn,
-  .mmx-card .mmx-toggle {
+  .mmx-card .mmx-toggle,
+  .mmx-card .mmx-more-menu > summary {
     min-inline-size: 44px;
     min-block-size: 44px;
-  }
-  .mmx-card .memex-card-actions {
-    display: none !important;
   }
   [data-shortcut-item] .btn-list .mmx-toggle,
   [data-shortcut-item] .btn-list .btn-icon,
   [data-shortcut-item] .btn-list .mmx-more-menu > summary {
     min-inline-size: 44px;
     min-block-size: 44px;
+  }
+  .mmx-list-toggle {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    justify-content: center;
+    opacity: 1;
+  }
+  .mmx-more-dropdown .dropdown-item {
+    min-block-size: 44px;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 }
 @media (hover: none) and (pointer: coarse) and (min-width: 576px) {
@@ -1523,6 +1536,20 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       if (ta instanceof HTMLTextAreaElement) ta.focus();
     });
   });
+
+  // 1c-pre. Flip ⋯ menus above trigger when viewport space below is short
+  document.addEventListener('toggle', function (e) {
+    var d = e.target;
+    if (!(d instanceof HTMLElement) || !d.classList.contains('mmx-more-menu')) return;
+    if (!d.hasAttribute('open')) { d.classList.remove('mmx-menu-up'); return; }
+    var dd = d.querySelector('.mmx-more-dropdown');
+    if (!dd) return;
+    d.classList.remove('mmx-menu-up');
+    var dr = dd.getBoundingClientRect();
+    if (dr.bottom > window.innerHeight) {
+      d.classList.add('mmx-menu-up');
+    }
+  }, true);
 
   // 1c. M37 suggested-ideas review form: warn before leaving with unsaved changes + live decided count
   var reviewForm = document.querySelector('form[data-mmx-review-form]');
