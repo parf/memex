@@ -2441,9 +2441,10 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
 
   // Waiting (daily limit)
   const waitId = await mkItem('rv-wait', 'Waiting research topic');
-  await core.store.db.query(`insert into jobs(item_id, step, state, wait_reason) values($1, 'research', 'waiting', 'daily_limit')`, [waitId]);
+  await core.store.db.query(`insert into jobs(item_id, step, state, wait_reason, error) values($1, 'research', 'waiting', 'daily_limit', $2)`,
+    [waitId, 'Daily limit: spent $0.29 + this run up to $1.00 would pass $1.00. Raise the limit in Settings or retry tomorrow.']);
   const waitHtml = await (await req(`/item/${waitId}`, { headers: cookie })).text();
-  expect(waitHtml).toContain('Waiting: daily limit reached (resumes at 00:00)');
+  expect(waitHtml).toContain('⚠ Daily limit: spent $0.29 + this run up to $1.00 would pass $1.00. Raise the limit in Settings or retry tomorrow.');
 
   // Waiting for confirm (suggested)
   const confirmId = await mkItem('rv-confirm', 'Suggested research topic', 'research-suggested');
@@ -2472,7 +2473,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   // Feed card badges with instant .mmx-tip reason tooltips
   const feedHtml = await (await req('/', { headers: cookie })).text();
   expect(feedHtml).toContain('class="badge bg-secondary-lt text-secondary mmx-tip" tabindex="0" data-tip="Research queued"');
-  expect(feedHtml).toContain('class="badge bg-warning-lt mmx-tip" tabindex="0" data-tip="Daily limit reached (resumes at 00:00)"');
+  expect(feedHtml).toContain('class="badge bg-warning-lt mmx-tip" tabindex="0" data-tip="Daily limit reached. Raise the limit in Settings or retry tomorrow."');
   expect(feedHtml).toContain('class="badge bg-danger-lt mmx-tip" tabindex="0" data-tip="Research failed: upstream timeout"');
 
   // Submit Retry form -> redirects back to /item/failedId and job becomes ready (Research queued)

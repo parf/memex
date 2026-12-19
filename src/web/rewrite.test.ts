@@ -424,7 +424,7 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   expect(undoRes.status).toBe(303);
   expect(undoRes.headers.get('location')).toBe(`/item/${it1.id}`);
 
-  // 5. Daily limit exhausted: one-click POST refuses with "the daily limit is reached" and queues nothing
+  // 5. Daily limit exhausted: one-click POST refuses in numbers, with the way out, and queues nothing
   const itBudget = await makeItem('imp-budget');
   await core.store.usage.record({ purpose: 'test', model: 'test-m', cost: 100 });
   const bHtml = await (await req(`/item/${itBudget.id}`, { headers: adminCookie })).text();
@@ -441,7 +441,8 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   expect(bLoc).toContain('rewrite_err=');
   const bErrPage = await (await req(bLoc, { headers: adminCookie })).text();
   expect(bErrPage).toContain('data-mmx-rewrite-err');
-  expect(bErrPage).toContain('the daily limit is reached');
+  expect(bErrPage).toContain('Daily limit: spent $100.00 + this rewrite up to $');
+  expect(bErrPage).toContain('Raise the limit in Settings or retry tomorrow.');
   const budgetJobs = (await core.store.db.query<{ cnt: string }>(`select count(*)::text cnt from jobs where item_id=$1 and step='rewrite'`, [itBudget.id])).rows[0].cnt;
   expect(Number(budgetJobs)).toBe(0);
 

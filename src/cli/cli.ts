@@ -658,7 +658,7 @@ export function explainText(d: any): string {
 
 /** M50: an item chat's answer, estimate, refusal or thread as text. */
 export function chatText(d: any): string {
-  if (d?.refused) return `refused: ${String(d.refused).replace(/_/g, ' ')}`;
+  if (d?.refused) return d.message ? String(d.message) : `refused: ${String(d.refused).replace(/_/g, ' ')}`;
   const one = (t: any) => `[${t.id}] ${t.role === 'user' ? 'you' : 'memex'}${t.action ? ` (${t.action})` : ''}${t.cost_usd ? ` ${t.cost_usd} USD` : ''}:\n${t.text}`
     + (Array.isArray(t.items) && t.items.length ? '\n' + t.items.map((x: any) => `  ${String(x.id).padStart(6)}  ${x.title}`).join('\n') : '');
   const turns = Array.isArray(d?.turns) ? d.turns : d?.turn ? [d.user_turn, d.turn].filter(Boolean) : [];

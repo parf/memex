@@ -13,7 +13,8 @@ import { CHAT_ACTIONS, type ChatAction, type ChatItemRef, type ChatTurn } from '
 import { searchWithReason, similar } from '../search/search.js';
 
 export type ChatRefusal = 'external_models_off' | 'not_trusted' | 'held' | 'budget_used_up';
-export type ChatAnswer = { turn: ChatTurn; user_turn: ChatTurn } | { refused: ChatRefusal };
+/** A refusal's code, and for the daily limit its words in numbers (what to show). */
+export type ChatAnswer = { turn: ChatTurn; user_turn: ChatTurn } | { refused: ChatRefusal; message?: string };
 
 export class ChatInputError extends Error { constructor(public code: 'bad-request' | 'failed', msg: string) { super(msg); } }
 
@@ -55,7 +56,7 @@ export class ItemChat {
     const usd = estimateUsd(prompt.length);
     if (!this.d.call) throw new ChatInputError('failed', 'the model is not reachable from this surface');
     const rid = await this.d.budget.reserveCommand('chat-item', usd);
-    if (rid === false) return { refused: 'budget_used_up' };
+    if (rid === false) return { refused: 'budget_used_up', message: await this.d.budget.refusal(usd, 'this answer') };
     let reply;
     try {
       reply = await this.d.call({ purpose: 'chat-item', model: this.d.model, instruction: CHAT_ITEM, text: prompt, timeoutMs: 90_000 });
