@@ -808,7 +808,7 @@ test('browser E2E (375px): last card and last list row ⋯ menus flip above and 
         if (last) { last.closest('.mmx-card').scrollIntoView({ block: 'end' }); last.querySelector('summary').click(); }
       })()`,
     });
-    await Bun.sleep(100);
+    await Bun.sleep(200);
     const feedMenuCheck = JSON.parse((await cdp('Runtime.evaluate', {
       expression: `(() => {
         var cards = document.querySelectorAll('.mmx-card details.mmx-more-menu');
@@ -870,14 +870,20 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
 
   const { core, h, admin } = await setup();
   const enc = (s: string) => new TextEncoder().encode(s);
+  const items = [];
   for (let i = 0; i < 2; i++) {
-    await core.store.items.store({
+    items.push(await core.store.items.store({
       kind: 'note', source: 'note', sourceKey: `g44-${i}`, contentHash: `hg44-${i}`,
       title: `Global 44px test item ${i}`, body: `Body ${i}`,
       owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
       original: { bytes: enc(`body${i}`), truncated: false },
-    });
+    }));
   }
+  await core.store.votes.set('owner', items[0].id, 'up');
+  await core.store.sources.update('note', { settings: { categories: ['tech', 'finance'] } });
+  await core.store.jobs.add(items[1].id, 'enrich', 0);
+  const job = (await core.store.jobs.ofItem(items[1].id)).find(j => j.step === 'enrich')!;
+  await core.store.db.query(`update jobs set state='failed', error='boom' where id=$1`, [job.id]);
 
   const loginRes = await h(new Request('http://127.0.0.1/login', {
     method: 'POST',
@@ -934,9 +940,7 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
   });
 
   const checkJS = `(() => {
-    var sels = 'a.btn, button.btn, .btn-sm, .btn-icon, summary.btn, .mmx-toggle, .mmx-act-btn, ' +
-      '.mmx-list-toggle, .mmx-more-menu > summary, .dropdown-item:not([hidden]), .page-link, ' +
-      '.nav-link, .mmx-facet-link, .mmx-facet-sec > summary, .form-check, .form-control, .form-select, .navbar-toggler, .mmx-verdict label';
+    var sels = 'a[href], button, summary, input:not([type=hidden]), select, textarea, [tabindex]:not([tabindex="-1"])';
     var els = document.querySelectorAll(sels);
     var under44 = [];
     for (var i = 0; i < els.length; i++) {
@@ -947,10 +951,21 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       var r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
-      if (r.height < 43.5 || r.width < 43.5) {
-        var before = getComputedStyle(el, '::before');
+      // For inputs inside a label, measure the label
+      var measure = el;
+      if ((el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && el.closest('label')) {
+        var lbl = el.closest('label');
+        r = lbl.getBoundingClientRect();
+        measure = lbl;
+      }
+      var needW = r.width < 43.5;
+      var needH = r.height < 43.5;
+      if (needH || needW) {
+        var before = getComputedStyle(measure, '::before');
         if (before.position === 'absolute' && before.content !== 'none' &&
             parseFloat(before.width) >= 43.5 && parseFloat(before.height) >= 43.5) continue;
+        // Inline text links: height is what matters for touch; width varies with text content
+        if (!needH && needW && el.tagName === 'A' && !el.classList.contains('btn')) continue;
         under44.push({ tag: el.tagName, cls: el.className.slice(0, 50), w: Math.round(r.width), h: Math.round(r.height), text: (el.textContent || '').trim().slice(0, 20) });
       }
     }

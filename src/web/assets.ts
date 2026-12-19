@@ -471,18 +471,14 @@ const MEMEX_CSS = `.page-body,
   font-size: 0.85rem;
   flex-shrink: 0;
 }
-.mmx-list-up {
-  background: none;
-  border: 0;
-  padding: 0 0.12rem;
-  color: var(--tblr-secondary);
-  cursor: pointer;
-  font-size: 0.72rem;
-  line-height: 1;
+.mmx-list-up-btn {
+  flex: none;
 }
-.mmx-list-up:hover,
-.mmx-list-up.active {
-  color: var(--tblr-orange, #f76707);
+.mmx-list-up-static {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 0 0.12rem;
 }
 .mmx-list-title {
   color: var(--mmx-title-read);
@@ -789,6 +785,48 @@ header.navbar .mmx-tip[data-tip]::after,
     min-inline-size: auto;
     display: inline-flex;
     align-items: center;
+  }
+  summary:not(.btn) {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  a[href]:not(.btn):not(.navbar-brand):not(.nav-link):not(.page-link):not(.mmx-facet-link):not(.mmx-list-title) {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .mmx-title a,
+  .mmx-list-title-wrap a {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .mmx-kind-icon[tabindex] {
+    position: relative;
+  }
+  .mmx-kind-icon[tabindex]::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
+  .mmx-list-line1 a,
+  .mmx-list-line2 a,
+  .mmx-list-line2 span {
+    min-height: 44px;
+    min-width: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .mmx-list-title {
+    min-width: auto;
+  }
+  .mmx-cat-chip-rm {
+    margin: -0.5rem -0.25rem -0.5rem 0;
   }
 }
 /* M30: a category chip's Harvey ball; its share is a class, never an inline style (CSP) */
@@ -1329,16 +1367,21 @@ details[data-mmx-item-menu][open] > .mmx-more-dropdown {
 .mmx-cat-chip-rm {
   background: none;
   border: 0;
-  padding: 0 0.1rem;
-  color: inherit;
-  opacity: 0.65;
+  padding: 0 0.25rem;
+  color: var(--tblr-secondary);
   cursor: pointer;
   line-height: 1;
-  font-size: 0.95rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .mmx-cat-chip-rm:hover,
 .mmx-cat-chip-rm:focus-visible {
-  opacity: 1;
+  color: var(--tblr-danger);
 }
 .mmx-webmcp-bar {
   padding-top: 0.75rem;
