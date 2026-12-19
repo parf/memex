@@ -985,23 +985,26 @@ header.navbar .mmx-tip[data-tip]::after,
 }
 .mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
   top: auto;
-  bottom: calc(100% + 0.25rem);
+  bottom: calc(100% + 0.35rem);
 }
 @media (max-width: 575.98px) {
+  details[data-mmx-purge-confirm] {
+    position: static;
+  }
+  .list-group-item:has(details[data-mmx-purge-confirm]) {
+    position: relative;
+  }
   .mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
-    position: fixed;
+    position: absolute;
     left: 0.75rem;
     right: 0.75rem;
     top: auto;
-    bottom: 1rem;
+    bottom: calc(100% + 0.35rem);
     min-width: 0;
     width: auto;
     max-width: none;
     margin-top: 0;
   }
-}
-.mmx-edge-red {
-  border-inline-start: 4px solid var(--tblr-danger);
 }
 /* R7: login hero SVG theme-aware fills */
 .mmx-hero-bg { fill: #f1f5f9; stroke: #cbd5e1; }

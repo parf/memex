@@ -106,7 +106,7 @@ test('R9 plain-language error pages: 404 item, 403 denied, and 500 server error 
   expect(html404).toContain('href="/?view=list"');
   expect(html404).toContain('>Back</a>');
 
-  // 403 denied with cross-origin Referer falls back to /
+  // 403 denied with cross-origin Referer falls back to / and drops internal op text
   const r403 = await req('/sources', {
     headers: { ...clientCookie, referer: 'https://evil.example/phish' },
   });
@@ -114,17 +114,18 @@ test('R9 plain-language error pages: 404 item, 403 denied, and 500 server error 
   const html403 = await r403.text();
   expect(html403).toContain('data-mmx-error-page');
   expect(html403).toContain('<h1 class="page-title">Access denied</h1>');
-  expect(html403).toContain('You don&#39;t have access to this.');
+  expect(html403).toContain('Your role can&#39;t open Sources.');
+  expect(html403).not.toContain('is not allowed');
   expect(html403).toContain('href="/"');
   expect(html403).not.toContain('evil.example');
 
-  // 500 server error shows plain-language copy + Retry + Back
+  // 500 server error shows plain-language copy + Retry + Back (without repeating heading)
   const r500 = await req('/tags', { headers: adminCookie });
   expect(r500.status).toBe(500);
   const html500 = await r500.text();
   expect(html500).toContain('data-mmx-error-page');
   expect(html500).toContain('<h1 class="page-title">Something went wrong</h1>');
-  expect(html500).toContain('Something went wrong on our side.');
+  expect(html500).toContain('Try again in a moment.');
   expect(html500).toContain('href="/tags"');
   expect(html500).toContain('>Retry</a>');
   expect(html500).toContain('>Back</a>');
@@ -184,7 +185,7 @@ test('R15 double-submit guard in memex.js + Purge confirm popover on /confirm + 
 
 test('R15 /add error recovery preserves typed text, title, note, category, and depth with inline alert-triangle', async () => {
   const { core, req, admin, login } = await setup(base => (th, surface, op, args) => {
-    if (op === 'add') return Promise.resolve({ ok: false, error: 'bad-request', message: 'Simulated add failure' });
+    if (op === 'add') return Promise.resolve({ ok: false, error: 'failed', message: 'upstream timeout' });
     return base(th, surface, op, args);
   });
   const adminCookie = await login(admin);
@@ -204,11 +205,12 @@ test('R15 /add error recovery preserves typed text, title, note, category, and d
       action: 'research',
     }),
   });
-  expect(res.status).toBe(400);
+  expect(res.status).toBe(500);
   const html = await res.text();
   expect(html).toContain('alert-danger');
   expect(html).toContain('icon-tabler-alert-triangle');
-  expect(html).toContain('Simulated add failure');
+  expect(html).toContain('Couldn&#39;t connect. Your draft is here. Try again.');
+  expect(html).not.toContain('upstream');
   expect(html).toContain('Important draft text that must not be lost');
   expect(html).toContain('value="My Draft Title"');
   expect(html).toContain('Context note preserved');
@@ -256,9 +258,10 @@ test('R15 /sources/:name error recovery preserves edited fields & raw JSON; R16 
   });
   expect(badJsonRes.status).toBe(400);
   const badJsonHtml = await badJsonRes.text();
-  expect(badJsonHtml).toContain('alert-danger');
+  expect(badJsonHtml).toContain('data-mmx-field-error="settings"');
   expect(badJsonHtml).toContain('icon-tabler-alert-triangle');
-  expect(badJsonHtml).toContain('Settings must be JSON.');
+  expect(badJsonHtml).toContain('Enter valid JSON.');
+  expect(badJsonHtml).toContain('id="edit-settings" name="settings" class="form-control font-monospace is-invalid" rows="5" autofocus aria-invalid="true"');
   expect(badJsonHtml).toContain('value="Edited Draft Title"');
   expect(badJsonHtml).toContain('{&quot;root&quot;: broken');
   expect(badJsonHtml).toContain('value="5"');
@@ -276,7 +279,8 @@ test('R15 /sources/:name error recovery preserves edited fields & raw JSON; R16 
   });
   expect(badPriRes.status).toBe(400);
   const badPriHtml = await badPriRes.text();
-  expect(badPriHtml).toContain('Priority must be a number.');
+  expect(badPriHtml).toContain('data-mmx-field-error="priority"');
+  expect(badPriHtml).toContain('Enter a valid number.');
   expect(badPriHtml).toContain('value="Keep This Title"');
   expect(badPriHtml).toContain('value="not-a-num"');
 
@@ -397,6 +401,7 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
         if (!det) return JSON.stringify({ ok: false });
         det.setAttribute('open', '');
         const popRect = det.querySelector('.mmx-purge-pop').getBoundingClientRect();
+        const rowRect = det.closest('.list-group-item').getBoundingClientRect();
         det.querySelector('[data-mmx-pop-close]').click();
         const afterCancel = det.hasAttribute('open');
         det.setAttribute('open', '');
@@ -407,6 +412,7 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
           badgeH,
           popLeft: Math.round(popRect.left),
           popRight: Math.round(popRect.right),
+          aboveRow: popRect.bottom <= rowRect.top + 1,
           afterCancel,
           afterEsc,
         });
@@ -417,6 +423,7 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
     expect(confirmCheck.badgeH).toBeGreaterThanOrEqual(44);
     expect(confirmCheck.popLeft).toBeGreaterThanOrEqual(0);
     expect(confirmCheck.popRight).toBeLessThanOrEqual(375);
+    expect(confirmCheck.aboveRow).toBe(true);
     expect(confirmCheck.afterCancel).toBe(false);
     expect(confirmCheck.afterEsc).toBe(false);
     expect(postCount).toBe(0);

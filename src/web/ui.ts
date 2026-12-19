@@ -301,7 +301,7 @@ export class WebUi {
       });
     const errBack = safeLocalBack(refererBack(req, url, path), '/');
     const errRetry = req.method === 'GET' ? `${path}${url.search}` : null;
-    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true), errBack, errRetry);
+    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true), errBack, errRetry, path);
 
     // M49: session-authenticated JSON API for WebMCP tools and pending-confirm bar
     if (req.method === 'GET' && path === '/webmcp/pending') {
@@ -375,7 +375,8 @@ export class WebUi {
           const cr = await call('categories');
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
           const st = r.error === 'bad-request' ? 400 : r.error === 'not-found' ? 404 : 500;
-          return P('Add', `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(r.message)}</span></div>` + addView(form, { text, title, note, category, depth }, cats), st, '/add');
+          const msg = r.error === 'bad-request' && r.message ? r.message : "Couldn't connect. Your draft is here. Try again.";
+          return P('Add', `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(msg)}</span></div>` + addView(form, { text, title, note, category, depth }, cats), st, '/add');
         }
         const d = r.data as any;
         if (!d?.id) return redirect('/');
@@ -690,13 +691,14 @@ export class WebUi {
           priority: v('priority'),
           settingsRaw: v('settings'),
         };
-        const renderSourceErr = async (message: string, status: number) => {
+        const renderSourceErr = async (opts: { error?: string; settingsError?: string; priorityError?: string }, status: number) => {
           const [srcsRes, gr, cr] = await Promise.all([call('sources'), call('groups', { source: name }), call('categories')]);
           const src = srcsRes.ok ? ((srcsRes.data as any).sources ?? []).find((x: any) => x.name === name) : null;
-          if (!src) return P(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">${esc(message)}</div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, status, '/sources');
+          const fallbackMsg = opts.error || opts.settingsError || opts.priorityError || 'Could not save source.';
+          if (!src) return P(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">${esc(fallbackMsg)}</div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, status, '/sources');
           const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
           const knownCats: Record<string, string> = cr.ok && (cr.data as any)?.categories ? (cr.data as any).categories : {};
-          return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups, { knownCats, error: message, draft }), status, '/sources', true);
+          return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups, { knownCats, ...opts, draft }), status, '/sources', true);
         };
         if (v('title') !== undefined) args.title = v('title');
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
@@ -704,17 +706,17 @@ export class WebUi {
         if (v('visibility')) args.visibility = v('visibility');
         if (v('priority')?.trim()) {
           const pr = Number(v('priority')!.trim());
-          if (!Number.isFinite(pr)) return renderSourceErr('Priority must be a number.', 400);
+          if (!Number.isFinite(pr)) return renderSourceErr({ priorityError: 'Enter a valid number.' }, 400);
           args.priority = pr;
         }
         if (v('settings')?.trim()) {
           try { args.settings = JSON.parse(v('settings')!); }
-          catch { return renderSourceErr('Settings must be JSON.', 400); }
+          catch { return renderSourceErr({ settingsError: 'Enter valid JSON.' }, 400); }
         }
         const r = await call('source', args);
         if (!r.ok) {
           if (r.error === 'denied' || r.error === 'not-found') return err(r);
-          return renderSourceErr(r.message, r.error === 'bad-request' ? 400 : 500);
+          return renderSourceErr({ error: r.message }, r.error === 'bad-request' ? 400 : 500);
         }
         const d = r.data as any;
         if (Number(d?.skipped_items ?? 0) > 0) {
@@ -1887,13 +1889,13 @@ export class WebUi {
     P: (title: string, body: string, status?: number) => Response | Promise<Response> = page,
     backHref = '/',
     retryHref: string | null = null,
+    reqPath = '',
   ): Response | Promise<Response> {
     if (r.ok) return P('OK', '');
     if (r.message === 'no valid token') return redirect('/login');
     const status = r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500;
     let title = 'Something went wrong';
-    let headline = 'Something went wrong on our side.';
-    let detail = '';
+    let headline = 'Try again in a moment.';
     if (status === 404) {
       const itemM = r.message.match(/^no item (\d+)$/i);
       const srcM = r.message.match(/^no source (.+)$/i);
@@ -1906,12 +1908,24 @@ export class WebUi {
       } else {
         title = 'Not found';
         headline = "We couldn't find that.";
-        if (r.message) detail = r.message;
       }
     } else if (status === 403) {
       title = 'Access denied';
-      headline = "You don't have access to this.";
-      if (r.message) detail = r.message;
+      if (/\bis not allowed\b/i.test(r.message)) {
+        const screenName =
+          reqPath.startsWith('/sources') ? 'Sources'
+          : reqPath.startsWith('/users/audit') ? 'Audit log'
+          : reqPath.startsWith('/users') ? 'Users'
+          : reqPath.startsWith('/groups') ? 'Groups'
+          : reqPath.startsWith('/config/categories') ? 'Categories'
+          : reqPath.startsWith('/confirm') ? 'To confirm'
+          : reqPath.startsWith('/status') ? 'Status'
+          : reqPath.startsWith('/ideas') ? 'Ideas'
+          : 'this page';
+        headline = `Your role can't open ${screenName}.`;
+      } else {
+        headline = r.message || "Your role can't open this page.";
+      }
     } else if (status === 400) {
       title = 'Could not complete that';
       headline = r.message || 'Check your input and try again.';
@@ -1925,7 +1939,6 @@ export class WebUi {
         <span class="text-danger mt-1" aria-hidden="true">${icon('alert-triangle')}</span>
         <div>
           <div class="fw-medium">${esc(headline)}</div>
-          ${detail ? `<div class="text-secondary small mt-1">${esc(detail)}</div>` : ''}
           <div class="btn-list mt-2">${retryBtn}<a href="${esc(safeBack)}" class="btn btn-outline-secondary btn-sm">Back</a></div>
         </div>
       </div>
@@ -3403,6 +3416,8 @@ interface SourceCatEditCtx {
   cleared?: boolean;
   extSkippedCount?: number | null;
   error?: string;
+  settingsError?: string;
+  priorityError?: string;
   draft?: {
     title?: string;
     external_models?: boolean;
@@ -3550,9 +3565,9 @@ function sourceEditView(
       ${yesNo('edit-ext', 'external_models', 'External models allowed?', formExt)}
       ${yesNo('edit-res', 'accepts_research', 'Research requests accepted?', formRes)}
       <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${formVis !== 'public' ? ' selected' : ''}>private</option><option value="public"${formVis === 'public' ? ' selected' : ''}>public</option></select></div>
-      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control" value="${esc(formPri)}"></div>
+      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control${catCtx.priorityError ? ' is-invalid' : ''}" value="${esc(formPri)}"${catCtx.priorityError ? ' autofocus aria-invalid="true"' : ''}>${catCtx.priorityError ? `<div class="invalid-feedback d-flex align-items-center gap-1" role="alert" data-mmx-field-error="priority">${icon('alert-triangle')}<span>${esc(catCtx.priorityError)}</span></div>` : ''}</div>
     </div>
-    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(formSettings)}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
+    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace${catCtx.settingsError ? ' is-invalid' : ''}" rows="5"${catCtx.settingsError ? ' autofocus aria-invalid="true"' : ''}>${esc(formSettings)}</textarea>${catCtx.settingsError ? `<div class="invalid-feedback d-flex align-items-center gap-1" role="alert" data-mmx-field-error="settings">${icon('alert-triangle')}<span>${esc(catCtx.settingsError)}</span></div>` : ''}<div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
     <div class="btn-list"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
   </form></div></div>`;
   const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)

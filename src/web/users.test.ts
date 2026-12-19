@@ -178,7 +178,8 @@ test('a client session is refused on every admin page and action by the API, wit
   for (const p of ['/users', '/users/audit', '/users/audit?before=10']) {
     const r = await c.get(p);
     expect(r.status).toBe(403);
-    expect(r.html).toMatch(/(principals|audit) is not allowed/);
+    expect(r.html).toContain('data-mmx-error-page');
+    expect(r.html).toContain('Access denied');
   }
   const st = await c.get('/status');
   expect(st.status).toBe(200);
@@ -193,7 +194,8 @@ test('a client session is refused on every admin page and action by the API, wit
   ] as const) {
     const r = await c.post(path, fields);
     expect(r.status).toBe(403);
-    expect(r.html).toContain(`${op} is not allowed`);              // the API's refusal, not an expired form
+    expect(r.html).toContain('data-mmx-error-page');              // the API's refusal, not an expired form
+    expect(r.html).toContain('Access denied');
   }
   expect(await grants()).toBe(before.principals);
   expect((await core.budget.state()).daily_limit_usd).toBe(before.limit);
