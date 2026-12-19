@@ -2205,15 +2205,17 @@ test('M33 web: panel Top tags & New tags (10 + Show more via cookie/link fallbac
   const clientSid = clientLogin.headers.get('set-cookie')!.split(';')[0];
   const raw = new TextEncoder().encode('x');
 
-  // Seed 12 tags on recent public items + 1 private-only tag
+  // Seed 12 tags on recent public items + 1 private-only tag; each tag on >= 2 items (M52: count-1 hidden)
   for (let i = 1; i <= 12; i++) {
     const tag = `tag-${String(i).padStart(2, '0')}`;
-    await core.store.items.store({
-      kind: 'note', source: 'note', sourceKey: `m33-${i}`, contentHash: `h-m33-${i}`,
-      title: `Tagged ${i}`, body: `Body ${i}`, owner: 'owner', visibility: 'public', trust: 'trusted',
-      extra: { enrich: { categorize: { category: 'science', list: [{ category: 'science', weight: 0.9 }] }, summarize: { title: `Tagged ${i}`, summary: `Sum ${i}`, tags: [tag, 'common'] } } },
-      original: { bytes: raw, truncated: false },
-    });
+    for (const batch of ['a', 'b']) {
+      await core.store.items.store({
+        kind: 'note', source: 'note', sourceKey: `m33-${i}${batch}`, contentHash: `h-m33-${i}${batch}`,
+        title: `Tagged ${i}${batch}`, body: `Body ${i}`, owner: 'owner', visibility: 'public', trust: 'trusted',
+        extra: { enrich: { categorize: { category: 'science', list: [{ category: 'science', weight: 0.9 }] }, summarize: { title: `Tagged ${i}${batch}`, summary: `Sum ${i}`, tags: [tag, 'common'] } } },
+        original: { bytes: raw, truncated: false },
+      });
+    }
   }
   await core.store.items.store({
     kind: 'note', source: 'note', sourceKey: 'm33-priv', contentHash: 'h-m33-priv',

@@ -472,7 +472,9 @@ export class Items {
        where ${gWhere} group by t`, gp)).rows;
     const top = tagRows.filter(t => t.recent > 0).sort((a, b) => b.recent - a.recent || a.name.localeCompare(b.name));
     const top10 = new Set(top.slice(0, 10).map(t => t.name));
-    const topTags = top.slice(0, 50).map(t => ({ name: t.name, count: Number(t.recent) }));
+    // M52: Top tags shows only tags on >= 2 items, but always keeps an active (selected) tag so it can be untoggled
+    const activeTags = new Set((o.tags ?? []).map(t => typeof t === 'string' ? t : ''));
+    const topTags = top.filter(t => t.recent >= 2 || activeTags.has(t.name)).slice(0, 50).map(t => ({ name: t.name, count: Number(t.recent) }));
     const newTags = tagRows.filter(t => t.fresh && !top10.has(t.name))
       .sort((a, b) => Number(b.count) - Number(a.count) || a.name.localeCompare(b.name))
       .slice(0, 50).map(t => ({ name: t.name, count: Number(t.count), first_seen: new Date(t.first_seen).toISOString() }));
@@ -1416,6 +1418,87 @@ export class Items {
 
   /** Purge also reaches into the tables later subsystems add; they name the item column item_id. */
   async tablesWithItemId(): Promise<string[]> { return purgeTables(this.db); }
+
+  /** M52: distinct tag names with counts, for the tag-cleanup dry run. */
+  async tagCounts(source?: string): Promise<{ tag: string; count: number }[]> {
+    const srcFilter = source ? ` and i.source = $1` : '';
+    const params = source ? [source] : [];
+    const r = await this.db.query<{ tag: string; count: number }>(
+      `select t as tag, count(*)::int as count
+       from items i, jsonb_array_elements_text(
+         case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array'
+              then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) t
+       where i.archived_at is null
+         and coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'
+         ${srcFilter}
+       group by t order by count desc`, params);
+    return r.rows;
+  }
+
+  /** M52: keyset-paged batch of items with AI tags, for tag-cleanup apply. */
+  async tagCleanupBatch(source: string | undefined, afterId: number, limit: number): Promise<{ id: number; kind: string; source: string; category?: string; tags: string[] }[]> {
+    const srcFilter = source ? ` and i.source = $3` : '';
+    const params: unknown[] = [afterId, limit, ...(source ? [source] : [])];
+    const r = await this.db.query<{ id: number; kind: string; source: string; category: string | null; tags: unknown }>(
+      `select i.id, i.kind, i.source, i.extra #>> '{enrich,categorize,category}' as category, i.extra #> '{enrich,summarize,tags}' as tags
+       from items i
+       where i.id > $1
+         and jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array'
+         and jsonb_array_length(i.extra #> '{enrich,summarize,tags}') > 0
+         and coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'
+         ${srcFilter}
+       order by i.id limit $2`, params);
+    return r.rows.map(r => ({ id: r.id, kind: r.kind, source: r.source, category: r.category ?? undefined, tags: Array.isArray(r.tags) ? r.tags as string[] : [] }));
+  }
+
+  /** M52 Art. 7: person-tagged items whose tags include paths — shown in dry run as "not changed". */
+  async personPathTags(source: string | undefined): Promise<{ tag: string; count: number }[]> {
+    const srcFilter = source ? ` and i.source = $1` : '';
+    const params: unknown[] = source ? [source] : [];
+    const r = await this.db.query<{ tag: string; count: number }>(
+      `select t.tag, count(*)::int as count from items i,
+       jsonb_array_elements_text(i.extra #> '{enrich,summarize,tags}') as t(tag)
+       where coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') <> 'false'
+         and t.tag ~ '/'
+         ${srcFilter}
+       group by t.tag order by count desc`, params);
+    return r.rows;
+  }
+
+  /** M52: write cleaned tags to an item's summarize record, keeping the old tags for undo (Art. 4). */
+  async setTagsOnly(id: number, tags: string[], passId: string): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(
+        jsonb_set(extra, '{enrich,summarize,tags}', $2::jsonb),
+        '{enrich,summarize,tags_before}',
+          case when (extra #> '{enrich,summarize,tags_before}') is not null
+               then extra #> '{enrich,summarize,tags_before}'
+               else jsonb_build_object('tags', extra #> '{enrich,summarize,tags}', 'pass', $3::text, 'at', $4::text)
+          end
+      ), updated_at = now() where id = $1`,
+      [id, JSON.stringify(tags), passId, new Date().toISOString()]);
+  }
+
+  /** M52: undo a tag-cleanup pass by restoring tags_before. Returns count of items restored. */
+  async undoTagCleanup(source: string | undefined, afterId: number, limit: number): Promise<{ id: number; oldTags: string[] }[]> {
+    const srcFilter = source ? ` and i.source = $3` : '';
+    const params: unknown[] = [afterId, limit, ...(source ? [source] : [])];
+    const r = await this.db.query<{ id: number; old_tags: unknown }>(
+      `select i.id, i.extra #> '{enrich,summarize,tags_before,tags}' as old_tags
+       from items i
+       where i.id > $1
+         and jsonb_typeof(i.extra #> '{enrich,summarize,tags_before,tags}') = 'array'
+         ${srcFilter}
+       order by i.id limit $2`, params);
+    return r.rows.map(r => ({ id: r.id, oldTags: Array.isArray(r.old_tags) ? r.old_tags as string[] : [] }));
+  }
+
+  /** M52: restore original tags and remove the tags_before record. */
+  async restoreTags(id: number, tags: string[]): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(extra #- '{enrich,summarize,tags_before}', '{enrich,summarize,tags}', $2::jsonb), updated_at = now() where id = $1`,
+      [id, JSON.stringify(tags)]);
+  }
 }
 
 /** M43: what the one-time pass flags, first match wins (a request routed to ignore is a request). */

@@ -80,6 +80,7 @@ export const OPS: Record<string, Role[]> = {
   noindexpass: ['admin'],         // M43: the one-time pass; without yes the counts only
   refcleanup: ['admin'],          // M42: one-time backfill of research_references; --yes to apply
   enrichmissing: ['admin'],       // re-queue enrich for eligible items missing summary or body vectors
+  tagcleanup: ['admin'],          // M52: strip junk tags and re-digest; --yes to apply
 };
 
 /**
@@ -105,7 +106,7 @@ export function grantRefusal(p: Principal, op: string, args: Record<string, unkn
 }
 
 /** Operations that write an audit line (Ops.md). */
-export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'undo', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'describecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'extractpass', 'digestbackfill', 'idea', 'rewrite', 'noindex', 'index', 'noindexpass', 'refcleanup', 'reindex', 'enrichmissing']);
+export const AUDITED = new Set(['source', 'confirm', 'purge', 'token', 'scope', 'limit', 'route', 'category', 'archive', 'unarchive', 'undo', 'backup', 'research', 'setcategories', 'group', 'share', 'resummarize', 'recategorize', 'recatstop', 'renamecategory', 'describecategory', 'categorysuggest', 'categoryproposals', 'repairpages', 'extractpass', 'digestbackfill', 'idea', 'rewrite', 'noindex', 'index', 'noindexpass', 'refcleanup', 'reindex', 'enrichmissing', 'tagcleanup']);
 // 'agent' writes its own lines (grant, revoke, migrate go, with before and after); a listing writes none
 
 export function may(p: Principal, op: string): boolean {

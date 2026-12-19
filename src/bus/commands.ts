@@ -32,6 +32,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   admin reindex [yes] (the keyword index built again for every item; without yes the counts only),
   admin ref-cleanup [yes] (once: backfill research_references from stored reports and delete old reference pages),
   admin enrich-missing [yes] (queue enrich for eligible items missing summary or body vectors),
+  admin tag-cleanup [--source s] [--undo] [--yes] (strip junk tags and re-digest; --undo restores; without --yes the counts only),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -224,7 +225,17 @@ export function parseCommand(body: string): Command {
     }
     case 'admin': {
       // one-time passes, a dry run (the counts) unless yes: M43 noindex-pass, M46 extract-pass, M42 ref-cleanup, M44 digest-backfill
-      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes] | admin ref-cleanup [--yes] | admin digest-backfill [--yes] | admin reindex [--yes] | admin enrich-missing [--source s] [--yes]';
+      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes] | admin ref-cleanup [--yes] | admin digest-backfill [--yes] | admin reindex [--yes] | admin enrich-missing [--source s] [--yes] | admin tag-cleanup [--source s] [--undo] [--yes]';
+      if (parts[0] === 'tag-cleanup') {
+        const aa: Record<string, unknown> = {};
+        for (let i = 1; i < parts.length; i++) {
+          if (parts[i] === '--source' && parts[i + 1]) { aa.source = parts[++i]; continue; }
+          if (parts[i] === '--yes' || parts[i] === 'yes') { aa.yes = true; continue; }
+          if (parts[i] === '--undo') { aa.undo = true; continue; }
+          throw new Error(usage);
+        }
+        return { op: 'tagcleanup', args: aa };
+      }
       if (parts[0] === 'enrich-missing') {
         if (parts.length > 2 || (parts[1] && parts[1] !== 'yes' && parts[1] !== '--yes')) throw new Error(usage);
         return { op: 'enrichmissing', args: parts[1] ? { yes: true } : {} };
