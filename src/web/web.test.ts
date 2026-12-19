@@ -3002,16 +3002,18 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
   expect(catHtml).toContain('Re-categorize run #');
 
-  // /confirm shows muted line when 0 summarized ready (M51 B3), and amber Category suggestions card once an item is summarized
+  // /confirm shows muted line when 0 summarized ready (M51 B3/B5), and amber Category suggestions card once an item is summarized
   const confEmpty = await (await req('/confirm', { headers: adminCookie })).text();
-  expect(confEmpty).toContain('item has no category (none summarized yet).');
+  expect(confEmpty).toContain('uncategorized (none summarized yet).');
   expect(confEmpty).not.toContain('Category suggestions');
   await core.store.items.mergeExtra(revItem.id, { enrich: { summarize: { title: 'Note', summary: 'Summary text.', tags: [] } } });
   const confAdmin = await (await req('/confirm', { headers: adminCookie })).text();
   expect(confAdmin).toContain('Category suggestions');
   expect(confAdmin).toContain('mmx-edge-amber');
   expect(confAdmin).toContain('action="/config/categories/suggest"');
-  expect(confAdmin).toContain('Suggest categories (up to ');
+  expect(confAdmin).toContain('1 summary ready');
+  expect(confAdmin).toContain('>Suggest</button>');
+  expect(confAdmin).toContain('up to ');
   const confClient = await (await req('/confirm', { headers: clientCookie })).text();
   expect(confClient).not.toContain('Category suggestions');
 
@@ -3606,6 +3608,64 @@ test('M51 B2+B3: rule 9 left edges (feed, To confirm, Status) and noise removal'
   // B3 Source edit: no duplicate source name card header when title unset
   const srcEditHtml = await (await req('/sources/note', { headers: cookie })).text();
   expect(srcEditHtml).not.toContain('<h3 class="card-title mb-0">note</h3>');
+
+  await core.close();
+});
+
+test('M51 B5: To confirm plain wording, hidden empty cards, catch-up, held consequences, Status parked job & limit help', async () => {
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: admin }) });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+
+  // Empty /confirm hides empty cards; empty /status hides Parked jobs card
+  const emptyConfirm = await (await req('/confirm', { headers: cookie })).text();
+  expect(emptyConfirm).toContain('Nothing waiting for your confirmation.');
+  expect(emptyConfirm).not.toContain('None.');
+  const emptyStatus = await (await req('/status', { headers: cookie })).text();
+  expect(emptyStatus).not.toContain('Parked jobs');
+  expect(emptyStatus).toContain('At the limit, paid AI and data requests pause for the day. Set 0 to stop them now.');
+
+  // Seed items + deep research estimate + zero-work catch-up + suggestions + parked job + held item
+  const enc = (t: string) => new TextEncoder().encode(t);
+  const it1 = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b5-it-1', contentHash: 'h-b5-1',
+    title: 'Deep topic item', body: 'Body text', owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: enc('body'), truncated: false },
+  });
+  await core.store.items.setResearch(it1.id, { state: 'suggested', reason: 'the caller may not start research' });
+  const it2 = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b5-it-2', contentHash: 'h-b5-2',
+    title: 'Client ask item', body: 'Body text 2', owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: enc('body2'), truncated: false },
+  });
+  await core.store.items.setResearch(it2.id, { state: 'suggested', reason: 'asked by client' });
+  const held = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b5-held-1', contentHash: 'h-b5-held',
+    title: 'Secret doc', body: 'secret', owner: 'owner', visibility: 'private', trust: 'trusted',
+    held: true,
+    original: { bytes: enc('secret'), truncated: false },
+  });
+  const deepEst = await core.store.sources.openEstimate('research', `deep research of item ${it1.id}`);
+  await core.store.sources.addToEstimate(deepEst, 1, 1, 2.0);
+  await core.store.sources.openEstimate('mail', 'catch-up 42 messages');
+  await core.store.db.query(`insert into jobs(item_id, step, state, error, attempts) values($1, 'enrich', 'failed', 'executor timeout', 3)`, [it1.id]);
+
+  const confHtml = await (await req('/confirm', { headers: cookie })).text();
+  expect(confHtml).toContain(`<strong>Deep research</strong> · <a href="/item/${it1.id}">Item ${it1.id}</a> · Up to 2.00 USD`);
+  expect(confHtml).toContain('>Approve</button>');
+  expect(confHtml).toContain('>Decline</button>');
+  expect(confHtml).toContain('Check 42 messages — no paid work needed.');
+  expect(confHtml).toContain('The requester needs your approval.');
+  expect(confHtml).toContain('Requested by a client');
+  expect(confHtml).toContain(`Enrichment of <a href="/item/${it1.id}">item ${it1.id}</a> timed out after 3 attempts.`);
+  expect(confHtml).toContain('Release lets this item enter search and AI enrichment. Purge deletes it permanently.');
+  expect(confHtml).toContain('<summary class="btn btn-outline-danger btn-sm">Purge</summary>');
+  expect(confHtml).not.toContain('btn btn-danger btn-sm">Purge</summary>');
+  expect(held.id).toBeGreaterThan(0);
+
+  const stHtml = await (await req('/status', { headers: cookie })).text();
+  expect(stHtml).toContain(`Enrichment of <a href="/item/${it1.id}">item ${it1.id}</a> timed out after 3 attempts.`);
+  expect(stHtml).toContain('>Review job</a>');
 
   await core.close();
 });

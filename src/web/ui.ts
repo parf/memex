@@ -32,7 +32,7 @@ import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
-import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
+import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, formatParkedJob, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -3382,8 +3382,14 @@ function itemView(
       })
     : '';
   const rwHintHtml = rewriteHint(it.id, String(it.body ?? ''), rwEst, Boolean(rwMeta), Boolean(rewriteCtx?.formOpen));
-  const pageTitleNorm = displayItemTitle(it).trim().toLowerCase();
-  const sumTitle = sum?.title && String(sum.title).trim().toLowerCase() !== pageTitleNorm ? String(sum.title) : '';
+  const normTitle = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const pageTitleNorm = normTitle(displayItemTitle(it));
+  const rawSumTitle = sum?.title ? String(sum.title) : '';
+  const sumTitleNorm = normTitle(rawSumTitle);
+  const sameTitle = !sumTitleNorm || sumTitleNorm === pageTitleNorm
+    || (pageTitleNorm.endsWith('…') && sumTitleNorm.startsWith(pageTitleNorm.slice(0, -1).trim()))
+    || (sumTitleNorm.endsWith('…') && pageTitleNorm.startsWith(sumTitleNorm.slice(0, -1).trim()));
+  const sumTitle = sameTitle ? '' : rawSumTitle;
   const sumTags = sum && Array.isArray(sum.tags) ? sum.tags : [];
   const sumCardHtml = sum && (sumTitle || sumText || sumTags.length)
     ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body">${sumTitle ? `<h3 class="card-title mb-2">${esc(sumTitle)}</h3>` : ''}${sumText ? `<p class="${sumTags.length ? 'mb-2' : 'mb-0'}">${esc(sumText)}</p>` : ''}${sumTags.length ? `<div class="d-flex flex-wrap gap-1">${sumTags.map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>`
@@ -3482,20 +3488,60 @@ function chooseRows(runs: readonly ActiveResearchRun[], form: () => string): str
   });
 }
 
+function formatSuggestionReason(reason: unknown): string {
+  const raw = String(reason ?? '').trim();
+  if (!raw) return '';
+  if (/caller (?:may not start research|without the research right)/i.test(raw)) return 'The requester needs your approval.';
+  if (/^asked by client$/i.test(raw)) return 'Requested by a client';
+  return raw.replace(/asked by client/gi, 'Requested by a client');
+}
+
 function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null, choose: readonly ActiveResearchRun[] = []): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
-  const card = (title: string, items: string[], empty: string, edgeCls = '', warnGlyph = false) =>
-    `<div class="card mb-3${items.length && edgeCls ? ` ${edgeCls}` : ''}"><div class="card-header"><h3 class="card-title">${items.length && warnGlyph ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>' : ''}${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
-  const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`);
+  const card = (title: string, items: string[], edgeCls = '', warnGlyph = false) =>
+    items.length
+      ? `<div class="card mb-3${edgeCls ? ` ${edgeCls}` : ''}"><div class="card-header"><h3 class="card-title">${warnGlyph ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>' : ''}${title}</h3></div><div class="list-group list-group-flush">${items.join('')}</div></div>`
+      : '';
+  const s = sug.map(x => {
+    const why = formatSuggestionReason(x.reason);
+    return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${why ? ` <span class="text-secondary small">${esc(why)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`;
+  });
   const titleBySource = new Map<string, string>();
   for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
-  const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
-  const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
+  const est = (st.estimates ?? []).map((e: any) => {
+    const costNum = Number(e.cost_usd ?? 0);
+    const costStr = costNum > 0 && costNum < 0.01 ? costNum.toFixed(4) : costNum.toFixed(2);
+    const nItems = Number(e.items ?? 0);
+    const reason = String(e.reason ?? '');
+    const deepMatch = reason.match(/^deep research of item (\d+)$/i);
+    if (deepMatch) {
+      const itemId = deepMatch[1];
+      return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>Deep research</strong> · <a href="/item/${esc(itemId)}">Item ${esc(itemId)}</a> · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Approve', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+    }
+    const resMatch = reason.match(/^research of item (\d+)$/i);
+    if (resMatch) {
+      const itemId = resMatch[1];
+      return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>Research</strong> · <a href="/item/${esc(itemId)}">Item ${esc(itemId)}</a> · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Approve', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+    }
+    const catchUpMatch = reason.match(/^catch-up(?:\s+(\d+)\s+messages?)?$/i);
+    if (catchUpMatch) {
+      const srcLabel = titleBySource.get(e.source) ?? displaySourceTitle(e.source);
+      const msgLabel = catchUpMatch[1] ? `Check ${catchUpMatch[1]} ${Number(catchUpMatch[1]) === 1 ? 'message' : 'messages'}` : 'Check missed messages';
+      if (nItems === 0 && costNum === 0) {
+        return `<div class="list-group-item d-flex flex-column align-items-start gap-1"><div><strong>${esc(srcLabel)}</strong>: ${esc(msgLabel)} — no paid work needed.</div></div>`;
+      }
+      return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>${esc(srcLabel)}</strong>: ${esc(msgLabel)}${nItems > 0 ? ` · ${esc(nItems)} ${nItems === 1 ? 'item' : 'items'}` : ''} · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Start', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+    }
+    const srcLabel = titleBySource.get(e.source) ?? displaySourceTitle(e.source);
+    const itemsPart = nItems > 0 ? ` · ${esc(nItems)} ${nItems === 1 ? 'item' : 'items'}` : '';
+    return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>${esc(srcLabel)}</strong>: ${esc(reason)}${itemsPart} · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Approve', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+  });
+  const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div>${formatParkedJob(j)}</div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
   const heldRows = held.map(x => {
     const titleStr = String(x.title ?? '');
     const purgePop = `<details class="mmx-more-menu d-inline-block" data-mmx-purge-confirm="${esc(x.id)}">
-      <summary class="btn btn-danger btn-sm">Purge</summary>
+      <summary class="btn btn-outline-danger btn-sm">Purge</summary>
       <div class="mmx-more-dropdown mmx-purge-pop">
         <p class="small mb-2">Delete item ${esc(x.id)} '${esc(titleStr)}' permanently? This cannot be undone.</p>
         <div class="d-flex align-items-center justify-content-between gap-2">
@@ -3504,27 +3550,30 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
         </div>
       </div>
     </details>`;
-    return `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${purgePop}</div></div>`;
+    return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${(x.scan_hits ?? []).length ? ` <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span>` : ''}<div class="text-secondary small mt-1">Release lets this item enter search and AI enrichment. Purge deletes it permanently.</div></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-primary btn-sm')}${purgePop}</div></div>`;
   });
   let catCard = '';
   if (catSuggest && (catSuggest.uncategorized > 0 || catSuggest.state === 'ready')) {
-    const uncatPhrase = `${esc(catSuggest.uncategorized)} ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category`;
+    const uncatPhrase = `${esc(catSuggest.uncategorized)} uncategorized`;
     if (catSuggest.selected === 0 && catSuggest.state !== 'ready') {
       catCard = `<p class="text-secondary small mb-3">${uncatPhrase} (none summarized yet).</p>`;
     } else {
       const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
       const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
-      const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn">${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
-      const readyPart = catSuggest.selected > 0 ? ` <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span>` : '';
-      catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category${readyPart}</div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
+      const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn">${icon('flask')}Suggest</button></form><span class="text-secondary small">${esc(costLabel)}</span>`;
+      const readyPart = catSuggest.selected > 0 ? ` <span class="text-secondary small">· ${esc(catSuggest.selected)} ${catSuggest.selected === 1 ? 'summary' : 'summaries'} ready</span>` : '';
+      catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-column align-items-start gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> uncategorized${readyPart}</div><div class="btn-list align-items-center">${viewBtn}${goBtn}</div></div></div>`;
     }
   }
-  return (choose.length ? card('Which one to research', chooseRows(choose, form), '', 'mmx-edge-amber') : '') +
-    card('Research suggestions', s, 'None.', 'mmx-edge-amber') +
-    catCard +
-    card('Estimates', est, 'None.', 'mmx-edge-amber') +
-    card('Parked jobs', parked, 'None.', 'mmx-edge-red', true) +
-    card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`, 'mmx-edge-red', true);
+  const sections = [
+    choose.length ? card('Which one to research', chooseRows(choose, form), 'mmx-edge-amber') : '',
+    card('Research suggestions', s, 'mmx-edge-amber'),
+    catCard,
+    card('Estimates', est, 'mmx-edge-amber'),
+    card('Parked jobs', parked, 'mmx-edge-red', true),
+    card('Held back by the secret scan', heldRows, 'mmx-edge-red', true),
+  ].filter(Boolean);
+  return sections.length ? sections.join('') : '<div class="card"><div class="card-body text-secondary">Nothing waiting for your confirmation.</div></div>';
 }
 
 function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string; depth?: 'standard' | 'deep' } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
