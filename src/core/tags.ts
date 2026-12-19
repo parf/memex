@@ -115,8 +115,3 @@ export function filterTags(tags: string[], context?: { kind?: string; source?: s
   }
   return out;
 }
-
-/** Tags that should be stripped from person-edited summaries too (paths only). */
-export function filterPersonTags(tags: string[]): string[] {
-  return tags.filter(t => !PATH_RE.test(t));
-}

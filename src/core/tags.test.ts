@@ -1,7 +1,7 @@
 // M52 (D76): no junk tags. Tests for filterTags, the tag-cleanup pass, Top tags count-1 hiding,
 // and the SUMMARIZE instruction bump.
 import { test, expect, afterAll } from 'bun:test';
-import { normTag, normTags, filterTags, filterPersonTags, GENERIC_TAGS, TAG_TRANSLATIONS, TAG_SYNONYMS } from './tags';
+import { normTag, normTags, filterTags, GENERIC_TAGS, TAG_TRANSLATIONS, TAG_SYNONYMS } from './tags';
 import { sharedStore } from '../test/db';
 import { Budget } from '../models/budget';
 import { Connectors } from '../connectors/contract';
@@ -70,10 +70,6 @@ test('filterTags: fixpoint — f(f(x)) === f(x)', () => {
 
 test('filterTags: keeps real topic tags', () => {
   expect(filterTags(['kubernetes', 'tax-filing', 'circuit-design'])).toEqual(['kubernetes', 'tax-filing', 'circuit-design']);
-});
-
-test('filterPersonTags: strips only path tags', () => {
-  expect(filterPersonTags(['my-topic', 'fs/data', 'readme'])).toEqual(['my-topic', 'readme']);
 });
 
 test('SUMMARIZE instruction is version 4', () => {

@@ -27,7 +27,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
-import { normTags, filterTags, filterPersonTags } from '../core/tags.js';
+import { normTags, filterTags } from '../core/tags.js';
 import { validateLanguages } from '../core/languages.js';
 import { requestResearch, startDeepResearch, DECIDE_STEP } from '../research/steps.js';
 import { deepNeedsConfirm } from '../research/rules.js';
