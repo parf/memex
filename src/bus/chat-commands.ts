@@ -1,5 +1,6 @@
 // Bus: chat commands (M45, D67). A recognised command from the owner or reply_authors
 // is answered and never stored as an item. Pure module: parsing, reply texts.
+import { RESEARCH_LIST_WORDS } from '../research/marker.js';
 
 export type ChatCommandKind =
   | 'search' | 'more' | 'ask' | 'note' | 'help'
@@ -19,7 +20,7 @@ const HELP_RE = /^\/?\s*help(?:@\S+)?\s*$/iu;
 const STATUS_RE = /^\/?\s*(?:status|today)(?:@\S+)?\s*$/iu;
 const RECENT_RE = /^\/?\s*(?:recent|list|ls)(?:@\S+)?(?:\s+(\d+))?\s*$/iu;
 // "research list" (item 479): the research runs, never a research of the word "list" (quoted, "list" is researched)
-const RUNS_RE = /^\/?\s*(?:research\s*:?\s*(?:list|ls|runs|queue|history|status)|runs)(?:@\S+)?\s*$/iu;
+const RUNS_RE = new RegExp(`^\\/?\\s*(?:research\\s*:?\\s*(?:${RESEARCH_LIST_WORDS.join('|')})|runs)(?:@\\S+)?\\s*$`, 'iu');
 const MORE_RE = /^\/?\s*more(?:@\S+)?\s*$/iu;
 const DEEP_RE = /^\/?\s*deep(?:@\S+)?\s*$/iu;
 const AGAIN_RE = /^\/?\s*again(?:@\S+)?\s*$/iu;

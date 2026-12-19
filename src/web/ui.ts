@@ -3155,7 +3155,7 @@ function renderResearchBlock(
     statusHtml = `${esc(er.reason || 'Found too many different things')}: reword it and research again`;
     statusCls = 'text-warning';
   } else if (er?.state === 'not-allowed') {
-    statusHtml = 'Not researched: external models off for this source';
+    statusHtml = `Not researched: ${esc(er.reason || 'external models off for this source')}`;
     statusCls = 'text-secondary';
   } else if (!job && (er?.state === 'queued' || (curRoute === 'research' && doneRuns.length === 0))) {
     statusHtml = er?.depth === 'deep' ? 'Deep research queued' : 'Research queued';

@@ -125,3 +125,33 @@ test('To confirm: a research suggestion has Dismiss next to Research', async () 
   expect(await (await req(`/item/${id}`, { headers: admin })).text()).not.toContain('Waiting for your confirm');
   await core.close();
 });
+
+test('item 479 path closed: "research: list" from a caller without the research right is a plain note, never a suggestion', async () => {
+  const { core, req, client } = await setup();
+  const cli = { name: 'cli1', user: 'cli1', role: 'client', seesPrivate: true, mayResearch: false } as any;
+  const row479 = async (id: number) => (await core.store.db.query<{ research_marker: boolean; title: string; body: string; extra: any }>(`select research_marker, title, body, extra from items where id=$1`, [id])).rows[0];
+  // the bare command word: kept as written, no marker, no suggestion; the answer says how to research the word itself
+  for (const text of ['research: list', 'research: Status', 'research — help']) {
+    const r = await core.api.call(cli, 'add', { text }, 'cli');
+    expect(r).toMatchObject({ ok: true, data: { status: 'stored', research: 'not-allowed' } });
+    const d = (r as any).data;
+    expect(d.reason).toContain(`to research the word itself, quote it: research '"`);
+    const it = await row479(d.id);
+    expect(it.research_marker).toBe(false);
+    expect(it.body).toBe(text);                                                        // what the person wrote
+    expect(it.extra.research.state).toBe('not-allowed');
+    expect(await researchJobs(core, d.id)).toEqual([]);
+  }
+  expect(await (await req('/', { headers: client })).text()).not.toContain('Research suggested:');
+  // a quoted word, the explicit research of the word, and a longer topic stay requests (here: suggestions)
+  const quoted = (await core.api.call(cli, 'add', { text: 'research: "list"' }, 'cli') as any).data;
+  expect(quoted.research).toBe('suggested');
+  const explicit = (await core.api.call(cli, 'add', { text: 'list', research: true }, 'cli') as any).data;
+  expect(explicit.research).toBe('suggested');
+  expect((await row479(explicit.id)).title).toBe('research: "list"');
+  expect((await core.api.call(cli, 'add', { text: 'research: list of terminals' }, 'cli') as any).data.research).toBe('suggested');
+  // the item page says why it was not researched
+  expect(await (await req(`/item/${(await core.api.call(cli, 'add', { text: 'research: ls' }, 'cli') as any).data.id}`, { headers: client })).text())
+    .toContain('Not researched: &quot;ls&quot; is a command word');
+  await core.close();
+});

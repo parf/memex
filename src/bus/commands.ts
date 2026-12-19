@@ -1,6 +1,8 @@
 // Bus surface: a message to #memex is a command, as text ("search green tea") or as JSON
 // ({"op":"search","q":"green tea"}). Both become one API operation (Bus.md).
 
+import { COMMAND_WORDS, RESEARCH_LIST_WORDS, quotedResearchHint } from '../research/marker.js';
+
 export interface Command { op: string; args: Record<string, unknown> }
 
 export const HELP = `memex: your knowledge base. Send one command as text, or JSON {"method": ..., ...}.
@@ -67,13 +69,13 @@ function agentCommand(parts: string[]): Command {
  * right that note becomes a suggestion (ingest.ts:ingest), the way item 479 ("research list") did.
  */
 export function researchWordHint(w: string): string {
-  return RESEARCH_NOT_TOPICS.has(w.toLowerCase()) ? `research '"${w}"'` : `r ${w}`;
+  return RESEARCH_NOT_TOPICS.has(w.toLowerCase()) ? quotedResearchHint(w) : `r ${w}`;
 }
 
 /** M43: one word after "research" that reads as a command someone expected (item 479, "research list"), not a topic. */
-const RESEARCH_NOT_TOPICS = new Set(['list', 'ls', 'runs', 'status', 'show', 'help', 'stop', 'cancel', 'dismiss', 'retry', 'history', 'queue']);
+const RESEARCH_NOT_TOPICS = COMMAND_WORDS;
 /** Of those, the words that list research runs: "research list" runs the list (item 479). */
-const RESEARCH_LIST_WORDS = new Set(['list', 'ls', 'runs', 'status', 'history', 'queue']);
+const RESEARCH_LIST = new Set(RESEARCH_LIST_WORDS);
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
@@ -115,7 +117,7 @@ export function parseCommand(body: string): Command {
       // M53: reports that may mix subjects, listed for the owner to split or archive ("research \"mixed\"" researches the word)
       if (ps.length === 1 && !deep && r.toLowerCase() === 'mixed') return { op: 'researchmixed', args: {} };
       // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
-      if (ps.length === 1 && !deep && RESEARCH_LIST_WORDS.has(r.toLowerCase())) return { op: 'research-runs', args: {} };
+      if (ps.length === 1 && !deep && RESEARCH_LIST.has(r.toLowerCase())) return { op: 'research-runs', args: {} };
       if (ps.length === 1 && !deep && r.toLowerCase() === 'help') return { op: 'help', args: {} };
       if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) {
         const w = r.toLowerCase();
