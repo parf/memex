@@ -321,6 +321,24 @@ const MEMEX_CSS = `.page-body,
   padding: 0.1rem 0.65rem 0.1rem 0.35rem;
   border: 0;
   background: transparent;
+  flex-shrink: 0;
+  min-width: 2rem;
+  text-align: right;
+}
+[data-mmx-sec="source"] .mmx-facet-link {
+  align-items: flex-start;
+}
+[data-mmx-sec="source"] .mmx-facet-label {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-height: 1.3;
+}
+[data-mmx-sec="source"] .mmx-src-dot,
+[data-mmx-sec="source"] .mmx-src-dot-slot {
+  margin-top: 0.35rem;
 }
 .mmx-src-dot,
 .mmx-src-dot-slot {

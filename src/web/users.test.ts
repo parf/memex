@@ -127,7 +127,8 @@ test('the admin: signed in as, /me, /users issue shown once, revoke, scope; /use
   // status: readable sections and the limit
   await call(admin.token, 'add', { text: 'sencha notes' });
   const st = await a.get('/status');
-  for (const s of ['Arrivals and spending', 'external models allowed', 'Last backup check', 'Parked jobs', 'Daily spending limit']) expect(st.html).toContain(s);
+  for (const s of ['Arrivals and spending', 'external models allowed', 'Last backup check', 'Daily spending limit']) expect(st.html).toContain(s);
+  expect(st.html).not.toContain('Parked jobs');
   expect(st.html).not.toContain('memex-pre');
   expect((await a.post('/status', { action: 'limit', usd: '2.5' })).status).toBe(303);
   expect((await core.budget.state()).daily_limit_usd).toBe(2.5);

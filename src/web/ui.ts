@@ -32,7 +32,8 @@ import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
-import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
+import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, formatParkedJob, type Who, type ThemePref } from './admin.js';
+import { estimateNeedsDecision } from '../core/estimates.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -1188,14 +1189,16 @@ export class WebUi {
       const panelCollapsed = cookie(req, 'mx_panel') === '0';
       const closedSections = new Set(decodeURIComponent(cookie(req, 'mx_panel_sec') ?? '').split(',').filter(Boolean));
       const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
+      const singlePage = pageNum <= 1 && !hasNext && (total === null || total <= pageSize);
       const topPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'top');
       const bottomPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'bottom');
       const unreadIds = items.filter(it => !it.read).map(it => it.id);
+      const markReadLabel = singlePage ? 'Mark read' : `Mark read (page ${pageNum})`;
       const markReadBtn = () => isAdmin && unreadIds.length
-        ? `<form method=post action="/feed/mark-read" class="memex-inline">${hidden(form())}<input type=hidden name=ids value="${unreadIds.join(',')}"><input type=hidden name=back value="${esc(currentUrl)}"><button class="btn btn-outline-secondary btn-sm memex-icon-btn" title="Mark items on this page read">${icon('checks')}Mark page read</button></form>`
+        ? `<form method=post action="/feed/mark-read" class="memex-inline">${hidden(form())}<input type=hidden name=ids value="${unreadIds.join(',')}"><input type=hidden name=back value="${esc(currentUrl)}"><button class="btn btn-outline-secondary btn-sm memex-icon-btn" title="Mark items on this page read">${icon('checks')}${markReadLabel}</button></form>`
         : '';
       const pagerWrap = (bar: string, pos: 'top' | 'bottom') => {
-        const mr = markReadBtn();
+        const mr = pos === 'top' ? markReadBtn() : '';
         if (!bar && !mr) return '';
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
@@ -2256,7 +2259,7 @@ function facetPanel(
       ...list.map(it => {
         const active = selected === it.value;
         const prefix = it.prefixHtml || dotSlot;
-        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mmx-facet-label">${prefix}${esc(it.label)}</span><span class="mmx-facet-count">${it.count}</span></a></li>`;
+        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''} title="${esc(it.label)}"><span class="mmx-facet-label">${prefix}<span>${esc(it.label)}</span></span><span class="mmx-facet-count">${it.count}</span></a></li>`;
       }),
     ].join('');
     return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}</ul></details>`;
@@ -2640,12 +2643,19 @@ export function paginationBar(url: URL, basePath: string, o: PaginationOpts, pos
   const start = o.count > 0 ? (o.page - 1) * o.pageSize + 1 : 0;
   const end = o.count > 0 ? start + o.count - 1 : 0;
   const totalPages = o.total !== null ? Math.max(1, Math.ceil(o.total / o.pageSize)) : null;
-  const rangeText = o.count === 0
-    ? (o.total !== null ? `0 of ${o.total}` : '0 items')
-    : o.total !== null
-      ? `${start}–${end} of ${o.total}`
-      : `${start}–${end}${o.hasNext ? '+' : ''}`;
   const singlePage = o.page <= 1 && !o.hasNext && (totalPages === null || totalPages <= 1);
+  const isSearch = Boolean(url.searchParams.get('q')?.trim());
+  const rangeText = o.count === 0
+    ? (o.total !== null ? `0 of ${o.total}` : (isSearch ? '0 results' : '0 items'))
+    : singlePage
+      ? (() => {
+          const n = o.total ?? o.count;
+          const noun = isSearch ? (n === 1 ? 'result' : 'results') : (n === 1 ? 'item' : 'items');
+          return `${n} ${noun}`;
+        })()
+      : o.total !== null
+        ? `${start}–${end} of ${o.total}`
+        : `${start}–${end}${o.hasNext ? '+' : ''}`;
   if (singlePage) {
     return pos === 'top' ? `<div class="text-secondary small mb-2">${esc(rangeText)}</div>` : '';
   }
@@ -2987,7 +2997,10 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
       const tip = st.reason === 'daily_limit' ? 'Daily limit reached. Raise the limit in Settings or retry tomorrow.' : (st.reason || 'Research waiting');
       return mk('bg-warning-lt', tip, 'Research waiting');
     }
-    case 'held':
+    case 'held': {
+      const tip = st.reason || 'Waiting for estimate approval';
+      return mk('bg-warning-lt', tip, 'Review estimate');
+    }
     case 'suggested': {
       const tip = st.reason || 'Waiting for your confirm';
       return mk('bg-warning-lt', tip, 'Confirm research');
@@ -3370,8 +3383,14 @@ function itemView(
       })
     : '';
   const rwHintHtml = rewriteHint(it.id, String(it.body ?? ''), rwEst, Boolean(rwMeta), Boolean(rewriteCtx?.formOpen));
-  const pageTitleNorm = displayItemTitle(it).trim().toLowerCase();
-  const sumTitle = sum?.title && String(sum.title).trim().toLowerCase() !== pageTitleNorm ? String(sum.title) : '';
+  const normTitle = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const pageTitleNorm = normTitle(displayItemTitle(it));
+  const rawSumTitle = sum?.title ? String(sum.title) : '';
+  const sumTitleNorm = normTitle(rawSumTitle);
+  const sameTitle = !sumTitleNorm || sumTitleNorm === pageTitleNorm
+    || (pageTitleNorm.endsWith('…') && sumTitleNorm.startsWith(pageTitleNorm.slice(0, -1).trim()))
+    || (sumTitleNorm.endsWith('…') && pageTitleNorm.startsWith(sumTitleNorm.slice(0, -1).trim()));
+  const sumTitle = sameTitle ? '' : rawSumTitle;
   const sumTags = sum && Array.isArray(sum.tags) ? sum.tags : [];
   const sumCardHtml = sum && (sumTitle || sumText || sumTags.length)
     ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body">${sumTitle ? `<h3 class="card-title mb-2">${esc(sumTitle)}</h3>` : ''}${sumText ? `<p class="${sumTags.length ? 'mb-2' : 'mb-0'}">${esc(sumText)}</p>` : ''}${sumTags.length ? `<div class="d-flex flex-wrap gap-1">${sumTags.map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>`
@@ -3469,20 +3488,57 @@ function chooseRows(runs: readonly ActiveResearchRun[], form: () => string): str
   });
 }
 
+function formatSuggestionReason(reason: unknown): string {
+  const raw = String(reason ?? '').trim();
+  if (!raw) return '';
+  if (/caller (?:may not start research|without the research right)/i.test(raw)) return 'The requester needs your approval.';
+  if (/^asked by client$/i.test(raw)) return 'Requested by a client';
+  return raw.replace(/asked by client/gi, 'Requested by a client');
+}
+
 function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null, choose: readonly ActiveResearchRun[] = []): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
-  const card = (title: string, items: string[], empty: string, edgeCls = '', warnGlyph = false) =>
-    `<div class="card mb-3${items.length && edgeCls ? ` ${edgeCls}` : ''}"><div class="card-header"><h3 class="card-title">${items.length && warnGlyph ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>' : ''}${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
-  const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`);
+  const card = (title: string, items: string[], edgeCls = '', warnGlyph = false) =>
+    items.length
+      ? `<div class="card mb-3${edgeCls ? ` ${edgeCls}` : ''}"><div class="card-header"><h3 class="card-title">${warnGlyph ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>' : ''}${title}</h3></div><div class="list-group list-group-flush">${items.join('')}</div></div>`
+      : '';
+  const s = sug.map(x => {
+    const why = formatSuggestionReason(x.reason);
+    return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${why ? ` <span class="text-secondary small">${esc(why)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`;
+  });
   const titleBySource = new Map<string, string>();
   for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
-  const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
-  const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
+  const est = (st.estimates ?? []).filter(estimateNeedsDecision).map((e: any) => {
+    const costNum = Number(e.cost_usd ?? 0);
+    const costStr = costNum > 0 && costNum < 0.01 ? costNum.toFixed(4) : costNum.toFixed(2);
+    const nItems = Number(e.items ?? 0);
+    const reason = String(e.reason ?? '');
+    const deepMatch = reason.match(/^deep research of item (\d+)$/i);
+    if (deepMatch) {
+      const itemId = deepMatch[1];
+      return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>Deep research</strong> · <a href="/item/${esc(itemId)}">Item ${esc(itemId)}</a> · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Approve', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+    }
+    const resMatch = reason.match(/^research of item (\d+)$/i);
+    if (resMatch) {
+      const itemId = resMatch[1];
+      return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>Research</strong> · <a href="/item/${esc(itemId)}">Item ${esc(itemId)}</a> · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Approve', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+    }
+    const catchUpMatch = reason.match(/^catch-up(?:\s+(\d+)\s+messages?)?$/i);
+    if (catchUpMatch) {
+      const srcLabel = titleBySource.get(e.source) ?? displaySourceTitle(e.source);
+      const msgLabel = catchUpMatch[1] ? `Check ${catchUpMatch[1]} ${Number(catchUpMatch[1]) === 1 ? 'message' : 'messages'}` : 'Check missed messages';
+      return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>${esc(srcLabel)}</strong>: ${esc(msgLabel)}${nItems > 0 ? ` · ${esc(nItems)} ${nItems === 1 ? 'item' : 'items'}` : ''} · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Start', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+    }
+    const srcLabel = titleBySource.get(e.source) ?? displaySourceTitle(e.source);
+    const itemsPart = nItems > 0 ? ` · ${esc(nItems)} ${nItems === 1 ? 'item' : 'items'}` : '';
+    return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>${esc(srcLabel)}</strong>: ${esc(reason)}${itemsPart} · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Approve', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
+  });
+  const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div>${formatParkedJob(j)}</div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
   const heldRows = held.map(x => {
     const titleStr = String(x.title ?? '');
     const purgePop = `<details class="mmx-more-menu d-inline-block" data-mmx-purge-confirm="${esc(x.id)}">
-      <summary class="btn btn-danger btn-sm">Purge</summary>
+      <summary class="btn btn-outline-danger btn-sm">Purge</summary>
       <div class="mmx-more-dropdown mmx-purge-pop">
         <p class="small mb-2">Delete item ${esc(x.id)} '${esc(titleStr)}' permanently? This cannot be undone.</p>
         <div class="d-flex align-items-center justify-content-between gap-2">
@@ -3491,27 +3547,30 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
         </div>
       </div>
     </details>`;
-    return `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${purgePop}</div></div>`;
+    return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${(x.scan_hits ?? []).length ? ` <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span>` : ''}<div class="text-secondary small mt-1">Release lets this item enter search and AI enrichment. Purge deletes it permanently.</div></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-primary btn-sm')}${purgePop}</div></div>`;
   });
   let catCard = '';
   if (catSuggest && (catSuggest.uncategorized > 0 || catSuggest.state === 'ready')) {
-    const uncatPhrase = `${esc(catSuggest.uncategorized)} ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category`;
+    const uncatPhrase = `${esc(catSuggest.uncategorized)} uncategorized`;
     if (catSuggest.selected === 0 && catSuggest.state !== 'ready') {
       catCard = `<p class="text-secondary small mb-3">${uncatPhrase} (none summarized yet).</p>`;
     } else {
       const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
       const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
-      const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn">${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
-      const readyPart = catSuggest.selected > 0 ? ` <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span>` : '';
-      catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category${readyPart}</div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
+      const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn">${icon('flask')}Suggest</button></form><span class="text-secondary small">${esc(costLabel)}</span>`;
+      const readyPart = catSuggest.selected > 0 ? ` <span class="text-secondary small">· ${esc(catSuggest.selected)} ${catSuggest.selected === 1 ? 'summary' : 'summaries'} ready</span>` : '';
+      catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-column align-items-start gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> uncategorized${readyPart}</div><div class="btn-list align-items-center">${viewBtn}${goBtn}</div></div></div>`;
     }
   }
-  return (choose.length ? card('Which one to research', chooseRows(choose, form), '', 'mmx-edge-amber') : '') +
-    card('Research suggestions', s, 'None.', 'mmx-edge-amber') +
-    catCard +
-    card('Estimates', est, 'None.', 'mmx-edge-amber') +
-    card('Parked jobs', parked, 'None.', 'mmx-edge-red', true) +
-    card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`, 'mmx-edge-red', true);
+  const sections = [
+    choose.length ? card('Which one to research', chooseRows(choose, form), 'mmx-edge-amber') : '',
+    card('Research suggestions', s, 'mmx-edge-amber'),
+    catCard,
+    card('Estimates', est, 'mmx-edge-amber'),
+    card('Parked jobs', parked, 'mmx-edge-red', true),
+    card('Held back by the secret scan', heldRows, 'mmx-edge-red', true),
+  ].filter(Boolean);
+  return sections.length ? sections.join('') : '<div class="card"><div class="card-body text-secondary">Nothing waiting for your confirmation.</div></div>';
 }
 
 function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string; depth?: 'standard' | 'deep' } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
@@ -3762,7 +3821,11 @@ function sourceEditView(
 
 function sourcesView(d: any, form: () => string): string {
   const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class="memex-inline">${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button class="btn btn-outline-secondary btn-sm">${label}</button></form>`;
-  const rows = (d.sources ?? []).map((s: any) => {
+  const list = d.sources ?? [];
+  const hasLastRun = list.some((s: any) => Boolean(s.last_run));
+  const hasLastError = list.some((s: any) => Boolean(s.last_error));
+  const colCount = 6 + (hasLastRun ? 1 : 0) + (hasLastError ? 1 : 0);
+  const rows = list.map((s: any) => {
     const title = typeof s.settings?.title === 'string' && s.settings.title ? s.settings.title : '';
     const srcCats: string[] = Array.isArray(s.settings?.categories) ? s.settings.categories.filter((x: unknown): x is string => typeof x === 'string' && Boolean(x)) : [];
     const catMode = s.settings?.category_mode === 'add' ? 'add' : 'fixed';
@@ -3778,15 +3841,15 @@ function sourcesView(d: any, form: () => string): string {
     <td data-label="State"><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? ` <span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}</td>
     <td data-label="External models">${s.external_models ? 'yes' : 'no'}</td>
     <td data-label="Research">${s.accepts_research ? 'yes' : 'no'}</td>
-    <td data-label="Last run" class="text-secondary small">${esc(s.last_run ?? '')}</td>
-    <td data-label="Last error" class="text-danger small">${esc(s.last_error ?? '')}</td>
+    ${hasLastRun ? `<td data-label="Last run" class="text-secondary small">${esc(s.last_run ?? '')}</td>` : ''}
+    ${hasLastError ? `<td data-label="Last error" class="text-danger small">${esc(s.last_error ?? '')}</td>` : ''}
     <td class="text-end mmx-src-acts"><div class="btn-list flex-nowrap justify-content-end"><a href="/sources/${encodeURIComponent(s.name)}" class="btn btn-outline-primary btn-sm">Edit</a>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
   </tr>`;
   }).join('');
   const conns = (d.connectors ?? []).map((c: any) => `<option>${esc(c.name)}</option>`).join('');
   return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table mmx-sources-table">
-    <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th><th>last run</th><th>last error</th><th class="w-1"></th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8" class="text-secondary">No sources configured.</td></tr>'}</tbody>
+    <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th>${hasLastRun ? '<th>last run</th>' : ''}${hasLastError ? '<th>last error</th>' : ''}<th class="w-1"></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="${colCount}" class="text-secondary">No sources configured.</td></tr>`}</tbody>
   </table></div></div>
   <div class="card"><div class="card-header"><h3 class="card-title">Add a source</h3></div><div class="card-body"><form method=post action="/sources">${hidden(form())}
     <div class="row g-3 mb-3">
@@ -3860,12 +3923,15 @@ const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 32
   <path d="M148 92 H172 M148 100 H172 M148 108 H164" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
 </svg>`;
 
-const loginHelp = () => `<hr class="my-4">
-  <h3 class="h4 mb-2">How to get a token</h3>
-  <p class="text-secondary small mb-2">On the memex host, run:</p>
-  <code class="memex-login-cmd mb-2">mmx token issue &lt;name&gt; admin --label web</code>
-  <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
-  <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>`;
+const loginHelp = () => `<details class="mt-4 pt-3 border-top" data-mmx-login-help>
+  <summary class="text-secondary small fw-medium">How to get a token</summary>
+  <div class="mt-2">
+    <p class="text-secondary small mb-2">On the memex host, run:</p>
+    <code class="memex-login-cmd mb-2">mmx token issue &lt;name&gt; admin --label web</code>
+    <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
+    <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>
+  </div>
+</details>`;
 
 function authPage(
   title: string,
@@ -3875,22 +3941,22 @@ function authPage(
 ): Response {
   const html = `${head(title, meta.theme)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
     <div class="row align-items-center g-4">
-      <div class="col-lg text-center text-lg-start">
-        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
-        ${MEMEX_HERO_SVG}
-        <p class="text-secondary mb-3">A live, semantic, AI-backed knowledge base for teams or localhost. Memex collects notes, links, mail, chat and folders into one searchable memory, with AI summaries, bidirectional links and sourced research.</p>
-        <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
-          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
-          <span class="text-secondary">·</span>
-          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
-        </div>
-      </div>
-      <div class="col-lg">
+      <div class="col-lg order-1 order-lg-2">
         <div class="card card-md"><div class="card-body">
           <h2 class="h2 text-center mb-4">${esc(title)}</h2>
           ${body}
           ${loginHelp()}
         </div></div>
+      </div>
+      <div class="col-lg order-2 order-lg-1 text-center text-lg-start">
+        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
+        ${MEMEX_HERO_SVG}
+        <p class="text-secondary mb-3">Search your notes, mail, chats and files together.</p>
+        <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
+          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
+          <span class="text-secondary">·</span>
+          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
+        </div>
       </div>
     </div>
     <footer class="text-center text-secondary small mt-4">memex ${esc(meta.version)} installed at ${esc(meta.hostname)}</footer>
