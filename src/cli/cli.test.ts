@@ -425,7 +425,7 @@ test('M36: mmx idea and mmx ideas commands, formatting, and 2y/5y periods', () =
     ideas: [{ id: 3, name: 'persistent agent memory', meaning: 'Cross-session memory.', count: 4, first_added: '2025-02-01T00:00:00Z', last_added: '2026-12-01T00:00:00Z', parent: null }],
   })).toBe('#3  persistent agent memory  (4 items, added 2025-02-01..2026-12-01) — Cross-session memory.\n1 of 46; --limit for more');
   expect(format('idea', { idea: { id: 7, name: 'compiled truth' }, documents_with_name: 0, suggested: 0 }))
-    .toBe('IDEA #7 "compiled truth" · 0 documents contain this name');
+    .toBe('IDEA #7 "compiled truth" · no documents contain this name');
   expect(format('idea', { idea: { id: 8, name: 'hybrid search' }, documents_with_name: 3, suggested: 5 }))
     .toBe('IDEA #8 "hybrid search" · 3 documents contain this name · 5 suggested documents');
 });
@@ -443,7 +443,7 @@ test('M37: mmx ideas suggest [go|status|stop] commands and formatting', () => {
   expect(() => cliRequest(['ideas', 'suggest', 'nope'])).toThrow('usage: ideas suggest');
 
   expect(format('idea', { run: null, state: 'busy', note: 'another run is going' })).toBe('another run is going');
-  expect(format('idea', { run: null, state: 'nothing', not_eligible: { held: 2 } })).toBe('0 eligible documents (left out: 2 held)');
+  expect(format('idea', { run: null, state: 'nothing', not_eligible: { held: 2 } })).toBe('no eligible documents (left out: 2 held)');
   expect(format('idea', { run: null, state: 'too-many', items: 900, max_items: 500 })).toBe('900 eligible documents exceeds the limit of 500 — nothing started');
   expect(format('idea', { run: 7, state: 'waiting', items: 120, calls: 242, cost_label: 'up to 0.25 USD', spent_usd: 0 }))
     .toBe('run #7: 120 documents (242 calls), up to 0.25 USD — run "mmx ideas suggest go 7"');
@@ -466,4 +466,25 @@ test('settings command parsed and formatted', () => {
   expect(parseCommand('settings languages de')).toEqual({ op: 'settings', args: { action: 'languages', set: ['de'] } });
   expect(format('settings', { languages: ['ru', 'en'] })).toBe('languages: ru, en');
   expect(format('settings', { languages: ['en'] })).toBe('languages: en');
+});
+
+test('M51 step 4 CLI human output: plural, zero counters, show duplicate title, feed marks, ⚠ refusals', () => {
+  expect(format('chatclear', { cleared: 0 })).toBe('no turns to clear');
+  expect(format('chatclear', { cleared: 1 })).toBe('cleared 1 turn');
+  expect(format('chatclear', { cleared: 3 })).toBe('cleared 3 turns');
+  expect(format('chatitem', { refused: 'daily_limit', message: 'Daily limit: spent $1.00 of $1.00, nothing is left today. Raise the limit in Settings or retry tomorrow.' }))
+    .toBe('⚠ Daily limit: spent $1.00 of $1.00, nothing is left today. Raise the limit in Settings or retry tomorrow.');
+  expect(format('chatitem', { refused: 'external_models_off' })).toBe('⚠ refused: external models off; enable external models on the source');
+  expect(format('feed', [{ id: 1, kind: 'note', title: 'Top', starred: true, vote: 'up' }])).toContain('★ 👍 Top');
+  // show omits duplicate sum.title
+  const dup = format('get', {
+    id: 5, kind: 'note', source: 'note', title: 'Same Title', body: 'Body text',
+    extra: { enrich: { summarize: { title: 'Same Title', summary: 'Short summary' } } },
+  });
+  expect(dup.match(/Same Title/g)?.length).toBe(1);
+  expect(dup).toContain('Short summary');
+  // zero counters omitted
+  expect(format('agent', [{ name: '#bot', role: 'agent', groups: ['team'], usage: { query_usd: 0, items_usd: 0, queries: 0, items_added: 0 } }])).toContain('unused');
+  expect(format('noindexpass', { applied: false, requests: 0, ignore: 0, unclear: 0, chunks: 0, summaries: 0, tags: 0, categories: 0 }))
+    .toBe('noindex pass (dry run): nothing to update');
 });

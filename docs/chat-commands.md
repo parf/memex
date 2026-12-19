@@ -5,11 +5,11 @@ everyone else's messages are stored as items.
 
 ## Search and Ask
 
-| Command | What it does | Cost |
-|---------|-------------|------|
-| `search <query>` | Find items by keyword or meaning. Also: `find`, `s`, `найди`, `поиск` | ~$0.001 |
-| `ask <question>` | Answer from your saved items. Also: `?` | ~$0.01–0.03 |
-| `more` | Next page of search results | — |
+| Command | What it does |
+|---------|-------------|
+| `search <query>` | Find items by keyword or meaning. Also: `find`, `s`, `найди`, `поиск` |
+| `ask <question>` | Answer from your saved items. Also: `?` |
+| `more` | Next page of search results |
 
 ## Save and Review
 
@@ -27,12 +27,12 @@ Reply to a memex message with:
 
 | Command | What it does |
 |---------|-------------|
-| `deep` | Start deep research. Shows the estimate first (up to $1.00 by default), starts on `yes` | varies |
-| `again` | Re-run research | — |
-| `archive` | Archive the item | — |
-| `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call | — |
-| `star` | Star the item | — |
-| `rewrite` | Rewrite the item. Shows the estimate first, starts on `yes`. On a rewritten item it rewrites the current text; undo brings back the original | varies |
+| `deep` | Start deep research (runs directly at or below the confirm threshold; above it, shows the estimate and starts on `yes`) |
+| `again` | Re-run research |
+| `archive` | Archive the item |
+| `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call |
+| `star` | Star the item |
+| `rewrite` | Rewrite the item into clean readable text. On a rewritten item it rewrites the current text; undo brings back the original |
 
 When research finds that a request's name means 4 or 5 different things, memex asks "I found 5 different "…". Which one?" with one numbered line and link each. Reply with the numbers to research those, e.g. `2` or `1 3`. With 2 or 3 things it researches each without asking; with more than 5 it asks you to narrow the request.
 

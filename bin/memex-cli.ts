@@ -27,19 +27,19 @@ try {
   if (argv[0] === 'help' || argv[0] === '--help' || argv[0] === '-h') { console.log(CLI_HELP); process.exit(0); }
   if (argv[0] === 'capture') { cmd = captureCommand(clipboard(), argv.includes('--research')); json = argv.includes('--json'); }
   else ({ cmd, json } = cliRequest(argv));
-} catch (e) { console.error(`mmx: ${(e as Error).message}`); process.exit(2); }
+} catch (e) { console.error(`⚠ mmx: ${(e as Error).message} — run "mmx help" for usage`); process.exit(2); }
 if (cmd.op === 'help') { console.log(CLI_HELP); process.exit(0); }
 
 let data: unknown;
 if (argv[0] === 'capture' && (process.env.MEMEX_TOKEN ?? '').trim()) {
   try { data = await captureHttp(cmd); }
-  catch (e) { console.error(`mmx: ${(e as Error).message}`); process.exit(3); }
+  catch (e) { console.error(`⚠ mmx: ${(e as Error).message}`); process.exit(3); }
 } else {
   const core = coreName();
   const wait = ['add', 'link', 'research', 'backup', 'source', 'purge', 'chatitem'].includes(cmd.op) ? '120s' : cmd.op === 'golden' ? '300s' : '60s';
   const reply = busJson(['call', core, '--wait', wait, JSON.stringify({ op: cmd.op, ...cmd.args })]);
   const body: string = reply.body ?? '';
-  if (body.startsWith('error:')) { console.error(body); process.exit(3); }
+  if (body.startsWith('error:')) { console.error(`⚠ ${body}`); process.exit(3); }
   try { data = JSON.parse(body); } catch { console.log(body); process.exit(0); }
 }
 if (json) {
