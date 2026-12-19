@@ -249,6 +249,8 @@ Plans/MVP
   Added the same day: parf, "I asked for buttons improve: [much smaller] / [make smaller] / [elaborate] + add [rewrite] => show textarea, here user can add his ideas how". These are the №M38 rewrite lengths and its instruction box, now as visible buttons on the item page (in the №M50 panel), each with its estimate and one confirm.
 - 📌 D74 Single-item AI actions run at once; only mass work shows a cost and asks <a id="D74"></a>
   parf, 2026-12-18: "about prices: don't focus on them; all AI actions are paid; unless it is a mass reindex, no one cares about cents". So an action on one item or one request (rewrite and its buttons, Add ToC, the item chat, summarize, research of a standard depth) runs on the click with no estimate screen and no confirm step; the cost is recorded and visible in the item's trace and the daily spend, not put in front of the user. A count, a cost and `--yes`/Confirm stay for mass work over many items (reindex, backfills, enrich-missing, re-categorize, rename, imports and a large catch-up). The daily limit stays as the guard. Narrows the "estimate first" parts of №M38, №M49 and №M50.
+- 📌 D75 memex follows the mdhouse UI/UX principles everywhere <a id="D75"></a>
+  parf, 2026-12-18, through #md/ceo and CEO: mdhouse's UI/UX principles are mandatory in memex for every new or changed element, in build and in review ([docs/ui-ux.md](../../docs/ui-ux.md), linked from the team's common rules and the review rules), and the current interface is brought in line screen by screen, each batch reviewed by #mmx/astra at high effort. The work: [№M51](TODO.md#M51).
 
 ## Decided by the Agent Bus team
 
