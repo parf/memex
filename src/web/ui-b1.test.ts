@@ -63,9 +63,8 @@ function formToken(html: string, action?: string): string {
 test('R7 + R16 CSS contracts: dark login SVG, login cmd space-only wrap, 44px phone To confirm, sources card stacking, card head untouched', async () => {
   const { core, req } = await setup();
   const css = await (await req('/assets/memex.css')).text();
-  // R6 reverted: feed card head media query left as original
-  expect(css).toContain('@media (hover: none) and (pointer: coarse)');
-  expect(css).not.toContain('@media (hover: none), (max-width: 575.98px)');
+  // global 44px: combined media query covers phone + coarse
+  expect(css).toContain('(hover: none) and (pointer: coarse)');
   // R7: dark-mode login hero SVG overrides
   expect(css).toContain('[data-bs-theme="dark"] .mmx-hero-bg');
   expect(css).toContain('[data-bs-theme="dark"] .mmx-hero-node');
@@ -605,7 +604,12 @@ test('browser E2E (375px): feed card title visible, scrollWidth <= clientWidth o
   expect(wsUrl).toBeTruthy();
 
   const ws = new WebSocket(wsUrl);
-  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; });
+  let wsTimer: ReturnType<typeof setTimeout>;
+  await Promise.race([
+    new Promise<void>((res) => { ws.onopen = () => res(); }),
+    new Promise<never>((_, rej) => { wsTimer = setTimeout(() => rej(new Error('CDP WebSocket open timed out after 5s')), 5000); }),
+  ]);
+  clearTimeout(wsTimer!);
   let seq = 1;
   const pending = new Map<number, (v: any) => void>();
   ws.onmessage = (ev) => {
@@ -772,7 +776,12 @@ test('browser E2E (375px): last card and last list row ⋯ menus flip above and 
   expect(wsUrl).toBeTruthy();
 
   const ws = new WebSocket(wsUrl);
-  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; });
+  let wsTimer: ReturnType<typeof setTimeout>;
+  await Promise.race([
+    new Promise<void>((res) => { ws.onopen = () => res(); }),
+    new Promise<never>((_, rej) => { wsTimer = setTimeout(() => rej(new Error('CDP WebSocket open timed out after 5s')), 5000); }),
+  ]);
+  clearTimeout(wsTimer!);
   let seq = 1;
   const pending = new Map<number, (v: any) => void>();
   ws.onmessage = (ev) => {
@@ -846,6 +855,149 @@ test('browser E2E (375px): last card and last list row ⋯ menus flip above and 
     expect(listMenuCheck.ok).toBe(true);
     expect(listMenuCheck.top).toBeGreaterThanOrEqual(0);
     expect(listMenuCheck.bottom).toBeLessThanOrEqual(listMenuCheck.vh + 1);
+  } finally {
+    ws.close();
+    chromeProc.kill();
+    await chromeProc.exited;
+    srv.stop(true);
+    await core.close();
+  }
+});
+
+test('browser E2E (375px): global 44px — no interactive control < 44px, no overflow on all pages', { timeout: 30_000 }, async () => {
+  const chrome = Bun.which('google-chrome') || Bun.which('chromium') || Bun.which('chromium-browser');
+  if (!chrome) return;
+
+  const { core, h, admin } = await setup();
+  const enc = (s: string) => new TextEncoder().encode(s);
+  for (let i = 0; i < 2; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `g44-${i}`, contentHash: `hg44-${i}`,
+      title: `Global 44px test item ${i}`, body: `Body ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+      original: { bytes: enc(`body${i}`), truncated: false },
+    });
+  }
+
+  const loginRes = await h(new Request('http://127.0.0.1/login', {
+    method: 'POST',
+    headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token: admin }),
+  }));
+  const sessionCookie = loginRes.headers.get('set-cookie')!.split(';')[0];
+
+  const srv = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(r) {
+      const hdrs = new Headers(r.headers);
+      hdrs.set('cookie', sessionCookie);
+      return h(new Request(r.url, { method: r.method, headers: hdrs, body: r.body }));
+    },
+  });
+  const base = `http://127.0.0.1:${srv.port}`;
+  const cdpPort = 19622 + Math.floor(Math.random() * 500);
+  const chromeProc = Bun.spawn([
+    chrome, '--headless=new', '--no-sandbox', '--disable-gpu',
+    `--remote-debugging-port=${cdpPort}`,
+    '--window-size=375,812',
+    'about:blank',
+  ], { stdout: 'ignore', stderr: 'ignore' });
+
+  let wsUrl = '';
+  for (let i = 0; i < 40; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json() as any[];
+      if (list[0]?.webSocketDebuggerUrl) { wsUrl = list[0].webSocketDebuggerUrl; break; }
+    } catch {}
+    await Bun.sleep(100);
+  }
+  expect(wsUrl).toBeTruthy();
+
+  const ws = new WebSocket(wsUrl);
+  let wsTimer: ReturnType<typeof setTimeout>;
+  await Promise.race([
+    new Promise<void>((res) => { ws.onopen = () => res(); }),
+    new Promise<never>((_, rej) => { wsTimer = setTimeout(() => rej(new Error('CDP WebSocket open timed out after 5s')), 5000); }),
+  ]);
+  clearTimeout(wsTimer!);
+  let seq = 1;
+  const pending = new Map<number, (v: any) => void>();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)!(msg); pending.delete(msg.id); }
+  };
+  const cdp = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((res) => {
+    const id = seq++;
+    pending.set(id, res);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+  const checkJS = `(() => {
+    var sels = 'a.btn, button.btn, .btn-sm, .btn-icon, summary.btn, .mmx-toggle, .mmx-act-btn, ' +
+      '.mmx-list-toggle, .mmx-more-menu > summary, .dropdown-item:not([hidden]), .page-link, ' +
+      '.nav-link, .mmx-facet-link, .mmx-facet-sec > summary, .form-check, .navbar-toggler, .mmx-verdict label';
+    var els = document.querySelectorAll(sels);
+    var under44 = [];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.offsetParent === null && !el.closest('[open]')) continue;
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      var r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      if (r.height < 43.5 || r.width < 43.5) {
+        under44.push({ tag: el.tagName, cls: el.className.slice(0, 50), w: Math.round(r.width), h: Math.round(r.height), text: (el.textContent || '').trim().slice(0, 20) });
+      }
+    }
+    return JSON.stringify({
+      sw: document.documentElement.scrollWidth,
+      cw: document.documentElement.clientWidth,
+      total: els.length,
+      under44: under44,
+    });
+  })()`;
+
+  try {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await cdp('Page.enable');
+
+    const pages = ['/', '/?view=list', '/confirm', '/status', '/sources', '/ideas', '/me', '/login'];
+    for (const path of pages) {
+      await cdp('Page.navigate', { url: `${base}${path}` });
+      await Bun.sleep(400);
+      const result = JSON.parse((await cdp('Runtime.evaluate', {
+        expression: checkJS,
+        returnByValue: true,
+      })).result.result.value);
+      expect(result.sw).toBeLessThanOrEqual(result.cw);
+      if (result.under44.length > 0) {
+        throw new Error(`${path}: ${result.under44.length} controls < 44px: ${JSON.stringify(result.under44)}`);
+      }
+    }
+
+    // Also check item page
+    await cdp('Page.navigate', { url: `${base}/` });
+    await Bun.sleep(400);
+    const itemLink = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var a = document.querySelector('a[href^="/item/"]');
+        return JSON.stringify({ href: a ? a.getAttribute('href') : null });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    if (itemLink.href) {
+      await cdp('Page.navigate', { url: `${base}${itemLink.href}` });
+      await Bun.sleep(400);
+      const result = JSON.parse((await cdp('Runtime.evaluate', {
+        expression: checkJS,
+        returnByValue: true,
+      })).result.result.value);
+      expect(result.sw).toBeLessThanOrEqual(result.cw);
+      if (result.under44.length > 0) {
+        throw new Error(`item page: ${result.under44.length} controls < 44px: ${JSON.stringify(result.under44)}`);
+      }
+    }
   } finally {
     ws.close();
     chromeProc.kill();

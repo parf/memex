@@ -81,7 +81,8 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
     AI actions run on the click without a cost screen; only mass work shows a count and cost and
     asks.
 16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap (at least 44 px).
-    The main action stays reachable at phone width.
+    The main action stays reachable at phone width. A single global media query in `memex.css` enforces
+    44 px min-block-size on all interactive controls at ≤ 575 px or coarse pointer; per-screen overrides are unnecessary.
 
 ## Toggle buttons
 
