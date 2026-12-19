@@ -114,6 +114,7 @@ export function improveRow(itemId: number, est: RewriteEstimate | null, form: ()
           `</form>` +
         `</div>` +
       `</details>`;
+  if (disabled && reason) return `${presets}${custom}<span class="text-secondary small ms-1">${esc(reason)}</span>`;
   return `${presets}${custom}`;
 }
 

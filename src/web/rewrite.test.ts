@@ -6,7 +6,7 @@ import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 import { shouldRenderMarkdown } from './markdown';
-import { ADD_TOC_HOW } from './rewrite';
+import { ADD_TOC_HOW, improveRow } from './rewrite';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = {
@@ -444,4 +444,11 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   expect(Number(budgetJobs)).toBe(0);
 
   await core.close();
+});
+
+test('improveRow shows visible reason text when disabled', () => {
+  const est = { id: 1, eligible: false, reason: 'No content yet', lang: 'en', source_lang: null, translated: false, length: 'same' as const, chars: 0, chunks: 0, cost_usd: 0, cost_label: '', max_tokens: 0 };
+  const html = improveRow(1, est, () => '');
+  expect(html).toContain('<span class="text-secondary small ms-1">No content yet</span>');
+  expect(html).toContain('disabled');
 });

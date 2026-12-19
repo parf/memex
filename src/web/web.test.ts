@@ -2858,6 +2858,9 @@ test('dark-keys: memex.css keys dark overrides on [data-bs-theme="dark"], never 
   expect(css).not.toContain('prefers-color-scheme');
   expect(css).toMatch(/:root\s*\{[^}]*--mmx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
   expect(css).toMatch(/\[data-bs-theme="dark"\]\s*\{[^}]*--mmx-title-unread:\s*#[0-9a-fA-F]{3,8}/);
+  expect(css).toContain('.mmx-toggle[aria-pressed="true"].mmx-toggle-up');
+  expect(css).toMatch(/\.mmx-tip\[data-tip\]::after\s*\{[^}]*display:\s*none/);
+  expect(css).toMatch(/@media\s*\(max-width:\s*575\.98px\)/);
 });
 
 test('theme: Light/Dark/Auto cookie -> html attr, Sec-CH hint, blocking theme.js (no inline script), user menu POST with _f', async () => {

@@ -3178,7 +3178,7 @@ function itemView(
         <div class="dropdown-menu dropdown-menu-start mmx-more-dropdown mmx-chat-pop p-3" data-item-id="${it.id}">
           <div class="mmx-chat-hint text-secondary small" data-mmx-chat-hint>Ask a question or pick an action</div>
           <div class="mmx-chat-history" data-mmx-chat-history></div>
-          <div class="d-flex align-items-center justify-content-between mb-2" data-mmx-chat-clear-row hidden>
+          <div class="d-none align-items-center justify-content-between mb-2" data-mmx-chat-clear-row>
             <span class="text-secondary small">Chat</span>
             <button type="button" class="btn btn-sm btn-link text-secondary p-0" data-mmx-chat-clear title="Clear this chat">Clear</button>
           </div>
