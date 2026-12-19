@@ -53,9 +53,10 @@ function fakeBus(o: { busy?: boolean; doors?: Doors } = {}) {
   return { bus, sent, setCore: (c: Core) => { core = c; }, settle: async () => { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
 
-async function start(o: { busy?: boolean; doors?: Doors } = {}) {
+async function start(o: { busy?: boolean; doors?: Doors; cfg?: Record<string, unknown> } = {}) {
   const f = fakeBus(o);
-  const core = await Core.open(S, f.bus, () => {}, await db.open());
+  const settings = o.cfg ? loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', workers: 4, ...o.cfg }) }) : S;
+  const core = await Core.open(settings, f.bus, () => {}, await db.open());
   f.setCore(core);
   const drain = async (rounds = 12) => {
     for (let i = 0; i < rounds; i++) {
@@ -780,7 +781,7 @@ test('M40: Research failed reply', async () => {
   const allReplies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(allReplies.length).toBeGreaterThanOrEqual(2);
   const failed = JSON.parse(allReplies[allReplies.length - 1].body);
-  expect(failed.text).toMatch(/^Research failed: /);
+  expect(failed.text).toMatch(/^⚠ Research failed: /);
   expect(failed.reply_to).toBe('801');
   await core.close();
 });
@@ -1126,7 +1127,7 @@ test('M45: status command returns budget and item count', async () => {
   expect(replies.length).toBe(1);
   const text = JSON.parse(replies[0].body).text as string;
   expect(text).toContain('Spent today:');
-  expect(text).toContain('Items saved today:');
+  expect(text).not.toContain('Items saved today: 0');
   await core.close();
 });
 
@@ -1257,8 +1258,8 @@ test('M45: help command ends with commands URL', async () => {
   await core.close();
 });
 
-test('M45: ask shows estimate, yes confirms and answers', async () => {
-  const { core, f, drain } = await start();
+test('M45/D74: ask answers directly without confirm', async () => {
+  const { core, f } = await start();
   await core.connectors.ensureSource('tg-ask', 'chat', 'owner', { agent: '#telegram/o@t', channel: '950', replies: 'all' }, { external_models: true });
   const enc = new TextEncoder();
   await core.store.items.store({
@@ -1270,17 +1271,74 @@ test('M45: ask shows estimate, yes confirms and answers', async () => {
   f.sent.length = 0;
   await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('? green tea', 'parf', '5001'), { topic: 'telegram', tag: '950' }));
   await Bun.sleep(50);
-  const estimate = f.sent.filter(s => s.topic === 'memex-reply');
-  expect(estimate.length).toBe(1);
-  expect(JSON.parse(estimate[0].body).text).toContain('Reply yes to confirm');
-  f.sent.length = 0;
-  await core.inbox('chat', msg('#telegram/o@t', cmdChatMsg('yes', 'parf', '5002'), { topic: 'telegram', tag: '950' }));
-  await Bun.sleep(50);
   const answer = f.sent.filter(s => s.topic === 'memex-reply');
   expect(answer.length).toBe(1);
   const ansText = JSON.parse(answer[0].body).text as string;
+  expect(ansText).not.toContain('Reply yes to confirm');
   expect(ansText).toContain('Sources:');
   await core.close();
+});
+
+test('D74: chat rewrite runs directly and chat deep follows deepNeedsConfirm ceiling', async () => {
+  // 1. Default ceiling ($1.00) <= confirm threshold ($1.00): deep & rewrite both start directly
+  const { core: c1, f: f1 } = await start();
+  await c1.connectors.ensureSource('tg-d74a', 'chat', 'owner', { agent: '#telegram/o@t', channel: '951', replies: 'all' }, { external_models: true });
+  const enc = new TextEncoder();
+  const it1 = await c1.store.items.store({
+    kind: 'note', source: 'tg-d74a', sourceKey: 'd74-item-1',
+    contentHash: 'h-d74-1', title: 'Clean me', body: 'Some raw notes about caching and latency.',
+    url: null, original: { bytes: enc.encode('raw'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+  });
+  await c1.store.chatPosts.record('telegram', '951', 'p74a', it1.id, 'saved');
+  f1.sent.length = 0;
+  await c1.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '951', user_name: 'parf', message_id: '5101', reply_to: 'p74a', text: 'rewrite' }), { topic: 'telegram', tag: '951' }));
+  await Bun.sleep(50);
+  const rwReplies = f1.sent.filter(s => s.topic === 'memex-reply');
+  expect(rwReplies.length).toBe(1);
+  expect(JSON.parse(rwReplies[0].body).text).toContain('Rewrite started —');
+
+  f1.sent.length = 0;
+  await c1.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '951', user_name: 'parf', message_id: '5102', reply_to: 'p74a', text: 'deep' }), { topic: 'telegram', tag: '951' }));
+  await Bun.sleep(50);
+  const deepDirect = f1.sent.filter(s => s.topic === 'memex-reply');
+  expect(deepDirect.length).toBe(1);
+  expect(JSON.parse(deepDirect[0].body).text).toContain('Deep research started —');
+  await c1.close();
+
+  // 2. Ceiling ($2.00) > confirm threshold ($1.00): deep asks with real ceilingUsd, yes confirms estimate
+  const { core: c2, f: f2 } = await start({ cfg: { research_deep_ceiling_usd: 2, daily_limit_usd: 10 } });
+  await c2.connectors.ensureSource('tg-d74b', 'chat', 'owner', { agent: '#telegram/o@t', channel: '952', replies: 'all' }, { external_models: true });
+  const it2 = await c2.store.items.store({
+    kind: 'note', source: 'tg-d74b', sourceKey: 'd74-item-2',
+    contentHash: 'h-d74-2', title: 'Deep topic', body: 'Investigate distributed consensus.',
+    url: null, original: { bytes: enc.encode('deep'), truncated: false },
+    owner: 'owner', visibility: 'private', trust: 'own',
+  });
+  await c2.store.chatPosts.record('telegram', '952', 'p74b', it2.id, 'saved');
+  f2.sent.length = 0;
+  await c2.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '952', user_name: 'parf', message_id: '5201', reply_to: 'p74b', text: 'deep' }), { topic: 'telegram', tag: '952' }));
+  await Bun.sleep(50);
+  const askConfirm = f2.sent.filter(s => s.topic === 'memex-reply');
+  expect(askConfirm.length).toBe(1);
+  const confirmText = JSON.parse(askConfirm[0].body).text as string;
+  expect(confirmText).toContain('Deep research costs up to $2.00.');
+  expect(confirmText).toContain('Reply yes to confirm.');
+  const estBefore = (await c2.store.db.query<{ id: number; state: string }>(`select id, state from estimates order by id`)).rows;
+  expect(estBefore.length).toBe(1);
+  expect(estBefore[0].state).toBe('waiting');
+
+  f2.sent.length = 0;
+  await c2.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '952', user_name: 'parf', message_id: '5202', text: 'yes' }), { topic: 'telegram', tag: '952' }));
+  await Bun.sleep(50);
+  const confirmed = f2.sent.filter(s => s.topic === 'memex-reply');
+  expect(confirmed.length).toBe(1);
+  expect(JSON.parse(confirmed[0].body).text).toContain('Deep research started —');
+  const estAfter = (await c2.store.db.query<{ id: number; state: string }>(`select id, state from estimates order by id`)).rows;
+  expect(estAfter.length).toBe(1);
+  expect(estAfter[0].id).toBe(estBefore[0].id);
+  expect(estAfter[0].state).toBe('confirmed');
+  await c2.close();
 });
 
 test('M45: Telegram reply_to number is converted to string', async () => {
@@ -1328,7 +1386,7 @@ test('M45: undo saved item within 10 min — archives and drops queued jobs', as
   expect(replies.length).toBe(1);
   const text = JSON.parse(replies[0].body).text as string;
   expect(text).toContain('Undone: archived');
-  expect(text).toContain('2 queued job(s) dropped');
+  expect(text).toContain('2 queued jobs dropped');
   // verify item is archived
   const it = await core.store.items.internal(itemId);
   expect(it!.archived_at).not.toBeNull();
@@ -1359,7 +1417,7 @@ test('M45: undo after 10 min — too late', async () => {
   await Bun.sleep(30);
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(1);
-  expect(JSON.parse(replies[0].body).text).toBe('Too late to undo; use archive.');
+  expect(JSON.parse(replies[0].body).text).toBe('⚠ Too late to undo; use archive.');
   await core.close();
 });
 
@@ -1410,7 +1468,7 @@ test('M45: undo research request already running — cannot stop', async () => {
   await Bun.sleep(30);
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(1);
-  expect(JSON.parse(replies[0].body).text).toBe('Research already started; it will report.');
+  expect(JSON.parse(replies[0].body).text).toBe('⚠ Research already started; it will report.');
   // verify job is NOT dropped
   const job = await core.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='research'`, [itemId]);
   expect(job.rows[0].state).toBe('running');

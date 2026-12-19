@@ -78,8 +78,8 @@ export function privateChatText(): string {
 
 export function helpText(chatHelpUrl: string): string {
   const lines = [
-    'search <query> — find items (~$0.001)',
-    'ask <question> — answer from your items (~$0.01–0.03)',
+    'search <query> — find items',
+    'ask <question> — answer from your items',
     'note: <text> or + <text> — save without research',
     'more — next 5 search results',
     'status — today\'s spend and limit',
@@ -97,7 +97,7 @@ export function statusText(o: { spent: number; limit: number; left: number; runn
     `Left: $${o.left.toFixed(3)}`,
   ];
   if (o.running > 0) lines.push(`Research running: ${o.running}`);
-  lines.push(`Items saved today: ${o.savedToday}`);
+  if (o.savedToday > 0) lines.push(`Items saved today: ${o.savedToday}`);
   return lines.join('\n');
 }
 
@@ -118,7 +118,7 @@ export function searchResultText(hits: SearchHit[], offset: number, total: numbe
     return `${icon} ${h.title} — ${summary} — ${link}`;
   });
   const remaining = total - offset - hits.length;
-  if (remaining > 0) lines.push(`${remaining} more: ${webUrl}/search?q=${encodeURIComponent(query)}`);
+  if (remaining > 0) lines.push(`${remaining} more: ${webUrl}/?q=${encodeURIComponent(query)}`);
   return lines.join('\n');
 }
 

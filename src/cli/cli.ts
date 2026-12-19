@@ -2,6 +2,7 @@
 // It never opens the database. Words become the same commands the bus takes; options that text cannot
 // carry (settings, the external-models answer) are sent as a JSON command.
 import { parseCommand, researchWordHint, type Command } from '../bus/commands.js';
+import { plural } from '../core/plural.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
 import { formatHiddenLine } from '../search/search.js';
@@ -394,7 +395,10 @@ function formatGolden(data: any): string {
 
 export function format(op: string, data: any): string {
   if (op === 'chatitem' || op === 'chathistory') return chatText(data);   // M50
-  if (op === 'chatclear') return `cleared ${data?.cleared ?? 0} turn(s)`;
+  if (op === 'chatclear') {
+    const n = Number(data?.cleared ?? 0);
+    return n === 0 ? 'no turns to clear' : `cleared ${plural(n, 'turn')}`;
+  }
   if (op === 'research-runs') {   // "mmx research list" (item 479): the open and recent research requests
     const rs = Array.isArray(data) ? data : [];
     return rs.length ? rs.map((r: any) => `${String(r.id).padStart(6)}  ${String(r.state).padEnd(9)} ${one(String(r.title ?? ''))}${r.limit_wait || r.reason ? `  (${one(String(r.limit_wait || r.reason)).slice(0, 100)})` : ''}`).join('\n') : 'no open research requests';
@@ -408,9 +412,7 @@ export function format(op: string, data: any): string {
     const body = !Array.isArray(list) || !list.length ? '(nothing)' : list.map((r: any) => {
       const title = (r.title_by_person ? r.title : (r.ai_title || r.title)) || '(no title)';
       const vote = r.vote ?? r.votes?.mine ?? null;
-      const marks = op === 'search'
-        ? [r.starred ? '★' : '', vote === 'up' ? '👍' : '', vote === 'down' ? '[downvoted]' : '', r.archived ? '[archived]' : ''].filter(Boolean).join(' ')
-        : '';
+      const marks = [r.starred ? '★' : '', vote === 'up' ? '👍' : '', vote === 'down' ? '[downvoted]' : '', r.archived ? '[archived]' : ''].filter(Boolean).join(' ');
       const prefix = marks ? `${marks} ` : '';
       return `${String(r.id).padStart(6)}  ${String(r.kind ?? '').padEnd(7)} ${prefix}${one(title)}${r.summary || r.snippet || r.reason ? `\n        ${one(r.summary ?? r.snippet ?? r.reason).slice(0, 200)}` : ''}`;
     }).join('\n');
@@ -437,15 +439,25 @@ export function format(op: string, data: any): string {
     if (!data?.run) return `nothing to categorize (${data?.scope ?? ''})${why}`;
     const usd = (n: unknown) => `${Number(n ?? 0).toFixed(4)} USD`;
     if (data.jobs) {
-      const j = Object.entries(data.jobs as Record<string, number>).map(([k, n]) => `${k} ${n}`).join(', ') || 'no jobs';
-      return `run #${data.run} (${data.scope}): ${data.state}; ${data.items} items, up to ${usd(data.cost_usd)}, spent ${usd(data.spent_usd)}; ${j}${data.note ? ` — ${data.note}` : ''}${why}`;
+      const j = Object.entries(data.jobs as Record<string, number>).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${k} ${n}`).join(', ') || 'no jobs';
+      return `run #${data.run} (${data.scope}): ${data.state}; ${plural(Number(data.items ?? 0), 'item')}, up to ${usd(data.cost_usd)}, spent ${usd(data.spent_usd)}; ${j}${data.note ? ` — ${data.note}` : ''}${why}`;
     }
     return data.state === 'confirmed'
-      ? `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}: started — "mmx categories status ${data.run}"${why}`
-      : `run #${data.run}: ${data.items} items (${data.scope}), up to ${usd(data.cost_usd)}, ${data.reason} — run "mmx ${data.confirm}" to start${why}`;
+      ? `run #${data.run}: ${plural(Number(data.items ?? 0), 'item')} (${data.scope}), up to ${usd(data.cost_usd)}: started — "mmx categories status ${data.run}"${why}`
+      : `run #${data.run}: ${plural(Number(data.items ?? 0), 'item')} (${data.scope}), up to ${usd(data.cost_usd)}, ${data.reason} — run "mmx ${data.confirm}" to start${why}`;
   }
   if (op === 'categorysuggest') {
-    const head = `${data.uncategorized} uncategorized, ${data.low} weakly categorized; ${data.with_summary} with an AI summary (${data.not_summarized} not summarized yet)`;
+    const catParts = [
+      Number(data.uncategorized) > 0 ? `${data.uncategorized} uncategorized` : '',
+      Number(data.low) > 0 ? `${data.low} weakly categorized` : '',
+    ].filter(Boolean);
+    const sumParts = [
+      Number(data.with_summary) > 0 ? `${data.with_summary} with an AI summary` : '',
+      Number(data.not_summarized) > 0 ? `${data.not_summarized} not summarized yet` : '',
+    ].filter(Boolean);
+    const head = catParts.length
+      ? `${catParts.join(', ')}${sumParts.length ? `; ${sumParts.join(', ')}` : ''}`
+      : 'no uncategorized or weakly categorized items';
     const big = data.mode === 'expand' ? `\nover 30%: ${(data.over_share ?? []).join(', ') || 'none'}` : '';
     const scope = data.scope ? ` (${data.scope}: ${data.filtered} found)` : '';
     if (data.state === 'nothing') return `${head}${scope}: nothing to suggest from${big}`;
@@ -463,9 +475,18 @@ export function format(op: string, data: any): string {
   if (op === 'idea') return formatIdea(data);
   if (op === 'rewrite') return formatRewrite(data);
   if (op === 'noindexpass') {
-    const n = `requests ${data.requests}, junk (ignore) ${data.ignore}, unclear to decide ${data.unclear ?? 0} (~${Number(data.decide_usd ?? 0).toFixed(4)} USD), vector rows ${data.chunks}, AI summaries ${data.summaries}, AI tag lists ${data.tags}, model categories ${data.categories}`;
-    return data.applied ? `noindex pass done: ${n}` : `noindex pass (dry run): ${n}
-to apply: mmx admin noindex-pass --yes`;
+    const parts = [
+      Number(data.requests) > 0 ? `requests ${data.requests}` : '',
+      Number(data.ignore) > 0 ? `junk (ignore) ${data.ignore}` : '',
+      Number(data.unclear ?? 0) > 0 ? `unclear to decide ${data.unclear} (~${Number(data.decide_usd ?? 0).toFixed(4)} USD)` : '',
+      Number(data.chunks) > 0 ? `vector rows ${data.chunks}` : '',
+      Number(data.summaries) > 0 ? `AI summaries ${data.summaries}` : '',
+      Number(data.tags) > 0 ? `AI tag lists ${data.tags}` : '',
+      Number(data.categories) > 0 ? `model categories ${data.categories}` : '',
+    ].filter(Boolean);
+    if (!parts.length) return data.applied ? 'noindex pass done: nothing to update' : 'noindex pass (dry run): nothing to update';
+    const n = parts.join(', ');
+    return data.applied ? `noindex pass done: ${n}` : `noindex pass (dry run): ${n}\nto apply: mmx admin noindex-pass --yes`;
   }
   if (op === 'noindex') return data.note ? `item ${data.id}: ${data.note} (${data.noindex})` : `item ${data.id} is out of the index: ${data.chunks_deleted} vector rows deleted`;
   if (op === 'index') {
@@ -475,27 +496,32 @@ to apply: mmx admin noindex-pass --yes`;
     return `item ${data.id} is back in the index; ${e}`;
   }
   if (op === 'repairpages') {
+    if (!Number(data.items) && data.queued_now === undefined && !data.queued) return 'no pages stored with broken text';
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
-    const head = `${data.items} pages stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
+    const head = `${plural(Number(data.items ?? 0), 'page')} stored with broken text${by ? ` (${by})` : ''}; summarizing the changed ones again: ${data.cost_label}`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} fetched again now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx pages repair go"' : ''}`;
   }
   if (op === 'reindex') {
-    const head = `${data.items} items, ${data.stale} with a stale keyword index (languages: ${(data.languages ?? []).join(', ') || 'none'}, and exact words; weights ${data.weights})`;
-    return data.rebuilt !== undefined ? `${head}\n${data.rebuilt} items indexed again in ${(Number(data.ms) / 1000).toFixed(1)} s` : `${head} — run "mmx admin reindex --yes" to build it again for every item`;
+    const stalePart = Number(data.stale ?? 0) > 0 ? `${data.stale} with a stale keyword index` : 'all keyword indexes up to date';
+    const head = `${plural(Number(data.items ?? 0), 'item')}, ${stalePart} (languages: ${(data.languages ?? []).join(', ') || 'none'}, and exact words; weights ${data.weights})`;
+    return data.rebuilt !== undefined ? `${head}\n${plural(Number(data.rebuilt), 'item')} indexed again in ${(Number(data.ms) / 1000).toFixed(1)} s` : `${head} — run "mmx admin reindex --yes" to build it again for every item`;
   }
   if (op === 'digestbackfill') {
-    const head = `${data.items} summarized items lack digest vectors (${data.vectors ?? data.items} to make, ${data.model}): up to ~${Number(data.cost_usd).toFixed(4)} USD`;
+    if (!Number(data.items) && data.queued_now === undefined && !data.queued) return 'all summarized items have digest vectors';
+    const head = `${plural(Number(data.items ?? 0), 'summarized item')} lack digest vectors (${data.vectors ?? data.items} to make, ${data.model}): up to ~${Number(data.cost_usd).toFixed(4)} USD`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin digest-backfill --yes"' : ''}`;
   }
   if (op === 'extractpass') {
+    if (!Number(data.items) && data.queued_now === undefined && !data.queued) return 'no page documents to extract';
     const by = Object.entries(data.by_source ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
-    const head = `${data.items} page documents to extract${by ? ` (${by})` : ''}: ${data.cost_label}`;
+    const head = `${plural(Number(data.items ?? 0), 'page document')} to extract${by ? ` (${by})` : ''}: ${data.cost_label}`;
     return data.queued_now !== undefined ? `${head}\n${data.queued_now} queued for extraction now` : `${head}${data.queued ? `; ${data.queued} already queued` : ''}${data.items ? ' — run "mmx admin extract-pass --yes"' : ''}`;
   }
   if (op === 'enrichmissing') {
+    if (!Number(data.items) && data.queued_now === undefined && !data.queued) return 'enrich-missing: no items eligible';
     const bySrc = Object.entries(data.by_source ?? {}).sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, n]) => `${n} ${k}`).join(', ');
     const byRsn = Object.entries(data.by_reason ?? {}).sort((a, b) => Number(b[1]) - Number(a[1])).map(([k, n]) => `${n} ${k}`).join(', ');
-    const head = `enrich-missing: ${data.items} items eligible (${data.cost_label})${data.queued ? `, ${data.queued} already queued` : ''}`;
+    const head = `enrich-missing: ${plural(Number(data.items ?? 0), 'item')} eligible (${data.cost_label})${data.queued ? `, ${data.queued} already queued` : ''}`;
     const lines = [head];
     if (bySrc) lines.push(`by source: ${bySrc}`);
     if (byRsn) lines.push(`by reason: ${byRsn}`);
@@ -504,9 +530,9 @@ to apply: mmx admin noindex-pass --yes`;
     return lines.join('\n');
   }
   if (op === 'source' && Number(data?.skipped_items ?? 0) > 0 && data?.enrich_missing_command) {
-    return `${JSON.stringify(data, null, 2)}\n${data.skipped_items} item${data.skipped_items === 1 ? '' : 's'} skipped while external models were off — run "${data.enrich_missing_command}"`;
+    return `${JSON.stringify(data, null, 2)}\n${plural(Number(data.skipped_items), 'item')} skipped while external models were off — run "${data.enrich_missing_command}"`;
   }
-  if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${data.items} items changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
+  if (op === 'renamecategory') return `${(data.from ?? []).join(', ')} → ${data.to}: ${plural(Number(data.items ?? 0), 'item')} changed${data.stopped_run ? `; run #${data.stopped_run} stopped` : ''}`;
   if (op === 'describecategory') return `${data.id}: ${data.description}`;
   if (op === 'resummarize') {
     if (data?.mode === 'sample') {
@@ -525,8 +551,10 @@ to apply: mmx admin noindex-pass --yes`;
     const sum = data.extra?.enrich?.summarize;
     const typed = Boolean(data.extra?.title_by_person || data.extra?.link?.title);
     const title = (typed ? data.title : (sum?.title || data.title)) || '(no title)';
+    const sumHead = sum?.title && String(sum.title).trim().toLowerCase() !== String(title).trim().toLowerCase() ? `${sum.title}\n` : '';
+    const sumBlock = sum ? `\n${sumHead}${sum.summary}` : '';
     return [`#${data.id} ${data.kind} from ${displaySourceTitle(data.source, data.source_title)}${data.author ? ` by ${data.author}` : ''} — ${title}`, data.url ?? '',
-      sum ? `\n${sum.title}\n${sum.summary}` : '', data.extra?.research ? `research: ${data.extra.research.state}` : '', '', data.body].filter(x => x !== '').join('\n');
+      sumBlock, data.extra?.research ? `research: ${data.extra.research.state}` : '', '', data.body].filter(x => x !== '').join('\n');
   }
   if (op === 'original') return data.text ?? `(binary, ${data.size} bytes)`;
   if (op === 'add' || op === 'link') {
@@ -549,8 +577,15 @@ function grantLine(g: any): string {
   if (g.role === 'admin') return `${g.name}  admin (hand-made row, not a grant)`;
   const rights = [g.may_add && 'add', g.may_research && 'research'].filter(Boolean).join(', ') || (g.groups?.length ? 'read' : 'status only');
   const u = g.usage ?? {};
-  return `${g.name}  ${rights}${g.groups?.length ? `  groups: ${g.groups.join(', ')}` : ''}  seen: ${g.last_seen ?? 'never'}` +
-    `  spent: ${(Number(u.query_usd ?? 0) + Number(u.items_usd ?? 0)).toFixed(4)} USD (${u.queries ?? 0} queries, ${u.items_added ?? 0} items added)`;
+  const spentUsd = Number(u.query_usd ?? 0) + Number(u.items_usd ?? 0);
+  const counts = [
+    Number(u.queries ?? 0) > 0 ? plural(Number(u.queries), 'query', 'queries') : '',
+    Number(u.items_added ?? 0) > 0 ? `${plural(Number(u.items_added), 'item')} added` : '',
+  ].filter(Boolean);
+  const usagePart = spentUsd > 0 || counts.length
+    ? `  spent: ${spentUsd.toFixed(4)} USD${counts.length ? ` (${counts.join(', ')})` : ''}`
+    : '  unused';
+  return `${g.name}  ${rights}${g.groups?.length ? `  groups: ${g.groups.join(', ')}` : ''}  seen: ${g.last_seen ?? 'never'}${usagePart}`;
 }
 
 const LENGTH_WORDS: Record<string, string> = { 'very-short': 'very short', shorter: 'shorter', same: 'same size', elaborate: 'elaborate' };
@@ -577,9 +612,15 @@ function formatAgents(data: any): string {
     const lines = data.agents.map((x: any) => {
       const ev = x.evidence ?? {};
       const what = x.grant ? ` → grant${x.grant.groups?.length ? ` group:${x.grant.groups.join(',')}` : ''}${x.grant.add ? ' --add' : ''}` : '';
-      return `${x.name}: ${x.state}${what}  (adds ${ev.adds ?? 0}, research ${ev.research ?? 0}, refused ${ev.refused ?? 0}, last ${ev.last_seen ?? '-'})${x.note ? `  ${x.note}` : ''}`;
+      const evParts = [
+        Number(ev.adds ?? 0) > 0 ? `adds ${ev.adds}` : '',
+        Number(ev.research ?? 0) > 0 ? `research ${ev.research}` : '',
+        Number(ev.refused ?? 0) > 0 ? `refused ${ev.refused}` : '',
+        ev.last_seen ? `last ${ev.last_seen}` : '',
+      ].filter(Boolean);
+      return `${x.name}: ${x.state}${what}${evParts.length ? `  (${evParts.join(', ')})` : ''}${x.note ? `  ${x.note}` : ''}`;
     });
-    const tail = data.go ? `\n${data.created} grants made` : (data.agents.some((x: any) => x.state === 'proposed') ? '\nrun "mmx agent migrate go" to make the proposed grants' : '');
+    const tail = data.go ? `\n${plural(Number(data.created ?? 0), 'grant')} made` : (data.agents.some((x: any) => x.state === 'proposed') ? '\nrun "mmx agent migrate go" to make the proposed grants' : '');
     return (lines.join('\n') || 'no bus agent used memex') + tail;
   }
   return grantLine(data);
@@ -598,11 +639,10 @@ function formatIdeas(data: any): string {
   if (!list.length) return data?.any_ideas ? '(no IDEAs in this period)' : '(no IDEAs yet)';
   const lines = list.map((x: any) => {
     const count = Number(x.count ?? 0);
-    const unit = count === 1 ? 'item' : 'items';
     const dates = fmtAddedDates(x.first_added, x.last_added);
     const parent = x.parent?.name ? ` [in ${x.parent.name}]` : '';
     const meaning = x.meaning ? ` — ${one(x.meaning)}` : '';
-    return `#${x.id}  ${x.name}${parent}  (${count} ${unit}${dates})${meaning}`;
+    return `#${x.id}  ${x.name}${parent}  (${plural(count, 'item')}${dates})${meaning}`;
   });
   if (typeof data?.total === 'number' && data.total > list.length) {
     lines.push(`${list.length} of ${data.total}; --limit for more`);
@@ -618,15 +658,15 @@ function formatIdeaRun(data: any): string {
     : '';
   if (data.state === 'nothing') {
     const ne = Object.entries(data.not_eligible ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} ${k}`).join(', ');
-    return `0 eligible documents${ne ? ` (left out: ${ne})` : ''}`;
+    return `no eligible documents${ne ? ` (left out: ${ne})` : ''}`;
   }
   if (data.state === 'too-many') {
-    return String(data.reason || `${data.items} eligible documents exceeds the limit of ${data.max_items} — nothing started`);
+    return String(data.reason || `${plural(Number(data.items ?? 0), 'eligible document')} exceeds the limit of ${data.max_items} — nothing started`);
   }
   if (data.state === 'waiting') {
     const res = data.resumes ? ' (resumes)' : '';
     const sp = Number(data.spent_usd ?? 0) > 0 ? `, ${spent} USD spent so far` : '';
-    return `run #${data.run}${res}: ${data.items} documents (${data.calls} calls), ${data.cost_label}${sp} — run "mmx ideas suggest go ${data.run}"`;
+    return `run #${data.run}${res}: ${plural(Number(data.items ?? 0), 'document')} (${plural(Number(data.calls ?? 0), 'call')}), ${data.cost_label}${sp} — run "mmx ideas suggest go ${data.run}"`;
   }
   if (data.state === 'confirmed') {
     const t = data.documents?.topics ?? { done: 0, open: 0, failed: 0 };
@@ -641,7 +681,8 @@ function formatIdeaRun(data: any): string {
     const sug = Number(data.suggested ?? 0);
     const added = Number(data.added_to_final ?? 0);
     const failed = Number(data.documents?.topics?.failed ?? 0) + Number(data.documents?.checking?.failed ?? 0);
-    return `run #${data.run}: done · ${sug} suggested ${sug === 1 ? 'idea' : 'ideas'}${added > 0 ? ` · ${added} suggested ${added === 1 ? 'document' : 'documents'} for existing ideas` : ''}${failed > 0 ? ` · ${failed} failed` : ''} · spent ${spent} USD${joinNote}`;
+    const sugPart = sug > 0 ? plural(sug, 'suggested idea') : 'no new ideas suggested';
+    return `run #${data.run}: done · ${sugPart}${added > 0 ? ` · ${plural(added, 'suggested document')} for existing ideas` : ''}${failed > 0 ? ` · ${failed} failed` : ''} · spent ${spent} USD${joinNote}`;
   }
   if (data.state === 'failed') {
     return `run #${data.run}: failed${data.phase ? ` at ${data.phase}` : ''}${data.error ? ` (${data.error})` : ''} · spent ${spent} USD`;
@@ -654,13 +695,13 @@ function formatIdea(data: any): string {
   if (data?.idea && data.documents_with_name !== undefined) {
     const dwn = Number(data.documents_with_name);
     const sug = Number(data.suggested ?? 0);
-    const matchNote = dwn === 0 ? '0 documents contain this name' : `${dwn} ${dwn === 1 ? 'document contains' : 'documents contain'} this name`;
-    const sugNote = sug > 0 ? ` · ${sug} suggested ${sug === 1 ? 'document' : 'documents'}` : '';
+    const matchNote = dwn === 0 ? 'no documents contain this name' : `${plural(dwn, 'document')} ${dwn === 1 ? 'contains' : 'contain'} this name`;
+    const sugNote = sug > 0 ? ` · ${plural(sug, 'suggested document')}` : '';
     return `IDEA #${data.idea.id} "${data.idea.name}" · ${matchNote}${sugNote}`;
   }
   if (data?.idea && Array.isArray(data.documents)) {
     const x = data.idea;
-    const head = `#${x.id}  ${x.name}${x.meaning ? ` — ${one(x.meaning)}` : ''} (${Number(x.count ?? 0)} items${fmtAddedDates(x.first_added, x.last_added)})`;
+    const head = `#${x.id}  ${x.name}${x.meaning ? ` — ${one(x.meaning)}` : ''} (${plural(Number(x.count ?? 0), 'item')}${fmtAddedDates(x.first_added, x.last_added)})`;
     if (!data.documents.length) return head;
     const docs = data.documents.map((d: any) => {
       const title = d.title ? one(d.title) : '(held item)';
@@ -690,7 +731,16 @@ export function explainText(d: any): string {
 
 /** M50: an item chat's answer, estimate, refusal or thread as text. */
 export function chatText(d: any): string {
-  if (d?.refused) return d.message ? String(d.message) : `refused: ${String(d.refused).replace(/_/g, ' ')}`;
+  if (d?.refused) {
+    if (d.message) {
+      const m = String(d.message);
+      return m.startsWith('⚠') ? m : `⚠ ${m}`;
+    }
+    const raw = String(d.refused);
+    const reason = raw.replace(/_/g, ' ');
+    const hint = raw.includes('external_models') ? '; enable external models on the source' : '';
+    return `⚠ refused: ${reason}${hint}`;
+  }
   const one = (t: any) => `[${t.id}] ${t.role === 'user' ? 'you' : 'memex'}${t.action ? ` (${t.action})` : ''}${t.cost_usd ? ` ${t.cost_usd} USD` : ''}:\n${t.text}`
     + (Array.isArray(t.items) && t.items.length ? '\n' + t.items.map((x: any) => `  ${String(x.id).padStart(6)}  ${x.title}`).join('\n') : '');
   const turns = Array.isArray(d?.turns) ? d.turns : d?.turn ? [d.user_turn, d.turn].filter(Boolean) : [];

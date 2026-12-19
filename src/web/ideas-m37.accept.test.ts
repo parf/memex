@@ -751,7 +751,7 @@ test('M37 CLI: mmx ideas suggest parsing, validation, formatting, and end-to-end
   // Empty -> nothing
   const emptyRes = await runCli(['ideas', 'suggest']);
   expect(emptyRes.j.ok).toBe(true);
-  expect(emptyRes.text).toContain('0 eligible documents');
+  expect(emptyRes.text).toContain('no eligible documents');
 
   // Add 2 docs from 2 sources -> waiting
   await h.addItem('A note for the cli smoke test of ideas suggest.', { source: 'cli-a' });

@@ -97,12 +97,13 @@ test('needsAuth', () => {
 
 // ---- texts ----
 
-test('helpText includes commands and URL', () => {
+test('helpText includes commands and URL without cent prices', () => {
   const h = helpText('https://memex.example/chat-commands');
   expect(h).toContain('search');
   expect(h).toContain('ask');
   expect(h).toContain('note');
   expect(h).toContain('https://memex.example/chat-commands');
+  expect(h).not.toContain('~$');
 });
 
 test('statusText', () => {
@@ -111,6 +112,9 @@ test('statusText', () => {
   expect(t).toContain('$1.00');
   expect(t).toContain('Research running: 2');
   expect(t).toContain('Items saved today: 15');
+  const zero = statusText({ spent: 0, limit: 1.0, left: 1.0, running: 0, savedToday: 0 });
+  expect(zero).not.toContain('Research running');
+  expect(zero).not.toContain('Items saved today');
 });
 
 test('searchResultText with hits', () => {
@@ -123,6 +127,8 @@ test('searchResultText with hits', () => {
   expect(t).toContain('👍 Whale');
   expect(t).toContain('/item/1');
   expect(t).toContain('8 more:');
+  expect(t).toContain('/?q=orca');
+  expect(t).not.toContain('/search?q=');
 });
 
 test('searchResultText empty', () => {

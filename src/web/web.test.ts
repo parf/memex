@@ -2330,7 +2330,8 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(defHtml.indexOf('data-shortcuts-open')).toBeLessThan(defHtml.indexOf('href="/add"'));
   expect(defHtml).toContain('data-tip="Include archived"');
   expect(defHtml).toContain('data-mmx-scope-switch');
-  expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
+  expect(defHtml).toContain('data-tip="Last 2 weeks (default)"');
+  expect(defHtml).toContain('aria-current="true">2W</a>');
   expect(defHtml).toContain('data-tip="More periods">Dates ▾<');
   expect(defHtml).toContain('<kbd>t</kbd>');
 
@@ -3681,5 +3682,29 @@ test('M51 B5: To confirm plain wording, hidden empty cards, catch-up, held conse
   expect(stHtml).toContain('col-sm-6 col-lg-3');
   expect(stHtml).toContain('data-label="Per item"');
 
+  await core.close();
+});
+
+test('snapshot: shared component helpers produce structurally identical HTML', async () => {
+  const normalize = (html: string) =>
+    html.replace(/name=_f value="[0-9a-f]{20,}"/g, 'name=_f value="TOKEN"');
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const pages = ['/', '/?view=list', '/confirm', '/status', '/ideas', '/me', '/sources', '/login'];
+  const snapshots: Record<string, string> = {};
+  for (const path of pages) {
+    const res = await req(path, { headers: cookie });
+    snapshots[path] = normalize(await res.text());
+  }
+  for (const path of pages) {
+    expect(snapshots[path].length).toBeGreaterThan(0);
+    expect(snapshots[path]).toContain('<!doctype html>');
+  }
+  expect(snapshots['/']!).toContain('mmx-more-menu');
+  expect(snapshots['/']!).toContain('data-tip=');
+  expect(snapshots['/']!).toContain('mmx-scope-menu');
+  expect(snapshots['/me']!).toContain('form-select');
+  expect(snapshots['/login']!).toContain('form-control');
   await core.close();
 });

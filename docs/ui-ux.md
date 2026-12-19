@@ -104,6 +104,71 @@ use `mmx-vote-idle` for opacity-on-hover.
 The item page shows Upvote, Downvote and Star as toggles; "Mark unread" is a plain
 action (the item is already read on open).
 
+## Shared component helpers
+
+Helpers in `src/web/ui.ts` for recurring UI patterns. Each returns an HTML
+fragment. Use them instead of hand-writing the same markup.
+
+### `tip(text, pos?)`
+
+Appends the tooltip class, `data-tip` and `aria-label` to an open `class`
+attribute. Use only when `data-tip` and `aria-label` carry the same value.
+
+```ts
+`<button class="btn${tip('Save')}">…</button>`
+// → <button class="btn mmx-tip" data-tip="Save" aria-label="Save">…</button>
+```
+
+`pos` can be `'below'` or `'right'` for `mmx-tip-below` / `mmx-tip-right`.
+
+### `edge(kind)`
+
+Returns ` mmx-edge-{kind}` (with leading space) for left-edge accent markers.
+
+```ts
+`<div class="card${edge('amber')}">…</div>`
+// → <div class="card mmx-edge-amber">…</div>
+```
+
+`kind` is `'red'` (error/danger), `'amber'` (warning/suggestion) or `'grey'`
+(muted/in-progress).
+
+### `errorLine(text)`
+
+Error banner: ⚠ icon + red left edge + escaped text in an `alert-danger` box.
+
+```ts
+errorLine('Enter a link, topic, or note.')
+```
+
+`text` is escaped internally. For banners with extra classes (e.g. `mb-3`) or
+field-level errors, build the HTML directly using `edge('red')`.
+
+### `emptyHint(msg, actions?)`
+
+Muted centered empty-state card. `actions` is optional pre-built button HTML.
+
+```ts
+emptyHint('No items match your filters.')
+emptyHint('Nothing here yet.', '<a class="btn btn-primary btn-sm" href="/add">Add</a>')
+```
+
+### `morePopover(summary, body, opts?)`
+
+Details-based popover (⋯ menu, dropdown). `summary` is everything after
+`<summary ` up to `</summary>`. `body` is the dropdown content.
+
+```ts
+morePopover(
+  `class="btn btn-sm btn-icon btn-ghost-secondary">${icon('dots-vertical')}`,
+  '<a class="dropdown-item">Edit</a><a class="dropdown-item text-danger">Delete</a>'
+)
+```
+
+Options: `cls` (class after `mmx-more-menu`, default `'d-inline-block'`),
+`attrs` (extra attributes on `<details>`), `menuCls` (class after
+`dropdown-menu`, default `'dropdown-menu-end'`).
+
 ## Before approval (build and review checklist)
 
 - Name the reused pattern, or explain why it falls short.
