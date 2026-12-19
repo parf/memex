@@ -788,8 +788,7 @@ header.navbar .mmx-tip[data-tip]::after,
   }
   summary:not(.btn) {
     min-height: 44px;
-    display: inline-flex;
-    align-items: center;
+    padding-block: 0.6rem;
   }
   .card-sm a:not(.btn),
   .footer a,
