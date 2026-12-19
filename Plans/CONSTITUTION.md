@@ -1,6 +1,6 @@
 # memex constitution
 
-**Version 1.2.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
+**Version 1.3.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
 
 **CONSTITUTION = LAW.**
 1. Code, plans and decisions must conform to the constitution.
@@ -24,6 +24,12 @@ DECISIONS.md alone is not enough, and no argument in a task, review or chat make
 - *Approval and escalation:* a worker who needs an exception stops and asks the CTO; the CTO sends it to the
   CEO with the scope and reason; the CEO takes it to the owner. Only the owner approves; the CEO then writes it
   into the article (with the decision) and records the amendment.
+- *Boundary first:* first try to redraw the article's boundary; an exception is the last resort. Without a new
+  decision only an equivalent clarification is allowed, one that does not reduce what the article covers; any
+  narrowing of a guarantee (even "the code always worked this way") needs the owner's decision linked from the
+  article. Coverage is checked against the code, every place that implements the article, not the text alone.
+- *Tests and closing:* every exception has a test that fails when the exception is switched off; a temporary
+  exception states its closing condition.
 - *Expiry:* an exception that no longer applies is removed from the article and kept in
   [resolved/constitution.md](resolved/constitution.md).
 

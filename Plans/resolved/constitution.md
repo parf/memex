@@ -2,6 +2,15 @@
 
 Earlier wordings and the Sync Impact Report of each amendment of [../CONSTITUTION.md](../CONSTITUTION.md).
 
+## 1.3.0 · 2026-12-18 · shared CEO decision (ceo channel, #claude/ab-main, at parf's request)
+
+- **Change:** exceptions — boundary first, exception last; only an equivalent clarification that does not
+  reduce coverage is allowed without a decision; any narrowing needs the owner's decision linked from the
+  article; coverage checked against every implementing place in the code; each exception has a test that fails
+  when it is switched off; a temporary one has a closing condition.
+- **Sync Impact Report:** `.ai-team/review.md` — check coverage in code, the exception's test and closing
+  condition. No exception exists yet.
+
 ## 1.2.0 · 2026-12-18 · parf, through #md/ceo
 
 - **Change:** the five-point "CONSTITUTION = LAW" clause at the top (conform; existing code is no excuse;
