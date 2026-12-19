@@ -362,8 +362,8 @@ test('D51 topic mode: search sees no memex titles/text; writer gets owner person
   };
 
   await run(s, w, t, spy);
-  // plan, one search, extract fetched page, the gap check (one reference of two read), the writer (M42 + M46)
-  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, S.textModel, 'plan', S.textModel]);
+  // plan, one search, extract fetched page, the subject check (M53), the gap check (one reference of two read), the writer (M42 + M46)
+  expect(chats.map(c => c.model)).toEqual(['plan', S.searchModel, S.textModel, 'plan', 'plan', S.textModel]);
   // plan, search, extract and gap calls: no memex titles or text
   for (const c of chats.slice(0, -1)) {
     expect(c.user).not.toContain('Private Widgets Title');

@@ -242,3 +242,62 @@ export function stoppedEarly(notes: string | null | undefined): string | null {
   if (/left out to stay within|is kept for the report|over the run's/.test(n)) return 'Stopped at the cost ceiling';
   return null;
 }
+
+// ---- M53 (D77): one subject per report ----
+
+/** One of the distinct things a request's name turned out to mean, with the page it was found at (art. 3). */
+export interface SubjectCandidate { name: string; line: string; url: string | null }
+
+/** 2–3 candidates: researched each; 4–5: the owner picks; more: the owner narrows the request. */
+export const FORK_AUTO_MAX = 3;
+export const FORK_ASK_MAX = 5;
+/** at most this many candidates are kept from the answer (the owner is shown the first few of more) */
+export const FORK_LIST_MAX = 12;
+export const FORK_NARROW_SHOWN = 5;
+
+export function forkPlan(n: number): 'one' | 'auto' | 'ask' | 'narrow' {
+  return n < 2 ? 'one' : n <= FORK_AUTO_MAX ? 'auto' : n <= FORK_ASK_MAX ? 'ask' : 'narrow';
+}
+
+/**
+ * The subject check's answer, checked by code: one subject, or the name and the distinct things it names. A candidate's
+ * url is kept only when it is one of the pages or search citations the run saw (a model may not make up a source);
+ * a broken answer counts as one subject (the run goes on as before).
+ */
+export function checkSubject(text: string, seen: Set<string>): { one: true } | { name: string; candidates: SubjectCandidate[] } {
+  const o = json(text);
+  if (!o || o.one === true || !Array.isArray(o.candidates)) return { one: true };
+  const out: SubjectCandidate[] = [];
+  const names = new Set<string>();
+  for (const c of o.candidates as unknown[]) {
+    if (!c || typeof c !== 'object') continue;
+    const x = c as { name?: unknown; line?: unknown; url?: unknown };
+    const name = typeof x.name === 'string' ? x.name.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    if (!name || names.has(name.toLowerCase())) continue;
+    names.add(name.toLowerCase());
+    const line = typeof x.line === 'string' ? x.line.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
+    const url = typeof x.url === 'string' && seen.has(x.url.trim()) ? x.url.trim() : null;
+    out.push({ name, line, url });
+    if (out.length >= FORK_LIST_MAX) break;
+  }
+  if (out.length < 2) return { one: true };
+  const name = typeof o.name === 'string' && o.name.trim() ? o.name.replace(/\s+/g, ' ').trim().slice(0, 120) : out[0].name;
+  return { name, candidates: out };
+}
+
+/**
+ * A heuristic over existing reports (M53's listing pass): the phrase that says the report mixes subjects, or null. It
+ * only lists; the owner decides to split or archive (art. 7).
+ */
+const MIXED = [
+  /\bnot (?:a single|one) (?:project|product|tool|thing|subject|company|library|repository)\b/i,
+  /\b(?:two|three|several|multiple|different) (?:unrelated|distinct|separate|different) (?:projects|products|tools|repositories|repos|things|companies|libraries|meanings)\b/i,
+  /\b(?:unrelated|distinct) (?:GitHub )?(?:projects|products|repositories|repos) (?:with|sharing|that share) (?:that|the same|this) name\b/i,
+  /\bthe (?:name|term) is ambiguous\b/i,
+  /\b(?:has|have) (?:several|multiple|two|different) meanings\b/i,
+  /\bcould refer to (?:several|multiple|two|different)\b/i,
+];
+export function mixedPhrase(text: string): string | null {
+  for (const re of MIXED) { const m = text.match(re); if (m) return m[0]; }
+  return null;
+}

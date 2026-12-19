@@ -105,6 +105,8 @@ export function parseCommand(body: string): Command {
       let r = ps.join(' ').trim();
       const d = deep ? { deep: true } : {};
       if (!r) throw new Error('usage: research [--deep] <id|url|topic>');
+      // M53: reports that may mix subjects, listed for the owner to split or archive ("research \"mixed\"" researches the word)
+      if (ps.length === 1 && !deep && r.toLowerCase() === 'mixed') return { op: 'researchmixed', args: {} };
       // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
       if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: ${researchWordHint(r)}`);
       if (/^(["'«“]).+(["'»”])$/u.test(r)) r = r.slice(1, -1).trim();

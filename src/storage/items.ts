@@ -338,6 +338,12 @@ export class Items {
   }
 
   /** Items memex has asked the owner about, by the bus id of the question. */
+  /** M53: the request whose "which one?" question this chat message answers (only while it still asks). */
+  async byChoiceAsk(busMessageId: string): Promise<number | null> {
+    const r = await this.db.query<{ id: number }>(`select id from items where extra->'research'->>'ask_bus_id' = $1 and extra->'research'->>'state' = 'choose' limit 1`, [busMessageId]);
+    return r.rows.length ? Number(r.rows[0].id) : null;
+  }
+
   async byAsk(busMessageId: string): Promise<number | null> {
     const r = await this.db.query<{ id: number }>(`select id from items where extra->'ask'->>'bus_message_id' = $1 limit 1`, [busMessageId]);
     return r.rows.length ? Number(r.rows[0].id) : null;

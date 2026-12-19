@@ -18,7 +18,7 @@ import { safeHttpUrl, shortUrl } from '../core/url.js';
 import { isShortRequest } from '../research/marker.js';
 import { assetUrl, serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
-import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
+import { renderMarkdown, shouldRenderMarkdown, safeHref } from './markdown.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
@@ -506,6 +506,7 @@ export class WebUi {
           if (val !== undefined) { const n = Number(val); args[k] = Number.isFinite(n) ? n : val; }
         }
         for (const k of ['action', 'yes'] as const) if (v(k) !== undefined) args[k] = v(k);
+        if (args.action === 'pick') args.pick = fd.getAll('pick').map(x => Number(x));   // M53: the checked candidates
         const r = await call('confirm', args);
         return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
       }
@@ -1448,11 +1449,12 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held, catSug] = await Promise.all([
+      const [st, sug, held, catSug, runs] = await Promise.all([
         getStatus(),
         call('suggestions'),
         call('held'),
         isAdmin ? call('categorysuggest') : Promise.resolve(null),
+        call('research-runs', { limit: 50 }),
       ]);
       if (!st.ok) return err(st);
       const noticeHtml = renderNotice(this.notices, noticeKey, form, '/confirm');
@@ -1462,6 +1464,7 @@ export class WebUi {
         held.ok ? held.data as any[] : [],
         form,
         catSug?.ok ? catSug.data as SuggestSummary : null,
+        runs.ok ? (runs.data as ActiveResearchRun[]).filter(r => r.state === 'choose') : [],
       ), 200, '/confirm');
     }
     if (path === '/sources') {
@@ -2827,6 +2830,10 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
       const tip = st.reason ? `Research failed: ${st.reason}` : 'Research failed';
       return mk('bg-danger-lt', tip, 'Research failed');
     }
+    case 'choose':   // M53: the name means several things; the owner picks on To confirm
+      return mk('bg-warning-lt', st.reason || 'Pick which to research on To confirm', 'Which one?');
+    case 'narrow':
+      return mk('bg-warning-lt', st.reason || 'Too many different things: narrow the request', 'Narrow the request');
     case 'not-allowed': {
       const tip = st.reason || 'External models off for this source';
       return mk('bg-secondary-lt', tip, 'Not researched');
@@ -2840,8 +2847,12 @@ interface ActiveResearchRun {
   id: number;
   title: string;
   body: string;
-  state: 'queued' | 'running' | 'waiting' | 'suggested' | 'failed' | 'capped';
+  state: 'queued' | 'running' | 'waiting' | 'suggested' | 'failed' | 'capped' | 'choose' | 'narrow';
   reason: string | null;
+  /** M53: the shared name and its distinct things (choose: the owner picks; narrow: too many, shown in part) */
+  name?: string | null;
+  candidates?: { name: string; line: string; url: string | null }[] | null;
+  total?: number | null;
   created_at: string;
   /** its job waits for the daily limit: the words in numbers (it goes on by itself when the limit is raised) */
   limit_wait?: string | null;
@@ -2864,6 +2875,17 @@ function researchRunsStrip(
         `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-danger">— ⚠ ${esc(r.limit_wait.slice(0, 240))}</span></span></span>` +
         (opts.isAdmin ? `<a href="/config/limit" class="btn btn-outline-primary btn-sm py-0 px-2">Raise the limit</a>` : '') +
         `</div>`;
+    }
+    if (r.state === 'choose') {
+      return `<div class="mmx-research-entry mmx-edge-amber d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="choose">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? r.candidates?.length ?? 0)} different “${esc(r.name || subj)}”: which one?</span></span></span>` +
+        `<a href="/confirm#pick-${r.id}" class="btn btn-outline-primary btn-sm py-0 px-2">Choose</a></div>`;
+    }
+    if (r.state === 'narrow') {
+      const shown = (r.candidates ?? []).map(c => c.url && safeHref(c.url) ? `<a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank">${esc(c.name)}</a>` : esc(c.name)).join(', ');
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="narrow">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? 0)} different “${esc(r.name || subj)}”, among them ${shown}. Narrow the request and research again.</span></span></span>` +
+        `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-secondary btn-sm py-0 px-2">Dismiss</button></form></div>`;
     }
     if (r.state === 'failed' || r.state === 'capped') {
       const reason = String(r.reason || (r.state === 'capped' ? 'it stopped early' : 'unknown error')).slice(0, 140);
@@ -3238,7 +3260,24 @@ function itemView(
   <script src="${assetUrl('chat-panel.js')}" defer></script>`;
 }
 
-function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
+/**
+ * M53: a request whose name means several things asks which to research. One amber-edged entry per request (owner
+ * action), one checkbox per candidate with the page it was found at, "Research these" the one primary; no cost (D74).
+ */
+function chooseRows(runs: readonly ActiveResearchRun[], form: () => string): string[] {
+  return runs.map(r => {
+    const cands = Array.isArray(r.candidates) ? r.candidates : [];
+    const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ''}</span></label>`).join('');
+    return `<div class="list-group-item mmx-edge-amber" id="pick-${r.id}" data-mmx-choose="${r.id}">` +
+      `<div class="mb-1">Found ${esc(cands.length)} different “${esc(r.name || r.title)}” for <a href="/item/${r.id}" class="fw-medium">${esc(researchSubject(r.title || '', r.body || '') || r.title)}</a>. Which to research?</div>` +
+      `<form method=post action="/confirm">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="pick"><input type=hidden name=back value="/confirm">${boxes}` +
+      `<div class="btn-list mt-2"><button class="btn btn-primary btn-sm">Research these</button></div></form>` +
+      `<form method=post action="/confirm" class="memex-inline mt-2">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="/confirm"><button class="btn btn-outline-secondary btn-sm">Dismiss</button></form>` +
+      `</div>`;
+  });
+}
+
+function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null, choose: readonly ActiveResearchRun[] = []): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
@@ -3255,7 +3294,8 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
     const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn"${catSuggest.selected === 0 && catSuggest.state !== 'ready' ? ' disabled' : ''}>${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
     catCard = `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> item${catSuggest.uncategorized === 1 ? '' : 's'} have no category <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span></div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
   }
-  return card('Research suggestions', s, 'None.') +
+  return (choose.length ? card('Which one to research', chooseRows(choose, form), '') : '') +
+    card('Research suggestions', s, 'None.') +
     catCard +
     card('Estimates', est, 'None.') +
     card('Parked jobs', parked, 'None.') +

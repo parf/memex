@@ -61,6 +61,7 @@ export const OPS: Record<string, Role[]> = {
   resummarize: ['admin'],
   recategorize: ['admin'],
   recatstatus: ['admin'],
+  researchmixed: ['admin'],   // M53: lists reports that may mix subjects (reads only)
   recatstop: ['admin'],
   renamecategory: ['admin'],
   describecategory: ['admin'],

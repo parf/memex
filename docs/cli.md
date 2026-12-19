@@ -28,6 +28,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx similar <id>` — semantically similar items.
 - `mmx chat <id> [question]` — ask the model about one item (the answer uses its text); `--action summarize|related|tasks|reply|wiki` runs a one-click action; bare `mmx chat <id>` prints your thread. See [Work with document](items.md#work-with-document).
 - `mmx runs <id>` — research runs for an item.
+- `mmx research mixed` — admin: list research reports whose text says the subject is ambiguous (found by phrase, shown with it). It only lists: to split one, run Research again for each subject; to drop it, archive it.
 - `mmx trace <id>` — job and usage history for an item.
 
 ## Curating items

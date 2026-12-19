@@ -127,7 +127,8 @@ export class Core {
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
         depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
         extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio,
-        leftUsd: async () => (await this.budget.state()).left_usd }),   // M43, D68
+        leftUsd: async () => (await this.budget.state()).left_usd,   // M43, D68
+        askOwner: (id, text) => this.askChoice(id, text) }),   // M53
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd, deepConfirmAboveUsd: s.deepConfirmAboveUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       extractStep({ enrichExecutor: s.enrich, model: s.extractModel, minLineRatio: s.extractMinLineRatio, minParagraphRatio: s.extractMinParagraphRatio }),
@@ -931,6 +932,12 @@ export class Core {
     catch (e) { this.log(`ask: ${(e as Error).message.slice(0, 160)}`); return null; }
   }
 
+  /** M53: ask the owner which of a request's candidates to research; the reply (numbers) is matched to the post. */
+  private async askChoice(id: number, text: string): Promise<void> {
+    const bus = await this.post(text, `pick-${id}`);
+    if (bus) await this.store.items.setResearch(id, { ask_bus_id: bus });
+  }
+
   /** Ask about Unclear items not asked yet, within the daily cap. */
   async askUnclear(): Promise<number> {
     if (!this.s.askAgent || !this.s.askChat) return 0;
@@ -986,6 +993,13 @@ export class Core {
     }
     const text = replyText(m.body);
     const re = m.re ?? '';
+    const choice = re ? await this.store.items.byChoiceAsk(re) : null;
+    if (choice !== null) {
+      const r = await this.api.call(adminPrincipal(this.s.owner), 'confirm', { item: choice, action: 'pick', pick: text.match(/\d+/g) ?? [] }, 'bus');
+      if (!r.ok) return `❓ ${r.message}`;
+      const kids = (r.data as { children: number[] }).children;
+      return `✅ researching ${kids.map(k => '#' + k).join(' ')}`;
+    }
     const item = re ? await this.store.items.byAsk(re) : null;
     if (item !== null) {
       const d = decisionOf(text);
