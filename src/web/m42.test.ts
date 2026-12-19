@@ -426,7 +426,7 @@ test('D74: deep research threshold ($0.50 immediate, $2 pending, 0 always confir
       body: new URLSearchParams({ _f: tok, depth: 'deep' }),
     });
     expect(res.status).toBe(403);
-    expect(await res.text()).toContain('daily budget used up');
+    expect(await res.text()).toContain('Daily limit: spent $');
     expect(await core.store.jobs.ofItem(note.id)).toHaveLength(0);
     expect(await core.store.sources.estimates('waiting')).toHaveLength(0);
     await core.close();

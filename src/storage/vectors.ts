@@ -59,9 +59,9 @@ export class Vectors {
    * the body alone, as before. The digest's own text is never shown: a digest-only hit shows the item's summary.
    * The owner person searching their own items reads `digest_owner` (with their IDEA names); everyone else `digest`.
    */
-  async search(p: Principal, model: string, v: number[], o: ListOptions = {}, k = 20, digestWeight = 0): Promise<VectorHit[]> {
+  async search(p: Principal, model: string, v: number[], o: ListOptions = {}, k = 20, digestWeight = 0, noOwnerDigest?: boolean): Promise<VectorHit[]> {
     const params: unknown[] = [vec(v), model, v.length];
-    const where = filterSql(p, o, params);
+    const where = filterSql(p, o, params, 'i', true);   // search: only indexed items (M53: no fork note)
     if (!(digestWeight > 0)) {
       params.push(k);
       const r = await this.db.query<any>(
@@ -73,7 +73,7 @@ export class Vectors {
          order by distance limit $${params.length}`, params);
       return r.rows.map((x: any) => ({ id: Number(x.id), distance: Number(x.distance), chunk: x.chunk }));
     }
-    params.push(isOwnerPerson(p) ? p.user : null);
+    params.push(!noOwnerDigest && isOwnerPerson(p) ? p.user : null);
     const ui = params.length;
     params.push(digestWeight, k);
     const wi = params.length - 1;

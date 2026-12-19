@@ -1,6 +1,6 @@
 # memex AI team — shared instructions
 
-Read the [team README](README.md), [`../README.md`](../README.md) and the plan files it names. Follow
+Read the [constitution](../Plans/CONSTITUTION.md) first, and reread it before each spec, plan, implementation and review: the project's foundational rules, never to be broken, outrank every plan and task. Need an exception? Stop and ask the CTO; only the owner grants one, written into the article. Read the [team README](README.md), [`../README.md`](../README.md) and the plan files it names. Follow
 the owner's latest decisions. The common Agent Bus tag is `memex-team`; your identity is
 `AGENT_BUS_NAME`.
 
@@ -36,6 +36,12 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
   active worktrees and uncommitted changes. Leave other people's files alone and do not retry a
   deletion that was denied.
 - Commit messages end with a `Co-Authored-By:` trailer naming the runtime.
+- **mdhouse conventions** (owner, 2026-12-18): plans, glyphs and agent markup follow mdhouse's agent reference
+  (`agents/README.md` in the mdhouse repository: plans.md, skills/glyphs.md, skills/qa-states.md, agent-markup.md).
+  A request that arrives through Agent Bus is answered through Agent Bus on its full return route (topic + tag).
+- **UI/UX is mandatory** (owner decision 2026-12-18): every new or changed UI element follows
+  [`docs/ui-ux.md`](../docs/ui-ux.md) and passes its "Before approval" checklist; name the reused
+  pattern in the handoff.
 - Verification: focused tests (`bun test <path>`), `bun run test:smoke` (~2 s; in-process PGlite, no bus)
   and `bun run check` for type changes. Workers and reviewers do not run the full suite unless assigned;
   `bun run test:major` (~15 s, parallel across 4 workers with a shared in-memory PGlite snapshot) is run

@@ -158,6 +158,12 @@ export class Sources {
 
   // ---- estimates (H24) ----
 
+  /** The waiting estimate of this source and reason, if any (never opens one). */
+  async waitingEstimate(source: string, reason: string): Promise<number | null> {
+    const r = await this.db.query<{ id: number }>(`select id from estimates where source=$1 and reason=$2 and state='waiting' order by id desc limit 1`, [source, reason]);
+    return r.rows.length ? Number(r.rows[0].id) : null;
+  }
+
   async openEstimate(source: string, reason: string): Promise<number> {
     const r = await this.db.query<{ id: number }>(`select id from estimates where source=$1 and reason=$2 and state='waiting' order by id desc limit 1`, [source, reason]);
     if (r.rows.length) return Number(r.rows[0].id);

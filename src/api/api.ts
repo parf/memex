@@ -11,13 +11,15 @@ import { REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
 import { ROUTES, ROLES, isIndexable, type Role } from '../core/model.js';
-import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
+import { queueEnrich as queueIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
 import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
 import { requeue, type ListOptions } from '../storage/items.js';
 import type { ResearchReference } from '../storage/references.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
+import { forkInto } from '../research/steps.js';
+import { FORK_ASK_MAX, mixedPhrase, type SubjectCandidate } from '../research/rules.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
@@ -27,7 +29,7 @@ import { knownCategories, loadCategories, formatCategoriesYaml, parseCategoriesY
 import { resolveSourceCategories, sourceCatEntries, mergeSourceAndModel } from '../core/source-categories.js';
 import { BUILTIN_SOURCE_TITLES, defaultSourceTitle } from '../core/sources.js';
 import { parseScope } from '../core/scope.js';
-import { normTags } from '../core/tags.js';
+import { normTags, filterTags } from '../core/tags.js';
 import { validateLanguages } from '../core/languages.js';
 import { requestResearch, startDeepResearch, DECIDE_STEP } from '../research/steps.js';
 import { deepNeedsConfirm } from '../research/rules.js';
@@ -339,8 +341,9 @@ export class Api {
         const category = await this.validCategory(str(a, 'category', false));
         const research = bool(a, 'research') ?? false;
         const deep = bool(a, 'deep') ?? false;
-        if (research && deep && p.mayResearch && (await this.d.budget.state()).left_usd <= 0) {
-          throw new Bad('denied', 'daily budget used up');
+        if (research && deep && p.mayResearch) {
+          const used = await this.d.budget.used();
+          if (used) throw new Bad('denied', used);
         }
         const body = JSON.stringify({
           text, title: str(a, 'title', false), note: str(a, 'note', false),
@@ -354,6 +357,7 @@ export class Api {
       case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
       case 'research': {
         if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
+        if (a.pick !== undefined) return this.pickCandidates(p, await this.item(p, a), a.pick);   // M53: the owner's pick
         return this.researchItem(p, await this.item(p, a), str(a, 'how', false), bool(a, 'deep') ?? false);
       }
       case 'research-runs': return store.requests.active(p.user, num(a, 'limit', false) ?? 50);
@@ -532,10 +536,10 @@ export class Api {
         if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
         const before = await store.items.internal(it.id);
         await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
-        // M43: junk or unclear decided as content comes into the index: its enrich waits behind an estimate
+        // M43, D74: junk or unclear decided as content comes into the index: its enrich is queued at once
         const now = await store.items.internal(it.id);
         if (before && now && (before.route === 'ignore' || before.route === 'unclear') && (route === 'content' || route === 'research-suggested') && isIndexable(now)) {
-          return { id: it.id, route, ...(await this.holdEnrich(now, p)) };
+          return { id: it.id, route, ...(await this.queueEnrich(now, p)) };
         }
         const extra = it.extra as Record<string, unknown>;
         const reportId = typeof extra?.replaced_by === 'number' ? extra.replaced_by : null;
@@ -561,14 +565,14 @@ export class Api {
           if (ex.decided?.as !== 'request' || ex.noindex?.by !== DECIDE_STEP) throw new Bad('bad-request', REQUEST_NOT_DOCUMENT);
           const { stopped } = await store.items.undoDecidedRequest(it.id, p.name);
           const now = (await store.items.internal(it.id))!;
-          return { id: it.id, noindex: null, was: 'decided request', run: stopped ? 'stopped' : 'kept', ...(await this.holdEnrich(now, p)) };
+          return { id: it.id, noindex: null, was: 'decided request', run: stopped ? 'stopped' : 'kept', ...(await this.queueEnrich(now, p)) };
         }
         if (!cur.noindex && cur.route !== 'ignore') return { id: it.id, noindex: null, note: 'indexed already' };
         // junk becomes content by this choice (a person's route sticks); a person's own flag simply goes
         if (cur.route === 'ignore' || cur.route === 'unclear') await store.items.setRoute(it.id, 'content', { by: p.name }, true);
         if (cur.noindex) await store.items.setNoindex(it.id, null, p.name);
         const now = (await store.items.internal(it.id))!;
-        return { id: it.id, noindex: null, ...(await this.holdEnrich(now, p)) };
+        return { id: it.id, noindex: null, ...(await this.queueEnrich(now, p)) };
       }
       // M43, once: stored requests and junk out of the index; without yes the counts only (a dry run). Nothing paid.
       case 'noindexpass': {
@@ -592,7 +596,10 @@ export class Api {
         try {
           if (action === 'estimate') return await rewriteEstimate(store, p, id, a);
           if (action === 'go') {
-            if ((await this.d.budget.state()).left_usd <= 0) throw new Bad('bad-request', 'the daily limit is reached');
+            // the job would wait for tomorrow: say so now, in numbers, with the way out (a retry after raising it works)
+            const est = await rewriteEstimate(store, p, id, a);
+            const over = est.eligible ? await this.d.budget.wouldPass(est.cost_usd, 'this rewrite') : null;
+            if (over) throw new Bad('bad-request', over);
             return await rewriteGo(store, p, id, a, this.d.wake);
           }
           if (action === 'undo') return await rewriteUndo(store, p, id);
@@ -669,6 +676,9 @@ export class Api {
             return { item: id, research: 'dismissed' };
           }
           if (action === 'retry') {
+            const rs = ((await store.items.internal(id))?.extra as { research?: { state?: string; report?: unknown } } | undefined)?.research;
+            if (rs?.state === 'capped' && rs.report != null) throw new Bad('bad-request', `its research is done: the report is item ${rs.report}; use Research again to run it once more`);
+            if (rs?.state === 'forked') throw new Bad('bad-request', `its research was split: see item ${rs.report}; use Research again on one of its parts`);
             if (!await store.requests.retry(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
             await store.jobs.add(id, 'research', 1);
             this.d.wake?.();
@@ -897,6 +907,11 @@ export class Api {
           ...(state === 'waiting' ? { reason: cost > left ? 'more than today\'s remaining budget' : `more than ${above} USD`, confirm: `confirm estimate ${run} yes` } : {}) };
         });
       }
+      case 'researchmixed': {
+        // M53: a heuristic over stored reports; it lists, the owner decides to split or archive (art. 7)
+        const lim = Math.max(1, Math.min(num(a, 'limit', false) ?? 200, 1000));
+        return { reports: await mixedReports(store, lim) };
+      }
       case 'recatstatus': {
         const id = num(a, 'run', false) ?? (await activeRun(store))?.id
           ?? await latestRunId(store);
@@ -929,7 +944,8 @@ export class Api {
         if (!sel.ids.length) throw new Bad('bad-request', filter ? 'none of the filtered items is eligible with an AI summary'
           : mode === 'expand' ? 'no category holds over 30% of items (or none of its items has an AI summary)' : 'no uncategorized or weakly categorized item with an AI summary to suggest from');
         if (!this.d.suggestCategories) throw new Bad('failed', 'suggestions are not available on this surface');
-        if ((await this.d.budget.state()).left_usd < cost) throw new Bad('failed', 'today\'s remaining budget is below the cost of a suggestion');
+        const over = await this.d.budget.wouldPass(cost, 'these suggestions');
+        if (over) throw new Bad('failed', over);
         const r = await this.d.suggestCategories(suggestInput(sel));
         let checked;
         try { checked = checkProposals(r.text, sel.categories, sel.ids, { mode: sel.mode, stats: sel.stats }); } catch (e) { throw new Bad('failed', `${(e as Error).message}; nothing stored (spent ${r.cost.toFixed(4)} USD)`); }
@@ -1072,6 +1088,107 @@ export class Api {
         this.d.log?.(`ref-cleanup by ${p.name}: ${JSON.stringify(counts)}`);
         return { ...counts, applied: true };
       }
+      case 'tagcleanup': {
+        const source = str(a, 'source', false);
+        if (source && !(await store.sources.get(source))) throw new Bad('not-found', `no source ${source}`);
+
+        // Art. 4: --undo restores tags_before from the last tag-cleanup pass
+        if (bool(a, 'undo')) {
+          const BATCH = 200;
+          let undoCount = 0;
+          if (!bool(a, 'yes')) {
+            let after = 0;
+            for (;;) {
+              const rows = await store.items.undoTagCleanup(source, after, BATCH);
+              if (!rows.length) break;
+              undoCount += rows.length;
+              after = rows[rows.length - 1].id;
+              if (rows.length < BATCH) break;
+            }
+            return { items_undoable: undoCount, applied: false, apply: source ? `mmx admin tag-cleanup --undo --source ${source} --yes` : 'mmx admin tag-cleanup --undo --yes' };
+          }
+          const turn = turns();
+          let after = 0;
+          for (;;) {
+            const rows = await store.items.undoTagCleanup(source, after, BATCH);
+            if (!rows.length) break;
+            for (const row of rows) {
+              await store.items.restoreTags(row.id, row.oldTags);
+              await store.jobs.add(row.id, 'digest');
+              undoCount++;
+              await turn();
+            }
+            after = rows[rows.length - 1].id;
+            if (rows.length < BATCH) break;
+          }
+          if (undoCount > 0) this.d.wake?.();
+          this.d.log?.(`tag-cleanup undo by ${p.name}: ${undoCount} items restored${source ? ` (source ${source})` : ''}`);
+          return { items_restored: undoCount, applied: true };
+        }
+
+        const tagRows = await store.items.tagCounts(source);
+        const dropped: { tag: string; count: number; reason: string }[] = [];
+        const merged: { from: string; to: string; count: number }[] = [];
+        const kept: string[] = [];
+        for (const r of tagRows) {
+          const filtered = filterTags([r.tag]);
+          if (!filtered.length) {
+            dropped.push({ tag: r.tag, count: r.count, reason: 'junk' });
+          } else if (filtered[0] !== r.tag) {
+            merged.push({ from: r.tag, to: filtered[0], count: r.count });
+          } else {
+            kept.push(r.tag);
+          }
+        }
+        const BATCH = 200;
+        let touchedEstimate = 0;
+        {
+          let after = 0;
+          for (;;) {
+            const rows = await store.items.tagCleanupBatch(source, after, BATCH);
+            if (!rows.length) break;
+            for (const row of rows) {
+              const cleaned = filterTags(row.tags, { kind: row.kind, source: row.source, category: row.category });
+              if (JSON.stringify(cleaned) !== JSON.stringify(row.tags)) touchedEstimate++;
+            }
+            after = rows[rows.length - 1].id;
+            if (rows.length < BATCH) break;
+          }
+        }
+        const digestCostUsd = Number((touchedEstimate * (ESTIMATE_USD.digest ?? 0.0001)).toFixed(6));
+        // Art. 7: person's path tags shown but not changed
+        const personPaths = await store.items.personPathTags(source);
+        const base = {
+          ...(source ? { source } : {}),
+          tags_dropped: dropped, tags_merged: merged, tags_kept: kept.length,
+          items_touched: touchedEstimate,
+          digest_cost_usd: digestCostUsd, digest_cost_label: upTo(digestCostUsd),
+          ...(personPaths.length ? { person_path_tags: personPaths, person_path_note: 'your own tags (not changed)' } : {}),
+        };
+        if (!bool(a, 'yes')) return { ...base, applied: false, apply: source ? `mmx admin tag-cleanup --source ${source} --yes` : 'mmx admin tag-cleanup --yes' };
+        const passId = randomBytes(6).toString('hex');
+        const turn = turns();
+        let changed = 0;
+        let afterId = 0;
+        for (;;) {
+          const rows = await store.items.tagCleanupBatch(source, afterId, BATCH);
+          if (!rows.length) break;
+          for (const row of rows) {
+            const cleaned = filterTags(row.tags, { kind: row.kind, source: row.source, category: row.category });
+            if (JSON.stringify(cleaned) !== JSON.stringify(row.tags)) {
+              await store.items.setTagsOnly(row.id, cleaned, passId);
+              await store.jobs.add(row.id, 'digest');
+              changed++;
+            }
+            await turn();
+          }
+          afterId = rows[rows.length - 1].id;
+          if (rows.length < BATCH) break;
+        }
+        if (changed > 0) this.d.wake?.();
+        this.d.log?.(`tag-cleanup by ${p.name}: ${changed} items cleaned${source ? ` (source ${source})` : ''}`);
+        return { ...base, applied: true, items_changed: changed };
+      }
       case 'enrichmissing': {
         const source = str(a, 'source', false);
         if (source && !(await store.sources.get(source))) throw new Bad('not-found', `no source ${source}`);
@@ -1121,6 +1238,8 @@ export class Api {
     if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
     if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
     const state = ex?.research?.state;
+    // M53: a request forks once; its parts are researched again one by one
+    if (state === 'forked') throw new Bad('bad-request', `its research was split: see item ${ex.research.report}; use Research again on one of its parts`);
     if (state === 'queued' || state === 'running') return { research: state, id: it.id };
     // M42: a deep run waiting for its confirm stays as it is while its estimate waits (a decline lets it be asked again)
     if (state === 'waiting' && ex?.research?.estimate && (await this.d.store.sources.estimates('waiting')).some(e => e.id === Number(ex.research.estimate))) {
@@ -1133,7 +1252,8 @@ export class Api {
       return { research: 'suggested', id: it.id };
     }
     if (deep) {
-      if ((await this.d.budget.state()).left_usd <= 0) throw new Bad('denied', 'daily budget used up');
+      const used = await this.d.budget.used();
+      if (used) throw new Bad('denied', used);
       const res = await startDeepResearch(this.d.store, it, how ?? 'topic', p.name, { ceilingUsd: this.d.deepCeilingUsd, confirmAboveUsd: this.d.deepConfirmAboveUsd });
       if (res.state === 'waiting') return this.waiting(it.id, res.estimate);
       this.d.wake?.();
@@ -1147,14 +1267,9 @@ export class Api {
   /** M44: the search weights, with the configured digest weight (0 = the body alone). */
   private get weights() { return weightsWith(this.d.digestWeight ?? 0); }
 
-  /**
-   * M43: an item back in the index gets its enrich behind an estimate, confirmed at once when small and the caller
-   * is an admin (who may confirm estimates); a client's waits for the admin's "confirm estimate N yes".
-   */
-  private async holdEnrich(it: InternalItem, p: Principal) {
-    const left = (await this.d.budget.state()).left_usd;
-    const above = p.role === 'admin' ? this.d.recategorizeConfirmAboveUsd ?? 1 : -1;
-    return holdIndexEnrich(this.d.store, it, p.name, { leftUsd: left, confirmAboveUsd: above, wake: this.d.wake });
+  /** M43, D74: an item back in the index gets its enrich queued at once; the daily limit guards it. */
+  private async queueEnrich(it: InternalItem, p: Principal) {
+    return queueIndexEnrich(this.d.store, it, p.name, this.d.wake);
   }
 
   /** M42: a deep run asks first: its estimate and the words that confirm it. */
@@ -1180,7 +1295,8 @@ export class Api {
   private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string, deep = false) {
     const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
-    if (allowed && deep && (await this.d.budget.state()).left_usd <= 0) throw new Bad('denied', 'daily budget used up');
+    const used = allowed && deep ? await this.d.budget.used() : null;
+    if (used) throw new Bad('denied', used);
     const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, deep: allowed && deep, note, surface, by: p.name }), p);
     if (cat && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);   // new, or one the caller sees
     if (!research || !r.id || r.status === 'refused') return this.delivered(r);
@@ -1403,6 +1519,27 @@ export class Api {
     return e ? (q: string, _who?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => e(q, p.name, onWordsOnly) : null;
   }
 
+  /**
+   * M53: the owner's pick among a request's candidates (the web's checkboxes, or numbers in a chat reply): each picked
+   * one is researched on its own, linked from a fork note in the request's place. Only a request that asks ('choose').
+   */
+  private async pickCandidates(p: Principal, seen: { id: number; owner: string }, raw: unknown): Promise<{ item: number; research: 'forked'; children: number[]; note: number }> {
+    const id = seen.id;
+    if (p.role !== 'admin' && seen.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may pick');
+    if (!p.mayResearch) throw new Bad('denied', 'the caller may not start research');
+    const it = await this.d.store.items.internal(id);
+    const rs = (it?.extra as { research?: { state?: string; name?: string; candidates?: SubjectCandidate[] } } | undefined)?.research;
+    if (!it || rs?.state !== 'choose' || !Array.isArray(rs.candidates)) throw new Bad('bad-request', 'item does not ask which one to research');
+    const cands = rs.candidates;
+    const list = (Array.isArray(raw) ? raw : String(raw ?? '').split(/[\s,]+/)).map(x => Number(x)).filter(x => Number.isSafeInteger(x));
+    const picked = [...new Set(list)].filter(n => n >= 1 && n <= cands.length);
+    if (!picked.length) throw new Bad('bad-request', `pick one or more of 1 to ${cands.length}`);
+    if (picked.length > FORK_ASK_MAX) throw new Bad('bad-request', `pick at most ${FORK_ASK_MAX}`);
+    const r = await forkInto(this.d.store, it, String(rs.name ?? it.title), picked.map(n => ({ ...cands[n - 1], n })), this.d.maxOriginalBytes);
+    this.d.wake?.();
+    return { item: id, research: 'forked', children: r.children, note: r.note };
+  }
+
   /** The golden items run going in this process, if any (tests wait on it; a restart marks it interrupted). */
   goldenRun: Promise<unknown> = Promise.resolve();
   private goldenBusy = false;
@@ -1475,16 +1612,20 @@ export class Api {
       let kwList: ReturnType<typeof sweepKeyword> | null = null;
       if (a.kw_weights !== undefined) { try { kwList = sweepKeyword(a.kw_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
       if (kwList && !sweepList) sweepList = [this.weights.digestWeight];
+      const noOwnerDigest = bool(a, 'no_owner_digest');
+      const runWeights = noOwnerDigest ? { ...this.weights, noOwnerDigest: true } : this.weights;
       const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null,
-        weights: { ...searchWeights(this.weights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}) }, by: p.name });
+        weights: { ...searchWeights(runWeights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}), ...(noOwnerDigest ? { owner_digest: false } : {}) }, by: p.name });
       const started = (await store.golden.get(run))!.started_at;
+      let perQueryOut: import('../core/golden.js').PerQueryRow[] | undefined;
       try {
         const left = async () => (await budget.state()).left_usd;
         const r = sweepList
-          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList,
+          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, runWeights, sweepList,
             // the same queries as a non-owner viewer of the same user's items: every viewer's digest, no IDEA names
             { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false }, kwList ?? undefined)
-          : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights);
+          : await runSearch(store, p, queries!, this.embedFor(p), left, runWeights, bool(a, 'per_query') ? { perQuery: true } : undefined);
+        if ('per_query' in r && r.per_query) perQueryOut = r.per_query;
         const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
         await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
         await store.golden.setModel(run, r.model);
@@ -1493,7 +1634,9 @@ export class Api {
         await store.golden.finish(run, 'incomplete', 'the run failed');
         throw e;
       }
-      return store.golden.get(run);
+      const result = await store.golden.get(run);
+      if (perQueryOut) return { ...result, per_query: perQueryOut };
+      return result;
     } finally { if (!handedOff) this.goldenBusy = false; }
   }
 
@@ -1895,4 +2038,15 @@ function target(a: Record<string, unknown> | undefined): string | null {
 
 function brief(it: { id: number; title: string; kind: string; source: string; created_at: string; extra: Record<string, unknown> }) {
   return { id: it.id, title: it.title, kind: it.kind, source: it.source, created_at: it.created_at, reason: (it.extra as any)?.research?.reason ?? null };
+}
+
+/** M53: stored research reports whose text says the subject is ambiguous, with the phrase (newest first). */
+async function mixedReports(store: Store, limit: number): Promise<{ id: number; title: string; phrase: string; archived: boolean }[]> {
+  const out: { id: number; title: string; phrase: string; archived: boolean }[] = [];
+  for (const row of await store.requests.reports()) {
+    const phrase = mixedPhrase(row.body);
+    if (phrase) out.push({ id: Number(row.id), title: row.title, phrase, archived: row.archived });
+    if (out.length >= limit) break;
+  }
+  return out;
 }

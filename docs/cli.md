@@ -28,6 +28,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx similar <id>` — semantically similar items.
 - `mmx chat <id> [question]` — ask the model about one item (the answer uses its text); `--action summarize|related|tasks|reply|wiki` runs a one-click action; bare `mmx chat <id>` prints your thread. See [Work with document](items.md#work-with-document).
 - `mmx runs <id>` — research runs for an item.
+- `mmx research mixed` — admin: list research reports whose text says the subject is ambiguous (found by phrase, shown with it). It only lists: to split one, run Research again for each subject; to drop it, archive it.
 - `mmx trace <id>` — job and usage history for an item.
 
 ## Curating items
@@ -38,7 +39,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 - `mmx archive <id>` / `mmx unarchive <id>` — archive or restore an item.
 - `mmx purge <id>` — permanently delete an item.
 - `mmx junk` / `mmx unclear` / `mmx proposals` — view the Junk, Unclear, or Proposals folders.
-- `mmx noindex <id>` / `mmx index <id>` — leave an item out of search, the feed and AI enrichment (its vectors are deleted at once), or bring it back (its enrichment waits behind an estimate). The item's owner or an admin; a request you typed cannot be indexed (its report is the document); one the research planner decided turns back into a document, and its run stops if it has not started.
+- `mmx noindex <id>` / `mmx index <id>` — leave an item out of search, the feed and AI enrichment (its vectors are deleted at once), or bring it back (its enrichment is queued at once, within the daily limit). The item's owner or an admin; a request you typed cannot be indexed (its report is the document); one the research planner decided turns back into a document, and its run stops if it has not started.
 - `mmx admin reindex [--yes]` — count the items whose keyword index was built with other languages than `search_languages` (or not yet); `--yes` builds it again for every item (free, no model call; a few seconds for a few hundred items). The core also does this by itself at start, a small batch at a time.
 - `mmx admin digest-backfill [--yes]` — once, for an existing base: count the summarized items that lack their digest vectors (every viewer's and the owner's) and the cost (one short embedding each, one for both when the item has no IDEA); `--yes` queues them.
 - `mmx admin noindex-pass [--dry-run|--yes]` — once, for an existing base: flag stored research requests and Junk out of the index and drop their vectors and AI summaries, tags and categories (people's own picks stay); old Unclear items lose their vectors and go to the research planner (about $0.002 each). Without `--yes` it only prints the counts and the cost.
@@ -79,7 +80,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 
 - `mmx status` — core health, queue counts, last backup, and daily spend.
 - `mmx usage` — model call usage and costs.
-- `mmx limit <usd>` — set the daily paid-call limit in USD.
+- `mmx limit <usd>` — set the daily paid-call limit in USD (default 10; on the web: Settings → Daily limit). At the limit, paid AI and data requests pause for the day, and a refusal says what was spent, what the request would cost and the limit; raising the limit lets waiting work go at once.
 - `mmx backup [check]` — run a backup or verify the latest backup restores cleanly.
 - `mmx audit` — recent admin audit log.
 - `mmx principals` — list principals and roles.

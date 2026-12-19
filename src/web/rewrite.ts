@@ -45,17 +45,33 @@ export function replacedByRewriteId(extra: Record<string, unknown> | null | unde
 }
 
 /** Item action bar "…" menu: only rendered when there is an eligible action (quietest, zero noise). */
-export function itemMoreMenu(itemId: number, est: RewriteEstimate | null, idx?: { noindex: string | null; hidden: string } | null): string {
+export function itemMoreMenu(
+  itemId: number,
+  est: RewriteEstimate | null,
+  idx?: { noindex: string | null; hidden: string } | null,
+  share?: { groups: string[]; hidden: string } | null,
+  deleteHref?: string | null,
+): string {
   // M43: out of the index and back (not for a request: its report is the document)
   const index = !idx || idx.noindex === 'request' ? ''
     : `<form method=post action="/item/${itemId}/${idx.noindex ? 'index' : 'noindex'}" class="m-0">${idx.hidden}<button class="dropdown-item d-flex align-items-center gap-2" data-mmx-noindex>` +
       `${icon(idx.noindex ? 'eye' : 'eye-off')}${idx.noindex ? 'Back in the index' : 'Leave out of the index'}</button></form>`;
-  if (!est?.eligible && !index) return '';
+  const shareHtml = share && share.groups.length > 0
+    ? `<div class="dropdown-divider"></div><form method=post action="/item/${itemId}/share" class="px-2 py-1 d-flex align-items-center gap-1" data-mmx-share-menu>${share.hidden}<input type=hidden name=action value=add><select name=group class="form-select form-select-sm" aria-label="Share with group">${share.groups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}</select><button class="btn btn-outline-primary btn-sm text-nowrap">Share</button></form>`
+    : '';
+  const del = deleteHref
+    ? `<a href="${esc(deleteHref)}" class="dropdown-item text-danger d-flex align-items-center gap-2" data-mmx-item-delete>${icon('trash')}Delete</a>`
+    : '';
+  if (!est?.eligible && !index && !shareHtml && !del) return '';
+  const hasAbove = Boolean(est?.eligible || index || shareHtml);
   return `<details class="mmx-more-menu d-inline-block" data-mmx-item-menu>` +
     `<summary class="btn btn-outline-secondary btn-sm btn-icon mmx-tip" aria-label="More actions" data-tip="More actions">…</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       (est?.eligible ? `<a href="/item/${itemId}?rewrite=1" class="dropdown-item d-flex align-items-center gap-2" data-mmx-rewrite-open>${icon('pencil')}Rewrite…</a>` : '') +
       index +
+      shareHtml +
+      (del && hasAbove ? '<div class="dropdown-divider"></div>' : '') +
+      del +
     `</div></details>`;
 }
 
@@ -76,42 +92,47 @@ const IMPROVE_PRESETS: readonly { key: string; length: RewriteLength; label: str
 ];
 
 /**
- * M50 "Improve row" (D74): reusable row of one-click M38 rewrite actions (no estimate/confirm step).
- * Hidden whenever the server's M38 eligibility check (est?.eligible) is false (off-source, research
- * request/report, noindex/junk, already rewritten, pending, etc.). Built as a standalone function so
- * it can be placed directly under the item title/meta now or moved into the M50 AI panel later.
+ * Improve buttons for the item toolbar row: one-click M38 rewrite presets + custom Rewrite popover (D74, no
+ * estimate/confirm step). Returns empty when est is null (non-admin session). When est.eligible is false,
+ * renders disabled buttons with the refusal reason shown beside them (rules 3/5). On a rewrite it improves
+ * the current text (a chain of steps).
  */
 export function improveRow(itemId: number, est: RewriteEstimate | null, form: () => string): string {
-  if (!est?.eligible) return '';
-  const presets = IMPROVE_PRESETS.map(p =>
-    `<form method=post action="/item/${itemId}/rewrite" class="memex-inline" data-mmx-improve="${esc(p.key)}">` +
-      `${hidden(form())}` +
-      `<input type=hidden name=length value="${esc(p.length)}">` +
-      `<input type=hidden name=lang value="${esc(est.lang)}">` +
-      (p.preset ? `<input type=hidden name=preset value="${esc(p.preset)}">` : '') +
-      `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(p.tip)}" data-tip="${esc(p.tip)}">${esc(p.label)}</button>` +
-    `</form>`,
-  ).join('');
-  const customTip = 'Rewrite with your own instructions';
-  const custom =
-    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">` +
-      `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}">Rewrite</summary>` +
-      `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
-        `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+  if (!est) return '';
+  const disabled = !est.eligible;
+  const reason = est.reason ?? '';
+  const presets = IMPROVE_PRESETS.map(p => {
+    const tip = disabled ? reason : p.tip;
+    return disabled
+      ? `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(tip)}" data-tip="${esc(tip)}" disabled>${esc(p.label)}</button>`
+      : `<form method=post action="/item/${itemId}/rewrite" class="memex-inline" data-mmx-improve="${esc(p.key)}">` +
           `${hidden(form())}` +
-          `<input type=hidden name=length value="same">` +
+          `<input type=hidden name=length value="${esc(p.length)}">` +
           `<input type=hidden name=lang value="${esc(est.lang)}">` +
-          `<label class="form-label small mb-1" for="mmx-improve-how-${itemId}">How to rewrite</label>` +
-          `<textarea id="mmx-improve-how-${itemId}" name="how" class="form-control form-control-sm mb-2" rows="2" maxlength="${MAX_HOW}" placeholder="Your instructions…"></textarea>` +
-          `<div class="d-flex justify-content-end">` +
-            `<button class="btn btn-primary btn-sm">Run</button>` +
-          `</div>` +
-        `</form>` +
-      `</div>` +
-    `</details>`;
-  return `<div class="mmx-improve-row d-flex flex-wrap align-items-center gap-1 mb-3" data-mmx-improve-row>` +
-    `<span class="text-secondary small me-1">Improve:</span>${presets}${custom}` +
-  `</div>`;
+          (p.preset ? `<input type=hidden name=preset value="${esc(p.preset)}">` : '') +
+          `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(tip)}" data-tip="${esc(tip)}">${esc(p.label)}</button>` +
+        `</form>`;
+  }).join('');
+  const customTip = disabled ? reason : 'Rewrite with your own instructions';
+  const custom = disabled
+    ? `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}" disabled>Rewrite</button>`
+    : `<details class="mmx-more-menu d-inline-block" data-mmx-improve="rewrite">` +
+        `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}">Rewrite</summary>` +
+        `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
+          `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+            `${hidden(form())}` +
+            `<input type=hidden name=length value="same">` +
+            `<input type=hidden name=lang value="${esc(est.lang)}">` +
+            `<label class="form-label small mb-1" for="mmx-improve-how-${itemId}">How to rewrite</label>` +
+            `<textarea id="mmx-improve-how-${itemId}" name="how" class="form-control form-control-sm mb-2" rows="2" maxlength="${MAX_HOW}" placeholder="Your instructions…"></textarea>` +
+            `<div class="d-flex justify-content-end">` +
+              `<button class="btn btn-primary btn-sm">Run</button>` +
+            `</div>` +
+          `</form>` +
+        `</div>` +
+      `</details>`;
+  if (disabled && reason) return `${presets}${custom}<span class="text-secondary small ms-1">${esc(reason)}</span>`;
+  return `${presets}${custom}`;
 }
 
 function langOptions(selected: string, includeEmpty = false): string {
@@ -170,11 +191,11 @@ export function rewriteFormCard(
   </div></div>`;
 }
 
-/** Pending banner shown while a rewrite job is queued/running; polled by memex.js until done. */
-export function rewritePendingBanner(itemId: number, pending: { job: number; state: string }): string {
-  return `<div class="alert alert-info mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" data-mmx-rewrite-pending data-mmx-rewrite-poll="/item/${itemId}/rewrite-status">` +
+/** Pending banner shown while a rewrite job is queued/running; always polls the original's status URL. */
+export function rewritePendingBanner(originalId: number, pending: { job: number; state: string }): string {
+  return `<div class="alert alert-info mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" data-mmx-rewrite-pending data-mmx-rewrite-poll="/item/${originalId}/rewrite-status">` +
     `<span><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><strong>Rewriting…</strong> <span class="text-secondary">(${esc(pending.state)})</span></span>` +
-    `<a href="/item/${itemId}" class="btn btn-outline-secondary btn-sm">Refresh</a>` +
+    `<a href="/item/${originalId}?rewriting=1" class="btn btn-outline-secondary btn-sm">Refresh</a>` +
   `</div>`;
 }
 
@@ -274,8 +295,13 @@ export function languagesCard(
           <select id="mmx-lang-3" name="lang3" class="form-select form-select-sm">${langOptions(l3, true)}</select>
         </div>
       </div>
-      <div class="form-hint mb-3">Up to 3 languages in order. The first is your preferred language; leave all empty for English. Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
-      <button class="btn btn-primary btn-sm">Save languages</button>
+      <div class="form-hint mb-3">
+        <details class="mmx-lang-info" data-mmx-lang-info>
+          <summary><span>Choose up to 3 languages. The first is preferred. Leave all blank for English.</span><span class="btn btn-ghost-secondary btn-sm btn-icon p-0 ms-1 mmx-info-btn" aria-label="How language rules work" title="How language rules work">${icon('info-circle')}</span></summary>
+          <div class="mmx-lang-info-body">Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
+        </details>
+      </div>
+      <button class="btn btn-primary btn-sm">Save</button>
     </form>
   </div></div>`;
 }

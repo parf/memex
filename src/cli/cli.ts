@@ -22,9 +22,10 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   chat <id> [question] [--action summarize|related|tasks|reply|wiki]   your chat about one item (bare: your thread)
   mark <id> read|unread|star|unstar       vote <id> up|down|none
   route <id> <route>    archive <id>    unarchive <id>    purge <id>
-  noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, enrich behind an estimate
+  noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, its enrich queued (daily limit)
   admin noindex-pass [--dry-run|--yes]    once: stored requests and junk out of the index; a dry run (the counts) unless --yes
   admin enrich-missing [--source s] [--yes]  queue enrich for eligible items missing summary or body vectors; dry run unless --yes
+  admin tag-cleanup [--source s] [--undo] [--yes]  strip junk tags / --undo restores; dry run unless --yes
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
@@ -45,7 +46,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   settings [languages [<code>,<code>,...]]  view or set your language preferences (ISO 639-1)
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
-  golden items|search <file> [--go] | golden history [items|search]
+  golden items|search <file> [--go] [--per-query] [--no-owner-digest] | golden history [items|search]
                                           score a golden set: without --go the calls and the estimate only
   agents | agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research] | agent revoke '<#agent>' | agent migrate [go]
                                           bus agents act only by a grant: groups to read, --add, --research; none = status only
@@ -73,7 +74,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['action', 'explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'description', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
-const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
+const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run', 'per-query', 'no-owner-digest']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -217,7 +218,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex', 'enrichmissing']);
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex', 'enrichmissing', 'tagcleanup']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
     if (cmd.op === 'enrichmissing' && typeof flags.source === 'string') a.source = flags.source;
@@ -277,10 +278,20 @@ export function cliRequest(argv: string[]): CliRequest {
       if (a.kind !== 'search' || typeof flags.explain !== 'string') throw new Error('--explain takes one keyword weight, e.g. 1:0.4:0.1, for golden search');
       a.explain = flags.explain;
     }
+    if (flags['per-query'] !== undefined) {
+      if (a.kind !== 'search') throw new Error('--per-query is for golden search');
+      a.per_query = true;
+    }
+    if (flags['no-owner-digest'] !== undefined) {
+      if (a.kind !== 'search') throw new Error('--no-owner-digest is for golden search');
+      a.no_owner_digest = true;
+    }
   } else if (flags.go && cmd.op !== 'rewrite') throw new Error('--go is for golden items|search and rewrite');
   else if (flags['digest-weights'] !== undefined) throw new Error('--digest-weights is for golden search');
   else if (flags['kw-weights'] !== undefined) throw new Error('--kw-weights is for golden search');
   else if (flags.explain !== undefined) throw new Error('--explain is for golden search');
+  else if (flags['per-query'] !== undefined) throw new Error('--per-query is for golden search');
+  else if (flags['no-owner-digest'] !== undefined) throw new Error('--no-owner-digest is for golden search');
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
@@ -369,7 +380,17 @@ function formatGolden(data: any): string {
   }
   if (data?.go === false) return `${data.kind} set "${data.set}": ${data.calls} calls, ${data.cost_label} (today left: ${Number(data.left_today_usd).toFixed(4)} USD) — add --go to run`;
   if (data?.state === 'running') return `golden run #${data.run} started: ${data.calls} calls, ${data.cost_label} — see "mmx golden history"`;
-  return `golden run #${data.id} ${data.state}: ${goldenScores(data)}`;
+  const base = `golden run #${data.id} ${data.state}: ${goldenScores(data)}`;
+  if (!Array.isArray(data?.per_query)) return base;
+  const lines = [base];
+  for (const r of data.per_query) {
+    const rank = r.rank ?? '>10';
+    lines.push(`  query ${r.position}: rank ${rank}`);
+    if (Array.isArray(r.above)) {
+      for (const a of r.above) lines.push(`    above: item ${a.id} ${a.kind} ${a.source} ${a.created}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 export function format(op: string, data: any): string {
@@ -401,6 +422,12 @@ export function format(op: string, data: any): string {
         ? `  ${(r.cost_usd > 0 && r.cost_usd < 0.0001 ? r.cost_usd.toFixed(6) : r.cost_usd.toFixed(4))} USD` : '';
       return `${String(r.id).padStart(6)}  ${String(r.state ?? '').padEnd(7)}${cost}${r.report_item ? `  report #${r.report_item}` : ''}${r.note ? `  (${one(r.note)})` : ''}`;
     }).join('\n');
+  }
+  if (op === 'researchmixed') {
+    const rs = (data?.reports ?? []) as { id: number; title: string; phrase: string; archived: boolean }[];
+    if (!rs.length) return 'no report reads as mixing subjects';
+    return `${rs.length} report${rs.length === 1 ? '' : 's'} may mix subjects (found by phrase; check each, then Research again per subject or archive):\n`
+      + rs.map(r => `${String(r.id).padStart(6)}  ${one(r.title)}${r.archived ? '  (archived)' : ''}  — "${r.phrase}"`).join('\n');
   }
   if (op === 'recategorize' || op === 'recatstatus' || op === 'recatstop') {
     const why = data?.not_eligible && Object.keys(data.not_eligible).length
@@ -460,8 +487,8 @@ export function format(op: string, data: any): string {
   if (op === 'noindex') return data.note ? `item ${data.id}: ${data.note} (${data.noindex})` : `item ${data.id} is out of the index: ${data.chunks_deleted} vector rows deleted`;
   if (op === 'index') {
     if (data.note) return `item ${data.id}: ${data.note}`;
-    const e = data.enrich === 'queued' ? `enrich queued (estimate ${data.estimate}, ~${Number(data.cost_usd).toFixed(4)} USD)`
-      : data.enrich === 'held' ? `enrich waits: ${data.confirm}` : `no enrich (${data.reason}); found by its words`;
+    const e = data.enrich === 'queued' ? `enrich queued (~${Number(data.cost_usd).toFixed(4)} USD, within the daily limit)`
+      : `no enrich (${data.reason}); found by its words`;
     return `item ${data.id} is back in the index; ${e}`;
   }
   if (op === 'repairpages') {
@@ -569,7 +596,9 @@ function formatRewrite(d: any): string {
   if (d.pending) return `${head}\na rewrite is going: job ${d.pending.job} (${d.pending.state})`;
   const last = d.last ? `\nthe last try (job ${d.last.job}) ${d.last.state === 'skipped' ? 'was skipped' : 'failed'}: ${d.last.reason}` : '';
   if (!d.eligible) return `${head}${last}\nno rewrite: ${d.reason}${d.rewrite && !d.stale ? ` (undo: mmx rewrite ${d.rewrite} --undo)` : ''}`;
-  return `${head}${last}${d.stale ? `\nits rewrite (item ${d.rewrite}) is stale: --go makes it again` : ''}\nrun the same command with --go to rewrite it`;
+  const cur = d.rewrite === undefined ? '' : d.stale ? `\nits rewrite (item ${d.rewrite}) is stale: --go makes it again from the original`
+    : `\nits rewrite (item ${d.rewrite}) is the text: --go rewrites it again; --undo returns to the original`;
+  return `${head}${last}${cur}\nrun the same command with --go to rewrite it`;
 }
 
 function formatAgents(data: any): string {
@@ -699,6 +728,10 @@ export function explainText(d: any): string {
 /** M50: an item chat's answer, estimate, refusal or thread as text. */
 export function chatText(d: any): string {
   if (d?.refused) {
+    if (d.message) {
+      const m = String(d.message);
+      return m.startsWith('⚠') ? m : `⚠ ${m}`;
+    }
     const raw = String(d.refused);
     const reason = raw.replace(/_/g, ' ');
     const hint = raw.includes('budget') ? '; raise the daily limit in Status or try again tomorrow'

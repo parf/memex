@@ -150,15 +150,15 @@ export function keywordRankSql(k: KeywordWeights, q: string, alias = 'i'): strin
  * approximation of the hybrid search). The IDEA counts (M36) use it too, so they count as the tags do.
  */
 export function facetWhere(p: Principal, o: ListOptions & { q?: string }, params: unknown[], k: KeywordWeights = OLD_KEYWORD): string {
-  const base = filterSql(p, o, params);
   const q = o.q?.trim() || '';
+  const base = filterSql(p, o, params, 'i', Boolean(q));
   if (!q) return base;
   params.push(q);
   return `${keywordMatchSql(k, `$${params.length}`)} and ${base}`;
 }
 
 /** Filters shared by the feed, search and counts. */
-export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias = 'i'): string {
+export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias = 'i', search = false): string {
   const w = [visibleSql(p, params, alias)];
   const add = (sql: string, v: unknown) => { params.push(v); w.push(sql.replaceAll('?', `$${params.length}`)); };
   if (!o.includeArchived) w.push(`${alias}.archived_at is null`);
@@ -167,7 +167,9 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.route) add(`${alias}.route = ?`, o.route);
   else if (!o.includeJunk) w.push(`coalesce(${alias}.route, '') <> 'ignore'`);
   // M43: not indexed = not in the feed, search, counts or IDEA selection; Junk (route ignore) still lists its junk
-  if (!o.includeNoindex && o.route !== 'ignore') w.push(indexableSql(alias));
+  // M53: a fork note is out of the index (no vectors, digest or IDEAs) and of search (its text only names other items),
+  // but listed in the feed where its request's report would be
+  if (!o.includeNoindex && o.route !== 'ignore') w.push(search ? indexableSql(alias) : `(${indexableSql(alias)} or ${alias}.extra ? 'fork')`);
   if (o.trust) add(`${alias}.trust = ?`, o.trust);
   if (o.since && o.since !== 'all') {
     const days = scopeDays(o.since);
@@ -338,6 +340,12 @@ export class Items {
   }
 
   /** Items memex has asked the owner about, by the bus id of the question. */
+  /** M53: the request whose "which one?" question this chat message answers (only while it still asks). */
+  async byChoiceAsk(busMessageId: string): Promise<number | null> {
+    const r = await this.db.query<{ id: number }>(`select id from items where extra->'research'->>'ask_bus_id' = $1 and extra->'research'->>'state' = 'choose' limit 1`, [busMessageId]);
+    return r.rows.length ? Number(r.rows[0].id) : null;
+  }
+
   async byAsk(busMessageId: string): Promise<number | null> {
     const r = await this.db.query<{ id: number }>(`select id from items where extra->'ask'->>'bus_message_id' = $1 limit 1`, [busMessageId]);
     return r.rows.length ? Number(r.rows[0].id) : null;
@@ -472,7 +480,9 @@ export class Items {
        where ${gWhere} group by t`, gp)).rows;
     const top = tagRows.filter(t => t.recent > 0).sort((a, b) => b.recent - a.recent || a.name.localeCompare(b.name));
     const top10 = new Set(top.slice(0, 10).map(t => t.name));
-    const topTags = top.slice(0, 50).map(t => ({ name: t.name, count: Number(t.recent) }));
+    // M52: Top tags shows only tags on >= 2 items, but always keeps an active (selected) tag so it can be untoggled
+    const activeTags = new Set((o.tags ?? []).map(t => typeof t === 'string' ? t : ''));
+    const topTags = top.filter(t => t.recent >= 2 || activeTags.has(t.name)).slice(0, 50).map(t => ({ name: t.name, count: Number(t.recent) }));
     const newTags = tagRows.filter(t => t.fresh && !top10.has(t.name))
       .sort((a, b) => Number(b.count) - Number(a.count) || a.name.localeCompare(b.name))
       .slice(0, 50).map(t => ({ name: t.name, count: Number(t.count), first_seen: new Date(t.first_seen).toISOString() }));
@@ -596,7 +606,7 @@ export class Items {
     if (!keywordForms(k)) {
       // the keyword half as before M47, exactly
       const params: unknown[] = [q];
-      const where = filterSql(p, o, params);
+      const where = filterSql(p, o, params, 'i', true);
       params.push(limit);
       const r = await this.db.query<any>(
         `select ${COLS}, ts_rank(i.tsv, websearch_to_tsquery('simple',$1)) score,
@@ -608,7 +618,7 @@ export class Items {
     const t0 = performance.now();
     const kq = (await this.db.query<{ q: string }>(`select mmx_kwq($1)::text q`, [q])).rows[0]?.q ?? '';
     const params: unknown[] = [q, kq];
-    const where = filterSql(p, o, params);
+    const where = filterSql(p, o, params, 'i', true);
     params.push(limit);
     const K = `$2::tsquery`, old = `websearch_to_tsquery('simple',$1)`;
     const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;
@@ -665,7 +675,7 @@ export class Items {
     if (wqs.length < 2) return [];
     const orq = wqs.map(x => `(${x})`).join(' | ');
     const params: unknown[] = [q, kq, orq, ...wqs];
-    const where = filterSql(p, o, params);
+    const where = filterSql(p, o, params, 'i', true);
     params.push(limit);
     const need = k.or ?? 0;   // the share alone (0.25 of five words is two of them; 0.1 lets one word do)
     const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;
@@ -1018,7 +1028,7 @@ export class Items {
 
   /**
    * M43: set or clear an item's noindex reason. A reason deletes its vectors at once (chunks and the related
-   * items made from them); clearing it does not enrich: the caller queues enrich behind an estimate.
+   * items made from them); clearing it does not enrich: the caller queues the enrich (D74).
    * Returns the reason before, or undefined when there is no such item.
    */
   async setNoindex(id: number, reason: NoindexReason | null, by: string | null = null): Promise<{ before: string | null; chunks: number } | undefined> {
@@ -1416,6 +1426,86 @@ export class Items {
 
   /** Purge also reaches into the tables later subsystems add; they name the item column item_id. */
   async tablesWithItemId(): Promise<string[]> { return purgeTables(this.db); }
+
+  /** M52: distinct tag names with counts, for the tag-cleanup dry run. */
+  async tagCounts(source?: string): Promise<{ tag: string; count: number }[]> {
+    const srcFilter = source ? ` and i.source = $1` : '';
+    const params = source ? [source] : [];
+    const r = await this.db.query<{ tag: string; count: number }>(
+      `select t as tag, count(*)::int as count
+       from items i, jsonb_array_elements_text(
+         case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array'
+              then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) t
+       where coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'
+         ${srcFilter}
+       group by t order by count desc`, params);
+    return r.rows;
+  }
+
+  /** M52: keyset-paged batch of items with AI tags, for tag-cleanup apply. */
+  async tagCleanupBatch(source: string | undefined, afterId: number, limit: number): Promise<{ id: number; kind: string; source: string; category?: string; tags: string[] }[]> {
+    const srcFilter = source ? ` and i.source = $3` : '';
+    const params: unknown[] = [afterId, limit, ...(source ? [source] : [])];
+    const r = await this.db.query<{ id: number; kind: string; source: string; category: string | null; tags: unknown }>(
+      `select i.id, i.kind, i.source, i.extra #>> '{enrich,categorize,category}' as category, i.extra #> '{enrich,summarize,tags}' as tags
+       from items i
+       where i.id > $1
+         and jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array'
+         and jsonb_array_length(i.extra #> '{enrich,summarize,tags}') > 0
+         and coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'
+         ${srcFilter}
+       order by i.id limit $2`, params);
+    return r.rows.map(r => ({ id: r.id, kind: r.kind, source: r.source, category: r.category ?? undefined, tags: Array.isArray(r.tags) ? r.tags as string[] : [] }));
+  }
+
+  /** M52 Art. 7: person-tagged items whose tags include paths — shown in dry run as "not changed". */
+  async personPathTags(source: string | undefined): Promise<{ tag: string; count: number }[]> {
+    const srcFilter = source ? ` and i.source = $1` : '';
+    const params: unknown[] = source ? [source] : [];
+    const r = await this.db.query<{ tag: string; count: number }>(
+      `select t.tag, count(*)::int as count from items i,
+       jsonb_array_elements_text(i.extra #> '{enrich,summarize,tags}') as t(tag)
+       where coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') <> 'false'
+         and t.tag ~ '/'
+         ${srcFilter}
+       group by t.tag order by count desc`, params);
+    return r.rows;
+  }
+
+  /** M52: write cleaned tags to an item's summarize record, keeping the old tags for undo (Art. 4). */
+  async setTagsOnly(id: number, tags: string[], passId: string): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(
+        jsonb_set(extra, '{enrich,summarize,tags}', $2::jsonb),
+        '{enrich,summarize,tags_before}',
+          case when (extra #> '{enrich,summarize,tags_before}') is not null
+               then extra #> '{enrich,summarize,tags_before}'
+               else jsonb_build_object('tags', extra #> '{enrich,summarize,tags}', 'pass', $3::text, 'at', $4::text)
+          end
+      ) where id = $1`,
+      [id, JSON.stringify(tags), passId, new Date().toISOString()]);
+  }
+
+  /** M52: undo a tag-cleanup pass by restoring tags_before. Returns count of items restored. */
+  async undoTagCleanup(source: string | undefined, afterId: number, limit: number): Promise<{ id: number; oldTags: string[] }[]> {
+    const srcFilter = source ? ` and i.source = $3` : '';
+    const params: unknown[] = [afterId, limit, ...(source ? [source] : [])];
+    const r = await this.db.query<{ id: number; old_tags: unknown }>(
+      `select i.id, i.extra #> '{enrich,summarize,tags_before,tags}' as old_tags
+       from items i
+       where i.id > $1
+         and jsonb_typeof(i.extra #> '{enrich,summarize,tags_before,tags}') = 'array'
+         ${srcFilter}
+       order by i.id limit $2`, params);
+    return r.rows.map(r => ({ id: r.id, oldTags: Array.isArray(r.old_tags) ? r.old_tags as string[] : [] }));
+  }
+
+  /** M52: restore original tags and remove the tags_before record. */
+  async restoreTags(id: number, tags: string[]): Promise<void> {
+    await this.db.query(
+      `update items set extra = jsonb_set(extra #- '{enrich,summarize,tags_before}', '{enrich,summarize,tags}', $2::jsonb) where id = $1`,
+      [id, JSON.stringify(tags)]);
+  }
 }
 
 /** M43: what the one-time pass flags, first match wins (a request routed to ignore is a request). */

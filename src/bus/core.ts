@@ -7,7 +7,7 @@ import { plural } from '../core/plural.js';
 import type { Settings } from '../core/config.js';
 import { searchConfigs, unknownSearchLanguages } from '../core/languages.js';
 import { Store } from '../storage/db.js';
-import { Budget } from '../models/budget.js';
+import { Budget, LIMIT_WORDS } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
 import { noteConnector } from '../connectors/note.js';
 import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
@@ -128,7 +128,7 @@ export class Core {
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
         depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
         extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio,
-        leftUsd: async () => (await this.budget.state()).left_usd }),   // M43, D68
+        askOwner: (id, text) => this.askChoice(id, text) }),   // M53
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd, deepConfirmAboveUsd: s.deepConfirmAboveUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),
       extractStep({ enrichExecutor: s.enrich, model: s.extractModel, minLineRatio: s.extractMinLineRatio, minParagraphRatio: s.extractMinParagraphRatio }),
@@ -280,7 +280,8 @@ export class Core {
 
   /** Dry-run summary preview (M32): runs SUMMARIZE on the enrich executor and returns the result without storing. */
   readonly sampleSummarize = async (item: { id: number; kind: string; title: string; body: string }) => {
-    if ((await this.budget.state()).left_usd <= 0) throw new Error('daily budget reached');
+    const used = await this.budget.used();
+    if (used) throw new Error(used);
     const c = cut(`${item.title}\n\n${item.body}`, this.s.maxModelChars);
     const r = await this.bus.call(
       this.s.enrich,
@@ -386,7 +387,7 @@ export class Core {
   async askEstimate(p: Principal, question: string): Promise<ApiResult> {
     if (!question || typeof question !== 'string') return { ok: false, error: 'bad-request', message: 'question is required' };
     const rid = await this.budget.reserveCommand('chat-ask');
-    if (rid === false) return { ok: false, error: 'denied', message: 'daily budget used up' };
+    if (rid === false) return { ok: false, error: 'denied', message: await this.budget.refusal(this.budget.estimate('chat-ask'), 'this question') };
     const hits = await searchItems(this.store, p, question, { limit: 10 }, this.embedQuery);
     const readable: { id: number; title: string; body: string }[] = [];
     for (const h of hits) {
@@ -693,9 +694,11 @@ export class Core {
   private async chatAsk(src: string, chat: ChatExtra, question: string, p: Principal): Promise<void> {
     const r = await this.askEstimate(p, question);
     if (!r.ok) {
-      const msg = r.message === 'daily budget used up'
-        ? '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.'
-        : 'No items found that can answer this question.';
+      const msg = r.message?.startsWith(LIMIT_WORDS)
+        ? `⚠ ${r.message}`
+        : r.message === 'daily budget used up'
+          ? '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.'
+          : 'No items found that can answer this question.';
       await this.chatReply(src, chat, msg);
       return;
     }
@@ -940,6 +943,14 @@ export class Core {
     catch (e) { this.log(`ask: ${(e as Error).message.slice(0, 160)}`); return null; }
   }
 
+  /** M53: ask the owner which of a request's candidates to research; the reply (numbers) is matched to the post. */
+  private async askChoice(id: number, text: string): Promise<void> {
+    // the ask chat is the configured owner's: another person's request is picked on the web only
+    if ((await this.store.items.internal(id))?.owner !== this.s.owner) return;
+    const bus = await this.post(text, `pick-${id}`);
+    if (bus) await this.store.items.setResearch(id, { ask_bus_id: bus });
+  }
+
   /** Ask about Unclear items not asked yet, within the daily cap. */
   async askUnclear(): Promise<number> {
     if (!this.s.askAgent || !this.s.askChat) return 0;
@@ -995,6 +1006,13 @@ export class Core {
     }
     const text = replyText(m.body);
     const re = m.re ?? '';
+    const choice = re ? await this.store.items.byChoiceAsk(re) : null;
+    if (choice !== null) {
+      const r = await this.api.call(adminPrincipal(this.s.owner), 'research', { id: choice, pick: text.match(/\d+/g) ?? [] }, 'bus');
+      if (!r.ok) return `❓ ${r.message}`;
+      const kids = (r.data as { children: number[] }).children;
+      return `✅ researching ${kids.map(k => '#' + k).join(' ')}`;
+    }
     const item = re ? await this.store.items.byAsk(re) : null;
     if (item !== null) {
       const d = decisionOf(text);

@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, statSync, unlinkSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { Store } from '../storage/db.js';
+import { estimateNeedsDecision } from '../core/estimates.js';
 import type { Budget } from '../models/budget.js';
 import type { Principal } from '../core/model.js';
 import { adminPrincipal } from '../core/model.js';
@@ -93,10 +94,11 @@ export async function status(store: Store, budget: Budget, p: Principal) {
       if (parsed && typeof parsed.error === 'string') backup_error = { at: String(parsed.at ?? ''), error: parsed.error };
     } catch { backup_error = { at: '', error: rawBkErr }; }
   }
+  const actionableEstimates = estimates.filter(estimateNeedsDecision);
   return {
     ...base, ...(person ? { jobs } : {}), sources, parked, estimates, held_items,
     suggestions_count: suggestions,
-    confirm_count: suggestions + estimates.length + parked_count + held_items,
+    confirm_count: suggestions + actionableEstimates.length + parked_count + held_items,
     could_not_ingest_24h: failedIngest,
     arrivals, cost_per_item_usd: arrived7 ? Math.round(Number(spent7) / arrived7 * 1e6) / 1e6 : null,
     last_backup: b ? { at: b.at, items: b.items, checked_at: b.checked_at, check_ok: b.check_ok } : null,

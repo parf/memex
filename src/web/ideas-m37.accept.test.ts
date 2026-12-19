@@ -261,7 +261,7 @@ test('M37 web 1: CSRF _f required & single-use on every write, /ideas run banner
 
   // GET /ideas has Suggest ideas button with valid _f; single-use check
   const ideasHtml1 = await (await h.req('/ideas', { cookie })).text();
-  expect(ideasHtml1).toContain('Suggest ideas');
+  expect(ideasHtml1).toContain('Find new ideas');
   const tokSuggest = h.csrfFrom(ideasHtml1, '/ideas/suggest');
 
   const rSug = await h.postForm('/ideas/suggest', cookie, { _f: tokSuggest });
@@ -300,7 +300,8 @@ test('M37 web 1: CSRF _f required & single-use on every write, /ideas run banner
   expect(feedHtml).toContain('Suggested ideas');
 
   const ideasHtml4 = await (await h.req('/ideas', { cookie })).text();
-  expect(ideasHtml4).toContain('Suggested ideas (1)');
+  expect(ideasHtml4).toContain('Waiting for you · 1');
+  expect(ideasHtml4).toContain('mmx-edge-amber');
 
   // /ideas/review shows the proposal and accepts it; reusing its _f fails 403
   const revHtml = await (await h.req('/ideas/review', { cookie })).text();

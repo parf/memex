@@ -31,7 +31,11 @@ Reply to a memex message with:
 | `archive` | Archive the item |
 | `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call |
 | `star` | Star the item |
-| `rewrite` | Rewrite the item into clean readable text |
+| `rewrite` | Rewrite the item into clean readable text. On a rewritten item it rewrites the current text; undo brings back the original |
+
+When research finds that a request's name means 4 or 5 different things, memex asks "I found 5 different "…". Which one?" with one numbered line and link each. Reply with the numbers to research those, e.g. `2` or `1 3`. With 2 or 3 things it researches each without asking; with more than 5 it asks you to narrow the request.
+
+Admins: `research mixed` lists stored reports whose text says the subject is ambiguous, with the phrase found. It only lists.
 
 ## What a Plain Message Does
 
