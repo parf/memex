@@ -639,10 +639,11 @@ test('M15: read, unread and starred work through /item/:id/mark and survive relo
   expect(initHtml).toContain('Brew gyokuro at 50-60C for sweet umami.');
   expect(initHtml).toContain('gyokuro');
 
-  // Mark read + reload
+  // Item page always shows "Mark unread" action (item is considered read on view)
+  expect(initHtml).toContain('Mark unread');
   const rRead = await req(`/item/${id}/mark`, {
     method: 'POST', headers: { ...cookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ _f: markToken(initHtml, 'read'), what: 'read' }),
+    body: new URLSearchParams({ _f: markToken(initHtml, 'unread'), what: 'read' }),
   });
   expect(rRead.status).toBe(303);
   const afterRead = await (await req(`/item/${id}`, { headers: cookie })).text();
@@ -667,7 +668,7 @@ test('M15: read, unread and starred work through /item/:id/mark and survive relo
   });
   expect(rUnread.status).toBe(303);
   const afterUnread = await (await req(`/item/${id}`, { headers: cookie })).text();
-  expect(afterUnread).toContain('Mark read');
+  expect(afterUnread).toContain('Mark unread');
   await core.close();
 });
 
@@ -808,8 +809,8 @@ test('M29 web: real-core thumbs up/down toggles, counts, demoted badge & orderin
   const itemAfterUp = await (await req(`/item/${second.id}`, { headers: adminCookie })).text();
   expect(itemAfterUp).toContain('icon-tabler-thumb-up memex-icon-filled');
   expect(itemAfterUp).toContain('<span>1</span>');
-  expect(itemAfterUp).toContain('value="none" class="btn btn-sm btn-success mmx-act-pressed memex-icon-btn mmx-tip" aria-label="Thumbs up, 1 vote" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="true"');
-  expect(itemAfterUp).toContain('Mark read');
+  expect(itemAfterUp).toContain('value="none" class="btn btn-sm mmx-toggle mmx-toggle-up mmx-act-pressed memex-icon-btn mmx-tip" aria-label="Upvote, 1 vote" title="Upvote (+)" data-tip="Upvote (+)" aria-pressed="true"');
+  expect(itemAfterUp).toContain('Mark unread');
   expect(itemAfterUp).toContain('Star');
   expect(itemAfterUp).not.toContain('aria-label="Demoted"');
 
@@ -1750,8 +1751,8 @@ test('keyboard shortcuts: footer hint, Tabler help modal, markup contracts, key 
   expect(feedHtml).toContain('title="Star (s)"');
   expect(feedHtml).toContain('title="Mark read (r)"');
   expect(feedHtml).toContain('title="Archive (e)"');
-  expect(feedHtml).toContain('title="Thumbs up (+)"');
-  expect(feedHtml).toContain('title="Thumbs down (-)"');
+  expect(feedHtml).toContain('title="Upvote (+)"');
+  expect(feedHtml).toContain('title="Downvote: hide from search (-)"');
   expect(feedHtml).toContain('data-shortcut-action="star"');
   expect(feedHtml).toContain('data-shortcut-action="read"');
   expect(feedHtml).toContain('data-shortcut-action="archive"');
@@ -1906,6 +1907,10 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   const css = await (await req('/assets/memex.css')).text();
   expect(css).toContain('align-items: start;');
   expect(css).toContain('.mmx-card-head-acts');
+  // Vote overlap fix: acts use flex (not absolute positioning) so they never overlap the title
+  const actsRule = css.slice(css.indexOf('.mmx-card-head-acts {'), css.indexOf('}', css.indexOf('.mmx-card-head-acts {')) + 1);
+  expect(actsRule).not.toContain('position: absolute');
+  expect(actsRule).toContain('flex-shrink: 0');
   expect(homeHtml).toContain('mmx-card-head-acts');
   expect(homeHtml).not.toContain('mmx-card-footer-acts');
   await core.close();
@@ -1926,12 +1931,12 @@ test('star-hover: unstarred feed card star hidden until hover/focus/selected, st
   const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  // Feed cards carry aria-pressed="false" on unstarred (btn-ghost-secondary) and aria-pressed="true" on starred (btn-warning)
+  // Feed cards carry aria-pressed on star: unstarred = mmx-toggle, starred = mmx-toggle mmx-act-pressed
   const feedHtml = await (await req('/', { headers: cookie })).text();
   const unstarredCard = feedHtml.slice(feedHtml.indexOf(`id="i${a.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${a.id}"`)));
   const starredCard = feedHtml.slice(feedHtml.indexOf(`id="i${b.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${b.id}"`)));
-  expect(unstarredCard).toContain('btn-ghost-secondary" aria-label="Star" title="Star (s)" data-tip="Star (s)" aria-pressed="false" data-shortcut-action="star"');
-  expect(starredCard).toContain('btn-warning" aria-label="Unstar" title="Unstar (s)" data-tip="Unstar (s)" aria-pressed="true" data-shortcut-action="star"');
+  expect(unstarredCard).toContain('mmx-toggle mmx-toggle-star mmx-tip" aria-label="Star" title="Star (s)" data-tip="Star (s)" aria-pressed="false" data-shortcut-action="star"');
+  expect(starredCard).toContain('mmx-toggle mmx-toggle-star mmx-tip mmx-act-pressed" aria-label="Unstar" title="Unstar (s)" data-tip="Unstar (s)" aria-pressed="true" data-shortcut-action="star"');
 
   // CSS hides only unstarred card star via opacity: 0 (no layout shift), reveals on hover/focus-within/selected & hover:none
   const css = await (await req('/assets/memex.css')).text();
@@ -2079,8 +2084,9 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   // (A) & (B): first row has kind icon + title + .mmx-card-head-acts; Report badge in footer meta; visually-hidden Unread only on unread card
   const cardA = feedHtml.slice(feedHtml.indexOf(`id="i${a.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${a.id}"`)));
   const cardB = feedHtml.slice(feedHtml.indexOf(`id="i${b.id}"`), feedHtml.indexOf('</article>', feedHtml.indexOf(`id="i${b.id}"`)));
-  expect(cardA).toContain('mmx-card-head');
+  expect(cardA).toContain('mmx-card-head d-flex');
   expect(cardA).toContain('mmx-card-head-acts');
+  expect(cardA).toContain('mmx-title mmx-clamp-2 flex-grow-1');
   expect(cardA).toContain('mmx-kind-icon');
   expect(cardA).toContain('<span class="visually-hidden">Unread </span>');
   expect(cardB).not.toContain('visually-hidden">Unread');
@@ -2672,8 +2678,8 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   expect(voteRes.headers.get('location')).toBe(`/?view=list#i${unvoted.id}`);
   const cardsAfter = await (await req('/?view=cards', { headers: { cookie: adminSid } })).text();
   const cardAfter = cardsAfter.slice(cardsAfter.indexOf(`id="i${unvoted.id}"`), cardsAfter.indexOf('</article>', cardsAfter.indexOf(`id="i${unvoted.id}"`)));
-  expect(cardAfter).toContain('btn-success mmx-act-pressed');
-  expect(cardAfter).toContain('aria-label="Thumbs up, 1 vote"');
+  expect(cardAfter).toContain('mmx-toggle mmx-toggle-up mmx-act-pressed');
+  expect(cardAfter).toContain('aria-label="Upvote, 1 vote"');
   expect(cardAfter).toContain('<span>1</span></button>');
 
   await core.close();
@@ -2817,10 +2823,10 @@ test('no-zero: hides 0 points in list view and 0 vote count spans on cards/item 
   const cardsHtml = await (await req('/', { headers: cookie })).text();
   const cardZero = cardsHtml.slice(cardsHtml.indexOf(`id="i${zeroItem.id}"`), cardsHtml.indexOf('</article>', cardsHtml.indexOf(`id="i${zeroItem.id}"`)));
   expect(cardZero).not.toContain('>0<');
-  expect(cardZero).toContain('aria-label="Thumbs up, 0 votes"');
-  expect(cardZero).toContain('aria-label="Thumbs down, 0 votes"');
+  expect(cardZero).toContain('aria-label="Upvote, 0 votes"');
+  expect(cardZero).toContain('aria-label="Downvote, 0 votes"');
   const cardUp = cardsHtml.slice(cardsHtml.indexOf(`id="i${upItem.id}"`), cardsHtml.indexOf('</article>', cardsHtml.indexOf(`id="i${upItem.id}"`)));
-  expect(cardUp).toContain('aria-label="Thumbs up, 1 vote"');
+  expect(cardUp).toContain('aria-label="Upvote, 1 vote"');
   expect(cardUp).toContain('<span>1</span></button>');
   expect(cardUp).not.toContain('>0<');
 
@@ -2838,8 +2844,8 @@ test('no-zero: hides 0 points in list view and 0 vote count spans on cards/item 
   // Item page: zeroItem shows icon alone (no >0<), aria-label keeps count
   const itemHtml = await (await req(`/item/${zeroItem.id}`, { headers: cookie })).text();
   expect(itemHtml).not.toContain('<span>0</span>');
-  expect(itemHtml).toContain('aria-label="Thumbs up, 0 votes"');
-  expect(itemHtml).toContain('aria-label="Thumbs down, 0 votes"');
+  expect(itemHtml).toContain('aria-label="Upvote, 0 votes"');
+  expect(itemHtml).toContain('aria-label="Downvote, 0 votes"');
 
   await core.close();
 });

@@ -98,16 +98,14 @@ async function setup(webmcp = true) {
 
 // --- DOM tests ---
 
-test('item page has "Work with document" button and hidden chat panel', async () => {
+test('item page has AI popover button with chat controls', async () => {
   const { core, addItem, getItemPage } = await setup();
   const id = await addItem('Chat panel test document with enough content');
   const r = await getItemPage(id);
   const html = await r.text();
-  expect(html).toContain('data-mmx-chat-toggle');
-  expect(html).toContain('Work with document');
-  expect(html).toContain('id="mmx-chat-panel"');
+  expect(html).toContain('data-mmx-chat-pop');
+  expect(html).toContain('mmx-chat-pop');
   expect(html).toContain(`data-item-id="${id}"`);
-  expect(html).toContain('hidden');
   expect(html).toContain('data-mmx-chat-history');
   expect(html).toContain('data-mmx-chat-actions');
   expect(html).toContain('data-chat-action="summarize"');
@@ -115,25 +113,25 @@ test('item page has "Work with document" button and hidden chat panel', async ()
   expect(html).toContain('data-chat-action="tasks"');
   expect(html).toContain('data-chat-action="reply"');
   expect(html).toContain('data-chat-action="wiki"');
-  expect(html).toContain('Draft for wiki');
   expect(html).toContain('data-mmx-chat-input');
   expect(html).toContain('data-mmx-chat-send');
   expect(html).toContain('data-mmx-chat-clear');
+  expect(html).toContain('data-mmx-chat-hint');
+  expect(html).toContain('Ask a question or pick an action');
   expect(html).toContain('chat-panel.js');
-  // No estimate/confirm elements (D74)
   expect(html).not.toContain('data-estimate-confirm');
   expect(html).not.toContain('data-mmx-chat-estimate');
   await core.close();
 });
 
-test('panel layout uses mmx-chat-layout flex container', async () => {
+test('AI popover uses mmx-more-menu details pattern', async () => {
   const { core, addItem, getItemPage } = await setup();
   const id = await addItem('Layout test document body');
   const r = await getItemPage(id);
   const html = await r.text();
-  expect(html).toContain('class="mmx-chat-layout"');
-  expect(html).toContain('class="mmx-chat-main"');
-  expect(html).toContain('class="mmx-chat-panel card"');
+  expect(html).toContain('class="mmx-more-menu d-inline-block" data-mmx-chat-pop');
+  expect(html).toContain('mmx-more-dropdown mmx-chat-pop');
+  expect(html).toContain('memex-icon-btn');
   await core.close();
 });
 
@@ -357,16 +355,15 @@ test('WebMCP standard research runs directly without page-click confirm (D74)', 
 
 // --- CSS ---
 
-test('CSS includes chat panel styles', async () => {
+test('CSS includes chat popover styles', async () => {
   const r = serveAsset('/assets/memex.css', null);
   expect(r).not.toBeNull();
   const css = await r!.text();
-  expect(css).toContain('.mmx-chat-layout');
-  expect(css).toContain('.mmx-chat-panel');
+  expect(css).toContain('.mmx-chat-pop');
   expect(css).toContain('.mmx-chat-history');
   expect(css).toContain('.mmx-chat-turn');
   expect(css).toContain('.mmx-chat-refused');
-  expect(css).toContain('.mmx-chat-actions');
-  expect(css).toContain('.mmx-chat-input-row');
-  expect(css).toContain('@media (max-width: 991.98px)');
+  expect(css).toContain('.mmx-chat-bubble');
+  expect(css).toContain('--mmx-chat-user-bg');
+  expect(css).toContain('--mmx-chat-ai-bg');
 });

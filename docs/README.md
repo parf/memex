@@ -11,6 +11,7 @@ Short guides for using Memex in the browser and from the command line.
 - **[Item page](items.md)** — Summaries, the Research block, changing routes, `Part of` parent links, rendered page text, and repairing broken pages.
 - **[Keyboard shortcuts](shortcuts.md)** — Every shortcut available in the web screens.
 - **[Themes](themes.md)** — Switching between Auto, Light, and Dark modes.
+- **[UI/UX principles](ui-ux.md)** — Design rules, component patterns, and the build/review checklist.
 - **[Web](web.md)** — WebMCP tools for in-browser AI agents, origin trial setup.
 
 ## Command line
