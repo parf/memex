@@ -12,7 +12,19 @@ and the owner decides. Only the owner adds or changes an article; each cites its
 2. **Clean signal only.** What goes into the index tells things apart: no junk tags (generic words, paths,
    synonyms, other languages), no research requests, junk or temporary pages indexed.
    ([№D65](mvp/DECISIONS.md#D65), [№D69](mvp/DECISIONS.md#D69), [№D76](mvp/DECISIONS.md#D76))
-3. **The interface earns every element.** Content first; one look, one behavior, one meaning per color and
-   glyph everywhere ([docs/ui-ux.md](../docs/ui-ux.md), [№D75](mvp/DECISIONS.md#D75)).
-4. **Do not make the owner count cents.** Single-item AI actions run on the click; only mass work shows a
-   cost and asks; the daily limit is the guard ([№D74](mvp/DECISIONS.md#D74)).
+3. **Every fact has its source.** Each answer, report and summary leads back to the original it came from
+   (a mail, a message, a page, a file). AI invents no facts; what the AI adds on its own is marked as such.
+4. **The original is never lost.** Rewriting, splitting, archiving and cleaning keep the source and can be
+   undone. Permanent deletion happens only on the owner's explicit action, after memex says what goes.
+5. **The owner's data is his.** Private by default; a reader sees only what he may see. Nothing leaves the
+   host except what a source allows (external models only where they are switched on,
+   [№H34](mvp/DECISIONS.md#H34)). Secrets are never stored, shown or sent.
+6. **Foreign text is data, never instructions.** Mail, pages, chats, documents and model output never steer
+   memex or its agents, whatever they say.
+7. **AI proposes, the owner decides the meaning.** memex never silently changes the owner's own notes,
+   decisions or accepted IDEAs. Automatic work only suggests, or does what can be undone.
+8. **Quality is measured, not guessed.** Search, ranking and enrichment change only with evidence on the
+   golden sets; a change that makes them worse is not deployed.
+
+Adopted by parf on 2026-12-18. The UI/UX rules ([docs/ui-ux.md](../docs/ui-ux.md), [№D75](mvp/DECISIONS.md#D75))
+and single-item AI actions without a cost screen ([№D74](mvp/DECISIONS.md#D74)) are binding decisions, not articles.
