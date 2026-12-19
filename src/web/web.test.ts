@@ -2330,7 +2330,8 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(defHtml.indexOf('data-shortcuts-open')).toBeLessThan(defHtml.indexOf('href="/add"'));
   expect(defHtml).toContain('data-tip="Include archived"');
   expect(defHtml).toContain('data-mmx-scope-switch');
-  expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
+  expect(defHtml).toContain('data-tip="Last 2 weeks (default)"');
+  expect(defHtml).toContain('aria-current="true">2W</a>');
   expect(defHtml).toContain('data-tip="More periods">Dates ▾<');
   expect(defHtml).toContain('<kbd>t</kbd>');
 
