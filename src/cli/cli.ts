@@ -421,6 +421,12 @@ export function format(op: string, data: any): string {
       return `${String(r.id).padStart(6)}  ${String(r.state ?? '').padEnd(7)}${cost}${r.report_item ? `  report #${r.report_item}` : ''}${r.note ? `  (${one(r.note)})` : ''}`;
     }).join('\n');
   }
+  if (op === 'researchmixed') {
+    const rs = (data?.reports ?? []) as { id: number; title: string; phrase: string; archived: boolean }[];
+    if (!rs.length) return 'no report reads as mixing subjects';
+    return `${rs.length} report${rs.length === 1 ? '' : 's'} may mix subjects (found by phrase; check each, then Research again per subject or archive):\n`
+      + rs.map(r => `${String(r.id).padStart(6)}  ${one(r.title)}${r.archived ? '  (archived)' : ''}  — "${r.phrase}"`).join('\n');
+  }
   if (op === 'recategorize' || op === 'recatstatus' || op === 'recatstop') {
     const why = data?.not_eligible && Object.keys(data.not_eligible).length
       ? `\nnot eligible: ${Object.entries(data.not_eligible as Record<string, number>).map(([k, n]) => `${n} ${k}`).join('; ')}` : '';

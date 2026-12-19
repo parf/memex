@@ -18,6 +18,8 @@ import { requeue, type ListOptions } from '../storage/items.js';
 import type { ResearchReference } from '../storage/references.js';
 import type { Connectors, ConnectorIO } from '../connectors/contract.js';
 import type { Budget } from '../models/budget.js';
+import { forkInto } from '../research/steps.js';
+import { FORK_ASK_MAX, mixedPhrase, type SubjectCandidate } from '../research/rules.js';
 import { IdeaService, IdeaRefused, isPerson } from '../core/ideas.js';
 import { Access, OPS, AUDITED, may, grantRefusal, AGENT_NAME, STATUS_ONLY_GRANT } from '../access/access.js';
 import { search, searchWithReason, feed, similar, related, weightsWith, type EmbedQuery, type WordsOnlyReason } from '../search/search.js';
@@ -355,6 +357,7 @@ export class Api {
       case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
       case 'research': {
         if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
+        if (a.pick !== undefined) return this.pickCandidates(p, await this.item(p, a), a.pick);   // M53: the owner's pick
         return this.researchItem(p, await this.item(p, a), str(a, 'how', false), bool(a, 'deep') ?? false);
       }
       case 'research-runs': return store.requests.active(p.user, num(a, 'limit', false) ?? 50);
@@ -675,6 +678,7 @@ export class Api {
           if (action === 'retry') {
             const rs = ((await store.items.internal(id))?.extra as { research?: { state?: string; report?: unknown } } | undefined)?.research;
             if (rs?.state === 'capped' && rs.report != null) throw new Bad('bad-request', `its research is done: the report is item ${rs.report}; use Research again to run it once more`);
+            if (rs?.state === 'forked') throw new Bad('bad-request', `its research was split: see item ${rs.report}; use Research again on one of its parts`);
             if (!await store.requests.retry(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
             await store.jobs.add(id, 'research', 1);
             this.d.wake?.();
@@ -902,6 +906,11 @@ export class Api {
         return { run, scope: scopeText(scope), ...(scope.kind === 'filter' ? { selected: scope.ids.length } : {}), items: ids.length, calls: ids.length, cost_usd: cost, cost_label: upTo(cost), per_item_usd: per, state, not_eligible, inherited,
           ...(state === 'waiting' ? { reason: cost > left ? 'more than today\'s remaining budget' : `more than ${above} USD`, confirm: `confirm estimate ${run} yes` } : {}) };
         });
+      }
+      case 'researchmixed': {
+        // M53: a heuristic over stored reports; it lists, the owner decides to split or archive (art. 7)
+        const lim = Math.max(1, Math.min(num(a, 'limit', false) ?? 200, 1000));
+        return { reports: await mixedReports(store, lim) };
       }
       case 'recatstatus': {
         const id = num(a, 'run', false) ?? (await activeRun(store))?.id
@@ -1229,6 +1238,8 @@ export class Api {
     if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
     if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
     const state = ex?.research?.state;
+    // M53: a request forks once; its parts are researched again one by one
+    if (state === 'forked') throw new Bad('bad-request', `its research was split: see item ${ex.research.report}; use Research again on one of its parts`);
     if (state === 'queued' || state === 'running') return { research: state, id: it.id };
     // M42: a deep run waiting for its confirm stays as it is while its estimate waits (a decline lets it be asked again)
     if (state === 'waiting' && ex?.research?.estimate && (await this.d.store.sources.estimates('waiting')).some(e => e.id === Number(ex.research.estimate))) {
@@ -1511,6 +1522,27 @@ export class Api {
   private embedFor(p: Principal): EmbedQuery | null {
     const e = this.d.embedQuery;
     return e ? (q: string, _who?: string, onWordsOnly?: (reason: WordsOnlyReason) => void) => e(q, p.name, onWordsOnly) : null;
+  }
+
+  /**
+   * M53: the owner's pick among a request's candidates (the web's checkboxes, or numbers in a chat reply): each picked
+   * one is researched on its own, linked from a fork note in the request's place. Only a request that asks ('choose').
+   */
+  private async pickCandidates(p: Principal, seen: { id: number; owner: string }, raw: unknown): Promise<{ item: number; research: 'forked'; children: number[]; note: number }> {
+    const id = seen.id;
+    if (p.role !== 'admin' && seen.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may pick');
+    if (!p.mayResearch) throw new Bad('denied', 'the caller may not start research');
+    const it = await this.d.store.items.internal(id);
+    const rs = (it?.extra as { research?: { state?: string; name?: string; candidates?: SubjectCandidate[] } } | undefined)?.research;
+    if (!it || rs?.state !== 'choose' || !Array.isArray(rs.candidates)) throw new Bad('bad-request', 'item does not ask which one to research');
+    const cands = rs.candidates;
+    const list = (Array.isArray(raw) ? raw : String(raw ?? '').split(/[\s,]+/)).map(x => Number(x)).filter(x => Number.isSafeInteger(x));
+    const picked = [...new Set(list)].filter(n => n >= 1 && n <= cands.length);
+    if (!picked.length) throw new Bad('bad-request', `pick one or more of 1 to ${cands.length}`);
+    if (picked.length > FORK_ASK_MAX) throw new Bad('bad-request', `pick at most ${FORK_ASK_MAX}`);
+    const r = await forkInto(this.d.store, it, String(rs.name ?? it.title), picked.map(n => ({ ...cands[n - 1], n })), this.d.maxOriginalBytes);
+    this.d.wake?.();
+    return { item: id, research: 'forked', children: r.children, note: r.note };
   }
 
   /** The golden items run going in this process, if any (tests wait on it; a restart marks it interrupted). */
@@ -2011,4 +2043,15 @@ function target(a: Record<string, unknown> | undefined): string | null {
 
 function brief(it: { id: number; title: string; kind: string; source: string; created_at: string; extra: Record<string, unknown> }) {
   return { id: it.id, title: it.title, kind: it.kind, source: it.source, created_at: it.created_at, reason: (it.extra as any)?.research?.reason ?? null };
+}
+
+/** M53: stored research reports whose text says the subject is ambiguous, with the phrase (newest first). */
+async function mixedReports(store: Store, limit: number): Promise<{ id: number; title: string; phrase: string; archived: boolean }[]> {
+  const out: { id: number; title: string; phrase: string; archived: boolean }[] = [];
+  for (const row of await store.requests.reports()) {
+    const phrase = mixedPhrase(row.body);
+    if (phrase) out.push({ id: Number(row.id), title: row.title, phrase, archived: row.archived });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
