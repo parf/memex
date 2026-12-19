@@ -1939,7 +1939,7 @@ test('star-hover: unstarred feed card star hidden until hover/focus/selected, st
   expect(css).toContain('.mmx-card:hover [data-shortcut-action="star"][aria-pressed="false"]');
   expect(css).toContain('.mmx-card:focus-within [data-shortcut-action="star"][aria-pressed="false"]');
   expect(css).toContain('.mmx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"]');
-  expect(css).toContain('@media (hover: none) and (pointer: coarse)');
+  expect(css).toContain('@media (hover: none), (max-width: 575.98px)');
 
   await core.close();
 });

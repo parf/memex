@@ -35,6 +35,10 @@ const MEMEX_CSS = `.page-body,
 .memex-inline {
   display: inline;
 }
+.page,
+.page-center {
+  overflow-x: clip;
+}
 .memex-hero-svg {
   width: 100%;
   max-width: 320px;
@@ -530,6 +534,7 @@ const MEMEX_CSS = `.page-body,
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
+  display: none;
   opacity: 0;
   visibility: hidden;
   z-index: 1080;
@@ -576,6 +581,7 @@ header.navbar .mmx-tip[data-tip]::after,
 }
 .mmx-tip[data-tip]:hover::after,
 .mmx-tip[data-tip]:focus-visible::after {
+  display: block;
   opacity: 1;
   visibility: visible;
 }
@@ -658,7 +664,7 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"] {
   opacity: 1;
 }
-@media (hover: none) and (pointer: coarse) {
+@media (hover: none), (max-width: 575.98px) {
   .mmx-card-head {
     padding-right: 0;
     flex-wrap: wrap;
@@ -954,6 +960,105 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-undo-pop {
   min-width: 14rem;
 }
+.mmx-purge-pop {
+  min-width: 16rem;
+  max-width: min(22rem, 90vw);
+}
+.mmx-edge-red {
+  border-inline-start: 4px solid var(--tblr-danger);
+}
+/* R7: login hero SVG theme-aware fills */
+.mmx-hero-bg { fill: #f1f5f9; stroke: #cbd5e1; }
+.mmx-hero-node { fill: #ffffff; stroke: #94a3b8; }
+.mmx-hero-line-muted { stroke: #cbd5e1; }
+[data-bs-theme="dark"] .mmx-hero-bg {
+  fill: var(--tblr-bg-surface-secondary, #1b2434);
+  stroke: var(--tblr-border-color, #2c3a4f);
+}
+[data-bs-theme="dark"] .mmx-hero-node {
+  fill: var(--tblr-bg-surface, #151f2c);
+  stroke: #475569;
+}
+[data-bs-theme="dark"] .mmx-hero-line-muted {
+  stroke: #475569;
+}
+/* R16: prevent horizontal overflow at 375px across feed, item, login, and sources */
+.page,
+.page-center {
+  overflow-x: clip;
+}
+.memex-hero-svg {
+  max-width: 100%;
+  height: auto;
+}
+.memex-login-cmd {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+  max-width: 100%;
+}
+.memex-md code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.memex-md pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.memex-md pre code {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.mmx-feed-shell,
+.mmx-feed-main,
+.mmx-list,
+.mmx-card,
+.mmx-card .card-body {
+  min-width: 0;
+  max-width: 100%;
+}
+.mmx-list-line1,
+.mmx-list-line2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 575.98px) {
+  .mmx-sources-table thead { display: none; }
+  .mmx-sources-table,
+  .mmx-sources-table tbody,
+  .mmx-sources-table tr,
+  .mmx-sources-table td {
+    display: block;
+    width: 100%;
+  }
+  .mmx-sources-table tr {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--tblr-border-color);
+  }
+  .mmx-sources-table tr:last-child { border-bottom: 0; }
+  .mmx-sources-table td {
+    border: 0;
+    padding: 0.15rem 0;
+    text-align: left !important;
+  }
+  .mmx-sources-table td:empty { display: none; }
+  .mmx-sources-table td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--tblr-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .mmx-sources-table td.mmx-src-acts {
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--tblr-border-color-translucent, rgba(128,128,128,0.15));
+  }
+  .mmx-sources-table td.mmx-src-acts .btn-list {
+    justify-content: flex-start !important;
+    flex-wrap: wrap !important;
+  }
+}
 /* M50: Improve row quick-rewrite popovers */
 .mmx-improve-pop {
   position: relative;
@@ -1207,8 +1312,48 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   });
   document.addEventListener('click', function (e) {
     var t = e.target;
+    if (t instanceof Element) {
+      var closer = t.closest('[data-mmx-pop-close]');
+      if (closer) {
+        var det = closer.closest('details');
+        if (det) det.removeAttribute('open');
+        return;
+      }
+    }
     document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
       if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+    });
+  });
+  // R15: global double-submit guard for POST forms (re-enabled on pageshow / bfcache restore)
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (e.defaultPrevented) return;
+    if ((form.method || '').toLowerCase() !== 'post') return;
+    if (form.hasAttribute('data-mmx-no-submit-guard')) return;
+    if (form.dataset.mmxSubmitting === '1') {
+      e.preventDefault();
+      return;
+    }
+    form.dataset.mmxSubmitting = '1';
+    window.setTimeout(function () {
+      var btns = form.querySelectorAll('button:not([type="button"]):not([type="reset"]), input[type="submit"]');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if ((b instanceof HTMLButtonElement || b instanceof HTMLInputElement) && !b.disabled) {
+          b.disabled = true;
+          b.setAttribute('data-mmx-submit-disabled', '1');
+        }
+      }
+    }, 0);
+  });
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-mmx-submitting]').forEach(function (f) {
+      if (f instanceof HTMLFormElement) delete f.dataset.mmxSubmitting;
+    });
+    document.querySelectorAll('[data-mmx-submit-disabled]').forEach(function (b) {
+      if (b instanceof HTMLButtonElement || b instanceof HTMLInputElement) b.disabled = false;
+      b.removeAttribute('data-mmx-submit-disabled');
     });
   });
   document.querySelectorAll('details.mmx-improve-pop').forEach(function (d) {

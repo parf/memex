@@ -299,7 +299,8 @@ export class WebUi {
         webmcpBar: this.webmcp ? webmcpBarHtml(this.listPendingForSession(sid!), currentBack) : '',
         ...extraOpts,
       });
-    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true));
+    const errBack = safeLocalBack(refererBack(req, url, path), '/');
+    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true), errBack);
 
     // M49: session-authenticated JSON API for WebMCP tools and pending-confirm bar
     if (req.method === 'GET' && path === '/webmcp/pending') {
@@ -355,19 +356,26 @@ export class WebUi {
         const title = (v('title') ?? '').trim() || undefined;
         const note = (v('note') ?? '').trim() || undefined;
         const category = (v('category') ?? '').trim() || undefined;
+        const depth: 'standard' | 'deep' = v('depth') === 'deep' ? 'deep' : 'standard';
         if (!text) {
           const cr = await call('categories');
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-          return P('Add', '<div class="alert alert-danger" role="alert">Enter a link, topic, or note.</div>' + addView(form, { text, title, note, category }, cats), 400, '/add');
+          return P('Add', '<div class="alert alert-danger" role="alert">Enter a link, topic, or note.</div>' + addView(form, { text, title, note, category, depth }, cats), 400, '/add');
         }
         const plan = classifyAddInput(text, action, note);
-        const deep = v('depth') === 'deep';
+        const deep = depth === 'deep';
         const common = { ...(title ? { title } : {}), ...(category ? { category } : {}), ...(plan.note ? { note: plan.note } : {}), ...(deep && plan.research ? { deep: true } : {}) };
         const r = plan.op === 'link'
           ? await call('link', { url: plan.url, research: plan.research, ...common })
           : await call('add', { text: plan.text, research: plan.research, ...common });
         // no id: it was there already and is not the reader's to see; back to the feed
-        if (!r.ok) return err(r);
+        if (!r.ok) {
+          if (r.error === 'denied') return err(r);
+          const cr = await call('categories');
+          const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
+          const st = r.error === 'bad-request' ? 400 : r.error === 'not-found' ? 404 : 500;
+          return P('Add', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>` + addView(form, { text, title, note, category, depth }, cats), st, '/add');
+        }
         const d = r.data as any;
         if (!d?.id) return redirect('/');
         if (d.research === 'waiting' && Number(d.estimate) > 0) {
@@ -673,21 +681,40 @@ export class WebUi {
         let name: string;
         try { name = decodeURIComponent(sm[1]); } catch { return P('Not found', '<div class="alert alert-warning" role="alert">Invalid source name.</div>', 400, '/sources'); }
         const args: Record<string, unknown> = { action: 'set', name };
+        const draft = {
+          title: v('title'),
+          external_models: v('external_models') !== undefined ? v('external_models') === 'yes' : undefined,
+          accepts_research: v('accepts_research') !== undefined ? v('accepts_research') === 'yes' : undefined,
+          visibility: v('visibility'),
+          priority: v('priority'),
+          settingsRaw: v('settings'),
+        };
+        const renderSourceErr = async (message: string, status: number) => {
+          const [srcsRes, gr, cr] = await Promise.all([call('sources'), call('groups', { source: name }), call('categories')]);
+          const src = srcsRes.ok ? ((srcsRes.data as any).sources ?? []).find((x: any) => x.name === name) : null;
+          if (!src) return P(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">${esc(message)}</div><a href="/sources" class="btn btn-outline-secondary">Back</a>`, status, '/sources');
+          const srcGroups = gr.ok ? { shared: (gr.data as any).groups as string[], all: ((gr.data as any).all as any[]).map((x: any) => x.name as string) } : null;
+          const knownCats: Record<string, string> = cr.ok && (cr.data as any)?.categories ? (cr.data as any).categories : {};
+          return P(`Edit source: ${src.name}`, sourceEditView(src, form, srcGroups, { knownCats, error: message, draft }), status, '/sources', true);
+        };
         if (v('title') !== undefined) args.title = v('title');
         if (v('external_models') !== undefined) args.external_models = v('external_models') === 'yes';
         if (v('accepts_research') !== undefined) args.accepts_research = v('accepts_research') === 'yes';
         if (v('visibility')) args.visibility = v('visibility');
         if (v('priority')?.trim()) {
           const pr = Number(v('priority')!.trim());
-          if (!Number.isFinite(pr)) return P(`Edit source: ${name}`, '<div class="alert alert-danger" role="alert">Priority must be a number.</div><a href="/sources" class="btn btn-outline-secondary">Back</a>', 400, '/sources');
+          if (!Number.isFinite(pr)) return renderSourceErr('Priority must be a number.', 400);
           args.priority = pr;
         }
         if (v('settings')?.trim()) {
           try { args.settings = JSON.parse(v('settings')!); }
-          catch { return P(`Edit source: ${name}`, `<div class="alert alert-danger" role="alert">Settings must be JSON.</div><a href="/sources/${encodeURIComponent(name)}" class="btn btn-outline-secondary">Back</a>`, 400, '/sources'); }
+          catch { return renderSourceErr('Settings must be JSON.', 400); }
         }
         const r = await call('source', args);
-        if (!r.ok) return err(r);
+        if (!r.ok) {
+          if (r.error === 'denied' || r.error === 'not-found') return err(r);
+          return renderSourceErr(r.message, r.error === 'bad-request' ? 400 : 500);
+        }
         const d = r.data as any;
         if (Number(d?.skipped_items ?? 0) > 0) {
           return redirect(`/sources/${encodeURIComponent(name)}?ext_skipped=${Number(d.skipped_items)}`);
@@ -1854,10 +1881,24 @@ export class WebUi {
     return redirect('/', `mx_s=${sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_DAYS * 86400}${this.secureCookie ? '; Secure' : ''}`);
   }
 
-  private err(r: ApiResult, P: (title: string, body: string, status?: number) => Response | Promise<Response> = page): Response | Promise<Response> {
+  private err(
+    r: ApiResult,
+    P: (title: string, body: string, status?: number) => Response | Promise<Response> = page,
+    backHref = '/',
+  ): Response | Promise<Response> {
     if (r.ok) return P('OK', '');
     if (r.message === 'no valid token') return redirect('/login');
-    return P('Not possible', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>`, r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500);
+    const status = r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500;
+    const body = `<div class="alert alert-danger mmx-edge-red" role="alert" data-mmx-error-page>
+      <div class="d-flex align-items-start gap-2">
+        <span class="text-danger mt-1" aria-hidden="true">${icon('alert-triangle')}</span>
+        <div>
+          <div class="fw-medium">${esc(r.message)}</div>
+          <div class="mt-2"><a href="${esc(safeLocalBack(backHref, '/'))}" class="btn btn-outline-secondary btn-sm">Back</a></div>
+        </div>
+      </div>
+    </div>`;
+    return P('Not possible', body, status);
   }
 }
 
@@ -3219,7 +3260,20 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
   for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
   const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);
   const parked = (st.parked ?? []).map((j: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div>job ${esc(j.id)} (<span class="badge bg-secondary-lt">${esc(j.step)}</span>) on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div><div class="btn-list">${f({ job: j.id, action: 'retry' }, 'Retry', 'btn btn-outline-primary btn-sm')}${f({ job: j.id, action: 'drop' }, 'Drop', 'btn btn-outline-danger btn-sm')}</div></div>`);
-  const heldRows = held.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${f({ item: x.id, action: 'purge' }, 'Purge', 'btn btn-danger btn-sm')}</div></div>`);
+  const heldRows = held.map(x => {
+    const titleStr = String(x.title ?? '');
+    const purgePop = `<details class="mmx-more-menu d-inline-block" data-mmx-purge-confirm="${esc(x.id)}">
+      <summary class="btn btn-danger btn-sm">Purge</summary>
+      <div class="mmx-more-dropdown mmx-purge-pop">
+        <p class="small mb-2">Delete item ${esc(x.id)} '${esc(titleStr)}' permanently? This cannot be undone.</p>
+        <div class="d-flex align-items-center justify-content-between gap-2">
+          <form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${esc(x.id)}"><input type=hidden name=action value="purge"><button class="btn btn-danger btn-sm">Delete permanently</button></form>
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-mmx-pop-close>Cancel</button>
+        </div>
+      </div>
+    </details>`;
+    return `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${purgePop}</div></div>`;
+  });
   let catCard = '';
   if (catSuggest && (catSuggest.uncategorized > 0 || catSuggest.state === 'ready')) {
     const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
@@ -3234,7 +3288,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
     card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);
 }
 
-function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
+function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string; depth?: 'standard' | 'deep' } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
   const cats = Object.entries(categoryMap)
     .map(([k, desc]) => `<option value="${esc(k)}"${vals.category === k ? ' selected' : ''}>${esc(k)} — ${esc(desc)}</option>`).join('');
   const hasOpts = Boolean(vals.title || vals.note || vals.category);
@@ -3265,8 +3319,8 @@ function addView(form: () => string, vals: { text?: string; title?: string; note
       <button name="action" value="add" class="btn btn-primary memex-icon-btn">${icon('plus')}Add</button>
       <button name="action" value="research" class="btn btn-outline-primary memex-icon-btn">${icon('flask')}Research</button>
       <select name="depth" class="form-select form-select-sm w-auto" aria-label="Research depth" data-mmx-research-depth>
-        <option value="standard" selected>Standard</option>
-        <option value="deep">Deep</option>
+        <option value="standard"${vals.depth !== 'deep' ? ' selected' : ''}>Standard</option>
+        <option value="deep"${vals.depth === 'deep' ? ' selected' : ''}>Deep</option>
       </select>
     </div>
   </form></div></div>`;
@@ -3316,6 +3370,15 @@ interface SourceCatEditCtx {
   appliedCount?: number | null;
   cleared?: boolean;
   extSkippedCount?: number | null;
+  error?: string;
+  draft?: {
+    title?: string;
+    external_models?: boolean;
+    accepts_research?: boolean;
+    visibility?: string;
+    priority?: string;
+    settingsRaw?: string;
+  };
 }
 
 function sourceEditView(
@@ -3436,18 +3499,26 @@ function sourceEditView(
       </form>
     </div>
   </div>`;
-  const main = `${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+  const draft = catCtx.draft;
+  const formTitle = draft?.title !== undefined ? draft.title : title;
+  const formExt = draft?.external_models !== undefined ? draft.external_models : Boolean(s.external_models);
+  const formRes = draft?.accepts_research !== undefined ? draft.accepts_research : Boolean(s.accepts_research);
+  const formVis = draft?.visibility !== undefined ? draft.visibility : (s.visibility === 'public' ? 'public' : 'private');
+  const formPri = draft?.priority !== undefined ? draft.priority : String(s.priority ?? 0);
+  const formSettings = draft?.settingsRaw !== undefined ? draft.settingsRaw : JSON.stringify(otherSettings, null, 2);
+  const errBanner = catCtx.error ? `<div class="alert alert-danger mb-3" role="alert">${esc(catCtx.error)}</div>` : '';
+  const main = `${errBanner}${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
-    <div class="mb-3"><label class="form-label" for="edit-title">Title</label><input id="edit-title" name="title" class="form-control" maxlength="80" placeholder="Optional human-readable label (e.g. Parf's wiki folder)" value="${esc(title)}"><div class="form-hint">Optional display name (up to 80 characters). Leave empty to use the technical name.</div></div>
+    <div class="mb-3"><label class="form-label" for="edit-title">Title</label><input id="edit-title" name="title" class="form-control" maxlength="80" placeholder="Optional human-readable label (e.g. Parf's wiki folder)" value="${esc(formTitle)}"><div class="form-hint">Optional display name (up to 80 characters). Leave empty to use the technical name.</div></div>
     <div class="row g-3 mb-3">
-      ${yesNo('edit-ext', 'external_models', 'External models allowed?', Boolean(s.external_models))}
-      ${yesNo('edit-res', 'accepts_research', 'Research requests accepted?', Boolean(s.accepts_research))}
-      <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${s.visibility !== 'public' ? ' selected' : ''}>private</option><option value="public"${s.visibility === 'public' ? ' selected' : ''}>public</option></select></div>
-      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control" value="${esc(s.priority ?? 0)}"></div>
+      ${yesNo('edit-ext', 'external_models', 'External models allowed?', formExt)}
+      ${yesNo('edit-res', 'accepts_research', 'Research requests accepted?', formRes)}
+      <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${formVis !== 'public' ? ' selected' : ''}>private</option><option value="public"${formVis === 'public' ? ' selected' : ''}>public</option></select></div>
+      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control" value="${esc(formPri)}"></div>
     </div>
-    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(JSON.stringify(otherSettings, null, 2))}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
+    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace" rows="5">${esc(formSettings)}</textarea><div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
     <div class="btn-list"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
   </form></div></div>`;
   const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)
@@ -3469,18 +3540,18 @@ function sourcesView(d: any, form: () => string): string {
       ? `<div class="fw-medium"><a href="/sources/${encodeURIComponent(s.name)}" class="text-reset">${esc(title)}</a></div><div class="text-secondary small">${esc(s.name)}</div>${catsLine}`
       : `<a href="/sources/${encodeURIComponent(s.name)}" class="text-reset fw-medium">${esc(s.name)}</a>${catsLine}`;
     return `<tr>
-    <td>${label}</td>
-    <td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
-    <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? ` <span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}</td>
-    <td>${s.external_models ? 'yes' : 'no'}</td>
-    <td>${s.accepts_research ? 'yes' : 'no'}</td>
-    <td class="text-secondary small">${esc(s.last_run ?? '')}</td>
-    <td class="text-danger small">${esc(s.last_error ?? '')}</td>
-    <td class="text-end"><div class="btn-list flex-nowrap justify-content-end"><a href="/sources/${encodeURIComponent(s.name)}" class="btn btn-outline-primary btn-sm">Edit</a>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
+    <td data-label="Name">${label}</td>
+    <td data-label="Connector"><span class="badge bg-azure-lt">${esc(s.connector)}</span></td>
+    <td data-label="State"><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? ` <span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}</td>
+    <td data-label="External models">${s.external_models ? 'yes' : 'no'}</td>
+    <td data-label="Research">${s.accepts_research ? 'yes' : 'no'}</td>
+    <td data-label="Last run" class="text-secondary small">${esc(s.last_run ?? '')}</td>
+    <td data-label="Last error" class="text-danger small">${esc(s.last_error ?? '')}</td>
+    <td class="text-end mmx-src-acts"><div class="btn-list flex-nowrap justify-content-end"><a href="/sources/${encodeURIComponent(s.name)}" class="btn btn-outline-primary btn-sm">Edit</a>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
   </tr>`;
   }).join('');
   const conns = (d.connectors ?? []).map((c: any) => `<option>${esc(c.name)}</option>`).join('');
-  return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">
+  return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table mmx-sources-table">
     <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th><th>last run</th><th>last error</th><th class="w-1"></th></tr></thead>
     <tbody>${rows || '<tr><td colspan="8" class="text-secondary">No sources configured.</td></tr>'}</tbody>
   </table></div></div>
@@ -3533,23 +3604,23 @@ function htmlResponse(html: string, status = 200, setCookie?: string | string[])
 }
 
 const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 320 200" width="320" height="200" fill="none" role="img" aria-label="Memex connected knowledge trails illustration">
-  <rect x="8" y="8" width="304" height="184" rx="16" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
+  <rect class="mmx-hero-bg" x="8" y="8" width="304" height="184" rx="16" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5"/>
   <path d="M72 64 C112 64, 120 100, 160 100" stroke="#4299e1" stroke-width="2" stroke-dasharray="4 4"/>
   <path d="M72 138 C112 138, 120 100, 160 100" stroke="#4299e1" stroke-width="2"/>
   <path d="M160 100 C200 100, 208 62, 248 62" stroke="#206bc4" stroke-width="2"/>
   <path d="M160 100 C200 100, 208 140, 248 140" stroke="#667eea" stroke-width="2" stroke-dasharray="4 4"/>
-  <rect x="34" y="44" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <rect class="mmx-hero-node" x="34" y="44" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
   <line x1="44" y1="58" x2="68" y2="58" stroke="#206bc4" stroke-width="2.5" stroke-linecap="round"/>
   <line x1="44" y1="67" x2="64" y2="67" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
-  <line x1="44" y1="74" x2="58" y2="74" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
-  <rect x="34" y="118" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <line class="mmx-hero-line-muted" x1="44" y1="74" x2="58" y2="74" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+  <rect class="mmx-hero-node" x="34" y="118" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
   <circle cx="50" cy="134" r="6" stroke="#206bc4" stroke-width="2"/>
   <line x1="54.5" y1="138.5" x2="64" y2="148" stroke="#206bc4" stroke-width="2" stroke-linecap="round"/>
-  <rect x="242" y="42" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <rect class="mmx-hero-node" x="242" y="42" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
   <line x1="252" y1="56" x2="276" y2="56" stroke="#4299e1" stroke-width="2.5" stroke-linecap="round"/>
   <line x1="252" y1="65" x2="272" y2="65" stroke="#94a3b8" stroke-width="2" stroke-linecap="round"/>
-  <line x1="252" y1="72" x2="266" y2="72" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
-  <rect x="242" y="120" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <line class="mmx-hero-line-muted" x1="252" y1="72" x2="266" y2="72" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round"/>
+  <rect class="mmx-hero-node" x="242" y="120" width="44" height="40" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
   <path d="M264 130 L267 137 L274 140 L267 143 L264 150 L261 143 L254 140 L261 137 Z" fill="#667eea"/>
   <circle cx="160" cy="100" r="30" fill="#206bc4"/>
   <circle cx="160" cy="100" r="38" stroke="#206bc4" stroke-width="1.5" opacity="0.25"/>
@@ -3669,6 +3740,9 @@ function page(
   const mobileFilters = opts.hasPanel
     ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mmx-panel-toggle aria-controls="mmx-facets-drawer">Filters</button></li>`
     : '';
+  const mobileConfirmBadge = showConfirm
+    ? `<a href="/confirm" class="d-md-none ms-2 badge bg-red text-red-fg text-decoration-none" data-mmx-mobile-confirm aria-label="To confirm: ${opts.confirmCount}">${opts.confirmCount}</a>`
+    : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mmx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const theme = opts.theme ?? { pref: 'auto' };
   const html = `${head(title, theme, opts.webmcpHead ?? '')}<body${opts.wide ? ' class="mmx-wide"' : ''}><div class="page">
@@ -3676,7 +3750,7 @@ function page(
       <div class="${ctr}" data-mmx-container>
         <div class="d-flex align-items-center">
           <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar-menu" aria-controls="navbar-menu" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
-          <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>
+          <a href="/" class="navbar-brand navbar-brand-autodark pe-0 pe-md-3 fw-bold d-inline-flex align-items-center gap-2"><img src="${assetUrl('memex-mark.svg')}" alt="" width="30" height="30" class="memex-brand-mark"><span>memex</span></a>${mobileConfirmBadge}
         </div>
         ${form ? userBlock(who, form, active, Boolean(opts.wide), memexDocsUrl(), theme.pref, opts.back ?? '/', opts.ideaProposalsCount ?? 0) : ''}
         <div class="collapse navbar-collapse" id="navbar-menu"><ul class="navbar-nav">${nav}${mobileFilters}${mobileSettings}</ul></div>
