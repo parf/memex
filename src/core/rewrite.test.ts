@@ -21,6 +21,7 @@ import {
 } from './rewrite-rules';
 import { REWRITE, REWRITE_PART, REWRITE_KEY_POINTS } from '../models/instructions';
 import { Rewrites } from '../storage/rewrites';
+import { ADD_TOC_HOW } from '../web/rewrite';
 import { ReplacementConflict } from '../storage/replacements';
 
 const admin = adminPrincipal('owner');
@@ -496,6 +497,40 @@ test('improve twice: Elaborate, then Much smaller of the current text (cost from
   expect((await x.store.items.internal(id))!.archived_at).toBeNull();
   expect(await x.store.rewrites.of(id)).toBeNull();
   expect(await x.store.items.internal(second)).toBeNull();
+});
+
+test('chains (the CEO, 2026-12-19): each step works on the current text; Elaborate → Add ToC and Much smaller → Add ToC keep the step before; undo after a chain → the original', async () => {
+  const x = await setup({ real: true });
+  const toc = (body: string) => `## Contents\n\n- Key points\n- Details\n\n${body}`;   // the made-up model does what Add ToC asks
+  const current = async (id: number) => (await x.store.items.internal((await x.store.rewrites.of(id))!.id))!;
+  for (const [key, first] of [['chain-elab', ELAB], ['chain-small', '## Key points\n\n- Orca reviews pull requests.']] as const) {
+    const id = await x.item(key, PAGE + `\nChain ${key}.`);
+    await runImprove(x, { id, length: key === 'chain-elab' ? 'elaborate' : 'very-short' }, first);
+    const step1 = await current(id);
+    // the estimate on the rewrite (either id) is of ITS length, not the original's
+    const est = await x.call({ action: 'estimate', id: step1.id, length: 'same', how: ADD_TOC_HOW });
+    expect(est).toMatchObject({ eligible: true, rewrite: step1.id, chars: step1.body.length });
+    expect(est.cost_usd).toBe(costOf(step1.body.length, 1, await ratePerKChars(x.store)));
+    // Add ToC as the web sends it (length same + the ToC wording): the call gets the step-1 text, not the original
+    const { payload } = await runImprove(x, { id: step1.id, length: 'same', how: ADD_TOC_HOW }, toc(step1.body.trim()));
+    for (const para of step1.body.trim().split(/\n\n+/)) expect(payload.calls[0].text).toContain(para.trim());
+    expect(payload.calls[0].text).not.toContain(`Chain ${key}.`);
+    expect(payload.calls[0].instruction.text).toContain('table of contents');
+    expect(payload.hash).toBe(step1.content_hash);
+    const step2 = await current(id);
+    expect(step2.id).not.toBe(step1.id);                                                   // one rewrite per original, replaced
+    expect(step2.body).toContain('## Contents');
+    for (const para of step1.body.trim().split(/\n\n+/)) expect(step2.body).toContain(para.trim());   // the step before is kept (Key points stay on top)
+    expect((step2.extra as any).rewrite).toMatchObject({ of: id, length: 'same', how: ADD_TOC_HOW });
+    const orig = (await x.store.items.internal(id))!;
+    expect(orig.archived_at).not.toBeNull();
+    expect(orig.body).toContain(`Chain ${key}.`);                                          // the original untouched (art. 4)
+    // undo after the chain: the original, not step 1
+    expect(await x.call({ action: 'undo', id: step2.id })).toEqual({ original: id });
+    expect((await x.store.items.internal(id))!.archived_at).toBeNull();
+    expect(await x.store.rewrites.of(id)).toBeNull();
+    expect(await x.store.items.internal(step1.id)).toBeNull();
+  }
 });
 
 test('improve: an undo during the job refuses the answer (final) and the rewrite does not come back; an edited rewrite fails and shows', async () => {

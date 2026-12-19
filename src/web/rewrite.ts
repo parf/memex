@@ -87,7 +87,7 @@ const IMPROVE_PRESETS: readonly { key: string; length: RewriteLength; label: str
 /**
  * M50 "Improve row" (D74): reusable row of one-click M38 rewrite actions (no estimate/confirm step).
  * Hidden whenever the server's M38 eligibility check (est?.eligible) is false (off-source, research
- * request/report, noindex/junk, already rewritten, pending, etc.). Built as a standalone function so
+ * request/report, noindex/junk, pending, etc.). On a rewrite it improves the current text (a chain of steps). Built as a standalone function so
  * it can be placed directly under the item title/meta now or moved into the M50 AI panel later.
  */
 export function improveRow(itemId: number, est: RewriteEstimate | null, form: () => string): string {
