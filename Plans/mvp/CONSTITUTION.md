@@ -1,7 +1,9 @@
 # memex constitution
 
-The owner's standing principles. They outrank plans, tasks and defaults: every design, prompt, task and
-review follows them. Only the owner adds or changes an article; each cites its decision.
+The project's foundational rules. **They must never be broken.** They outrank plans, tasks, defaults and
+deadlines: every design, prompt, task, implementation and review follows them. A change that breaks an article
+is a blocker in review and is not deployed; when a task cannot be done without breaking one, the work stops
+and the owner decides. Only the owner adds or changes an article; each cites its decision.
 
 1. **One document — one subject.** Everything memex writes or keeps as one document (a research report,
    a rewrite, an IDEA, a summary) is about one thing. Two products, two projects or two meanings of a word
