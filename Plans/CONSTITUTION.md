@@ -1,11 +1,23 @@
 # memex constitution
 
-**Version 1.0.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
+**Version 1.1.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
 
 The project's foundational rules. **They must never be broken.** They outrank plans, tasks, defaults and
 deadlines: every design, prompt, task, implementation and review follows them. A change that breaks an article
 is a blocker in review and in release (cite the article number) and is not deployed; when a task cannot be done without breaking one, the work stops
-and the owner decides. Every article is a MUST / MUST NOT; there is no exception by argument. Article numbers are permanent.
+and the owner decides. Every article is a MUST / MUST NOT. Article numbers are permanent.
+
+**Exceptions.** An exception exists only when it is written in the article itself, with its scope, condition
+and decision, e.g. "Allowed here: … for … provided … ([📌 D80](mvp/DECISIONS.md#D80))". A decision in
+DECISIONS.md alone is not enough, and no argument in a task, review or chat makes one.
+- *Check:* the reviewer checks every deviation against the article; a deviation is allowed only when an
+  exception written in that article covers its exact scope and links its decision. Anything else is a FAIL
+  citing the article, and it blocks release.
+- *Approval and escalation:* a worker who needs an exception stops and asks the CTO; the CTO sends it to the
+  CEO with the scope and reason; the CEO takes it to the owner. Only the owner approves; the CEO then writes it
+  into the article (with the decision) and records the amendment.
+- *Expiry:* an exception that no longer applies is removed from the article and kept in
+  [resolved/constitution.md](resolved/constitution.md).
 
 **Amendments.** Only the owner adds, changes or removes an article; each cites its decision. Version: major
 when an article is removed or its meaning changes, minor when an article is added, patch for wording only.

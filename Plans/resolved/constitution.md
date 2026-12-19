@@ -2,6 +2,16 @@
 
 Earlier wordings and the Sync Impact Report of each amendment of [../CONSTITUTION.md](../CONSTITUTION.md).
 
+## 1.1.0 · 2026-12-18 · parf, through #md/ceo
+
+- **Change:** exceptions take effect only when written in the article itself (scope, condition, decision
+  link); a DECISIONS.md entry alone is not enough. Added the check, approval and escalation order, and expiry
+  to this file. Replaces 1.0.0's "there is no exception by argument". Synced with mdhouse (its 7d89421,
+  agents/plans.md and skills/review-checklist.md).
+- **Sync Impact Report:** `.ai-team/review.md` — the reviewer checks scope and link, a deviation without an
+  applicable exception is a FAIL; `.ai-team/common.md` — a worker needing an exception stops and asks the CTO.
+  No exception exists yet.
+
 ## 1.0.0 · 2026-12-18 · ratified by parf
 
 - **Change:** first version. Article 1 (one document — one subject, №D77) asked by parf; articles 2–8
