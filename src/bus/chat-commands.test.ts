@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { parseChatCommand, helpText, statusText, searchResultText, recentText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText, askAnswerText } from './chat-commands';
+import { parseChatCommand, helpText, statusText, searchResultText, recentText, runsText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText, askAnswerText } from './chat-commands';
 import { isOwnReply } from './replies';
 
 // ---- parser ----
@@ -166,6 +166,18 @@ test('searchResultText empty is caught by isOwnReply', () => {
 
 test('recentText is caught by isOwnReply', () => {
   expect(isOwnReply(recentText([], 'http://localhost:7377'))).toBe(true);
+});
+
+test('runsText (research list, item 479) is caught by isOwnReply, in every state it prints; a real note is not', () => {
+  expect(isOwnReply(runsText([], 'http://localhost:7377'))).toBe(true);
+  for (const state of ['queued', 'running', 'suggested', 'failed', 'capped', 'choose', 'narrow']) {
+    for (const reason of [null, 'Daily limit: 0.20 of 0.20 USD used']) {
+      const t = runsText([{ id: 5, title: 'research "list"', state, reason }, { id: 6, title: 'research: orca', state: 'queued', reason: null }], 'https://memex.example');
+      expect(isOwnReply(t)).toBe(true);
+    }
+  }
+  for (const note of ['queued: buy milk', 'failed: the exam — retake in May', 'running: 5k this morning', 'No open research requests at work, sadly'])
+    expect(isOwnReply(note)).toBe(false);
 });
 
 test('notSavedCommandText is caught by isOwnReply', () => {
