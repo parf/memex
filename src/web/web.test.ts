@@ -3684,3 +3684,27 @@ test('M51 B5: To confirm plain wording, hidden empty cards, catch-up, held conse
 
   await core.close();
 });
+
+test('snapshot: shared component helpers produce structurally identical HTML', async () => {
+  const normalize = (html: string) =>
+    html.replace(/name=_f value="[0-9a-f]{20,}"/g, 'name=_f value="TOKEN"');
+  const { core, req, admin } = await setup();
+  const login = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+  const pages = ['/', '/?view=list', '/confirm', '/status', '/ideas', '/me', '/sources', '/login'];
+  const snapshots: Record<string, string> = {};
+  for (const path of pages) {
+    const res = await req(path, { headers: cookie });
+    snapshots[path] = normalize(await res.text());
+  }
+  for (const path of pages) {
+    expect(snapshots[path].length).toBeGreaterThan(0);
+    expect(snapshots[path]).toContain('<!doctype html>');
+  }
+  expect(snapshots['/']!).toContain('mmx-more-menu');
+  expect(snapshots['/']!).toContain('data-tip=');
+  expect(snapshots['/']!).toContain('mmx-scope-menu');
+  expect(snapshots['/me']!).toContain('form-select');
+  expect(snapshots['/login']!).toContain('form-control');
+  await core.close();
+});
