@@ -84,7 +84,7 @@ export function userBlock(
   const wideBtn = `<button type="button" class="btn ${wide ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm btn-icon d-none d-xl-inline-flex mmx-tip" data-mmx-wide-toggle aria-pressed="${wide ? 'true' : 'false'}" aria-label="Full width" title="Full width (w)" data-tip="Full width (w)">${icon('arrows-horizontal')}</button>`;
   const gearMenu = settings.length
     ? `<details class="memex-user-menu d-none d-md-block">
-      <summary class="btn ${settingsActive ? 'btn-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings" title="Settings (g ,)" data-tip="Settings (g ,)">
+      <summary class="btn ${settingsActive ? 'btn-outline-primary' : 'btn-ghost-secondary'} btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings" title="Settings (g ,)" data-tip="Settings (g ,)">
         ${icon('settings')}
         ${icon('chevron-down')}
       </summary>

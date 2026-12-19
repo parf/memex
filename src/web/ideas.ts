@@ -92,34 +92,33 @@ export interface IdeasDirectoryOpts {
   period: IdeaPeriod;
   sort: 'count' | 'name' | 'newest';
   state: 'final' | 'archived';
+  tab?: 'ideas' | 'suggested' | 'archived';
   pager: (pos: 'top' | 'bottom') => string;
   pageSize: number;
   suggestionsCount?: number;
   proposalsCount?: number;
+  proposalsHtml?: string;
+  suggestionsHtml?: string;
   runStatus?: IdeaRunStatus | IdeaRunBusy | null;
   doneRunNotice?: string | null;
   form?: () => string;
 }
 
-/** `/ideas` directory page: every final (or archived) idea with sentence, count, first & last added dates. */
+/** `/ideas` directory page: tabs (Ideas / Suggested / Archived), Waiting for you proposals first, then accepted ideas. */
 export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o: IdeasDirectoryOpts): string {
+  const tab: 'ideas' | 'suggested' | 'archived' = o.tab ?? (o.state === 'archived' ? 'archived' : 'ideas');
   const sortBtns = (['count', 'name', 'newest'] as const).map(s => {
     const label = s === 'count' ? 'Count' : s === 'name' ? 'Name' : 'Newest';
     const active = o.sort === s;
-    const href = withParams(url, '/ideas', { sort: s === 'count' ? null : s });
+    const href = withParams(url, '/ideas', { sort: s === 'count' ? null : s, tab: null });
     return `<a href="${esc(href)}" class="btn ${active ? 'btn-primary' : 'btn-outline-secondary'}"${active ? ' aria-current="true"' : ''}>${label}</a>`;
   }).join('');
 
   const periodCtrl = periodDropdown(url, '/ideas', 'since', o.period, 'all', 'Period for idea counts');
-  const archHref = withParams(url, '/ideas', { state: o.state === 'archived' ? null : 'archived' });
-  const archBtn = `<a href="${esc(archHref)}" class="btn btn-sm ${o.state === 'archived' ? 'btn-primary' : 'btn-outline-secondary'}"${o.state === 'archived' ? ' aria-current="true"' : ''}>Archived</a>`;
-  const hasFilter = o.period !== 'all' || o.sort !== 'count' || o.state === 'archived';
-  const propLink = o.proposalsCount && o.proposalsCount > 0
-    ? `<a href="/ideas/review" class="btn btn-primary btn-sm">Suggested ideas (${o.proposalsCount})</a>`
-    : '';
-  const sugLink = o.suggestionsCount && o.suggestionsCount > 0
-    ? `<a href="/ideas/suggestions" class="btn btn-outline-primary btn-sm">Suggested documents (${o.suggestionsCount})</a>`
-    : '';
+  const hasFilter = o.period !== 'all' || o.sort !== 'count';
+  const proposalsCount = o.proposalsCount ?? 0;
+  const suggestionsCount = o.suggestionsCount ?? 0;
+  const waitingTotal = proposalsCount + suggestionsCount;
 
   const rs = o.runStatus ?? null;
   const isWaiting = rs?.state === 'waiting';
@@ -127,12 +126,11 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
   const isBusy = rs?.state === 'busy';
   const isFailed = rs?.state === 'failed' && !(rs as IdeaRunStatus).finished_at;
   const isCapped = rs?.state === 'capped' && !(rs as IdeaRunStatus).finished_at;
-  // A cancelled waiting run (stopped with nothing spent or done) or a discarded run (finished_at set) shows only the normal button
   const hasStoppedWork = (st: IdeaRunStatus) =>
     Number(st.spent_usd ?? 0) > 0 || (st.documents?.topics?.done ?? 0) > 0 || (st.documents?.checking?.done ?? 0) > 0;
   const isStopped = rs?.state === 'stopped' && !(rs as IdeaRunStatus).finished_at && hasStoppedWork(rs as IdeaRunStatus);
-  const suggestBtn = o.form && !isWaiting && !isRunning && !isBusy && !isFailed && !isCapped && !isStopped
-    ? `<form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn btn-outline-secondary btn-sm">Suggest ideas</button></form>`
+  const findBtn = (primary = false) => o.form && !isWaiting && !isRunning && !isBusy && !isFailed && !isCapped && !isStopped
+    ? `<form method=post action="/ideas/suggest" class="memex-inline">${hidden(o.form())}<button class="btn ${primary ? 'btn-primary' : 'btn-outline-secondary'} btn-sm">Find new ideas</button></form>`
     : '';
 
   const docsLeft = (st: IdeaRunStatus) => {
@@ -204,18 +202,37 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">${esc(o.doneRunNotice)}</div>`;
   }
 
-  const topBar = `<div class="card mb-3"><div class="card-body py-2"><div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+  const waitingBadge = waitingTotal > 0 ? ` <span class="badge bg-warning-lt text-warning ms-1">${waitingTotal}</span>` : '';
+  const tabsNav = `<ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item"><a href="/ideas" class="nav-link${tab === 'ideas' ? ' active' : ''}"${tab === 'ideas' ? ' aria-current="page"' : ''}>Ideas</a></li>
+    <li class="nav-item"><a href="/ideas?tab=suggested" class="nav-link${tab === 'suggested' ? ' active' : ''}"${tab === 'suggested' ? ' aria-current="page"' : ''}>Suggested${waitingBadge}</a></li>
+    <li class="nav-item"><a href="/ideas?state=archived" class="nav-link${tab === 'archived' ? ' active' : ''}"${tab === 'archived' ? ' aria-current="page"' : ''}>Archived</a></li>
+  </ul>`;
+
+  if (tab === 'suggested') {
+    const sugAction = findBtn(!waitingTotal);
+    const sugBar = sugAction ? `<div class="d-flex justify-content-end mb-3">${sugAction}</div>` : '';
+    if (!o.proposalsHtml && !o.suggestionsHtml) {
+      return `${tabsNav}${runBanner}<div class="d-flex flex-wrap align-items-center gap-3 py-3"><span class="text-secondary">No suggested ideas or documents waiting for review.</span>${findBtn(true)}</div>`;
+    }
+    return `${tabsNav}${runBanner}${sugBar}${o.proposalsHtml ?? ''}${o.suggestionsHtml ?? ''}`;
+  }
+
+  const isPureEmpty = tab === 'ideas' && !data.ideas.length && !data.any_ideas && !proposalsCount && !suggestionsCount;
+  if (isPureEmpty) {
+    return `${tabsNav}${runBanner}<div class="d-flex flex-wrap align-items-center gap-3 py-3"><span class="text-secondary">No ideas yet.</span>${findBtn(true)}</div>`;
+  }
+
+  const controlsBar = `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
     <div class="d-flex flex-wrap align-items-center gap-2">
       <div class="btn-group btn-group-sm" role="group" aria-label="Sort ideas">${sortBtns}</div>
       ${periodCtrl}
-      ${archBtn}
-      ${propLink}
-      ${sugLink}
-      ${suggestBtn}
-      ${hasFilter ? `<a href="/ideas" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Reset</a>` : ''}
+      ${hasFilter ? `<a href="${tab === 'archived' ? '/ideas?state=archived' : '/ideas'}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Reset</a>` : ''}
     </div>
-    ${data.total > 0 ? `<span class="text-secondary small">${data.total} ${data.total === 1 ? 'idea' : 'ideas'}</span>` : ''}
-  </div></div></div>${runBanner}`;
+    ${findBtn(false)}
+  </div>`;
+
+  const waitingSection = tab === 'ideas' ? `${o.proposalsHtml ?? ''}${!o.proposalsHtml && o.suggestionsHtml ? o.suggestionsHtml : (suggestionsCount > 0 && o.proposalsHtml ? `<div class="mb-3"><a href="/ideas/suggestions" class="btn btn-outline-secondary btn-sm">Suggested documents (${suggestionsCount})</a></div>` : '')}` : '';
 
   const multiPage = data.total > o.pageSize;
   const topPager = multiPage ? o.pager('top') : '';
@@ -226,32 +243,31 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
       ? 'No archived ideas.'
       : o.period !== 'all' && data.any_ideas
         ? `No ideas with items added in ${esc(scopeInfo(o.period as TimeScope).phrase)}.`
-        : 'No ideas yet.';
+        : 'No accepted ideas yet.';
     const back = o.period !== 'all' && data.any_ideas
-      ? `<a href="/ideas" class="btn btn-primary btn-sm">Show all time</a>`
-      : `<a href="/" class="btn btn-outline-secondary btn-sm">Back to Feed</a>`;
-    return `${topBar}<div class="card"><div class="card-body text-center py-4"><p class="text-secondary mb-3">${msg}</p>${back}</div></div>`;
+      ? `<a href="/ideas" class="btn btn-outline-secondary btn-sm">Show all time</a>`
+      : '';
+    return `${tabsNav}${runBanner}${waitingSection}${controlsBar}<div class="d-flex flex-wrap align-items-center gap-3 py-2"><span class="text-secondary">${msg}</span>${back}</div>`;
   }
 
   const rows = data.ideas.map((x: IdeaBrief) => {
     const feedHref = `/?idea=${x.id}&since=${encodeURIComponent(o.period)}`;
     const parentTag = x.parent ? ` <a href="/ideas/${x.parent.id}" class="badge bg-secondary-lt text-secondary text-decoration-none ms-1">in ${esc(x.parent.name)}</a>` : '';
     const meaning = x.meaning ? `<div class="text-secondary small mt-1">${esc(x.meaning)}</div>` : '';
-    const d1 = x.first_added ? String(x.first_added).slice(0, 10) : null;
-    const d2 = x.last_added ? String(x.last_added).slice(0, 10) : null;
-    const mobileDates = d1 || d2
-      ? `<div class="d-md-none text-secondary small mt-1">added ${esc(d1 ?? d2!)}${d1 && d2 && d1 !== d2 ? `..${esc(d2)}` : ''}</div>`
+    const updatedIso = x.last_added ?? x.first_added;
+    const dUpd = updatedIso ? String(updatedIso).slice(0, 10) : null;
+    const mobileDates = dUpd
+      ? `<div class="d-md-none text-secondary small mt-1">updated ${esc(dUpd)}</div>`
       : '';
     return `<tr>
       <td><div class="d-flex align-items-center flex-wrap gap-1"><a href="/ideas/${x.id}" class="fw-medium text-reset d-inline-flex align-items-center gap-1">${icon('bulb')}<span>${esc(x.name)}</span></a>${parentTag}</div>${meaning}${mobileDates}</td>
       <td class="text-end text-md-start"><a href="${esc(feedHref)}" class="badge bg-secondary-lt text-reset text-decoration-none">${x.count}</a></td>
-      <td class="d-none d-md-table-cell small text-nowrap">${addedDateCell(x.first_added)}</td>
-      <td class="d-none d-md-table-cell small text-nowrap">${addedDateCell(x.last_added)}</td>
+      <td class="d-none d-md-table-cell small text-nowrap">${addedDateCell(updatedIso)}</td>
     </tr>`;
   }).join('');
 
-  return `${topBar}${topPager}<div class="card"><div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>Idea</th><th class="text-end text-md-start">Items</th><th class="d-none d-md-table-cell">First added</th><th class="d-none d-md-table-cell">Last added</th></tr></thead>
+  return `${tabsNav}${runBanner}${waitingSection}${controlsBar}${topPager}<div class="card"><div class="table-responsive"><table class="table table-vcenter card-table">
+    <thead><tr><th>Idea</th><th class="text-end text-md-start">Items</th><th class="d-none d-md-table-cell">Updated</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div></div>${bottomPager}`;
 }
@@ -535,12 +551,13 @@ export function ideaReviewView(
   existingIdeas: readonly IdeaBrief[],
   form: () => string,
   draft?: IdeaReviewDraft | null,
-  opts?: { backUrl?: string; pager?: (pos: 'top' | 'bottom') => string; pageSize?: number },
+  opts?: { backUrl?: string; pager?: (pos: 'top' | 'bottom') => string; pageSize?: number; embedded?: boolean; heading?: string; edgeCls?: string },
 ): string {
   const list = data?.proposals ?? [];
   const total = data?.total ?? list.length;
-  const nav = `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>`;
+  const nav = opts?.embedded ? '' : `<div class="mb-2"><a href="/ideas" class="text-secondary small text-decoration-none">← All ideas</a></div>`;
   if (!list.length) {
+    if (opts?.embedded) return '';
     return `${nav}<div class="card"><div class="card-header"><h3 class="card-title mb-0">Suggested ideas</h3></div><div class="card-body text-secondary">No suggested ideas waiting for review.</div></div>`;
   }
 
@@ -654,12 +671,14 @@ export function ideaReviewView(
   const topPager = multiPage ? opts!.pager!('top') : '';
   const bottomPager = multiPage ? opts!.pager!('bottom') : '';
 
-  return `${nav}${topPager}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''}>
+  const heading = opts?.heading ?? `Suggested ideas (${total})`;
+  const edgeCls = opts?.edgeCls ? ` ${opts.edgeCls}` : '';
+  return `${nav}${topPager}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''} class="${opts?.embedded ? 'mb-3' : ''}">
     ${hidden(form())}
     <input type=hidden name=back value="${esc(backUrl)}">
-    <div class="card">
+    <div class="card${edgeCls}">
       <div class="mmx-review-bar d-flex flex-nowrap align-items-center justify-content-between gap-2">
-        <h2 class="h4 mb-0 text-truncate">Suggested ideas (${total})</h2>
+        <h2 class="h4 mb-0 text-truncate">${esc(heading)}</h2>
         <div class="d-flex align-items-center gap-2 flex-none">
           <span class="text-secondary small d-none d-sm-inline" data-mmx-review-count></span>
           <button class="btn btn-primary btn-sm">Save</button>

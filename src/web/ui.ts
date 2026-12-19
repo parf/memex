@@ -126,6 +126,7 @@ function webmcpBarHtml(items: WebmcpPending[], back: string): string {
 const NAV_ITEMS: { href: string; label: string }[] = [
   { href: '/', label: 'Feed' },
 ];
+const ADMIN_IDEAS_NAV = { href: '/ideas', label: 'Ideas' };
 const ADMIN_NAV = [
   { href: '/confirm', label: 'To confirm' },
 ];
@@ -1226,13 +1227,22 @@ export class WebUi {
       const sortParam = url.searchParams.get('sort') ?? 'count';
       const sort: 'count' | 'name' | 'newest' = sortParam === 'name' || sortParam === 'newest' ? sortParam : 'count';
       const state: 'final' | 'archived' = url.searchParams.get('state') === 'archived' ? 'archived' : 'final';
+      const tab: 'ideas' | 'suggested' | 'archived' = state === 'archived'
+        ? 'archived'
+        : url.searchParams.get('tab') === 'suggested'
+          ? 'suggested'
+          : 'ideas';
       const pageNum = Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1);
       const pageSize = 50;
-      const [r, stRes, proposalsCount, runRes] = await Promise.all([
+      const needProposals = isAdmin && tab !== 'archived';
+      const [r, stRes, proposalsCount, runRes, propRes, allIdeasRes, sugRes] = await Promise.all([
         call('ideas', { since: period, sort, state, limit: pageSize, offset: (pageNum - 1) * pageSize }),
         isAdmin ? getStatus() : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
         getProposalsCount(),
         isAdmin ? call('idea', { action: 'suggest-status' }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        needProposals ? call('idea', { action: 'proposals', limit: 200 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        needProposals ? call('ideas', { state: 'final', limit: 500 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
+        needProposals ? call('idea', { action: 'suggestions', limit: 100 }) : Promise.resolve<ApiResult>({ ok: false, error: 'denied', message: '' }),
       ]);
       if (!r.ok) return err(r);
       const data = r.data as IdeaOps['ideas']['answer'];
@@ -1240,6 +1250,23 @@ export class WebUi {
       const pager = (pos: 'top' | 'bottom') => paginationBar(url, '/ideas', { page: pageNum, pageSize, count: data.ideas.length, hasNext, total: data.total }, pos);
       const suggestionsCount = stRes.ok && typeof (stRes.data as any)?.idea_suggestions === 'number' ? (stRes.data as any).idea_suggestions : 0;
       const runStatus = runRes.ok ? (runRes.data as IdeaRunStatus | IdeaRunBusy) : null;
+      const propData = propRes.ok ? (propRes.data as IdeaOps['proposals']['answer']) : null;
+      const existingIdeas: IdeaBrief[] = allIdeasRes.ok ? (allIdeasRes.data as IdeaOps['ideas']['answer']).ideas : [];
+      const draft = this.reviewDrafts.get(noticeKey) ?? null;
+      if (draft) this.reviewDrafts.delete(noticeKey);
+      const reviewBack = tab === 'suggested' ? '/ideas?tab=suggested' : '/ideas';
+      const proposalsHtml = propData && propData.proposals.length > 0
+        ? ideaReviewView(propData, existingIdeas, form, draft, {
+            backUrl: reviewBack,
+            embedded: true,
+            heading: `Waiting for you · ${propData.total}`,
+            edgeCls: 'mmx-edge-amber',
+          })
+        : '';
+      const sugData = sugRes.ok ? (sugRes.data as IdeaOps['suggestions']['answer']) : null;
+      const suggestionsHtml = sugData && sugData.suggestions.length > 0
+        ? ideaSuggestionsCard(sugData, form, reviewBack, null)
+        : '';
       let doneRunNotice: string | null = null;
       if (runStatus && runStatus.state === 'done' && runStatus.run !== null) {
         const failedDocs = Number(runStatus.documents?.topics?.failed ?? 0) + Number(runStatus.documents?.checking?.failed ?? 0);
@@ -1256,7 +1283,7 @@ export class WebUi {
         }
       }
       const noticeHtml = renderNotice(this.notices, noticeKey, form, '/ideas');
-      return P('Ideas', noticeHtml + ideasDirectoryView(url, data, { period, sort, state, pager, pageSize, suggestionsCount, proposalsCount, runStatus, doneRunNotice, form: isAdmin ? form : undefined }), 200, '/ideas', true);
+      return P('Ideas', noticeHtml + ideasDirectoryView(url, data, { period, sort, state, tab, pager, pageSize, suggestionsCount, proposalsCount, proposalsHtml, suggestionsHtml, runStatus, doneRunNotice, form: isAdmin ? form : undefined }), 200, '/ideas', true);
     }
     if (path === '/ideas/review') {
       const pageSize = 200;
@@ -3711,11 +3738,14 @@ function page(
   opts: { showHeader?: boolean; confirmCount?: number | null; ideaProposalsCount?: number; hasPanel?: boolean; panelCollapsed?: boolean; wide?: boolean; theme?: ResolvedTheme; back?: string; setCookie?: string | string[]; webmcpHead?: string; webmcpBar?: string } = {},
 ): Response {
   const ctr = opts.wide ? 'container-fluid px-3 px-xl-4' : 'container-xl';
+  const showIdeasNav = who?.role === 'admin' && !String(who.name ?? '').includes('#');
   const showConfirm = who?.role === 'admin' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0;
-  const nav = [...NAV_ITEMS, ...(showConfirm ? ADMIN_NAV : [])].map(n => {
+  const nav = [...NAV_ITEMS, ...(showIdeasNav ? [ADMIN_IDEAS_NAV] : []), ...(showConfirm ? ADMIN_NAV : [])].map(n => {
     let badge = '';
     if (n.href === '/confirm' && typeof opts.confirmCount === 'number' && opts.confirmCount > 0) {
       badge = ` <span class="badge bg-red text-red-fg ms-1" aria-label="To confirm count">${opts.confirmCount}</span>`;
+    } else if (n.href === '/ideas' && opts.ideaProposalsCount && opts.ideaProposalsCount > 0) {
+      badge = ` <span class="badge bg-warning-lt text-warning ms-1" aria-label="Suggested ideas count">${opts.ideaProposalsCount}</span>`;
     }
     return `<li class="nav-item${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
   }).join('');

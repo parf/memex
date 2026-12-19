@@ -2098,7 +2098,7 @@ test('ui-batch (A-E): compact card title row, top hover overlay, left panel styl
   expect(feedHtml).toContain('icon-tabler-settings');
   expect(feedHtml).toContain('<kbd>g</kbd> <kbd>,</kbd>');
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
-  expect(catHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings"');
+  expect(catHtml).toContain('class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings"');
   const clientFeed = await (await req('/', { headers: clientCookie })).text();
   expect(clientFeed).toContain('aria-label="Settings"');
   expect(clientFeed).toContain('href="/status"');
@@ -2736,7 +2736,7 @@ test('tip-pos: downward tips, icon-only Starred/Archived, flush filter bar, gear
   // Gear is highlighted on /sources and /status
   for (const p of ['/sources', '/status', '/config/categories', '/users', '/groups']) {
     const pHtml = await (await req(p, { headers: aCookie })).text();
-    expect(pHtml).toContain('class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings"');
+    expect(pHtml).toContain('class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1 mmx-tip" aria-label="Settings"');
   }
 
   // Non-admin client gets gear with ONLY Status (no Sources, no divider, no admin entries); reader gets NO gear
