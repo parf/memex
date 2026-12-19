@@ -1579,13 +1579,15 @@ export class Api {
       const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null,
         weights: { ...searchWeights(this.weights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}) }, by: p.name });
       const started = (await store.golden.get(run))!.started_at;
+      let perQueryOut: import('../core/golden.js').PerQueryRow[] | undefined;
       try {
         const left = async () => (await budget.state()).left_usd;
         const r = sweepList
           ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList,
             // the same queries as a non-owner viewer of the same user's items: every viewer's digest, no IDEA names
             { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false }, kwList ?? undefined)
-          : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights);
+          : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights, bool(a, 'per_query') ? { perQuery: true } : undefined);
+        if ('per_query' in r && r.per_query) perQueryOut = r.per_query;
         const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
         await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
         await store.golden.setModel(run, r.model);
@@ -1594,7 +1596,9 @@ export class Api {
         await store.golden.finish(run, 'incomplete', 'the run failed');
         throw e;
       }
-      return store.golden.get(run);
+      const result = await store.golden.get(run);
+      if (perQueryOut) return { ...result, per_query: perQueryOut };
+      return result;
     } finally { if (!handedOff) this.goldenBusy = false; }
   }
 

@@ -45,7 +45,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   categories suggest [expand] [go] [--filter '<feed query>' --limit N] | proposals | accept <id> [name] | reject <id> | apply   new categories from what has none, or splits of big ones
   settings [languages [<code>,<code>,...]]  view or set your language preferences (ISO 639-1)
   token issue <name> <role> [--label <text>] | token revoke <id> | scope <name> private|no-private|research|no-research
-  golden items|search <file> [--go] | golden history [items|search]
+  golden items|search <file> [--go] [--per-query] | golden history [items|search]
                                           score a golden set: without --go the calls and the estimate only
   agents | agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research] | agent revoke '<#agent>' | agent migrate [go]
                                           bus agents act only by a grant: groups to read, --add, --research; none = status only
@@ -73,7 +73,7 @@ export function coreName(env: Record<string, string | undefined> = process.env):
 }
 
 const VALUE_FLAGS = new Set(['action', 'explain', 'kw-weights', 'filter', 'note', 'settings', 'external-models', 'accepts-research', 'visibility', 'kind', 'source', 'limit', 'label', 'priority', 'category', 'description', 'how', 'title', 'sample', 'item', 'quote', 'meaning', 'since', 'sort', 'length', 'lang', 'digest-weights', 'category-mode', 'category-rule']);
-const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run']);
+const BOOL_FLAGS = new Set(['research', 'deep', 'json', 'stale', 'uncategorized', 'low', 'add', 'confirm', 'go', 'archived', 'all', 'undo', 'yes', 'dry-run', 'per-query']);
 
 export interface CliRequest { cmd: Command; json: boolean }
 
@@ -277,10 +277,15 @@ export function cliRequest(argv: string[]): CliRequest {
       if (a.kind !== 'search' || typeof flags.explain !== 'string') throw new Error('--explain takes one keyword weight, e.g. 1:0.4:0.1, for golden search');
       a.explain = flags.explain;
     }
+    if (flags['per-query'] !== undefined) {
+      if (a.kind !== 'search') throw new Error('--per-query is for golden search');
+      a.per_query = true;
+    }
   } else if (flags.go && cmd.op !== 'rewrite') throw new Error('--go is for golden items|search and rewrite');
   else if (flags['digest-weights'] !== undefined) throw new Error('--digest-weights is for golden search');
   else if (flags['kw-weights'] !== undefined) throw new Error('--kw-weights is for golden search');
   else if (flags.explain !== undefined) throw new Error('--explain is for golden search');
+  else if (flags['per-query'] !== undefined) throw new Error('--per-query is for golden search');
   if (cmd.op === 'noindexpass') {
     if (flags.yes && flags['dry-run']) throw new Error('admin noindex-pass: --dry-run or --yes, not both');
     if (flags.yes) a.yes = true; else delete a.yes;
@@ -369,7 +374,17 @@ function formatGolden(data: any): string {
   }
   if (data?.go === false) return `${data.kind} set "${data.set}": ${data.calls} calls, ${data.cost_label} (today left: ${Number(data.left_today_usd).toFixed(4)} USD) — add --go to run`;
   if (data?.state === 'running') return `golden run #${data.run} started: ${data.calls} calls, ${data.cost_label} — see "mmx golden history"`;
-  return `golden run #${data.id} ${data.state}: ${goldenScores(data)}`;
+  const base = `golden run #${data.id} ${data.state}: ${goldenScores(data)}`;
+  if (!Array.isArray(data?.per_query)) return base;
+  const lines = [base];
+  for (const r of data.per_query) {
+    const rank = r.rank ?? '>10';
+    lines.push(`  query ${r.position}: rank ${rank}`);
+    if (Array.isArray(r.above)) {
+      for (const a of r.above) lines.push(`    above: item ${a.id} ${a.kind} ${a.source} ${a.created}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 export function format(op: string, data: any): string {

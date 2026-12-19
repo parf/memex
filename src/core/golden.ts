@@ -155,17 +155,21 @@ export function searchEstimate(set: GoldenQuerySet) {
  * Score a search set as the asking principal. A query whose vector could not be made (no embedder, the daily
  * limit, a failed call) ran on words only: its position is listed, as such a score is not comparable.
  */
-export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined, leftUsd?: () => Promise<number>, w: SearchWeights = DEFAULT_WEIGHTS) {
+export interface PerQueryRow {
+  position: number; rank: number | null;
+  above?: { id: number; kind: string; source: string; created: string }[];
+}
+
+export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet, embed: EmbedQuery | null | undefined, leftUsd?: () => Promise<number>, w: SearchWeights = DEFAULT_WEIGHTS, opts?: { perQuery?: boolean }) {
   let recall = 0, mrr = 0, stop: string | null = null, ran = 0;
   const perCall = ESTIMATE_USD.embed_query ?? 0.0001;
   const misses: { position: number; found: number; of: number }[] = [];
   const wordsOnly: number[] = [];
   const unscored: number[] = [];
+  const perQuery: PerQueryRow[] = [];
   let model: string | null = null;
   for (const [i, g] of set.queries.entries()) {
-    // nothing expected, nothing to score: named by its position, no call made (it would count as a free hit)
     if (!g.expect.length) { unscored.push(i + 1); continue; }
-    // the daily limit is checked before each query: past it a query would run on words only, so the run stops
     if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
     await yieldTurn();
     ran++;
@@ -180,6 +184,18 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     const first = keys.findIndex(k => g.expect.includes(k));
     mrr += first >= 0 ? 1 / (first + 1) : 0;
     if (found < g.expect.length) misses.push({ position: i + 1, found, of: g.expect.length });
+    if (opts?.perQuery) {
+      const rank = first >= 0 ? first + 1 : null;
+      const row: PerQueryRow = { position: i + 1, rank };
+      if (rank !== null && rank > 1) {
+        row.above = [];
+        for (let j = 0; j < first; j++) {
+          const item = await store.items.internal(hits[j].id);
+          if (item) row.above.push({ id: hits[j].id, kind: item.kind, source: item.source, created: item.created_at.toISOString().slice(0, 10) });
+        }
+      }
+      perQuery.push(row);
+    }
   }
   const round = (x: number) => Math.round((x / ran) * 1000) / 1000;
   const recallAt10 = ran ? round(recall) : null, mrrV = ran ? round(mrr) : null;
@@ -193,7 +209,7 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
     threshold: SEARCH_THRESHOLDS,
     pass: !stop && !wordsOnly.length && recallAt10 !== null && mrrV !== null ? recallAt10 >= SEARCH_THRESHOLDS.recallAt10 && mrrV >= SEARCH_THRESHOLDS.mrr : null,
   };
-  return { scores, misses, model, stop };
+  return { scores, misses, model, stop, ...(perQuery.length ? { per_query: perQuery } : {}) };
 }
 
 export const searchWeights = (w: SearchWeights = DEFAULT_WEIGHTS) => ({ ...w });
