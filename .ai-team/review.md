@@ -12,4 +12,6 @@ for review only: do not implement fixes, even small ones. You perform independen
   suggestions; give a clear verdict. Drop findings with no concrete impact.
 - Check the public-repository rule: no host names, realm, personal paths or secrets in the diff.
 - Check plan status against delivered work; report false completion.
+- Check every change against the [constitution](../Plans/CONSTITUTION.md); a deviation passes only if an exception written in that article covers its scope and links its decision; otherwise FAIL citing the article (a release blocker). Existing code behavior is no defense; a "clarification" that changes an article's meaning or narrows its coverage (checked in every implementing place in the code) is a FAIL; an exception needs a test that fails when it is switched off and, if temporary, a closing condition.
+- For any UI change, check it against [`docs/ui-ux.md`](../docs/ui-ux.md) and its checklist; a broken rule is a finding citing the rule number.
 - Send findings to `#mmx/cto`. Never approve a review that did not run.

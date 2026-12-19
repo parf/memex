@@ -12,10 +12,10 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
    readable.
 2. **Reuse first.** Start from the closest existing component and reuse its behavior, labels,
    spacing, colors and shortcuts. In memex the reference patterns are:
+   - toggle buttons: Upvote, Downvote, Star (see [Toggle buttons](#toggle-buttons));
    - item toolbar action: the **+ Idea** control (`src/web/ideas.ts`, `addIdeaControl`): a small
      `btn-outline-secondary btn-sm memex-icon-btn` with an icon and one short word, opening a
      `<details>` popover (`mmx-more-dropdown`) with its form; Escape or an outside click closes it;
-   - toggle buttons: Upvote, Downvote, Star (see [Toggle buttons](#toggle-buttons));
    - row and card actions: the feed card head (`mmx-card-head-acts`);
    - the item menu: the **⋯** more menu.
 
@@ -35,7 +35,9 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
 
 7. **Consistent colors.** Use the shared theme colors by meaning. Pair color with a glyph, label
    or position. Keep the meaning and readable contrast in light and dark themes.
-8. **Consistent glyphs.** One glyph, one meaning, everywhere. Icon-only controls get an accessible
+8. **Consistent glyphs.** One glyph, one meaning, everywhere; memex uses the mdhouse
+   [glyph dictionary](https://github.com/parf/mdhouse/blob/main/agents/skills/glyphs.md) (severity 🔴 🟠 ⚪ 🔵;
+   open ❓ ⁉️ ⏳; status ✅ 🚫 ⏸️ 📌 🎫 ⛔ ❌ ⚠️; green always means OK). Icon-only controls get an accessible
    name and a tooltip on hover and focus. A bare icon whose meaning could be misread (a bin next to
    a document reads as "delete the document") gets a word instead.
 9. **Visual hierarchy.** The strongest signal goes to urgent problems; settled items are dimmed.
@@ -78,7 +80,7 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
     retry. Confirm irreversible actions with the target and consequence in plain words. Single-item
     AI actions run on the click without a cost screen; only mass work shows a count and cost and
     asks.
-16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap.
+16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap (at least 44 px).
     The main action stays reachable at phone width.
 
 ## Toggle buttons
@@ -92,6 +94,7 @@ one pattern:
 | On: Upvote | Light green background, filled green icon (`mmx-toggle-up`) |
 | On: Downvote | Dark grey background, filled icon (`mmx-toggle-down`) |
 | On: Star | Light gold background, filled gold icon (`mmx-toggle-star`) |
+
 Each button carries `aria-pressed`, a one-word tooltip ("Upvote (+)", "Downvote: hide
 from search (-)", "Star (s)") and an accessible label with the count. Voted/starred
 buttons on feed cards use `mmx-act-pressed` to stay always visible; idle unvoted buttons
