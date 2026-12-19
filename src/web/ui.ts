@@ -1409,6 +1409,11 @@ export class WebUi {
       const r = await call('get', { id });
       if (!r.ok) return err(r);
       const item = r.data as any;
+      if (!item.state?.read) {
+        await call('mark', { id, read: true }).catch(() => {});
+        if (!item.state) item.state = {};
+        item.state.read = true;
+      }
       const rawCites: any[] = Array.isArray(item.references) && item.references.length
         ? item.references
         : (Array.isArray(item.extra?.citations) ? item.extra.citations : []);
@@ -2684,13 +2689,15 @@ function voteControls(id: number, raw: Partial<Votes> | undefined, form: () => s
   const back = backUrl ? `<input type=hidden name=back value="${esc(backUrl)}">` : '';
   const upVal = mine === 'up' ? 'none' : 'up';
   const downVal = mine === 'down' ? 'none' : 'down';
-  const upCls = `btn btn-sm ${mine === 'up' ? 'btn-success mmx-act-pressed' : `btn-outline-secondary${cardMode ? ' mmx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mmx-act-btn' : ''}`;
-  const downCls = `btn btn-sm ${mine === 'down' ? 'btn-danger mmx-act-pressed' : `btn-outline-secondary${cardMode ? ' mmx-vote-idle' : ''}`} memex-icon-btn${cardMode ? ' mmx-act-btn' : ''}`;
-  const upAria = `Thumbs up, ${up} ${up === 1 ? 'vote' : 'votes'}`;
-  const downAria = `Thumbs down, ${down} ${down === 1 ? 'vote' : 'votes'}`;
+  const upOn = mine === 'up';
+  const downOn = mine === 'down';
+  const upCls = `btn btn-sm mmx-toggle mmx-toggle-up${upOn ? ' mmx-act-pressed' : (cardMode ? ' mmx-vote-idle' : '')} memex-icon-btn${cardMode ? ' mmx-act-btn' : ''}`;
+  const downCls = `btn btn-sm mmx-toggle mmx-toggle-down${downOn ? ' mmx-act-pressed' : (cardMode ? ' mmx-vote-idle' : '')} memex-icon-btn${cardMode ? ' mmx-act-btn' : ''}`;
+  const upAria = `Upvote, ${up} ${up === 1 ? 'vote' : 'votes'}`;
+  const downAria = `Downvote, ${down} ${down === 1 ? 'vote' : 'votes'}`;
   const upCount = up > 0 ? `<span>${up}</span>` : '';
   const downCount = down > 0 ? `<span>${down}</span>` : '';
-  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls} mmx-tip" aria-label="${upAria}" title="Thumbs up (+)" data-tip="Thumbs up (+)" aria-pressed="${mine === 'up'}" data-shortcut-action="up">${icon('thumb-up', mine === 'up')}${upCount}</button><button name=value value="${downVal}" class="${downCls} mmx-tip" aria-label="${downAria}" title="Thumbs down (-)" data-tip="Thumbs down (-)" aria-pressed="${mine === 'down'}" data-shortcut-action="down">${icon('thumb-down', mine === 'down')}${downCount}</button></form>`;
+  return `<form method=post action="/item/${id}/vote" class="memex-inline d-inline-flex align-items-center gap-1">${hidden(form())}${back}<button name=value value="${upVal}" class="${upCls} mmx-tip" aria-label="${upAria}" title="Upvote (+)" data-tip="Upvote (+)" aria-pressed="${upOn}" data-shortcut-action="up">${icon('thumb-up', upOn)}${upCount}</button><button name=value value="${downVal}" class="${downCls} mmx-tip" aria-label="${downAria}" title="Downvote: hide from search (-)" data-tip="Downvote: hide from search (-)" aria-pressed="${downOn}" data-shortcut-action="down">${icon('thumb-down', downOn)}${downCount}</button></form>`;
 }
 
 /**
@@ -2780,7 +2787,7 @@ function feedCards(
     const isReport = h.kind === 'report';
     const citeCount = typeof h.citations_count === 'number' ? h.citations_count : null;
     const starBtn = form && opts.isAdmin
-      ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-tip ${starred ? 'btn-warning' : 'btn-ghost-secondary'}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
+      ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-toggle mmx-toggle-star mmx-tip${starred ? ' mmx-act-pressed' : ''}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
       : (starred ? `<span class="badge bg-yellow-lt mmx-tip" data-tip="Starred" aria-label="Starred">${icon('star', true)}</span>` : '');
     const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, opts.canVote, true) : '';
     const adminActions = form && opts.isAdmin ? `<span class="memex-card-actions d-inline-flex align-items-center gap-1">` +
@@ -3384,22 +3391,42 @@ function itemView(
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3" data-shortcut-item data-back-url="${esc(backUrl)}">
     <div class="btn-list align-items-center">
       ${voteControls(it.id, it.votes, form, null, perms.canVote)}
-      ${perms.isAdmin ? iconBtn('mark', icon(read ? 'eye-off' : 'eye'), read ? 'Mark unread' : 'Mark read', `<input type=hidden name=what value="${read ? 'unread' : 'read'}">`, 'btn btn-outline-secondary btn-sm btn-icon', 'r', 'read') : ''}
-      ${perms.isAdmin ? iconBtn('mark', icon('star', starred), starred ? 'Unstar' : 'Star', `<input type=hidden name=what value="${starred ? 'unstar' : 'star'}">`, `btn btn-sm btn-icon ${starred ? 'btn-warning' : 'btn-outline-secondary'}`, 's', 'star') : ''}
+      ${perms.isAdmin ? iconBtn('mark', icon('eye-off'), 'Mark unread', '<input type=hidden name=what value="unread">', 'btn btn-outline-secondary btn-sm btn-icon', 'r', 'read') : ''}
+      ${perms.isAdmin ? `<form method=post action="/item/${it.id}/mark" class="memex-inline">${hidden(form())}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mmx-toggle mmx-toggle-star mmx-tip" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>` : ''}
       ${researchBtnHtml}
       ${perms.isAdmin ? (archived
         ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn', 'Unarchive (e)', 'archive')
         : iconBtn('archive', icon('archive'), 'Archive', backField, 'btn btn-outline-secondary btn-sm btn-icon', 'e', 'archive')) : ''}
       ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
       ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas, ideaDraft) : ''}
+      ${improveRowHtml}
+      <details class="mmx-more-menu d-inline-block" data-mmx-chat-pop>
+        <summary class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('message')} AI</summary>
+        <div class="dropdown-menu dropdown-menu-start mmx-more-dropdown mmx-chat-pop p-3" data-item-id="${it.id}">
+          <div class="mmx-chat-hint text-secondary small" data-mmx-chat-hint>Ask a question or pick an action</div>
+          <div class="mmx-chat-history" data-mmx-chat-history></div>
+          <div class="d-none align-items-center justify-content-between mb-2" data-mmx-chat-clear-row>
+            <span class="text-secondary small">Chat</span>
+            <button type="button" class="btn btn-sm btn-link text-secondary p-0" data-mmx-chat-clear title="Clear this chat">Clear</button>
+          </div>
+          <div class="mmx-chat-actions d-flex flex-wrap gap-1 mb-2" data-mmx-chat-actions>
+            <button class="btn btn-sm btn-outline-secondary" data-chat-action="summarize">Summarize</button>
+            <button class="btn btn-sm btn-outline-secondary" data-chat-action="related">Related</button>
+            <button class="btn btn-sm btn-outline-secondary" data-chat-action="tasks">Tasks</button>
+            <button class="btn btn-sm btn-outline-secondary" data-chat-action="reply">Reply</button>
+            <button class="btn btn-sm btn-outline-secondary" data-chat-action="wiki">Wiki</button>
+          </div>
+          <div class="mmx-chat-input-row d-flex gap-1">
+            <textarea class="form-control form-control-sm" data-mmx-chat-input placeholder="Ask a question…" rows="1"></textarea>
+            <button class="btn btn-sm btn-primary" data-mmx-chat-send>Send <kbd class="mmx-btn-kbd">Ctrl+Enter</kbd></button>
+          </div>
+        </div>
+      </details>
       <a href="/item/${it.id}/original" class="btn btn-outline-secondary btn-sm">Original</a>
       ${rwMenuHtml}
-      <button type="button" class="btn btn-outline-primary btn-sm" data-mmx-chat-toggle>${icon('message')} Work with document</button>
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
   </div>
-  <div class="mmx-chat-layout">
-  <div class="mmx-chat-main">
   ${rwFormHtml}
   ${rwHintHtml}
   <div class="card mb-3"><div class="card-body">${shouldRenderMarkdown(it) ? `<div class="memex-md">${renderMarkdown(String(it.body ?? ''), { citationCount: it.kind === 'report' ? cites.length : 0 })}</div>` : `<pre class="memex-body mb-0">${esc(it.body)}</pre>`}</div></div>
@@ -3408,27 +3435,6 @@ function itemView(
   ${itemGroups && (itemGroups.shared.length > 0 || itemGroups.warning) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
   ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
   ${related.length ? `<section class="mmx-related mb-3" aria-label="Related"><h3 class="h4 mb-2">Related</h3>${feedCards(related, form, `/item/${it.id}`, { canVote: perms.canVote, isAdmin: perms.isAdmin, view: perms.view ?? 'cards' })}</section>` : ''}
-  </div>
-  <div id="mmx-chat-panel" class="mmx-chat-panel card" hidden data-item-id="${it.id}">
-    <div class="card-header d-flex align-items-center justify-content-between py-2">
-      <h3 class="card-title mb-0">Work with document</h3>
-      <button type="button" class="btn btn-sm btn-ghost-secondary btn-icon" data-mmx-chat-clear aria-label="Clear history" title="Clear history">${icon('trash')}</button>
-    </div>
-    ${improveRowHtml}
-    <div class="mmx-chat-history" data-mmx-chat-history></div>
-    <div class="mmx-chat-actions" data-mmx-chat-actions>
-      <button class="btn btn-sm btn-outline-secondary" data-chat-action="summarize">Summarize</button>
-      <button class="btn btn-sm btn-outline-secondary" data-chat-action="related">Find related</button>
-      <button class="btn btn-sm btn-outline-secondary" data-chat-action="tasks">Extract tasks</button>
-      <button class="btn btn-sm btn-outline-secondary" data-chat-action="reply">Draft a reply</button>
-      <button class="btn btn-sm btn-outline-secondary" data-chat-action="wiki">Draft for wiki</button>
-    </div>
-    <div class="mmx-chat-input-row">
-      <textarea class="form-control form-control-sm" data-mmx-chat-input placeholder="Ask about this document…" rows="1"></textarea>
-      <button class="btn btn-sm btn-primary" data-mmx-chat-send>Send</button>
-    </div>
-  </div>
-  </div>
   <script src="${assetUrl('chat-panel.js')}" defer></script>`;
 }
 

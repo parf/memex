@@ -103,6 +103,7 @@ test('docs/README.md links exist, no internal M/D/H IDs in docs/*.md, and Help p
     'shortcuts.md',
     'tags.md',
     'themes.md',
+    'ui-ux.md',
     'web.md',
   ]);
 

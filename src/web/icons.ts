@@ -46,7 +46,7 @@ export const ALL_ICON_NAMES = [
 
 export type IconName = (typeof ALL_ICON_NAMES)[number];
 
-export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down', 'archive']);
+export const FILLED_ICONS = new Set<IconName>(['star', 'thumb-up', 'thumb-down', 'archive', 'eye']);
 
 export const ALL_ICON_KEYS: readonly { name: IconName; filled: boolean }[] = ALL_ICON_NAMES.flatMap(name =>
   FILLED_ICONS.has(name)
