@@ -24,6 +24,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, enrich behind an estimate
   admin noindex-pass [--dry-run|--yes]    once: stored requests and junk out of the index; a dry run (the counts) unless --yes
   admin enrich-missing [--source s] [--yes]  queue enrich for eligible items missing summary or body vectors; dry run unless --yes
+  admin tag-cleanup [--source s] [--undo] [--yes]  strip junk tags / --undo restores; dry run unless --yes
   sources
   source add <name> <connector> --external-models yes|no --accepts-research yes|no [--title <text>] [--settings '<json>'] [--visibility private|public]
   source test <name> [<connector>] [--settings '<json>']
@@ -216,7 +217,7 @@ export function cliRequest(argv: string[]): CliRequest {
     if (!Number.isInteger(n) || n <= 0) throw new Error('--item needs an item id');
     a.item = n;
   }
-  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex', 'enrichmissing']);
+  const ADMIN_PASS_YES = new Set(['extractpass', 'noindexpass', 'refcleanup', 'digestbackfill', 'reindex', 'enrichmissing', 'tagcleanup']);
   if (ADMIN_PASS_YES.has(cmd.op)) {
     if (flags.yes) a.yes = true;
     if (cmd.op === 'enrichmissing' && typeof flags.source === 'string') a.source = flags.source;
