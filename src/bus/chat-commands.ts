@@ -3,7 +3,7 @@
 
 export type ChatCommandKind =
   | 'search' | 'more' | 'ask' | 'note' | 'help'
-  | 'status' | 'recent'
+  | 'status' | 'recent' | 'runs'
   | 'deep' | 'again' | 'archive' | 'undo' | 'star' | 'rewrite'
   | 'yes';
 
@@ -17,7 +17,9 @@ const ASK_RE = /^\/?\s*(?:ask|\?)(?:@\S+)?(?:\s+|$)/iu;
 const NOTE_RE = /^\/?\s*(?:note:\s*|\+\s)/iu;
 const HELP_RE = /^\/?\s*help(?:@\S+)?\s*$/iu;
 const STATUS_RE = /^\/?\s*(?:status|today)(?:@\S+)?\s*$/iu;
-const RECENT_RE = /^\/?\s*recent(?:@\S+)?(?:\s+(\d+))?\s*$/iu;
+const RECENT_RE = /^\/?\s*(?:recent|list|ls)(?:@\S+)?(?:\s+(\d+))?\s*$/iu;
+// "research list" (item 479): the research runs, never a research of the word "list" (quoted, "list" is researched)
+const RUNS_RE = /^\/?\s*(?:research\s*:?\s*(?:list|ls|runs|queue|history|status)|runs)(?:@\S+)?\s*$/iu;
 const MORE_RE = /^\/?\s*more(?:@\S+)?\s*$/iu;
 const DEEP_RE = /^\/?\s*deep(?:@\S+)?\s*$/iu;
 const AGAIN_RE = /^\/?\s*again(?:@\S+)?\s*$/iu;
@@ -35,6 +37,7 @@ export function parseChatCommand(text: string): ParsedChatCommand | null {
   if (HELP_RE.test(text)) return { kind: 'help', args: '' };
   if (STATUS_RE.test(text)) return { kind: 'status', args: '' };
   if ((m = text.match(RECENT_RE))) return { kind: 'recent', args: m[1] ?? '' };
+  if (RUNS_RE.test(text)) return { kind: 'runs', args: '' };
   if (MORE_RE.test(text)) return { kind: 'more', args: '' };
   if (DEEP_RE.test(text)) return { kind: 'deep', args: '' };
   if (AGAIN_RE.test(text)) return { kind: 'again', args: '' };
@@ -47,7 +50,7 @@ export function parseChatCommand(text: string): ParsedChatCommand | null {
 }
 
 /** Commands that leak titles or cost: only in replies=all chat (the owner's private chat). */
-const PRIVATE_ONLY = new Set<ChatCommandKind>(['search', 'more', 'ask', 'status', 'recent']);
+const PRIVATE_ONLY = new Set<ChatCommandKind>(['search', 'more', 'ask', 'status', 'recent', 'runs']);
 
 /** Commands that spend or change something: only from owner or reply_authors. */
 const AUTH_REQUIRED = new Set<ChatCommandKind>(['deep', 'again', 'archive', 'undo', 'star', 'rewrite', 'yes']);
@@ -79,7 +82,8 @@ export function helpText(chatHelpUrl: string): string {
     'note: <text> or + <text> — save without research',
     'more — next 5 search results',
     'status — today\'s spend and limit',
-    'recent [n] — last saved items',
+    'recent [n] or list — last saved items',
+    'research list — open and recent research requests',
     'Replies to memex: deep, again, archive, undo, star, rewrite',
   ];
   if (chatHelpUrl) lines.push(chatHelpUrl);
@@ -120,6 +124,11 @@ export function searchResultText(hits: SearchHit[], offset: number, total: numbe
 export function recentText(items: { id: number; title: string }[], webUrl: string): string {
   if (items.length === 0) return 'No items saved recently.';
   return items.map(i => `${i.title} — ${webUrl}/item/${i.id}`).join('\n');
+}
+
+export function runsText(rs: { id: number; title: string; state: string; reason: string | null }[], webUrl: string): string {
+  if (rs.length === 0) return 'No open research requests.';
+  return rs.map(r => `${r.state}: ${r.title} — ${webUrl}/item/${r.id}${r.reason ? ` (${r.reason.slice(0, 80)})` : ''}`).join('\n');
 }
 
 export function notSavedCommandText(reason: string, chatHelpUrl: string): string {

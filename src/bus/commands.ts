@@ -61,13 +61,19 @@ function agentCommand(parts: string[]): Command {
   return { op: 'agent', args };
 }
 
-/** M43: how to research one word: "research <word>", or for a word that reads as a command, a note with the marker. */
+/**
+ * M43: how to research one word: "research <word>", or for a word that reads as a command, the word in quotes (it
+ * works from a shell and on the bus). Not the marker note "research: <word>": from a caller without the research
+ * right that note becomes a suggestion (ingest.ts:ingest), the way item 479 ("research list") did.
+ */
 export function researchWordHint(w: string): string {
-  return RESEARCH_NOT_TOPICS.has(w.toLowerCase()) ? `add "research: ${w}"` : `r ${w}`;
+  return RESEARCH_NOT_TOPICS.has(w.toLowerCase()) ? `research '"${w}"'` : `r ${w}`;
 }
 
 /** M43: one word after "research" that reads as a command someone expected (item 479, "research list"), not a topic. */
 const RESEARCH_NOT_TOPICS = new Set(['list', 'ls', 'runs', 'status', 'show', 'help', 'stop', 'cancel', 'dismiss', 'retry', 'history', 'queue']);
+/** Of those, the words that list research runs: "research list" runs the list (item 479). */
+const RESEARCH_LIST_WORDS = new Set(['list', 'ls', 'runs', 'status', 'history', 'queue']);
 
 /** Parse a message body; returns null for an empty body (help). Throws with a short reason. */
 export function parseCommand(body: string): Command {
@@ -109,8 +115,15 @@ export function parseCommand(body: string): Command {
       // M53: reports that may mix subjects, listed for the owner to split or archive ("research \"mixed\"" researches the word)
       if (ps.length === 1 && !deep && r.toLowerCase() === 'mixed') return { op: 'researchmixed', args: {} };
       // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
-      if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: ${researchWordHint(r)}`);
-      if (/^(["'«“]).+(["'»”])$/u.test(r)) r = r.slice(1, -1).trim();
+      if (ps.length === 1 && !deep && RESEARCH_LIST_WORDS.has(r.toLowerCase())) return { op: 'research-runs', args: {} };
+      if (ps.length === 1 && !deep && r.toLowerCase() === 'help') return { op: 'help', args: {} };
+      if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) {
+        const w = r.toLowerCase();
+        const how = w === 'show' ? 'show <id>' : w === 'retry' ? 'confirm item <id> retry' : 'confirm item <id> dismiss';
+        throw new Error(`research ${r} needs an item: ${how} (research runs: research list); to research the word itself: ${researchWordHint(r)}`);
+      }
+      // the word in quotes, also '"list"' as a shell passes the hint through to the bus
+      for (let i = 0; i < 2 && /^(["'«“]).+(["'»”])$/u.test(r); i++) r = r.slice(1, -1).trim();
       if (/^\d+$/.test(r)) return { op: 'research', args: { id: Number(r), ...d } };
       if (/^https?:\/\/\S+$/i.test(ps[0])) return { op: 'research', args: { url: ps[0], ...(ps.length > 1 ? { note: r.slice(ps[0].length).trim() } : {}), ...d } };
       return { op: 'add', args: { text: r, research: true, ...d } };
@@ -125,7 +138,7 @@ export function parseCommand(body: string): Command {
       if (!q) throw new Error('usage: search [--all] <words>');
       return { op: 'search', args: { q, ...(all ? { all: true } : {}) } };
     }
-    case 'recent': case 'feed': return { op: 'feed', args: { order: 'newest', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
+    case 'recent': case 'feed': case 'list': case 'ls': return { op: 'feed', args: { order: 'newest', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'important': return { op: 'feed', args: { order: 'important', ...(parts[0] ? { limit: Number(parts[0]) } : {}) } };
     case 'mark': {
       need(2, 'mark <id> read|unread|star|unstar');

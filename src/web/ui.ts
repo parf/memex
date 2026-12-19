@@ -447,7 +447,8 @@ export class WebUi {
         if (op === 'category') args.category = v('category');
         if (op === 'vote') args.value = v('value');
         if (op === 'research' && v('depth') === 'deep') args.deep = true;
-        if (op === 'research' && v('action') === 'pick') args.pick = fd.getAll('pick').map(x => Number(x));   // M53: the checked things
+        if (op === 'research' && v('action') === 'pick') args.pick = fd.getAll('pick').map(x => Number(x));
+        if (op === 'research' && v('action') === 'dismiss') args.dismiss = true;   // the owner's or an admin's: no research, the note stays   // M53: the checked things
         let itemTitle = `#${id}`;
         if (op === 'archive' || op === 'unarchive') {
           const prev = await call('get', { id });
@@ -3078,9 +3079,11 @@ function researchRunsStrip(
     }
     if (r.state === 'suggested') {
       const act = opts.isAdmin ? `<a href="/confirm" class="btn btn-outline-primary btn-sm py-0 px-2">Confirm</a>` : '';
+      // the owner sees only his own requests here; Dismiss: no research, the note stays
+      const dismiss = `<form method=post action="/item/${r.id}/research" class="memex-inline">${hidden(form())}<input type=hidden name=action value="dismiss"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-secondary btn-sm py-0 px-2">Dismiss</button></form>`;
       return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="suggested">` +
         `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span>Research suggested: <a href="/item/${r.id}" class="fw-medium text-reset">${esc(subj)}</a></span></span>` +
-        `${act}</div>`;
+        `<span class="btn-list">${act}${dismiss}</span></div>`;
     }
     return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="active">` +
       `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span>Researching: <a href="/item/${r.id}" class="fw-medium text-reset">${esc(subj)}</a></span></span>` +
@@ -3134,7 +3137,7 @@ function renderResearchBlock(
       ? `Deep research waiting for confirmation · <a href="/confirm">Confirm</a>`
       : 'Deep research waiting for page fetch';
     statusCls = 'text-warning';
-  } else if (job?.state === 'held' || (!job && (er?.state === 'suggested' || (curRoute === 'research-suggested' && doneRuns.length === 0)))) {
+  } else if (job?.state === 'held' || (!job && (er?.state === 'suggested' || (curRoute === 'research-suggested' && doneRuns.length === 0 && er?.state !== 'dismissed')))) {
     statusHtml = `Waiting for your confirm · <a href="/confirm">Confirm</a>`;
     statusCls = 'text-warning';
   } else if (job?.state === 'failed' || (!job && er?.state === 'failed')) {
@@ -3474,7 +3477,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string, edgeCls = '', warnGlyph = false) =>
     `<div class="card mb-3${items.length && edgeCls ? ` ${edgeCls}` : ''}"><div class="card-header"><h3 class="card-title">${items.length && warnGlyph ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>' : ''}${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
-  const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`);
+  const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}${f({ item: x.id, action: 'dismiss' }, 'Dismiss', 'btn btn-outline-secondary btn-sm')}</div></div>`);
   const titleBySource = new Map<string, string>();
   for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
   const est = (st.estimates ?? []).map((e: any) => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(titleBySource.get(e.source) ?? displaySourceTitle(e.source))}</strong>: ${esc(e.reason)} — ${esc(e.items)} items, up to ${esc(Number(e.cost_usd) > 0 && Number(e.cost_usd) < 0.01 ? Number(e.cost_usd).toFixed(4) : Number(e.cost_usd).toFixed(2))} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Go', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`);

@@ -13,8 +13,10 @@ export class Requests {
   async dismiss(id: number): Promise<boolean> {
     const r = await this.db.query(
       `update items set extra = jsonb_set(extra, '{research,state}', '"dismissed"'::jsonb), updated_at=now()
-       where id=$1 and research_marker and (extra->>'research' is not null)
-         and extra->'research'->>'state' in ('failed','capped','choose','narrow')`,
+       where id=$1 and (extra->>'research' is not null)
+         -- a suggestion goes from any item (a request or a page triage marked); a failed or open run from a request
+         and (extra->'research'->>'state' = 'suggested'
+           or (research_marker and extra->'research'->>'state' in ('failed','capped','choose','narrow')))`,
       [id]);
     return (r.affectedRows ?? 0) > 0;
   }

@@ -204,3 +204,13 @@ test('undo texts are caught by isOwnReply', () => {
   expect(isOwnReply('Too late to undo; use archive.')).toBe(true);
   expect(isOwnReply('Research already started; it will report.')).toBe(true);
 });
+
+test('item 479: "list" and "research list" are commands; a quoted word or a longer topic is not', () => {
+  expect(parseChatCommand('list')).toEqual({ kind: 'recent', args: '' });
+  expect(parseChatCommand('ls 5')).toEqual({ kind: 'recent', args: '5' });
+  for (const t of ['research list', 'Research LIST', 'research: list', 'research ls', 'research runs', 'research queue', 'research history', 'research status', '/research list', 'runs'])
+    expect(parseChatCommand(t)).toEqual({ kind: 'runs', args: '' });
+  for (const t of ['research "list"', 'research list of terminals', 'research: orca', 'list of terminals'])
+    expect(parseChatCommand(t)).toBeNull();
+  expect(needsPrivateChat('runs')).toBe(true);
+});
