@@ -397,7 +397,7 @@ const MEMEX_CSS = `.page-body,
   color: var(--tblr-secondary);
 }
 .mmx-list {
-  overflow: hidden;
+  overflow: visible;
 }
 .mmx-list-row {
   padding: 0.28rem 0.65rem;
@@ -699,7 +699,8 @@ header.navbar .mmx-tip[data-tip]::after,
     opacity: 1;
   }
   .mmx-card .mmx-act-btn,
-  .mmx-card .mmx-toggle {
+  .mmx-card .mmx-toggle,
+  .mmx-card .mmx-more-menu > summary {
     min-inline-size: 44px;
     min-block-size: 44px;
   }
@@ -714,6 +715,12 @@ header.navbar .mmx-tip[data-tip]::after,
     min-block-size: 44px;
     justify-content: center;
     opacity: 1;
+  }
+  .mmx-more-dropdown .dropdown-item {
+    min-block-size: 44px;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
   }
 }
 @media (hover: none) and (pointer: coarse) and (min-width: 576px) {
