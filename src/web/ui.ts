@@ -3361,7 +3361,7 @@ function itemView(
             <button class="btn btn-sm btn-outline-secondary" data-chat-action="wiki">Wiki</button>
           </div>
           <div class="mmx-chat-input-row d-flex gap-1">
-            <textarea class="form-control form-control-sm" data-mmx-chat-input placeholder="Ask about this document…" rows="1"></textarea>
+            <textarea class="form-control form-control-sm" data-mmx-chat-input placeholder="Ask a question…" rows="1"></textarea>
             <button class="btn btn-sm btn-primary" data-mmx-chat-send>Send <kbd class="mmx-btn-kbd">Ctrl+Enter</kbd></button>
           </div>
         </div>
