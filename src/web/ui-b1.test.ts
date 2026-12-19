@@ -2,6 +2,7 @@
 // R15 double-submit guard + Purge confirm popover + /add and /sources/:name error recovery,
 // R16 375px overflow (incl. inline code + code block & login command) + Sources card stacking
 // + phone "To confirm N" >=44px header link. (R6 card-head CSS left unchanged for w5.)
+// + vote-overlap regression: mark read on open, 375px title/scrollWidth, AI popover bounds.
 import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 import { loadSettings } from '../core/config';
@@ -501,6 +502,215 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
     expect(loginCheck.sw).toBeLessThanOrEqual(loginCheck.cw);
     expect(loginCheck.sameLine).toBe(true);
     expect(loginCheck.txt).toBe('mmx token issue <name> admin --label web');
+  } finally {
+    ws.close();
+    chromeProc.kill();
+    await chromeProc.exited;
+    srv.stop(true);
+    await core.close();
+  }
+});
+
+test('mark read on open: item GET marks unread item read, page shows "Mark unread", click toggles back', async () => {
+  const { core, req, admin, login } = await setup();
+  const enc = (s: string) => new TextEncoder().encode(s);
+  const item = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'read-test', contentHash: 'hrt',
+    title: 'Read state test', body: 'Body',
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    original: { bytes: enc('x'), truncated: false },
+  });
+  const adminCookie = await login(admin);
+
+  const stateBefore = await core.store.items.userStates('owner', [item.id]);
+  expect(stateBefore.get(item.id)?.read).toBeFalsy();
+
+  const html1 = await (await req(`/item/${item.id}`, { headers: adminCookie })).text();
+  expect(html1).toContain('Mark unread');
+  expect(html1).not.toContain('Mark read');
+
+  const stateAfterOpen = await core.store.items.userStates('owner', [item.id]);
+  expect(stateAfterOpen.get(item.id)?.read).toBe(true);
+
+  const f1 = html1.match(/action="\/item\/\d+\/mark"[^>]*>([^]*?)<\/form>/);
+  expect(f1).toBeTruthy();
+  const tokenMatch = f1![0].match(/name=_f value="([^"]+)"/);
+  expect(tokenMatch).toBeTruthy();
+  const unreadRes = await req(`/item/${item.id}/mark`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: tokenMatch![1], what: 'unread' }),
+  });
+  expect(unreadRes.status).toBe(303);
+
+  const stateAfterUnread = await core.store.items.userStates('owner', [item.id]);
+  expect(stateAfterUnread.get(item.id)?.read).toBe(false);
+
+  const html2 = await (await req(`/item/${item.id}`, { headers: adminCookie })).text();
+  expect(html2).toContain('Mark unread');
+
+  const stateAfterReopen = await core.store.items.userStates('owner', [item.id]);
+  expect(stateAfterReopen.get(item.id)?.read).toBe(true);
+
+  await core.close();
+});
+
+test('browser E2E (375px): feed card title visible, scrollWidth <= clientWidth on feed+item, AI popover within viewport', async () => {
+  const chrome = Bun.which('google-chrome') || Bun.which('chromium') || Bun.which('chromium-browser');
+  if (!chrome) return;
+
+  const { core, h, admin } = await setup();
+  const enc = (s: string) => new TextEncoder().encode(s);
+  await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'title-375', contentHash: 'ht375',
+    title: 'A reasonably long title to verify wrapping at narrow viewport width',
+    body: 'Some body content for the card.',
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    original: { bytes: enc('body'), truncated: false },
+  });
+
+  const loginRes = await h(new Request('http://127.0.0.1/login', {
+    method: 'POST',
+    headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token: admin }),
+  }));
+  const sessionCookie = loginRes.headers.get('set-cookie')!.split(';')[0];
+
+  const srv = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(r) {
+      const hdrs = new Headers(r.headers);
+      hdrs.set('cookie', sessionCookie);
+      return h(new Request(r.url, { method: r.method, headers: hdrs, body: r.body }));
+    },
+  });
+  const base = `http://127.0.0.1:${srv.port}`;
+  const cdpPort = 19922 + Math.floor(Math.random() * 500);
+  const chromeProc = Bun.spawn([
+    chrome, '--headless=new', '--no-sandbox', '--disable-gpu',
+    `--remote-debugging-port=${cdpPort}`,
+    '--window-size=375,812',
+    'about:blank',
+  ], { stdout: 'ignore', stderr: 'ignore' });
+
+  let wsUrl = '';
+  for (let i = 0; i < 40; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json() as any[];
+      if (list[0]?.webSocketDebuggerUrl) { wsUrl = list[0].webSocketDebuggerUrl; break; }
+    } catch {}
+    await Bun.sleep(100);
+  }
+  expect(wsUrl).toBeTruthy();
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; });
+  let seq = 1;
+  const pending = new Map<number, (v: any) => void>();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)!(msg); pending.delete(msg.id); }
+  };
+  const cdp = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((res) => {
+    const id = seq++;
+    pending.set(id, res);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+  try {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false });
+    await cdp('Page.enable');
+
+    // 1. Feed page at 375px: title visible (width > 0), scrollWidth <= clientWidth
+    await cdp('Page.navigate', { url: `${base}/` });
+    await Bun.sleep(400);
+    const feedCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var title = document.querySelector('.mmx-title');
+        var r = title ? title.getBoundingClientRect() : { width: 0, height: 0 };
+        return JSON.stringify({
+          sw: document.documentElement.scrollWidth,
+          cw: document.documentElement.clientWidth,
+          titleW: Math.round(r.width),
+          titleH: Math.round(r.height),
+        });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(feedCheck.titleW).toBeGreaterThan(0);
+    expect(feedCheck.titleH).toBeGreaterThan(0);
+    expect(feedCheck.sw).toBeLessThanOrEqual(feedCheck.cw);
+
+    // 2. Item page at 375px: scrollWidth <= clientWidth
+    const itemLink = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var a = document.querySelector('.mmx-title a[data-shortcut-open]');
+        return JSON.stringify({ href: a ? a.getAttribute('href') : null });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(itemLink.href).toBeTruthy();
+    await cdp('Page.navigate', { url: `${base}${itemLink.href}` });
+    await Bun.sleep(400);
+    const itemCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `JSON.stringify({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(itemCheck.sw).toBeLessThanOrEqual(itemCheck.cw);
+
+    // 2b. Item page at 375px: vote toggles, star, AI opener all >= 44x44
+    const itemTargets = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var selectors = [
+          ['upvote', '[data-shortcut-action="up"]'],
+          ['downvote', '[data-shortcut-action="down"]'],
+          ['star', '[data-shortcut-action="star"]'],
+          ['ai-opener', '[data-mmx-chat-pop] > summary'],
+        ];
+        var results = [];
+        for (var s of selectors) {
+          var el = document.querySelector('[data-shortcut-item] ' + s[1]);
+          if (!el) { results.push({ name: s[0], found: false }); continue; }
+          var r = el.getBoundingClientRect();
+          results.push({ name: s[0], found: true, w: Math.round(r.width), h: Math.round(r.height) });
+        }
+        return JSON.stringify(results);
+      })()`,
+      returnByValue: true,
+    })).result.result.value) as { name: string; found: boolean; w?: number; h?: number }[];
+    for (const t of itemTargets) {
+      expect(t.found).toBe(true);
+      expect(t.w).toBeGreaterThanOrEqual(44);
+      expect(t.h).toBeGreaterThanOrEqual(44);
+    }
+
+    // 3. AI popover at 375px: within viewport when opened
+    const popCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var det = document.querySelector('details.mmx-more-menu:has(.mmx-chat-pop)');
+        if (!det) return JSON.stringify({ ok: false, reason: 'no chat popover' });
+        det.setAttribute('open', '');
+        var panel = det.querySelector('.mmx-chat-pop');
+        var rect = panel.getBoundingClientRect();
+        det.removeAttribute('open');
+        return JSON.stringify({
+          ok: true,
+          left: Math.round(rect.left),
+          right: Math.round(rect.right),
+          top: Math.round(rect.top),
+          bottom: Math.round(rect.bottom),
+          cw: document.documentElement.clientWidth,
+          ch: window.innerHeight,
+        });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(popCheck.ok).toBe(true);
+    expect(popCheck.left).toBeGreaterThanOrEqual(0);
+    expect(popCheck.right).toBeLessThanOrEqual(popCheck.cw);
+    expect(popCheck.top).toBeGreaterThanOrEqual(0);
+    expect(popCheck.bottom).toBeLessThanOrEqual(popCheck.ch + 1);
   } finally {
     ws.close();
     chromeProc.kill();

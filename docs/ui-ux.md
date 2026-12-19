@@ -12,6 +12,7 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
    readable.
 2. **Reuse first.** Start from the closest existing component and reuse its behavior, labels,
    spacing, colors and shortcuts. In memex the reference patterns are:
+   - toggle buttons: Upvote, Downvote, Star (see [Toggle buttons](#toggle-buttons));
    - item toolbar action: the **+ Idea** control (`src/web/ideas.ts`, `addIdeaControl`): a small
      `btn-outline-secondary btn-sm memex-icon-btn` with an icon and one short word, opening a
      `<details>` popover (`mmx-more-dropdown`) with its form; Escape or an outside click closes it;
@@ -54,7 +55,7 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
    | 🔵 Information only, safe to skip | Blue |
 
    🟢 means OK and gets no edge; an optional action alone gets no edge. Chat bubbles and the
-   Work with document panel stay plain (no edge). Open questions and disagreements show as amber
+   AI popover stay plain (no edge). Open questions and disagreements show as amber
    `?` and `!?`. Waiting for AI (research, enrich, a chat turn) is grey. Errors are bright red with
    an alert triangle ⚠ and a recovery action.
 10. **Clear authorship.** In conversations the user's messages sit on the right on a light blue
@@ -81,6 +82,26 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
     asks ([D74](../Plans/mvp/DECISIONS.md#D74)).
 16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap (at least 44 px).
     The main action stays reachable at phone width.
+
+## Toggle buttons
+
+Binary state controls (Upvote, Downvote, Star) share the `mmx-toggle` class and follow
+one pattern:
+
+| State | Style |
+| --- | --- |
+| Off | `btn-outline-secondary`, grey outline icon |
+| On: Upvote | Light green background, filled green icon (`mmx-toggle-up`) |
+| On: Downvote | Dark grey background, filled icon (`mmx-toggle-down`) |
+| On: Star | Light gold background, filled gold icon (`mmx-toggle-star`) |
+
+Each button carries `aria-pressed`, a one-word tooltip ("Upvote (+)", "Downvote: hide
+from search (-)", "Star (s)") and an accessible label with the count. Voted/starred
+buttons on feed cards use `mmx-act-pressed` to stay always visible; idle unvoted buttons
+use `mmx-vote-idle` for opacity-on-hover.
+
+The item page shows Upvote, Downvote and Star as toggles; "Mark unread" is a plain
+action (the item is already read on open).
 
 ## Before approval (build and review checklist)
 

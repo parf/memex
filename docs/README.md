@@ -12,6 +12,7 @@ Short guides for using Memex in the browser and from the command line.
 - **[Keyboard shortcuts](shortcuts.md)** — Every shortcut available in the web screens.
 - **[UI/UX principles](ui-ux.md)** — The rules every memex screen and control follows.
 - **[Themes](themes.md)** — Switching between Auto, Light, and Dark modes.
+- **[UI/UX principles](ui-ux.md)** — Design rules, component patterns, and the build/review checklist.
 - **[Web](web.md)** — WebMCP tools for in-browser AI agents, origin trial setup.
 
 ## Command line

@@ -6,7 +6,7 @@ import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
 import { shouldRenderMarkdown } from './markdown';
-import { ADD_TOC_HOW } from './rewrite';
+import { ADD_TOC_HOW, improveRow } from './rewrite';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = {
@@ -325,10 +325,8 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   const junkItem = await makeItem('imp-junk', { noindex: 'junk' });
   const manualNoindex = await makeItem('imp-noix', { noindex: 'manual' });
 
-  // 1. Eligible item shows Improve row: 4 one-click POST buttons + Rewrite textarea popover, NO inline cost/estimate, and Rewrite… menu entry stays
+  // 1. Eligible item shows Improve buttons: 4 one-click POST buttons + Rewrite popover, NO inline cost/estimate, and Rewrite… menu entry stays
   const html1 = await (await req(`/item/${it1.id}`, { headers: adminCookie })).text();
-  expect(html1).toContain('data-mmx-improve-row');
-  expect(html1).toContain('Improve:');
   expect(html1).toContain('<form method=post action="/item/' + it1.id + '/rewrite" class="memex-inline" data-mmx-improve="very-short">');
   expect(html1).toContain('title="Rewrite much shorter"');
   expect(html1).toContain('>Much smaller</button>');
@@ -342,7 +340,7 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   expect(html1).toContain('title="Add a table of contents and main ideas at the top"');
   expect(html1).toContain('>Add ToC</button>');
   expect(html1).toContain('name=preset value="add-toc"');
-  expect(html1).toContain('<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">');
+  expect(html1).toContain('<details class="mmx-more-menu d-inline-block" data-mmx-improve="rewrite">');
   expect(html1).toContain('title="Rewrite with your own instructions"');
   expect(html1).toContain('>Rewrite</summary>');
   expect(html1).toContain('name="how"');
@@ -357,10 +355,10 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   // 2. Hidden on the three disallowed kinds (off-source, research request, noindex/junk) + non-admin client
   for (const disallowed of [offItem, reqItem, junkItem, manualNoindex]) {
     const h = await (await req(`/item/${disallowed.id}`, { headers: adminCookie })).text();
-    expect(h).not.toContain('data-mmx-improve-row');
+    expect(h).not.toContain('data-mmx-improve="very-short"');
   }
   const clientHtml = await (await req(`/item/${it1.id}`, { headers: clientCookie })).text();
-  expect(clientHtml).not.toContain('data-mmx-improve-row');
+  expect(clientHtml).not.toContain('data-mmx-improve="very-short"');
 
   // Helper: extract csrf + hidden length/lang/preset from a specific Improve popover
   const submitImprove = async (itemId: number, key: string, how?: string) => {
@@ -408,7 +406,7 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
 
   // While rewrite is pending, Improve row is hidden on that item
   const pendingPage = await (await req(`/item/${it1.id}?rewriting=1`, { headers: adminCookie })).text();
-  expect(pendingPage).not.toContain('data-mmx-improve-row');
+  expect(pendingPage).not.toContain('data-mmx-improve="');   // no enabled Improve action while a rewrite is pending
   expect(pendingPage).toContain('data-mmx-rewrite-pending');
 
   // 4. After rewrite completes (original archived & linked), Undo works from the rewrite page
@@ -482,10 +480,10 @@ test('rewrite-again web: Improve on a rewrite redirects to original polling URL,
 
   // 1. Improve row is visible on BOTH the rewrite page and the original page
   const rw1Page = await (await req(`/item/${rw1Id}`, { headers: adminCookie })).text();
-  expect(rw1Page).toContain('data-mmx-improve-row');
+  expect(rw1Page).toContain('data-mmx-improve="shorter"');
   expect(rw1Page).toContain(`action="/item/${rw1Id}/rewrite"`);
   const origPage = await (await req(`/item/${orig.id}`, { headers: adminCookie })).text();
-  expect(origPage).toContain('data-mmx-improve-row');
+  expect(origPage).toContain('data-mmx-improve="shorter"');
   expect(origPage).toContain(`action="/item/${orig.id}/rewrite"`);
 
   // 2. One-click Improve ("shorter") posted from the rewrite's page redirects to the ORIGINAL's polling URL
@@ -545,7 +543,7 @@ test('rewrite-again web: Improve on a rewrite redirects to original polling URL,
   expect(rw2Res.status).toBe(200);
   const rw2Html = await rw2Res.text();
   expect(rw2Html).toContain('Shortened Guide');
-  expect(rw2Html).toContain('data-mmx-improve-row');
+  expect(rw2Html).toContain('data-mmx-improve="shorter"');
 
   // 9. Improving from the original's id also works and redirects to /item/<orig>?rewriting=1
   const origPage2 = await (await req(`/item/${orig.id}`, { headers: adminCookie })).text();
@@ -561,4 +559,11 @@ test('rewrite-again web: Improve on a rewrite redirects to original polling URL,
   expect(origGoRes.headers.get('location')).toBe(`/item/${orig.id}?rewriting=1`);
 
   await core.close();
+});
+
+test('improveRow shows visible reason text when disabled', () => {
+  const est = { id: 1, eligible: false, reason: 'No content yet', lang: 'en', source_lang: null, translated: false, length: 'same' as const, chars: 0, chunks: 0, cost_usd: 0, cost_label: '', max_tokens: 0 };
+  const html = improveRow(1, est, () => '');
+  expect(html).toContain('<span class="text-secondary small ms-1">No content yet</span>');
+  expect(html).toContain('disabled');
 });

@@ -85,42 +85,47 @@ const IMPROVE_PRESETS: readonly { key: string; length: RewriteLength; label: str
 ];
 
 /**
- * M50 "Improve row" (D74): reusable row of one-click M38 rewrite actions (no estimate/confirm step).
- * Hidden whenever the server's M38 eligibility check (est?.eligible) is false (off-source, research
- * request/report, noindex/junk, pending, etc.). On a rewrite it improves the current text (a chain of steps). Built as a standalone function so
- * it can be placed directly under the item title/meta now or moved into the M50 AI panel later.
+ * Improve buttons for the item toolbar row: one-click M38 rewrite presets + custom Rewrite popover (D74, no
+ * estimate/confirm step). Returns empty when est is null (non-admin session). When est.eligible is false,
+ * renders disabled buttons with the refusal reason shown beside them (rules 3/5). On a rewrite it improves
+ * the current text (a chain of steps).
  */
 export function improveRow(itemId: number, est: RewriteEstimate | null, form: () => string): string {
-  if (!est?.eligible) return '';
-  const presets = IMPROVE_PRESETS.map(p =>
-    `<form method=post action="/item/${itemId}/rewrite" class="memex-inline" data-mmx-improve="${esc(p.key)}">` +
-      `${hidden(form())}` +
-      `<input type=hidden name=length value="${esc(p.length)}">` +
-      `<input type=hidden name=lang value="${esc(est.lang)}">` +
-      (p.preset ? `<input type=hidden name=preset value="${esc(p.preset)}">` : '') +
-      `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(p.tip)}" data-tip="${esc(p.tip)}">${esc(p.label)}</button>` +
-    `</form>`,
-  ).join('');
-  const customTip = 'Rewrite with your own instructions';
-  const custom =
-    `<details class="mmx-improve-pop d-inline-block" data-mmx-improve="rewrite">` +
-      `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}">Rewrite</summary>` +
-      `<div class="dropdown-menu mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
-        `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+  if (!est) return '';
+  const disabled = !est.eligible;
+  const reason = est.reason ?? '';
+  const presets = IMPROVE_PRESETS.map(p => {
+    const tip = disabled ? reason : p.tip;
+    return disabled
+      ? `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(tip)}" data-tip="${esc(tip)}" disabled>${esc(p.label)}</button>`
+      : `<form method=post action="/item/${itemId}/rewrite" class="memex-inline" data-mmx-improve="${esc(p.key)}">` +
           `${hidden(form())}` +
-          `<input type=hidden name=length value="same">` +
+          `<input type=hidden name=length value="${esc(p.length)}">` +
           `<input type=hidden name=lang value="${esc(est.lang)}">` +
-          `<label class="form-label small mb-1" for="mmx-improve-how-${itemId}">How to rewrite</label>` +
-          `<textarea id="mmx-improve-how-${itemId}" name="how" class="form-control form-control-sm mb-2" rows="2" maxlength="${MAX_HOW}" placeholder="Your instructions…"></textarea>` +
-          `<div class="d-flex justify-content-end">` +
-            `<button class="btn btn-primary btn-sm">Run</button>` +
-          `</div>` +
-        `</form>` +
-      `</div>` +
-    `</details>`;
-  return `<div class="mmx-improve-row d-flex flex-wrap align-items-center gap-1 mb-3" data-mmx-improve-row>` +
-    `<span class="text-secondary small me-1">Improve:</span>${presets}${custom}` +
-  `</div>`;
+          (p.preset ? `<input type=hidden name=preset value="${esc(p.preset)}">` : '') +
+          `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(tip)}" data-tip="${esc(tip)}">${esc(p.label)}</button>` +
+        `</form>`;
+  }).join('');
+  const customTip = disabled ? reason : 'Rewrite with your own instructions';
+  const custom = disabled
+    ? `<button class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}" disabled>Rewrite</button>`
+    : `<details class="mmx-more-menu d-inline-block" data-mmx-improve="rewrite">` +
+        `<summary class="btn btn-outline-secondary btn-sm mmx-tip" title="${esc(customTip)}" data-tip="${esc(customTip)}">Rewrite</summary>` +
+        `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown p-2 mmx-improve-card mmx-improve-card-wide">` +
+          `<form method=post action="/item/${itemId}/rewrite" class="m-0">` +
+            `${hidden(form())}` +
+            `<input type=hidden name=length value="same">` +
+            `<input type=hidden name=lang value="${esc(est.lang)}">` +
+            `<label class="form-label small mb-1" for="mmx-improve-how-${itemId}">How to rewrite</label>` +
+            `<textarea id="mmx-improve-how-${itemId}" name="how" class="form-control form-control-sm mb-2" rows="2" maxlength="${MAX_HOW}" placeholder="Your instructions…"></textarea>` +
+            `<div class="d-flex justify-content-end">` +
+              `<button class="btn btn-primary btn-sm">Run</button>` +
+            `</div>` +
+          `</form>` +
+        `</div>` +
+      `</details>`;
+  if (disabled && reason) return `${presets}${custom}<span class="text-secondary small ms-1">${esc(reason)}</span>`;
+  return `${presets}${custom}`;
 }
 
 function langOptions(selected: string, includeEmpty = false): string {
