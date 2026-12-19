@@ -2,6 +2,14 @@
 
 Earlier wordings and the Sync Impact Report of each amendment of [../CONSTITUTION.md](../CONSTITUTION.md).
 
+## 1.2.0 · 2026-12-18 · parf, through #md/ceo
+
+- **Change:** the five-point "CONSTITUTION = LAW" clause at the top (conform; existing code is no excuse;
+  exceptions only in the article with a 📌 decision; no change of meaning under the guise of a clarification;
+  every breach blocks release); the team answers for its own constitution. Synced with mdhouse 17b1c18.
+- **Sync Impact Report:** `.ai-team/review.md` — "existing behavior" is not a defense; a wording change that
+  shifts meaning is a FAIL; `.ai-team/common.md` unchanged in substance.
+
 ## 1.1.0 · 2026-12-18 · parf, through #md/ceo
 
 - **Change:** exceptions take effect only when written in the article itself (scope, condition, decision

@@ -1,8 +1,16 @@
 # memex constitution
 
-**Version 1.1.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
+**Version 1.2.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
 
-The project's foundational rules. **They must never be broken.** They outrank plans, tasks, defaults and
+**CONSTITUTION = LAW.**
+1. Code, plans and decisions must conform to the constitution.
+2. Existing code behavior never justifies a breach.
+3. An exception takes effect only once written into the article itself: what, where and under which
+   conditions it is allowed, linking an approved 📌 decision in DECISIONS.md.
+4. Changing an article's meaning under the guise of a clarification is forbidden.
+5. Every breach blocks the release.
+
+The memex team itself answers for keeping its constitution. The project's foundational rules. **They must never be broken.** They outrank plans, tasks, defaults and
 deadlines: every design, prompt, task, implementation and review follows them. A change that breaks an article
 is a blocker in review and in release (cite the article number) and is not deployed; when a task cannot be done without breaking one, the work stops
 and the owner decides. Every article is a MUST / MUST NOT. Article numbers are permanent.
