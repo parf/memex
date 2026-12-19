@@ -215,6 +215,19 @@ test('--per-query returns per-query rank and items above the expected one', asyn
   expect(plain.per_query).toBeUndefined();
 });
 
+test('--no-owner-digest records owner_digest: false in golden weights; normal search is unchanged', async () => {
+  const x = await setup({ embed: true });
+  const enc = (s: string) => new TextEncoder().encode(s);
+  for (const [k, t] of [['nod-one', 'oolong tea brewing guide']] as const)
+    await ingest(x.store, { kind: 'note', source: 'note', sourceKey: k, title: t, text: t, original: enc(t) }, { name: 'note', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: true }, { maxOriginalBytes: 1e6 });
+  const set = { name: 'nod-test', queries: [{ q: 'oolong brewing', expect: ['nod-one'] }] };
+  const run = await x.call({ action: 'run', kind: 'search', set, go: true, no_owner_digest: true });
+  expect(run.weights).toHaveProperty('owner_digest', false);
+  // without the flag, owner_digest is not recorded
+  const plain = await x.call({ action: 'run', kind: 'search', set, go: true });
+  expect(plain.weights).not.toHaveProperty('owner_digest');
+});
+
 test('a search query that ran on words only is named, and such a run shows no pass or fail', async () => {
   const x = await setup();
   const run = await x.call({ action: 'run', kind: 'search', set: { name: 'q', queries: [{ q: 'anything', expect: ['k'] }] }, go: true });
@@ -229,14 +242,17 @@ test('the words: memex golden over the CLI (reads the file) and the bus (history
     writeFileSync(f, JSON.stringify([{ q: 'x', expect: ['k'] }]));
     expect(cliRequest(['golden', 'search', f, '--go']).cmd).toEqual({ op: 'golden', args: { action: 'run', kind: 'search', set: { name: 'my-queries', queries: [{ q: 'x', expect: ['k'] }] }, go: true } });
     expect(cliRequest(['golden', 'search', f, '--go', '--per-query']).cmd.args.per_query).toBe(true);
+    expect(cliRequest(['golden', 'search', f, '--go', '--no-owner-digest']).cmd.args.no_owner_digest).toBe(true);
     expect(cliRequest(['golden', 'items', f]).cmd.args.go).toBeUndefined();
     expect(() => cliRequest(['golden', 'items', f, '--per-query'])).toThrow('--per-query is for golden search');
+    expect(() => cliRequest(['golden', 'items', f, '--no-owner-digest'])).toThrow('--no-owner-digest is for golden search');
   } finally { rmSync(dir, { recursive: true, force: true }); }
   expect(parseCommand('golden history')).toEqual({ op: 'golden', args: { action: 'history' } });
   expect(parseCommand('golden history search')).toEqual({ op: 'golden', args: { action: 'history', kind: 'search' } });
   expect(() => parseCommand('golden run')).toThrow('usage: golden');
   expect(() => cliRequest(['add', 'x', '--go'])).toThrow('--go is for golden');
   expect(() => cliRequest(['search', 'x', '--per-query'])).toThrow('--per-query is for golden search');
+  expect(() => cliRequest(['search', 'x', '--no-owner-digest'])).toThrow('--no-owner-digest is for golden search');
 });
 
 test('a golden run named over the bus without its set is told to use the memex command', async () => {
