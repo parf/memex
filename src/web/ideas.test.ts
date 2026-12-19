@@ -552,20 +552,28 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   expect((await admin.post('/ideas/suggest/go', [['run', runId]], '/ideas')).status).toBe(303);
   await drive();
 
-  // /ideas now shows inline Waiting for you · 5 with amber edge + Settings menu badge 5
+  // /ideas now shows inline Waiting for you · 5 with per-row amber edges, Saved tab, single Save button, and no duplicate counts
   const afterRun = await admin.get('/ideas');
   expect(afterRun.html).toContain('action="/ideas/review"');
   expect(afterRun.html).toContain('Waiting for you · 5');
-  expect(afterRun.html).toContain('mmx-edge-amber');
+  expect(afterRun.html).toContain('>Saved</a>');
+  expect(afterRun.html).toContain('>Suggested</a>');
+  expect(afterRun.html).not.toContain('5 suggested ideas');
+  expect(afterRun.html.match(/<button class="btn btn-primary btn-sm[^>]*>Save /g)?.length).toBe(1);
+  expect(afterRun.html).toContain('Ctrl+Enter');
+  expect(afterRun.html.match(/mmx-prop-row[^"]*mmx-edge-amber/g)?.length).toBe(5);
   expect(afterRun.html).toContain('href="/ideas"><span>Ideas</span> <span class="badge bg-primary-lt text-primary ms-auto">5</span></a>');
 
-  // 3. /ideas/review renders all 5 real proposals, Later checked, children indented, pencil, zero inline styles
+  // 3. /ideas/review renders all 5 real proposals, Later checked, children indented, ⋯ overflow menu, zero inline styles
   const rev = await admin.get('/ideas/review');
   expect(rev.status).toBe(200);
   expect(rev.html).toContain('Suggested ideas (5)');
   expect(rev.html).toContain('value="later" checked');
   expect(rev.html).toContain('mmx-prop-child');
-  expect(rev.html).toContain('mmx-prop-pencil');
+  expect(rev.html).toContain('mmx-prop-overflow');
+  expect(rev.html).toContain('data-mmx-prop-edit=');
+  expect(rev.html).not.toContain('mmx-prop-pencil');
+  expect(rev.html).not.toContain('More…');
   expect(rev.html).not.toContain('style=');
   expect(rev.html).not.toContain('data-mmx-review-dirty="1"');
 
@@ -906,7 +914,9 @@ test('icon bundle includes pencil and every icon used in src/web, and ideaReview
     [mkBrief({ id: 1, name: 'persistent agent memory' })],
     () => 'tok123',
   );
-  expect(html).toContain('icon-tabler-pencil');
+  expect(html).toContain('mmx-prop-overflow');
+  expect(html).toContain('data-mmx-prop-edit="101"');
+  expect(html).not.toContain('icon-tabler-pencil');
   expect(html).toContain('local indexing');
   expect(html).toContain('(held item)');
   expect(html).toContain('in persistent agent memory');

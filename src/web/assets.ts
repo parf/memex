@@ -323,7 +323,7 @@ const MEMEX_CSS = `.page-body,
   font-size: 0.75rem;
   color: var(--tblr-secondary);
   font-variant-numeric: tabular-nums;
-  padding: 0.1rem 0.35rem;
+  padding: 0.1rem 0.65rem 0.1rem 0.35rem;
   border: 0;
   background: transparent;
 }
@@ -762,25 +762,22 @@ header.navbar .mmx-tip[data-tip]::after,
   border-bottom: 1px solid var(--tblr-border-color);
   padding: 0.5rem 0.85rem;
 }
+.mmx-prop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+}
 .mmx-prop-row {
-  padding: 0.4rem 0.85rem;
-  border-bottom: 1px solid var(--tblr-border-color-translucent);
+  padding: 0.55rem 0.85rem;
+  border: 1px solid var(--tblr-border-color-translucent);
+  border-radius: var(--tblr-border-radius-sm);
   background: var(--tblr-card-bg, var(--tblr-bg-surface));
 }
-.mmx-prop-row:last-child { border-bottom: 0; }
 .mmx-prop-child {
-  padding-inline-start: 2rem;
+  margin-inline-start: 1.25rem;
   background: color-mix(in srgb, var(--tblr-bg-surface-secondary) 35%, var(--tblr-card-bg, var(--tblr-bg-surface)));
   position: relative;
-}
-.mmx-prop-child::before {
-  content: "";
-  position: absolute;
-  left: 1rem;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--tblr-border-color);
 }
 .mmx-prop-name-wrap {
   position: relative;
@@ -796,10 +793,11 @@ header.navbar .mmx-tip[data-tip]::after,
   line-height: 1.3;
   border: 1px solid transparent;
   background: transparent;
-  padding: 0.1rem 0.35rem;
+  padding: 0.1rem 0.65rem 0.1rem 0.35rem;
   margin-left: -0.35rem;
   border-radius: var(--tblr-border-radius-sm);
   color: var(--tblr-body-color);
+  box-sizing: content-box;
   field-sizing: content;
   width: auto;
   min-width: 6ch;
@@ -807,25 +805,43 @@ header.navbar .mmx-tip[data-tip]::after,
 }
 .mmx-prop-name:hover { border-color: var(--tblr-border-color); background: var(--tblr-bg-surface); }
 .mmx-prop-name:focus { border-color: var(--tblr-primary); background: var(--tblr-bg-surface); outline: 0; box-shadow: 0 0 0 0.15rem rgba(var(--tblr-primary-rgb), 0.18); }
-.mmx-prop-pencil {
-  margin-left: 0.15rem;
-  pointer-events: none;
-  color: var(--tblr-secondary);
+.mmx-prop-overflow {
+  flex: none;
   opacity: 0;
   transition: opacity 0.12s ease;
-  display: inline-flex;
-  flex: none;
 }
-.mmx-prop-pencil svg { width: 0.85rem; height: 0.85rem; }
-.mmx-prop-name-wrap:hover .mmx-prop-pencil,
-.mmx-prop-name-wrap:focus-within .mmx-prop-pencil { opacity: 0.7; }
-@media (hover: none), (max-width: 575.98px) {
-  .mmx-prop-pencil { opacity: 0.65; }
+.mmx-prop-row:hover .mmx-prop-overflow,
+.mmx-prop-row:focus-within .mmx-prop-overflow,
+.mmx-prop-overflow[open] {
+  opacity: 1;
+}
+.mmx-prop-overflow-btn {
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.45rem;
+  line-height: 1;
+}
+.mmx-prop-overflow-menu {
+  min-width: 15rem;
+}
+.mmx-btn-kbd {
+  font-size: 0.72em;
+  line-height: 1.2;
+  padding: 0.08rem 0.35rem;
+  background: rgba(255, 255, 255, 0.18);
+  color: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+}
+@media (hover: none) and (pointer: coarse) {
+  .mmx-prop-overflow { opacity: 1; }
+  .mmx-prop-overflow-btn { min-width: 44px; min-height: 44px; }
+  .mmx-verdict label { min-height: 44px; padding: 0.5rem 0.75rem; }
 }
 @media (max-width: 575.98px) {
+  .mmx-prop-list { padding: 0.5rem 0.6rem; }
   .mmx-prop-row { padding: 0.5rem 0.7rem; }
-  .mmx-prop-child { padding-inline-start: 1.35rem; }
-  .mmx-prop-child::before { left: 0.55rem; }
+  .mmx-prop-child { margin-inline-start: 0.75rem; }
   .mmx-prop-name-wrap { flex: 1 1 100%; }
   .mmx-prop-name { max-width: 100%; }
 }
@@ -849,21 +865,26 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-verdict { display: inline-flex; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius-sm); overflow: hidden; flex: none; }
 .mmx-verdict input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .mmx-verdict label {
-  padding: 0.12rem 0.5rem;
-  font-size: 0.76rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.8125rem;
   cursor: pointer;
   color: var(--tblr-secondary);
   border-right: 1px solid var(--tblr-border-color);
   margin: 0;
   user-select: none;
-  line-height: 1.35;
+  line-height: 1.4285714;
 }
 .mmx-verdict label:last-of-type { border-right: 0; }
 .mmx-verdict label:hover { background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color); }
 .mmx-verdict input:focus-visible + label { outline: 2px solid var(--tblr-primary); outline-offset: -2px; }
-.mmx-verdict input[value="accept"]:checked + label { background: var(--tblr-green); color: #fff; font-weight: 500; }
-.mmx-verdict input[value="reject"]:checked + label { background: var(--tblr-red); color: #fff; font-weight: 500; }
-.mmx-verdict input[value="later"]:checked + label { background: var(--tblr-bg-surface-secondary); color: var(--tblr-body-color); font-weight: 500; }
+.mmx-verdict input:checked + label::before { content: "✓"; font-weight: 700; }
+.mmx-verdict input[value="accept"]:checked + label { background: var(--tblr-green); color: #fff; font-weight: 600; box-shadow: inset 0 0 0 2px var(--tblr-green-darken, #1b6e35); }
+.mmx-verdict input[value="reject"]:checked + label { background: var(--tblr-red); color: #fff; font-weight: 600; box-shadow: inset 0 0 0 2px var(--tblr-red-darken, #a32020); }
+.mmx-verdict input[value="later"]:checked + label { background: var(--tblr-primary-lt); color: var(--tblr-primary); font-weight: 600; box-shadow: inset 0 0 0 2px var(--tblr-primary); }
 .mmx-prop-toggle { display: inline-block; }
 .mmx-prop-toggle[open] { flex-basis: 100%; }
 .mmx-prop-toggle > summary {
@@ -1269,6 +1290,20 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.classList.contains('mmx-prop-name')) {
         e.preventDefault();
         e.target.blur();
+      }
+    });
+    reviewForm.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!(t instanceof HTMLElement)) return;
+      var editBtn = t.closest('[data-mmx-prop-edit]');
+      if (!editBtn) return;
+      var id = editBtn.getAttribute('data-mmx-prop-edit');
+      var det = editBtn.closest('details');
+      if (det) det.removeAttribute('open');
+      var inp = id ? reviewForm.querySelector('input[name="name_' + id + '"]') : null;
+      if (inp instanceof HTMLInputElement) {
+        inp.focus();
+        inp.select();
       }
     });
     reviewForm.addEventListener('input', function () { reviewDirty = true; });

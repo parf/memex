@@ -202,9 +202,10 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     runBanner = `<div class="alert alert-info py-2 mb-3 small" role="status">${esc(o.doneRunNotice)}</div>`;
   }
 
-  const waitingBadge = waitingTotal > 0 ? ` <span class="badge bg-warning-lt text-warning ms-1">${waitingTotal}</span>` : '';
+  const showTabBadge = waitingTotal > 0 && !((tab === 'ideas' || tab === 'suggested') && Boolean(o.proposalsHtml));
+  const waitingBadge = showTabBadge ? ` <span class="badge bg-warning-lt text-warning ms-1">${waitingTotal}</span>` : '';
   const tabsNav = `<ul class="nav nav-tabs mb-3" role="tablist">
-    <li class="nav-item"><a href="/ideas" class="nav-link${tab === 'ideas' ? ' active' : ''}"${tab === 'ideas' ? ' aria-current="page"' : ''}>Ideas</a></li>
+    <li class="nav-item"><a href="/ideas" class="nav-link${tab === 'ideas' ? ' active' : ''}"${tab === 'ideas' ? ' aria-current="page"' : ''}>Saved</a></li>
     <li class="nav-item"><a href="/ideas?tab=suggested" class="nav-link${tab === 'suggested' ? ' active' : ''}"${tab === 'suggested' ? ' aria-current="page"' : ''}>Suggested${waitingBadge}</a></li>
     <li class="nav-item"><a href="/ideas?state=archived" class="nav-link${tab === 'archived' ? ' active' : ''}"${tab === 'archived' ? ' aria-current="page"' : ''}>Archived</a></li>
   </ul>`;
@@ -627,8 +628,9 @@ export function ideaReviewView(
 
     const openDocs = Boolean(rowErr);
     const openMore = Boolean(intoVal) || (d !== undefined && parentVal !== (p.parent ? String(p.parent.id) : ''));
+    const rowEdgeCls = opts?.edgeCls ? ` ${opts.edgeCls}` : ' mmx-edge-amber';
 
-    return `<div class="mmx-prop-row${isChild ? ' mmx-prop-child' : ''}" data-proposal-id="${p.id}">
+    return `<div class="mmx-prop-row${isChild ? ' mmx-prop-child' : ''}${rowEdgeCls}" data-proposal-id="${p.id}">
       <input type=hidden name="proposal_id" value="${p.id}">
       <input type=hidden name="orig_docs_${p.id}" value="${p.documents.map(doc => doc.item).join(',')}">
       <input type=hidden name="orig_name_${p.id}" value="${esc(p.name)}">
@@ -638,14 +640,25 @@ export function ideaReviewView(
         <div class="flex-grow-1 min-w-0 d-flex flex-wrap align-items-center gap-2">
           <span class="mmx-prop-name-wrap">
             <input type=text name="name_${p.id}" class="mmx-prop-name" value="${esc(nameVal)}" maxlength="${MAX_NAME}" aria-label="Idea name">
-            <span class="mmx-prop-pencil" aria-hidden="true">${icon('pencil')}</span>
           </span>
           ${finalParentBadge}${whyBadge}${aliasSpan}
         </div>
-        <div class="mmx-verdict" role="radiogroup" aria-label="Decision for ${esc(p.name)}">
-          <input type=radio id="v-${p.id}-a" name="verdict_${p.id}" value="accept"${verdict === 'accept' ? ' checked' : ''}><label for="v-${p.id}-a">Accept</label>
-          <input type=radio id="v-${p.id}-r" name="verdict_${p.id}" value="reject"${verdict === 'reject' ? ' checked' : ''}><label for="v-${p.id}-r">Reject</label>
-          <input type=radio id="v-${p.id}-l" name="verdict_${p.id}" value="later"${verdict === 'later' ? ' checked' : ''}><label for="v-${p.id}-l">Later</label>
+        <div class="d-flex align-items-center gap-2 flex-none">
+          <div class="mmx-verdict" role="radiogroup" aria-label="Decision for ${esc(p.name)}">
+            <input type=radio id="v-${p.id}-a" name="verdict_${p.id}" value="accept"${verdict === 'accept' ? ' checked' : ''}><label for="v-${p.id}-a">Accept</label>
+            <input type=radio id="v-${p.id}-r" name="verdict_${p.id}" value="reject"${verdict === 'reject' ? ' checked' : ''}><label for="v-${p.id}-r">Reject</label>
+            <input type=radio id="v-${p.id}-l" name="verdict_${p.id}" value="later"${verdict === 'later' ? ' checked' : ''}><label for="v-${p.id}-l">Later</label>
+          </div>
+          <details class="mmx-more-menu mmx-prop-overflow"${openMore ? ' open' : ''}>
+            <summary class="btn btn-outline-secondary btn-sm mmx-prop-overflow-btn" aria-label="More actions for ${esc(p.name)}" title="More actions">⋯</summary>
+            <div class="dropdown-menu dropdown-menu-end mmx-more-dropdown p-2 mmx-prop-overflow-menu">
+              <button type="button" class="dropdown-item rounded mb-2" data-mmx-prop-edit="${p.id}">Edit name &amp; meaning</button>
+              <div class="d-flex flex-column gap-2 px-2 pb-1 small">
+                ${finalJoinTargets.length ? `<label class="d-flex flex-column gap-1 mb-0"><span class="text-secondary">Join into</span><select name="into_${p.id}" class="form-select form-select-sm"><option value="">(Keep as new idea)</option>${joinOpts}</select></label>` : ''}
+                <label class="d-flex flex-column gap-1 mb-0"><span class="text-secondary">Parent</span><select name="parent_${p.id}" class="form-select form-select-sm">${parentOpts}</select></label>
+              </div>
+            </div>
+          </details>
         </div>
       </div>
       ${rowErr ? `<div class="text-danger small mt-1" role="alert">${esc(rowErr)}</div>` : ''}
@@ -654,13 +667,6 @@ export function ideaReviewView(
         <details class="mmx-prop-toggle"${openDocs ? ' open' : ''}>
           <summary>${p.documents.length} ${p.documents.length === 1 ? 'document' : 'documents'} ▾</summary>
           <div class="mmx-prop-docs-list">${docSelectAll}${docRows}</div>
-        </details>
-        <details class="mmx-prop-toggle"${openMore ? ' open' : ''}>
-          <summary>More…</summary>
-          <div class="mmx-prop-more-box d-flex flex-wrap align-items-center gap-3 small">
-            ${finalJoinTargets.length ? `<label class="d-inline-flex align-items-center gap-2 mb-0"><span class="text-secondary">Join into</span><select name="into_${p.id}" class="form-select form-select-sm w-auto"><option value="">(Keep as new idea)</option>${joinOpts}</select></label>` : ''}
-            <label class="d-inline-flex align-items-center gap-2 mb-0"><span class="text-secondary">Parent</span><select name="parent_${p.id}" class="form-select form-select-sm w-auto">${parentOpts}</select></label>
-          </div>
         </details>
       </div>
     </div>`;
@@ -672,22 +678,21 @@ export function ideaReviewView(
   const bottomPager = multiPage ? opts!.pager!('bottom') : '';
 
   const heading = opts?.heading ?? `Suggested ideas (${total})`;
-  const edgeCls = opts?.edgeCls ? ` ${opts.edgeCls}` : '';
+  const pageInfo = list.length < total
+    ? `<span class="text-secondary small">Showing ${list.length} of ${total}</span>`
+    : '';
   return `${nav}${topPager}<form method=post action="/ideas/review" data-mmx-review-form${draft ? ' data-mmx-review-dirty="1"' : ''} class="${opts?.embedded ? 'mb-3' : ''}">
     ${hidden(form())}
     <input type=hidden name=back value="${esc(backUrl)}">
-    <div class="card${edgeCls}">
+    <div class="card">
       <div class="mmx-review-bar d-flex flex-nowrap align-items-center justify-content-between gap-2">
         <h2 class="h4 mb-0 text-truncate">${esc(heading)}</h2>
-        <div class="d-flex align-items-center gap-2 flex-none">
-          <span class="text-secondary small d-none d-sm-inline" data-mmx-review-count></span>
-          <button class="btn btn-primary btn-sm">Save</button>
-        </div>
+        <span class="text-secondary small d-none d-sm-inline flex-none" data-mmx-review-count></span>
       </div>
-      <div>${rowsHtml}</div>
-      <div class="card-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <span class="text-secondary small">${list.length < total ? `Showing ${list.length} of ${total} suggested ideas` : `${total} suggested ${total === 1 ? 'idea' : 'ideas'}`}</span>
-        <button class="btn btn-primary btn-sm">Save</button>
+      <div class="mmx-prop-list">${rowsHtml}</div>
+      <div class="card-footer d-flex flex-wrap align-items-center justify-content-start gap-3">
+        <button class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">Save <kbd class="mmx-btn-kbd">Ctrl+Enter</kbd></button>
+        ${pageInfo}
       </div>
     </div>
   </form>${bottomPager}`;
