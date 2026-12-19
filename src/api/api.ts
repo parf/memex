@@ -1585,17 +1585,19 @@ export class Api {
       let kwList: ReturnType<typeof sweepKeyword> | null = null;
       if (a.kw_weights !== undefined) { try { kwList = sweepKeyword(a.kw_weights); } catch (e) { throw new Bad('bad-request', (e as Error).message); } }
       if (kwList && !sweepList) sweepList = [this.weights.digestWeight];
+      const noOwnerDigest = bool(a, 'no_owner_digest');
+      const runWeights = noOwnerDigest ? { ...this.weights, noOwnerDigest: true } : this.weights;
       const run = await store.golden.start({ kind, setName: name, setHash: hash, cases: est.calls, model: null, instruction: null,
-        weights: { ...searchWeights(this.weights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}) }, by: p.name });
+        weights: { ...searchWeights(runWeights), keyword: keywordLabel(store.items.keyword), ...(sweepList ? { sweep: sweepList } : {}), ...(kwList ? { kw_sweep: kwList.map(keywordLabel) } : {}), ...(noOwnerDigest ? { owner_digest: false } : {}) }, by: p.name });
       const started = (await store.golden.get(run))!.started_at;
       let perQueryOut: import('../core/golden.js').PerQueryRow[] | undefined;
       try {
         const left = async () => (await budget.state()).left_usd;
         const r = sweepList
-          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, this.weights, sweepList,
+          ? await runSearchSweep(store, p, queries!, this.embedFor(p), left, runWeights, sweepList,
             // the same queries as a non-owner viewer of the same user's items: every viewer's digest, no IDEA names
             { name: 'golden-viewer', user: p.user, role: 'client', seesPrivate: true, mayResearch: false }, kwList ?? undefined)
-          : await runSearch(store, p, queries!, this.embedFor(p), left, this.weights, bool(a, 'per_query') ? { perQuery: true } : undefined);
+          : await runSearch(store, p, queries!, this.embedFor(p), left, runWeights, bool(a, 'per_query') ? { perQuery: true } : undefined);
         if ('per_query' in r && r.per_query) perQueryOut = r.per_query;
         const scores = 'sweep' in r ? { ...r.scores, sweep: r.sweep } : r.scores;
         await store.golden.progress(run, scores, r.misses, await store.usage.spentFor(p.name, 'embed-query', started));
