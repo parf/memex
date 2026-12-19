@@ -31,7 +31,7 @@ Reply to a memex message with:
 | `archive` | Archive the item | — |
 | `undo` | Undo within 10 min: archive a saved item and drop its queued jobs, or stop research before its first paid call | — |
 | `star` | Star the item | — |
-| `rewrite` | Rewrite the item. Shows the estimate first, starts on `yes` | varies |
+| `rewrite` | Rewrite the item. Shows the estimate first, starts on `yes`. On a rewritten item it rewrites the current text; undo brings back the original | varies |
 
 ## What a Plain Message Does
 
