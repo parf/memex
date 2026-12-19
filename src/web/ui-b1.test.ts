@@ -719,3 +719,138 @@ test('browser E2E (375px): feed card title visible, scrollWidth <= clientWidth o
     await core.close();
   }
 });
+
+test('browser E2E (375px): last card and last list row ⋯ menus flip above and fit inside viewport', async () => {
+  const chrome = Bun.which('google-chrome') || Bun.which('chromium') || Bun.which('chromium-browser');
+  if (!chrome) return;
+
+  const { core, h, admin } = await setup();
+  const enc = (s: string) => new TextEncoder().encode(s);
+  for (let i = 0; i < 3; i++) {
+    await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: `menu-flip-${i}`, contentHash: `hmf-${i}`,
+      title: `Menu flip test item ${i} with enough text to push cards down`,
+      body: `Body content ${i}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+      original: { bytes: enc(`body${i}`), truncated: false },
+    });
+  }
+
+  const loginRes = await h(new Request('http://127.0.0.1/login', {
+    method: 'POST',
+    headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token: admin }),
+  }));
+  const sessionCookie = loginRes.headers.get('set-cookie')!.split(';')[0];
+
+  const srv = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(r) {
+      const hdrs = new Headers(r.headers);
+      hdrs.set('cookie', sessionCookie);
+      return h(new Request(r.url, { method: r.method, headers: hdrs, body: r.body }));
+    },
+  });
+  const base = `http://127.0.0.1:${srv.port}`;
+  const cdpPort = 19722 + Math.floor(Math.random() * 500);
+  const chromeProc = Bun.spawn([
+    chrome, '--headless=new', '--no-sandbox', '--disable-gpu',
+    `--remote-debugging-port=${cdpPort}`,
+    '--window-size=375,812',
+    'about:blank',
+  ], { stdout: 'ignore', stderr: 'ignore' });
+
+  let wsUrl = '';
+  for (let i = 0; i < 40; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json() as any[];
+      if (list[0]?.webSocketDebuggerUrl) { wsUrl = list[0].webSocketDebuggerUrl; break; }
+    } catch {}
+    await Bun.sleep(100);
+  }
+  expect(wsUrl).toBeTruthy();
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; });
+  let seq = 1;
+  const pending = new Map<number, (v: any) => void>();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)!(msg); pending.delete(msg.id); }
+  };
+  const cdp = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((res) => {
+    const id = seq++;
+    pending.set(id, res);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+  try {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await cdp('Page.enable');
+
+    // Feed: scroll to last card, open its ⋯ menu via click (triggers async toggle event), check it fits
+    await cdp('Page.navigate', { url: `${base}/` });
+    await Bun.sleep(500);
+    await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var cards = document.querySelectorAll('.mmx-card details.mmx-more-menu');
+        var last = cards[cards.length - 1];
+        if (last) { last.closest('.mmx-card').scrollIntoView({ block: 'end' }); last.querySelector('summary').click(); }
+      })()`,
+    });
+    await Bun.sleep(100);
+    const feedMenuCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var cards = document.querySelectorAll('.mmx-card details.mmx-more-menu');
+        var last = cards[cards.length - 1];
+        if (!last || !last.hasAttribute('open')) return JSON.stringify({ ok: false, reason: 'no open card menu' });
+        var dd = last.querySelector('.mmx-more-dropdown');
+        var r = dd.getBoundingClientRect();
+        var result = { ok: true, top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
+        last.removeAttribute('open');
+        last.classList.remove('mmx-menu-up');
+        return JSON.stringify(result);
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(feedMenuCheck.ok).toBe(true);
+    expect(feedMenuCheck.top).toBeGreaterThanOrEqual(0);
+    expect(feedMenuCheck.bottom).toBeLessThanOrEqual(feedMenuCheck.vh + 1);
+
+    // List: scroll to last row, open its ⋯ menu via click (async toggle), check it fits
+    await cdp('Page.navigate', { url: `${base}/?view=list` });
+    await Bun.sleep(500);
+    await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var rows = document.querySelectorAll('.mmx-list-row .mmx-list-more');
+        var last = rows[rows.length - 1];
+        if (last) { last.closest('.mmx-list-row').scrollIntoView({ block: 'end' }); last.querySelector('summary').click(); }
+      })()`,
+    });
+    await Bun.sleep(100);
+    const listMenuCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var rows = document.querySelectorAll('.mmx-list-row .mmx-list-more');
+        var last = rows[rows.length - 1];
+        if (!last || !last.hasAttribute('open')) return JSON.stringify({ ok: false, reason: 'no open list menu' });
+        var dd = last.querySelector('.mmx-more-dropdown');
+        var r = dd.getBoundingClientRect();
+        var result = { ok: true, top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
+        last.removeAttribute('open');
+        last.classList.remove('mmx-menu-up');
+        return JSON.stringify(result);
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(listMenuCheck.ok).toBe(true);
+    expect(listMenuCheck.top).toBeGreaterThanOrEqual(0);
+    expect(listMenuCheck.bottom).toBeLessThanOrEqual(listMenuCheck.vh + 1);
+  } finally {
+    ws.close();
+    chromeProc.kill();
+    await chromeProc.exited;
+    srv.stop(true);
+    await core.close();
+  }
+});

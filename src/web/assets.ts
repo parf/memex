@@ -385,6 +385,10 @@ const MEMEX_CSS = `.page-body,
   min-width: 11rem;
   z-index: 1050;
 }
+.mmx-more-menu.mmx-menu-up[open] > .mmx-more-dropdown {
+  top: auto;
+  bottom: calc(100% + 0.25rem);
+}
 .mmx-more-menu:not([open]) > .mmx-more-dropdown {
   display: none;
 }
@@ -402,7 +406,11 @@ const MEMEX_CSS = `.page-body,
 .mmx-list-row {
   padding: 0.28rem 0.65rem;
   border-bottom: 1px solid var(--tblr-border-color-translucent);
+  border-inline-start: 3px solid transparent;
   line-height: 1.3;
+}
+.mmx-list-row.mmx-unread {
+  border-inline-start-color: var(--tblr-primary);
 }
 .mmx-list-row:last-child {
   border-bottom: 0;
@@ -423,12 +431,12 @@ const MEMEX_CSS = `.page-body,
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  opacity: 0.5;
+  color: var(--tblr-secondary);
   padding: 0.1rem;
 }
 .mmx-list-toggle:hover,
 .mmx-list-toggle:focus-visible {
-  opacity: 1;
+  color: var(--tblr-body-color);
 }
 .mmx-list-more {
   position: relative;
@@ -1527,6 +1535,20 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       if (ta instanceof HTMLTextAreaElement) ta.focus();
     });
   });
+
+  // 1c-pre. Flip ⋯ menus above trigger when viewport space below is short
+  document.addEventListener('toggle', function (e) {
+    var d = e.target;
+    if (!(d instanceof HTMLElement) || !d.classList.contains('mmx-more-menu')) return;
+    if (!d.hasAttribute('open')) { d.classList.remove('mmx-menu-up'); return; }
+    var dd = d.querySelector('.mmx-more-dropdown');
+    if (!dd) return;
+    d.classList.remove('mmx-menu-up');
+    var dr = dd.getBoundingClientRect();
+    if (dr.bottom > window.innerHeight) {
+      d.classList.add('mmx-menu-up');
+    }
+  }, true);
 
   // 1c. M37 suggested-ideas review form: warn before leaving with unsaved changes + live decided count
   var reviewForm = document.querySelector('form[data-mmx-review-form]');
