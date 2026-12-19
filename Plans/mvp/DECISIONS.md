@@ -253,6 +253,7 @@ Plans/MVP
   parf, 2026-12-18, through #md/ceo and CEO: mdhouse's UI/UX principles are mandatory in memex for every new or changed element, in build and in review ([docs/ui-ux.md](../../docs/ui-ux.md), linked from the team's common rules and the review rules), and the current interface is brought in line screen by screen, each batch reviewed by #mmx/astra at high effort. The work: [№M51](TODO.md#M51).
 - 📌 D76 No junk tags <a id="D76"></a>
   parf, 2026-12-18: "most important — no junk tags". A tag must tell items apart: no generic tags, no folder paths, no synonyms of a tag the item has, one language (English) and one form; existing junk is cleaned by a mass pass. The work: [№M52](TODO.md#M52).
+  Boundary (CEO, 2026-12-19, from the M52 review): a compound term written with a slash (`ci/cd`) is joined (`ci-cd`); a file or folder path (`fs/favorites`) is dropped. Dotted tech names (`node.js`) are kept; only document, data and config file endings count as file names.
 - 📌 D77 One document, one subject <a id="D77"></a>
   parf, 2026-12-18: "I very much do not want to mix meanings in documents; a doc about two different products is a messy signal." A document memex writes (a research report, a rewrite, an IDEA summary) covers one subject. When a request turns out to name several things, memex splits: 2–3 are researched separately and linked from a fork note, 4–5 are put to the owner as a choice with short summaries, 6 or more make memex ask him to narrow it. The work: [№M53](TODO.md#M53).
 
