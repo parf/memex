@@ -2732,7 +2732,7 @@ const CHAT_PANEL_JS = `(function () {
         return;
       }
       var d = r.data;
-      if (d.refused) { showRefused(d.refused); return; }
+      if (d.refused) { showRefused(d.message ? '\u26a0 ' + d.message : d.refused); return; }
       if (d.user_turn && history) history.appendChild(renderTurn(d.user_turn));
       if (d.turn && history) history.appendChild(renderTurn(d.turn));
       updateVisibility();

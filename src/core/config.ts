@@ -138,7 +138,7 @@ export function loadSettings(env: Record<string, string | undefined> = process.e
     tinyfish: cfg.tinyfish === true || cfg.tinyfish === 'yes' ? at('#tinyfish') : '',
     dataDir: str('data_dir', work ? `${work}/db` : ''),
     webSessions: work ? `${work}/web-sessions.json` : '',
-    dailyUsd: num('daily_cents', 100) / 100,
+    dailyUsd: num('daily_cents', 1000) / 100,
     workers: num('workers', 4),
     recategorizeParallel: Math.min(16, Math.max(1, Math.trunc(num('recategorize_parallel', 8)))),
     recategorizePack: Math.min(50, Math.max(1, Math.trunc(num('recategorize_pack', 20)))),

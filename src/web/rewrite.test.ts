@@ -123,23 +123,28 @@ test('M38-D: Rewrite menu visibility by role & eligibility, form, translate note
   expect(formHtml).not.toContain('data-mmx-rewrite-estimate');
 
   // 6. Submit go -> redirects to ?rewriting=1, shows pending banner + poll endpoint returns pending
+  const origRewrites1 = core.store.rewrites;
   (core.store as any).rewrites = { create: async () => 999, replace: async () => 999, undo: async () => clean.id };
-  const tok = csrfFrom(formHtml, `/item/${clean.id}/rewrite`);
-  const goRes = await req(`/item/${clean.id}/rewrite`, {
-    method: 'POST',
-    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ _f: tok, length: 'shorter', lang: 'en', how: 'Focus on architecture' }),
-  });
-  expect(goRes.status).toBe(303);
-  expect(goRes.headers.get('location')).toBe(`/item/${clean.id}?rewriting=1`);
+  try {
+    const tok = csrfFrom(formHtml, `/item/${clean.id}/rewrite`);
+    const goRes = await req(`/item/${clean.id}/rewrite`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _f: tok, length: 'shorter', lang: 'en', how: 'Focus on architecture' }),
+    });
+    expect(goRes.status).toBe(303);
+    expect(goRes.headers.get('location')).toBe(`/item/${clean.id}?rewriting=1`);
 
-  const pendingHtml = await (await req(`/item/${clean.id}?rewriting=1`, { headers: adminCookie })).text();
-  expect(pendingHtml).toContain('data-mmx-rewrite-pending');
-  expect(pendingHtml).toContain(`data-mmx-rewrite-poll="/item/${clean.id}/rewrite-status"`);
+    const pendingHtml = await (await req(`/item/${clean.id}?rewriting=1`, { headers: adminCookie })).text();
+    expect(pendingHtml).toContain('data-mmx-rewrite-pending');
+    expect(pendingHtml).toContain(`data-mmx-rewrite-poll="/item/${clean.id}/rewrite-status"`);
 
-  const statusRes = await req(`/item/${clean.id}/rewrite-status`, { headers: adminCookie });
-  expect(statusRes.status).toBe(200);
-  expect(await statusRes.json()).toMatchObject({ state: 'pending' });
+    const statusRes = await req(`/item/${clean.id}/rewrite-status`, { headers: adminCookie });
+    expect(statusRes.status).toBe(200);
+    expect(await statusRes.json()).toMatchObject({ state: 'pending' });
+  } finally {
+    (core.store as any).rewrites = origRewrites1;
+  }
 
   await core.close();
 });
@@ -221,18 +226,23 @@ test('M38-D: rewrite item banners (clean, check, stale, links both ways), Undo, 
 
   // 5. Undo POST calls store.rewrites.undo and redirects to original
   let undoneId = 0;
+  const origRewrites2 = core.store.rewrites;
   (core.store as any).rewrites = {
     undo: async (id: number) => { undoneId = id; return orig.id; },
   };
-  const undoTok = csrfFrom(staleHtml, `/item/${rwClean.id}/rewrite/undo`);
-  const undoRes = await req(`/item/${rwClean.id}/rewrite/undo`, {
-    method: 'POST',
-    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ _f: undoTok }),
-  });
-  expect(undoRes.status).toBe(303);
-  expect(undoRes.headers.get('location')).toBe(`/item/${orig.id}`);
-  expect(undoneId).toBe(rwClean.id);
+  try {
+    const undoTok = csrfFrom(staleHtml, `/item/${rwClean.id}/rewrite/undo`);
+    const undoRes = await req(`/item/${rwClean.id}/rewrite/undo`, {
+      method: 'POST',
+      headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _f: undoTok }),
+    });
+    expect(undoRes.status).toBe(303);
+    expect(undoRes.headers.get('location')).toBe(`/item/${orig.id}`);
+    expect(undoneId).toBe(rwClean.id);
+  } finally {
+    (core.store as any).rewrites = origRewrites2;
+  }
 
   await core.close();
 });
@@ -396,7 +406,7 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
 
   // While rewrite is pending, Improve row is hidden on that item
   const pendingPage = await (await req(`/item/${it1.id}?rewriting=1`, { headers: adminCookie })).text();
-  expect(pendingPage).not.toContain('data-mmx-improve-row');
+  expect(pendingPage).not.toContain('data-mmx-improve="');   // no enabled Improve action while a rewrite is pending
   expect(pendingPage).toContain('data-mmx-rewrite-pending');
 
   // 4. After rewrite completes (original archived & linked), Undo works from the rewrite page
@@ -422,7 +432,7 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   expect(undoRes.status).toBe(303);
   expect(undoRes.headers.get('location')).toBe(`/item/${it1.id}`);
 
-  // 5. Daily limit exhausted: one-click POST refuses with "the daily limit is reached" and queues nothing
+  // 5. Daily limit exhausted: one-click POST refuses in numbers, with the way out, and queues nothing
   const itBudget = await makeItem('imp-budget');
   await core.store.usage.record({ purpose: 'test', model: 'test-m', cost: 100 });
   const bHtml = await (await req(`/item/${itBudget.id}`, { headers: adminCookie })).text();
@@ -439,9 +449,114 @@ test('M50 Improve row: 5 buttons (incl. Add ToC) send right length/how, nothing 
   expect(bLoc).toContain('rewrite_err=');
   const bErrPage = await (await req(bLoc, { headers: adminCookie })).text();
   expect(bErrPage).toContain('data-mmx-rewrite-err');
-  expect(bErrPage).toContain('the daily limit is reached');
+  expect(bErrPage).toContain('Daily limit: spent $100.00 + this rewrite up to $');
+  expect(bErrPage).toContain('Raise the limit in Settings or retry tomorrow.');
   const budgetJobs = (await core.store.db.query<{ cnt: string }>(`select count(*)::text cnt from jobs where item_id=$1 and step='rewrite'`, [itBudget.id])).rows[0].cnt;
   expect(Number(budgetJobs)).toBe(0);
+
+  await core.close();
+});
+
+test('rewrite-again web: Improve on a rewrite redirects to original polling URL, never 404s, lands on new rewrite, and works from either id', async () => {
+  const { core, req, adminCookie } = await setup();
+
+  const orig = await core.store.items.store({
+    kind: 'page', source: 'note', sourceKey: 'ra-orig', contentHash: 'h-ra-orig',
+    title: 'Original Guide',
+    body: 'A detailed original guide with several paragraphs of technical explanation to rewrite.',
+    owner: 'owner', visibility: 'public', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('orig'), truncated: false },
+  });
+
+  // Create initial rewrite rw1 using real store.rewrites.create
+  const rw1Id = await core.store.rewrites.create(orig.id, {
+    title: 'Elaborated Guide',
+    body: 'An elaborated first rewrite with extra context and detail for readers.',
+    rewrite: {
+      of: orig.id, model: 'test-model', instruction: 'rewrite@1', lang: 'en',
+      length: 'elaborate', how: null, check: [], original_hash: 'h-ra-orig',
+    },
+  });
+
+  // 1. Improve row is visible on BOTH the rewrite page and the original page
+  const rw1Page = await (await req(`/item/${rw1Id}`, { headers: adminCookie })).text();
+  expect(rw1Page).toContain('data-mmx-improve="shorter"');
+  expect(rw1Page).toContain(`action="/item/${rw1Id}/rewrite"`);
+  const origPage = await (await req(`/item/${orig.id}`, { headers: adminCookie })).text();
+  expect(origPage).toContain('data-mmx-improve="shorter"');
+  expect(origPage).toContain(`action="/item/${orig.id}/rewrite"`);
+
+  // 2. One-click Improve ("shorter") posted from the rewrite's page redirects to the ORIGINAL's polling URL
+  const impStart = rw1Page.indexOf('data-mmx-improve="shorter"');
+  expect(impStart).toBeGreaterThan(-1);
+  const impTok = rw1Page.slice(impStart, impStart + 600).match(/name=_f value="([^"]+)"/)![1];
+  const goRes = await req(`/item/${rw1Id}/rewrite`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: impTok, length: 'shorter', lang: 'en' }),
+  });
+  expect(goRes.status).toBe(303);
+  expect(goRes.headers.get('location')).toBe(`/item/${orig.id}?rewriting=1`);
+
+  // 3. Original's polling page and rewrite page (while still alive) both poll /item/<orig>/rewrite-status
+  const origPending = await req(`/item/${orig.id}?rewriting=1`, { headers: adminCookie });
+  expect(origPending.status).toBe(200);
+  const origPendingHtml = await origPending.text();
+  expect(origPendingHtml).toContain('data-mmx-rewrite-pending');
+  expect(origPendingHtml).toContain(`data-mmx-rewrite-poll="/item/${orig.id}/rewrite-status"`);
+  expect(origPendingHtml).toContain(`href="/item/${orig.id}?rewriting=1"`);
+
+  const rw1PendingHtml = await (await req(`/item/${rw1Id}`, { headers: adminCookie })).text();
+  expect(rw1PendingHtml).toContain(`data-mmx-rewrite-poll="/item/${orig.id}/rewrite-status"`);
+
+  // 4. Polling /item/<orig>/rewrite-status while job is open returns pending
+  const stPending = await req(`/item/${orig.id}/rewrite-status`, { headers: adminCookie });
+  expect(stPending.status).toBe(200);
+  expect(await stPending.json()).toEqual({ state: 'pending', jobState: 'ready' });
+
+  // 5. Simulate the worker replacing rw1 with rw2 (rw1 is deleted) and finishing the job
+  const rw1Item = (await core.store.items.internal(rw1Id))!;
+  const rw2Id = await core.store.rewrites.replace(rw1Id, {
+    title: 'Shortened Guide',
+    body: 'Concise second rewrite made from the first rewrite.',
+    rewrite: {
+      of: orig.id, model: 'test-model', instruction: 'rewrite@1', lang: 'en',
+      length: 'shorter', how: null, check: [], original_hash: 'h-ra-orig',
+    },
+  }, [], { again: { fromHash: rw1Item.content_hash } });
+  const leased = await core.store.jobs.lease(60, ['rewrite']);
+  expect(leased).toBeTruthy();
+  await core.store.jobs.finish(leased!.id, { rewrite_id: rw2Id });
+
+  // 6. Polling /item/<orig>/rewrite-status now returns done -> rw2Id (no 404!)
+  const stDone = await req(`/item/${orig.id}/rewrite-status`, { headers: adminCookie });
+  expect(stDone.status).toBe(200);
+  expect(await stDone.json()).toEqual({ state: 'done', rewrite_id: rw2Id });
+
+  // 7. No-JS Refresh on /item/<orig>?rewriting=1 redirects cleanly to /item/<rw2Id> (no 404!)
+  const refreshRes = await req(`/item/${orig.id}?rewriting=1`, { headers: adminCookie });
+  expect(refreshRes.status).toBe(303);
+  expect(refreshRes.headers.get('location')).toBe(`/item/${rw2Id}`);
+
+  // 8. Landing on /item/<rw2Id> renders the new rewrite with Improve row ready
+  const rw2Res = await req(`/item/${rw2Id}`, { headers: adminCookie });
+  expect(rw2Res.status).toBe(200);
+  const rw2Html = await rw2Res.text();
+  expect(rw2Html).toContain('Shortened Guide');
+  expect(rw2Html).toContain('data-mmx-improve="shorter"');
+
+  // 9. Improving from the original's id also works and redirects to /item/<orig>?rewriting=1
+  const origPage2 = await (await req(`/item/${orig.id}`, { headers: adminCookie })).text();
+  const origImpStart = origPage2.indexOf('data-mmx-improve="very-short"');
+  expect(origImpStart).toBeGreaterThan(-1);
+  const origImpTok = origPage2.slice(origImpStart, origImpStart + 600).match(/name=_f value="([^"]+)"/)![1];
+  const origGoRes = await req(`/item/${orig.id}/rewrite`, {
+    method: 'POST',
+    headers: { ...adminCookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ _f: origImpTok, length: 'very-short', lang: 'en' }),
+  });
+  expect(origGoRes.status).toBe(303);
+  expect(origGoRes.headers.get('location')).toBe(`/item/${orig.id}?rewriting=1`);
 
   await core.close();
 });

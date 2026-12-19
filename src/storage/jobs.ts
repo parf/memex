@@ -76,8 +76,8 @@ export class Jobs {
   }
 
   /** The job waits for a stated reason (e.g. the daily limit); the attempt is not counted. */
-  async wait(id: number, reason: string): Promise<void> {
-    await this.db.query(`update jobs set state='waiting', wait_reason=$2, attempts=greatest(attempts-1,0), lease_until=null, updated_at=now() where id=$1 and state='running'`, [id, reason]);
+  async wait(id: number, reason: string, detail?: string): Promise<void> {
+    await this.db.query(`update jobs set state='waiting', wait_reason=$2, error=coalesce($3, error), attempts=greatest(attempts-1,0), lease_until=null, updated_at=now() where id=$1 and state='running'`, [id, reason, detail ?? null]);
   }
 
   /** The job goes back to ready without counting an attempt (e.g. an executor inbox was full). */
@@ -91,7 +91,8 @@ export class Jobs {
   }
 
   async release(reason: string): Promise<number> {
-    const r = await this.db.query(`update jobs set state='ready', wait_reason=null, run_after=now(), updated_at=now() where state='waiting' and wait_reason=$1`, [reason]);
+    // the daily limit's words (its numbers, written at wait) are stale once it lets the job go
+    const r = await this.db.query(`update jobs set state='ready', wait_reason=null, error=case when $1::text='daily_limit' then null else error end, run_after=now(), updated_at=now() where state='waiting' and wait_reason=$1`, [reason]);
     return r.affectedRows ?? 0;
   }
 

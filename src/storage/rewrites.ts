@@ -50,22 +50,35 @@ export class Rewrites {
     });
   }
 
-  async replace(oldRewriteId: number, input: CreateInput, jobs: JobSpec[] = []): Promise<number> {
+  /**
+   * The rewrite made again: a stale one from the original, or (again) the current one rewritten from its own text,
+   * which must still be the original's rewrite with the text the job read. One transaction; its chat thread and the
+   * notes under it move to the new rewrite, what people set carries over.
+   */
+  async replace(oldRewriteId: number, input: CreateInput, jobs: JobSpec[] = [], opt: { again?: { fromHash: string } } = {}): Promise<number> {
     return this.db.transaction(async tx => {
       const old = await lockItem(tx, oldRewriteId);
       if (!old) throw new ReplacementConflict(oldRewriteId, 'rewrite not found');
       if (!old.extra?.rewrite) throw new ReplacementConflict(oldRewriteId, 'not a rewrite');
-      if (!old.extra.rewrite.stale) throw new ReplacementConflict(oldRewriteId, 'rewrite is not stale');
+      if (opt.again) {
+        if (old.extra.rewrite.stale) throw new ReplacementConflict(oldRewriteId, 'rewrite is stale');
+        if (old.content_hash !== opt.again.fromHash) throw new ReplacementConflict(oldRewriteId, 'the rewrite changed since the job read it');
+      } else if (!old.extra.rewrite.stale) throw new ReplacementConflict(oldRewriteId, 'rewrite is not stale');
 
       const originalId = Number(old.extra.rewrite.of);
       const orig = await lockItem(tx, originalId);
       if (!orig) throw new ReplacementConflict(originalId, 'original not found');
+      if (Number(orig.extra?.replaced_by) !== oldRewriteId || orig.extra?.replaced_kind !== 'rewrite')
+        throw new ReplacementConflict(originalId, 'it is not the current rewrite');
       if (orig.content_hash !== input.rewrite.original_hash)
         throw new ReplacementConflict(originalId, 'content changed since the rewrite was built');
 
       const oldState = await snapshotCarryOver(tx, oldRewriteId);
-      await purgeItem(tx, oldRewriteId);
+      // the new rewrite takes the key (unique per source) before the old one goes, so its thread can move first
+      await tx.query(`update items set source_key = source_key || ':replaced:' || id::text where id=$1`, [oldRewriteId]);
       const newId = await insertRewrite(tx, orig, input, jobs);
+      await moveThreadTx(tx, oldRewriteId, newId);
+      await purgeItem(tx, oldRewriteId);
       await applyCarryOver(tx, newId, oldState);
       await tx.query(
         `update items set extra = extra || jsonb_build_object('replaced_by', $2::int, 'replaced_kind', 'rewrite'), updated_at=now() where id=$1`,
@@ -77,6 +90,7 @@ export class Rewrites {
   async undo(rewriteId: number): Promise<number> {
     return this.db.transaction(async tx => {
       const originalId = await undoTx(tx, rewriteId);
+      await moveThreadTx(tx, rewriteId, originalId);
       await purgeItem(tx, rewriteId);
       return originalId;
     });
@@ -101,6 +115,18 @@ export class Rewrites {
 }
 
 // ---- helpers ----
+
+/**
+ * What hangs on a rewrite that a purge would drop or unlink, moved to the item that stays (the new rewrite, or the
+ * original on undo): its chat thread (M50) and the items under it (saved chat answers keep pointing at their turn).
+ */
+export async function moveThreadTx(q: Q, fromId: number, toId: number): Promise<void> {
+  await q.query(`update chat set item_id=$2 where item_id=$1`, [fromId, toId]);
+  await q.query(
+    `update items set extra = jsonb_set(extra, '{chat_of,item}', to_jsonb($2::bigint)), updated_at=now()
+     where parent_id=$1 and extra->'chat_of'->>'item' = $1::text`, [fromId, toId]);
+  await q.query(`update items set parent_id=$2, updated_at=now() where parent_id=$1`, [fromId, toId]);
+}
 
 async function lockItem(q: Q, id: number): Promise<{
   id: number; kind: string; source: string; source_key: string; content_hash: string;

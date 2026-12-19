@@ -18,10 +18,11 @@ import { safeHttpUrl, shortUrl } from '../core/url.js';
 import { isShortRequest } from '../research/marker.js';
 import { assetUrl, serveAsset } from './assets.js';
 import type { Relay } from './gateway.js';
-import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
+import { renderMarkdown, shouldRenderMarkdown, safeHref } from './markdown.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
+import { stoppedEarly } from '../research/rules.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
@@ -31,7 +32,7 @@ import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
-import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
+import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -413,9 +414,8 @@ export class WebUi {
           const openForm = v('from_form') === '1' ? 'rewrite=1&' : '';
           return redirect(`/item/${id}?${openForm}rewrite_err=${encodeURIComponent(r.message)}`);
         }
-        const d = r.data as any;
-        if (d?.state === 'done' && Number(d?.rewrite_id) > 0) return redirect(`/item/${Number(d.rewrite_id)}`);
-        return redirect(`/item/${id}?rewriting=1`);
+        const origId = Number((r.data as any)?.id) || id;
+        return redirect(`/item/${origId}?rewriting=1`);
       }
       const itemShare = path.match(/^\/item\/(\d+)\/share$/);
       if (itemShare) {
@@ -447,6 +447,7 @@ export class WebUi {
         if (op === 'category') args.category = v('category');
         if (op === 'vote') args.value = v('value');
         if (op === 'research' && v('depth') === 'deep') args.deep = true;
+        if (op === 'research' && v('action') === 'pick') args.pick = fd.getAll('pick').map(x => Number(x));   // M53: the checked things
         let itemTitle = `#${id}`;
         if (op === 'archive' || op === 'unarchive') {
           const prev = await call('get', { id });
@@ -758,6 +759,15 @@ export class WebUi {
           : null;
         if (!r) return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
         return r.ok ? redirect('/users') : err(r);
+      }
+      if (path === '/config/limit') {
+        const raw = (v('usd') ?? '').trim();
+        const back = (q: string) => redirect(`/config/limit?${q}`);
+        // an empty field is not 0 (0 stops every paid call): refused with the draft kept
+        if (!raw || !Number.isFinite(Number(raw))) return back(`err=${encodeURIComponent('Enter an amount in USD, e.g. 10.')}&usd=${encodeURIComponent(raw)}`);
+        const r = await call('limit', { usd: Number(raw) });
+        if (!r.ok) return r.error === 'denied' ? err(r) : back(`err=${encodeURIComponent(r.message)}&usd=${encodeURIComponent(raw)}`);
+        return back('saved=1');
       }
       if (path === '/status' && v('action') === 'limit') {
         const r = await call('limit', { usd: Number(v('usd')) });
@@ -1515,11 +1525,12 @@ export class WebUi {
       return P('Add', addView(form, {}, cats), 200, '/add');
     }
     if (path === '/confirm') {
-      const [st, sug, held, catSug] = await Promise.all([
+      const [st, sug, held, catSug, runs] = await Promise.all([
         getStatus(),
         call('suggestions'),
         call('held'),
         isAdmin ? call('categorysuggest') : Promise.resolve(null),
+        call('research-runs', { limit: 50 }),
       ]);
       if (!st.ok) return err(st);
       const noticeHtml = renderNotice(this.notices, noticeKey, form, '/confirm');
@@ -1529,6 +1540,7 @@ export class WebUi {
         held.ok ? held.data as any[] : [],
         form,
         catSug?.ok ? catSug.data as SuggestSummary : null,
+        runs.ok ? (runs.data as ActiveResearchRun[]).filter(r => r.state === 'choose') : [],
       ), 200, '/confirm');
     }
     if (path === '/sources') {
@@ -1577,6 +1589,13 @@ export class WebUi {
         error: url.searchParams.get('recat_err') ?? undefined,
       }) + (st.ok ? recatProgressCard(st.data as RecatStatus, form) : '');
       return P('Categories', topCards + categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
+    }
+    if (path === '/config/limit') {
+      if (s.who?.role !== 'admin') return err({ ok: false, error: 'denied', message: 'the daily limit is set by an admin' });
+      const r = await call('usage', { days: 1 });
+      if (!r.ok) return err(r);
+      const q = url.searchParams;
+      return P('Daily limit', limitView(r.data as any, form, { saved: q.get('saved') === '1', error: q.get('err') ?? undefined, draft: q.get('err') ? q.get('usd') ?? '' : undefined }), 200, '/config/limit');
     }
     if (path === '/status') {
       const r = await getStatus();
@@ -2966,7 +2985,7 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
     case 'running':
       return mk('bg-secondary-lt text-secondary', 'Researching…', 'Researching…');
     case 'waiting': {
-      const tip = st.reason === 'daily_limit' ? 'Daily limit reached (resumes at 00:00)' : (st.reason || 'Research waiting');
+      const tip = st.reason === 'daily_limit' ? 'Daily limit reached. Raise the limit in Settings or retry tomorrow.' : (st.reason || 'Research waiting');
       return mk('bg-warning-lt', tip, 'Research waiting');
     }
     case 'held':
@@ -2978,6 +2997,10 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
       const tip = st.reason ? `Research failed: ${st.reason}` : 'Research failed';
       return mk('bg-danger-lt', tip, 'Research failed');
     }
+    case 'choose':   // M53: the name means several things; the owner picks on To confirm
+      return mk('bg-warning-lt', st.reason || 'Pick which to research on To confirm', 'Which one?');
+    case 'narrow':
+      return mk('bg-warning-lt', st.reason || 'Too many different things: narrow the request', 'Narrow the request');
     case 'not-allowed': {
       const tip = st.reason || 'External models off for this source';
       return mk('bg-secondary-lt', tip, 'Not researched');
@@ -2991,9 +3014,15 @@ interface ActiveResearchRun {
   id: number;
   title: string;
   body: string;
-  state: 'queued' | 'running' | 'waiting' | 'suggested' | 'failed' | 'capped';
+  state: 'queued' | 'running' | 'waiting' | 'suggested' | 'failed' | 'capped' | 'choose' | 'narrow';
   reason: string | null;
+  /** M53: the shared name and its distinct things (choose: the owner picks; narrow: too many, shown in part) */
+  name?: string | null;
+  candidates?: { name: string; line: string; url: string | null }[] | null;
+  total?: number | null;
   created_at: string;
+  /** its job waits for the daily limit: the words in numbers (it goes on by itself when the limit is raised) */
+  limit_wait?: string | null;
   estimate?: number | null;
   cost_label?: string | null;
 }
@@ -3008,8 +3037,25 @@ function researchRunsStrip(
   if (!runs.length) return '';
   const rows = runs.map(r => {
     const subj = researchSubject(r.title || '', r.body || '') || r.title || r.body || `#${r.id}`;
+    if (r.limit_wait) {
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="limit">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-danger">— ⚠ ${esc(r.limit_wait.slice(0, 240))}</span></span></span>` +
+        (opts.isAdmin ? `<a href="/config/limit" class="btn btn-outline-primary btn-sm py-0 px-2">Raise the limit</a>` : '') +
+        `</div>`;
+    }
+    if (r.state === 'choose') {
+      return `<div class="mmx-research-entry mmx-edge-amber d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="choose">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? r.candidates?.length ?? 0)} different “${esc(r.name || subj)}”: which one?</span></span></span>` +
+        `<a href="${opts.isAdmin ? `/confirm#pick-${r.id}` : `/item/${r.id}#pick-${r.id}`}" class="btn btn-outline-primary btn-sm py-0 px-2">Choose</a></div>`;
+    }
+    if (r.state === 'narrow') {
+      const shown = (r.candidates ?? []).map(c => c.url && safeHref(c.url) ? `<a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank">${esc(c.name)}</a>` : esc(c.name)).join(', ');
+      return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="narrow">` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? 0)} different “${esc(r.name || subj)}”, among them ${shown}. Narrow the request and research again.</span></span></span>` +
+        `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-secondary btn-sm py-0 px-2">Dismiss</button></form></div>`;
+    }
     if (r.state === 'failed' || r.state === 'capped') {
-      const reason = String(r.reason || (r.state === 'capped' ? 'daily limit reached' : 'unknown error')).slice(0, 140);
+      const reason = String(r.reason || (r.state === 'capped' ? 'it stopped early' : 'unknown error')).slice(0, 140);
       return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="failed">` +
         `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><span class="text-danger fw-medium">Research failed:</span> <a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— ${esc(reason)}</span></span></span>` +
         `<span class="btn-list">` +
@@ -3076,10 +3122,11 @@ function renderResearchBlock(
     statusHtml = er?.depth === 'deep' ? 'Deep researching…' : 'Researching…';
     statusCls = 'text-azure';
   } else if (job?.state === 'waiting') {
+    // the daily limit: its numbers and the way out (raising the limit lets the job go at once)
     statusHtml = job.wait_reason === 'daily_limit'
-      ? 'Waiting: daily limit reached (resumes at 00:00)'
+      ? `⚠ ${esc(job.error || 'Daily limit reached. Raise the limit in Settings or retry tomorrow.')}`
       : `Waiting: ${esc(job.wait_reason || 'paused')}`;
-    statusCls = 'text-warning';
+    statusCls = job.wait_reason === 'daily_limit' ? 'text-danger' : 'text-warning';
   } else if (job?.state === 'ready') {
     statusHtml = er?.depth === 'deep' ? 'Deep research queued' : 'Research queued';
     statusCls = 'text-azure';
@@ -3098,6 +3145,13 @@ function renderResearchBlock(
       : '';
     statusHtml = `Research failed: ${esc(shortErr)}${retryForm}`;
     statusCls = 'text-danger';
+  } else if (er?.state === 'choose') {   // M53: the owner picks which of its things to research
+    const cands = Array.isArray((er as { candidates?: unknown }).candidates) ? (er as { candidates: ChooseCandidate[] }).candidates : [];
+    statusHtml = `<div class="mmx-edge-amber" id="pick-${it.id}"><div>${esc(er.reason || 'Found several different things')}</div>${chooseForm(it.id, cands, form, `/item/${it.id}`)}</div>`;
+    statusCls = 'text-body';
+  } else if (er?.state === 'narrow') {
+    statusHtml = `${esc(er.reason || 'Found too many different things')}: reword it and research again`;
+    statusCls = 'text-warning';
   } else if (er?.state === 'not-allowed') {
     statusHtml = 'Not researched: external models off for this source';
     statusCls = 'text-secondary';
@@ -3125,6 +3179,8 @@ function renderResearchBlock(
     if (fetchedCount > 0) meta.push(`${fetchedCount} page${fetchedCount === 1 ? '' : 's'} fetched`);
     const cost = fmtUsdShort(r.cost_usd);
     if (cost) meta.push(cost);
+    const early = r.state === 'capped' ? stoppedEarly(r.note) : null;   // done with its report; what limited it, in plain words
+    if (early) meta.push(early);
     const dt = shortMonthDay(r.finished_at || r.report_created_at || r.created_at);
     if (dt) meta.push(dt);
     const metaStr = meta.length ? ` <span class="text-secondary">· ${esc(meta.join(' · '))}</span>` : '';
@@ -3292,7 +3348,7 @@ function itemView(
     canRewrite: Boolean(rewriteCtx?.canRewrite),
     form,
   });
-  const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
+  const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(rwEst.id || it.id, rwEst.pending) : '';
   const rwMenuHtml = itemMoreMenu(
     it.id,
     rwEst,
@@ -3390,7 +3446,31 @@ function itemView(
   <script src="${assetUrl('chat-panel.js')}" defer></script>`;
 }
 
-function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
+/**
+ * M53: a request whose name means several things asks which to research. One amber-edged entry per request (owner
+ * action), one checkbox per candidate with the page it was found at, "Research these" the one primary; no cost (D74).
+ */
+type ChooseCandidate = { name: string; line: string; url: string | null };
+
+/** M53: the pick form, the same on To confirm and on the request's page: one checkbox per thing, "Research these". */
+function chooseForm(id: number, cands: readonly ChooseCandidate[], form: () => string, back: string): string {
+  const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ` <span class="text-secondary small">(AI, no page cited)</span>`}</span></label>`).join('');
+  return `<form method=post action="/item/${id}/research" data-mmx-choose-form>${hidden(form())}<input type=hidden name=action value="pick"><input type=hidden name=back value="${esc(back)}">${boxes}` +
+    `<div class="btn-list mt-2"><button class="btn btn-primary btn-sm">Research these</button></div></form>`;
+}
+
+function chooseRows(runs: readonly ActiveResearchRun[], form: () => string): string[] {
+  return runs.map(r => {
+    const cands = Array.isArray(r.candidates) ? r.candidates : [];
+    return `<div class="list-group-item" id="pick-${r.id}" data-mmx-choose="${r.id}">` +
+      `<div class="mb-1">Found ${esc(cands.length)} different “${esc(r.name || r.title)}” for <a href="/item/${r.id}" class="fw-medium">${esc(researchSubject(r.title || '', r.body || '') || r.title)}</a>. Which to research?</div>` +
+      chooseForm(r.id, cands, form, '/confirm') +
+      `<form method=post action="/confirm" class="memex-inline mt-2">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="/confirm"><button class="btn btn-outline-secondary btn-sm">Dismiss</button></form>` +
+      `</div>`;
+  });
+}
+
+function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null, choose: readonly ActiveResearchRun[] = []): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
   const card = (title: string, items: string[], empty: string, edgeCls = '', warnGlyph = false) =>
@@ -3427,7 +3507,8 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
       catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category${readyPart}</div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
     }
   }
-  return card('Research suggestions', s, 'None.', 'mmx-edge-amber') +
+  return (choose.length ? card('Which one to research', chooseRows(choose, form), '', 'mmx-edge-amber') : '') +
+    card('Research suggestions', s, 'None.', 'mmx-edge-amber') +
     catCard +
     card('Estimates', est, 'None.', 'mmx-edge-amber') +
     card('Parked jobs', parked, 'None.', 'mmx-edge-red', true) +

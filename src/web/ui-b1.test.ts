@@ -364,7 +364,6 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
   expect(wsUrl).toBeTruthy();
 
   const ws = new WebSocket(wsUrl);
-  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; });
   let seq = 1;
   const pending = new Map<number, (v: any) => void>();
   ws.onmessage = (ev) => {
@@ -378,6 +377,15 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
   });
 
   try {
+    let wsTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; }),
+        new Promise<never>((_, rej) => { wsTimer = setTimeout(() => rej(new Error('CDP WebSocket open timed out after 5s')), 5000); }),
+      ]);
+    } finally {
+      if (wsTimer) clearTimeout(wsTimer);
+    }
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
     await cdp('Page.enable');
 
