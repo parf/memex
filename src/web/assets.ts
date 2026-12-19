@@ -1163,6 +1163,28 @@ header.navbar .mmx-tip[data-tip]::after,
     max-height: none;
   }
 }
+/* M51 rule 9: left-edge status classes (shared; w5 will fold into shared components) */
+.mmx-edge-red {
+  border-left: 3px solid var(--tblr-danger) !important;
+}
+.mmx-edge-orange {
+  border-left: 3px solid var(--tblr-orange) !important;
+}
+.mmx-edge-amber {
+  border-left: 3px solid var(--tblr-warning) !important;
+}
+.mmx-edge-grey {
+  border-left: 3px solid var(--tblr-secondary) !important;
+}
+.mmx-edge-lightgrey {
+  border-left: 3px solid var(--tblr-border-color-dark, var(--tblr-gray-400)) !important;
+}
+.mmx-edge-green {
+  border-left: 3px solid var(--tblr-success) !important;
+}
+.mmx-edge-blue {
+  border-left: 3px solid var(--tblr-primary) !important;
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).

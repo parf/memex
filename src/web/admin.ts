@@ -126,12 +126,12 @@ export function userBlock(
 export function meView(d: { operations?: string[]; you?: Who }): string {
   const y = d.you;
   const ops = (d.operations ?? []).map(o => `<span class="badge bg-secondary-lt">${esc(o)}</span>`).join(' ');
-  return card('Signed in', `<div class="card-body"><dl class="row mb-0">
+  return `<div class="card mb-3"><div class="card-body"><dl class="row mb-0">
     <dt class="col-sm-3">name</dt><dd class="col-sm-9">${esc(y?.name ?? '')}</dd>
     <dt class="col-sm-3">role</dt><dd class="col-sm-9"><span class="badge bg-azure-lt">${esc(y?.role ?? '')}</span></dd>
     <dt class="col-sm-3">sees private items</dt><dd class="col-sm-9">${yesNo(y?.sees_private)}</dd>
     <dt class="col-sm-3">may start research</dt><dd class="col-sm-9">${yesNo(y?.may_research)}</dd>
-  </dl></div><div class="card-footer text-secondary small">The name and role in the header are read at sign-in and refreshed when this page opens. What each request may do is always decided by memex at the time of the request.</div>`) + card('May do', `<div class="card-body"><div class="d-flex flex-wrap gap-1">${ops || '<span class="text-secondary">nothing</span>'}</div></div>`);
+  </dl></div><div class="card-footer text-secondary small">The name and role in the header are read at sign-in and refreshed when this page opens. What each request may do is always decided by memex at the time of the request.</div></div>` + card('May do', `<div class="card-body"><div class="d-flex flex-wrap gap-1">${ops || '<span class="text-secondary">nothing</span>'}</div></div>`);
 }
 
 export const ISSUABLE_ROLES = ['client', 'capture', 'reader', 'agent', 'admin'] as const;
@@ -258,15 +258,22 @@ export function auditView(list: any[], pageSize: number): string {
 
 /** /status: readable sections; the admin sees everything and may set the daily limit. */
 export function statusView(st: any, usage: any | null, admin: boolean, form: () => string): string {
-  const stat = (label: string, value: string, hint = '') => `<div class="col-sm-6 col-lg-3"><div class="card card-sm"><div class="card-body"><div class="subheader">${label}</div><div class="h2 mb-0">${value}</div>${hint ? `<div class="text-secondary small">${hint}</div>` : ''}</div></div></div>`;
+  const stat = (label: string, value: string, hint = '', extraCls = '') => `<div class="col-sm-6 col-lg-3"><div class="card card-sm${extraCls ? ` ${extraCls}` : ''}"><div class="card-body"><div class="subheader">${label}</div><div class="h2 mb-0">${value}</div>${hint ? `<div class="text-secondary small">${hint}</div>` : ''}</div></div></div>`;
   const jobs = st.jobs ?? {};
+  const parkedCount = Number(jobs.failed ?? (st.parked ?? []).length ?? 0);
+  const activeQueueParts = [
+    Number(jobs.ready ?? 0) > 0 ? `${esc(jobs.ready)} ready` : '',
+    Number(jobs.running ?? 0) > 0 ? `${esc(jobs.running)} running` : '',
+  ].filter(Boolean);
+  const queueHint = activeQueueParts.length ? activeQueueParts.join(' · ') : 'Idle';
   const top = `<div class="row row-cards mb-3">
     ${stat('items', esc(st.items ?? 0))}
     ${stat('spent today', esc(usd(st.spent_today_usd)), `limit ${esc(usd(st.daily_limit_usd))} · left ${esc(usd(st.left_usd))}`)}
     ${stat('cost per item', esc(usd(st.cost_per_item_usd)), 'last 7 days')}
-    ${stat('parked jobs', esc(jobs.failed ?? 0), `${esc(jobs.ready ?? 0)} ready · ${esc(jobs.running ?? 0)} running`)}
+    ${stat(parkedCount > 0 ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>parked jobs' : 'parked jobs', esc(parkedCount), queueHint, parkedCount > 0 ? 'mmx-edge-red' : '')}
   </div>`;
-  const queues = card('Queues', `<div class="card-body"><div class="d-flex flex-wrap gap-2">${Object.entries(jobs).map(([k, v]) => `<span class="badge bg-secondary-lt">${esc(k)}: ${esc(v)}</span>`).join('') || '<span class="text-secondary">empty</span>'}</div></div>`);
+  const nonZeroQueues = Object.entries(jobs).filter(([, v]) => Number(v) > 0);
+  const queues = card('Queues', `<div class="card-body"><div class="d-flex flex-wrap gap-2">${nonZeroQueues.map(([k, v]) => `<span class="badge bg-secondary-lt">${esc(k)}: ${esc(v)}</span>`).join('') || '<span class="text-secondary">Idle</span>'}</div></div>`);
   const limit = admin ? card('Daily spending limit', `<div class="card-body"><form method=post action="/status" class="row g-2 align-items-end">${hidden(form())}<input type=hidden name=action value=limit>
     <div class="col-auto"><label class="form-label" for="s-usd">USD per day</label><input id="s-usd" name=usd type=number min=0 max=1000 step=0.01 value="${esc(st.daily_limit_usd ?? '')}" class="form-control"></div>
     <div class="col-auto"><button class="btn btn-primary">Set</button></div></form>
@@ -288,7 +295,12 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
   const sources = card('Sources', `<div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models allowed</th><th>last run</th><th>last error</th></tr></thead>
     <tbody>${(st.sources ?? []).map((s: any) => { const t = srcName(s.name); const errs = [s.last_error, s.subscription_error].filter(Boolean).join(' · '); return `<tr><td class="fw-medium">${esc(t)}${t !== s.name ? `<div class="text-secondary small">${esc(s.name)}</div>` : ''}</td><td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td>${s.enabled ? 'on' : 'paused'}</td><td>${yesNo(s.external_models)}</td><td class="text-secondary small">${day(s.last_run)}</td><td class="text-danger small">${esc(errs)}</td></tr>`; }).join('')}</tbody></table></div>`);
-  const parked = card('Parked jobs', (st.parked ?? []).length ? `<div class="list-group list-group-flush">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div><div class="card-footer"><a href="/confirm">Retry or drop on To confirm</a></div>` : '<div class="card-body text-secondary">None.</div>');
+  const hasParked = (st.parked ?? []).length > 0;
+  const parked = card(
+    hasParked ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>Parked jobs' : 'Parked jobs',
+    hasParked ? `<div class="list-group list-group-flush">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div><div class="card-footer"><a href="/confirm">Retry or drop on To confirm</a></div>` : '<div class="card-body text-secondary">None.</div>',
+    hasParked ? 'mb-3 mmx-edge-red' : 'mb-3',
+  );
   const folders = (st.folders ?? []).length ? card('Folders (FileScan)', `<div class="table-responsive"><table class="table table-vcenter card-table">
     <thead><tr><th>source</th><th>FileScan</th><th>mode</th><th>tracked</th><th>items here</th><th>drift</th><th>pending</th><th>checked</th></tr></thead>
     <tbody>${st.folders.map((f: any) => `<tr><td class="fw-medium">${esc(srcName(f.source))}</td>

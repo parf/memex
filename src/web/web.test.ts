@@ -1887,10 +1887,11 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
   expect((await core.store.items.userState('owner', a.id)).read).toBe(true);
   expect((await core.store.items.userState('owner', b.id)).read).toBe(false);
 
-  // 5. Empty state with one-click clear
+  // 5. Empty state with one-click clear (M51 B3: single Clear in filter bar, no duplicate Clear filters)
   const emptyHtml = await (await req('/?q=nonexistentwordxyz', { headers: { cookie: sidCookie } })).text();
   expect(emptyHtml).toContain('No results for "nonexistentwordxyz".');
-  expect(emptyHtml).toContain('Clear filters');
+  expect(emptyHtml).toContain('Clear</a>');
+  expect(emptyHtml).not.toContain('Clear filters');
 
   // 6. memex.js registers ctrl+b, meta+b, and backslash through window.memexShortcuts.register
   const mjs = await (await req('/assets/memex.js')).text();
@@ -2947,7 +2948,7 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
   const clientLogin = await req('/login', { method: 'POST', body: new URLSearchParams({ token: client }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const clientCookie = { cookie: clientLogin.headers.get('set-cookie')!.split(';')[0] };
 
-  await core.store.items.store({
+  const revItem = await core.store.items.store({
     kind: 'note', source: 'note', sourceKey: 'rev-1', contentHash: 'h-rev-1',
     title: 'Uncategorized Note', body: 'Oolong review body',
     owner: 'owner', visibility: 'public', trust: 'trusted',
@@ -2989,9 +2990,14 @@ test('M31 feed Review… menu: admin-only in top-row … menu, passes feed filte
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
   expect(catHtml).toContain('Re-categorize run #');
 
-  // /confirm shows admin-only Category suggestions card when uncategorized items exist, with up-to cost and _f token
+  // /confirm shows muted line when 0 summarized ready (M51 B3), and amber Category suggestions card once an item is summarized
+  const confEmpty = await (await req('/confirm', { headers: adminCookie })).text();
+  expect(confEmpty).toContain('item has no category (none summarized yet).');
+  expect(confEmpty).not.toContain('Category suggestions');
+  await core.store.items.mergeExtra(revItem.id, { enrich: { summarize: { title: 'Note', summary: 'Summary text.', tags: [] } } });
   const confAdmin = await (await req('/confirm', { headers: adminCookie })).text();
   expect(confAdmin).toContain('Category suggestions');
+  expect(confAdmin).toContain('mmx-edge-amber');
   expect(confAdmin).toContain('action="/config/categories/suggest"');
   expect(confAdmin).toContain('Suggest categories (up to ');
   const confClient = await (await req('/confirm', { headers: clientCookie })).text();
@@ -3464,11 +3470,13 @@ test('filter-chips: search word, source (titled), category, and URL filters each
   expect(clearUrl.searchParams.getAll('tag')).toEqual([]);
   expect(clearUrl.searchParams.get('view')).toBe('list');
 
-  // 3. Single filter shows ONLY its own chip (no unrelated chips)
+  // 3. Query-only search shows ONE Clear without duplicate q chip (M51 B3); single non-query filter shows its own chip
   const qOnly = await (await req('/?q=orca', { headers: cookie })).text();
-  expect(qOnly).toContain('data-mmx-filter-chip="q"');
-  expect(qOnly).not.toContain('data-mmx-filter-chip="source"');
-  expect(qOnly).not.toContain('data-mmx-filter-chip="category"');
+  expect(qOnly).not.toContain('data-mmx-filter-chip="q"');
+  expect(qOnly.match(/Clear<\/a>/g)?.length).toBe(1);
+  const srcOnly = await (await req('/?source=note', { headers: cookie })).text();
+  expect(srcOnly).toContain('data-mmx-filter-chip="source"');
+  expect(srcOnly).not.toContain('data-mmx-filter-chip="category"');
 
   // 4. Other URL filters (uncategorized, kind, route, read, starred, archived) each get a chip so "Filters: Clear" never stands alone
   const otherHtml = await (await req('/?category=__uncategorized__&kind=page&route=content&read=false&starred=true&archived=true', { headers: cookie })).text();
@@ -3480,6 +3488,105 @@ test('filter-chips: search word, source (titled), category, and URL filters each
   expect(otherHtml).toContain('data-mmx-filter-chip="starred"');
   expect(otherHtml).toContain('data-mmx-filter-chip="archived"');
   expect(otherHtml.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  await core.close();
+});
+
+test('M51 B2+B3: rule 9 left edges (feed, To confirm, Status) and noise removal', async () => {
+  const { core, req, admin } = await setup();
+  const loginRes = await req('/login', { method: 'POST', body: new URLSearchParams({ token: admin }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const cookie = { cookie: loginRes.headers.get('set-cookie')!.split(';')[0] };
+  await core.store.groups.create('team', '', 'owner');
+
+  // B2 CSS classes present in memex.css
+  const css = await (await req('/assets/memex.css')).text();
+  for (const cls of ['.mmx-edge-red', '.mmx-edge-orange', '.mmx-edge-amber', '.mmx-edge-grey', '.mmx-edge-lightgrey', '.mmx-edge-green', '.mmx-edge-blue']) {
+    expect(css).toContain(cls);
+  }
+
+  // Seed items: normal (same summary title as page title), held, confirm-waiting, AI-waiting
+  const normal = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b23-1', contentHash: 'hb23-1',
+    title: 'Same Title Note', body: 'Body text here.',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('n'), truncated: false },
+  });
+  await core.store.items.mergeExtra(normal.id, {
+    enrich: { summarize: { title: 'Same Title Note', summary: 'Short summary.', tags: ['t1'] } },
+  });
+  const held = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b23-2', contentHash: 'hb23-2',
+    title: 'Held item', body: 'Secret hit.',
+    owner: 'owner', visibility: 'private', trust: 'trusted', held: true,
+    original: { bytes: new TextEncoder().encode('h'), truncated: false },
+  });
+  const wait = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b23-3', contentHash: 'hb23-3',
+    title: 'Waiting deep', body: 'Needs confirm.',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('w'), truncated: false },
+  });
+  const est = await core.store.sources.openEstimate('research', `deep research of item ${wait.id}`);
+  await core.store.sources.addToEstimate(est, 1, 1, 2);
+  await core.store.items.holdJobs([wait.id], 'research', est, 1);
+  await core.store.items.setResearch(wait.id, { state: 'waiting', how: 'topic', by: 'boss', depth: 'deep', estimate: est });
+
+  const ai = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'b23-4', contentHash: 'hb23-4',
+    title: 'AI queued', body: 'Waiting for AI.',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
+    original: { bytes: new TextEncoder().encode('a'), truncated: false },
+  });
+  await core.store.items.setResearch(ai.id, { state: 'queued', how: 'topic', by: 'boss', depth: 'standard' });
+  await core.store.jobs.add(ai.id, 'research', 1);
+
+  // Add a parked job (DB state 'failed')
+  await core.store.jobs.add(normal.id, 'enrich', 0);
+  const job = (await core.store.jobs.ofItem(normal.id)).find(j => j.step === 'enrich')!;
+  await core.store.db.query(`update jobs set state='failed', error='boom' where id=$1`, [job.id]);
+
+  // B2 feed cards: red + ⚠ for held, amber for confirm-waiting, grey for AI-waiting; Review menu labeled
+  const feedHtml = await (await req('/', { headers: cookie })).text();
+  expect(feedHtml).toContain(`id="i${held.id}" class="card mmx-card mmx-unread mmx-edge-red"`);
+  expect(feedHtml).toContain('⚠</span> Held back');
+  expect(feedHtml).toContain(`id="i${wait.id}" class="card mmx-card mmx-unread mmx-edge-amber"`);
+  expect(feedHtml).toContain(`id="i${ai.id}" class="card mmx-card mmx-unread mmx-edge-grey"`);
+  expect(feedHtml).toContain('>Review ▾</summary>');
+
+  // B3 search 0 results: facet panel hidden, single Clear
+  const emptySearch = await (await req('/?q=zzzznomatch999', { headers: cookie })).text();
+  expect(emptySearch).not.toContain('id="mmx-facets-drawer"');
+  expect(emptySearch.match(/Clear<\/a>/g)?.length).toBe(1);
+
+  // B2 To confirm: amber for Estimates, red + ⚠ for Parked jobs and Held back
+  const confirmHtml = await (await req('/confirm', { headers: cookie })).text();
+  expect(confirmHtml).toContain('card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Estimates');
+  expect(confirmHtml).toContain('card mb-3 mmx-edge-red"><div class="card-header"><h3 class="card-title"><span class="text-danger me-1" aria-hidden="true">⚠</span>Parked jobs');
+  expect(confirmHtml).toContain('card mb-3 mmx-edge-red"><div class="card-header"><h3 class="card-title"><span class="text-danger me-1" aria-hidden="true">⚠</span>Held back');
+
+  // B2 + B3 Status: red + ⚠ on Parked jobs, no zero queue badges
+  const statusHtml = await (await req('/status', { headers: cookie })).text();
+  expect(statusHtml).toContain('mmx-edge-red');
+  expect(statusHtml).toContain('⚠</span>Parked jobs');
+  expect(statusHtml).not.toContain('0 ready · 0 running');
+
+  // B3 Ideas empty: no "0 ideas"
+  const ideasHtml = await (await req('/ideas', { headers: cookie })).text();
+  expect(ideasHtml).not.toContain('0 ideas');
+
+  // B3 Item page: unshared omits "Not shared with any group" card (share available in ⋯ menu); summary card omits duplicate title
+  const itemHtml = await (await req(`/item/${normal.id}`, { headers: cookie })).text();
+  expect(itemHtml).not.toContain('Not shared with any group');
+  expect(itemHtml).toContain('data-mmx-share-menu');
+  expect(itemHtml).not.toContain('<h3 class="card-title mb-2">Same Title Note</h3>');
+
+  // B3 Me: no duplicate "Signed in" card header
+  const meHtml = await (await req('/me', { headers: cookie })).text();
+  expect(meHtml).not.toContain('<h3 class="card-title">Signed in</h3>');
+
+  // B3 Source edit: no duplicate source name card header when title unset
+  const srcEditHtml = await (await req('/sources/note', { headers: cookie })).text();
+  expect(srcEditHtml).not.toContain('<h3 class="card-title mb-0">note</h3>');
 
   await core.close();
 });
