@@ -1028,7 +1028,7 @@ export class Items {
 
   /**
    * M43: set or clear an item's noindex reason. A reason deletes its vectors at once (chunks and the related
-   * items made from them); clearing it does not enrich: the caller queues enrich behind an estimate.
+   * items made from them); clearing it does not enrich: the caller queues the enrich (D74).
    * Returns the reason before, or undefined when there is no such item.
    */
   async setNoindex(id: number, reason: NoindexReason | null, by: string | null = null): Promise<{ before: string | null; chunks: number } | undefined> {

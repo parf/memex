@@ -33,8 +33,6 @@ export interface ResearchSettings {
   extractMinParagraphRatio?: number;
   unclearBelow?: number;   // a label less sure than this goes to Unclear (default 0.6)
   labels?: { route: Record<string, string>; category: Record<string, string> };
-  /** M43, D68: today's remaining budget; a request the planner found waits behind an estimate when the day is short */
-  leftUsd?: () => Promise<number>;
   /** M53: ask the owner which of a request's candidates to research (the M24 chat question); absent: the web only */
   askOwner?: (itemId: number, text: string) => Promise<void>;
 }
@@ -212,17 +210,8 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         return { as: d.as, research: 'suggested' };
       }
       await ctx.store.items.markRequest(ctx.item.id, DECIDE_STEP);
-      const left = s.leftUsd ? await s.leftUsd() : Infinity;
-      if (left < depths.standard.ceilingUsd) {
-        // the day is short: the run waits behind an estimate of its ceiling ("confirm estimate N yes")
-        const est = await ctx.store.sources.openEstimate(DEEP_ESTIMATE_SOURCE, `research of item ${ctx.item.id}`);
-        const fresh = (await ctx.store.sources.estimates('waiting')).find(e => e.id === est);
-        if (fresh && !fresh.items) await ctx.store.sources.addToEstimate(est, 1, 1, depths.standard.ceilingUsd);
-        await ctx.store.items.holdJobs([ctx.item.id], 'research', est, 1);
-        await ctx.store.items.setResearch(ctx.item.id, { state: 'waiting', how: 'decided', by: DECIDE_STEP, depth: 'standard', estimate: est,
-          reason: `research costs up to ${depths.standard.ceilingUsd.toFixed(2)} USD and ${Math.max(0, left).toFixed(2)} USD is left today: raise the limit in Settings or wait for tomorrow, then confirm estimate ${est} yes` });
-        return { as: d.as, research: 'waiting', estimate: est };
-      }
+      // D74: a single standard run goes on the click; when the day is short its job waits for the daily limit in
+      // numbers (the worker's reservation), and goes by itself when the limit is raised or a hold settles
       await requestResearch(ctx, ctx.item.id, 'decided', DECIDE_STEP, 'standard');
       return { as: d.as, research: 'queued' };
     },

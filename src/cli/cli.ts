@@ -21,7 +21,7 @@ export const CLI_HELP = `mmx <command> [options]  (memex stays an alias)
   chat <id> [question] [--action summarize|related|tasks|reply|wiki]   your chat about one item (bare: your thread)
   mark <id> read|unread|star|unstar       vote <id> up|down|none
   route <id> <route>    archive <id>    unarchive <id>    purge <id>
-  noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, enrich behind an estimate
+  noindex <id> | index <id>               out of search, the feed and AI enrichment (its vectors go) | back in, its enrich queued (daily limit)
   admin noindex-pass [--dry-run|--yes]    once: stored requests and junk out of the index; a dry run (the counts) unless --yes
   admin enrich-missing [--source s] [--yes]  queue enrich for eligible items missing summary or body vectors; dry run unless --yes
   admin tag-cleanup [--source s] [--undo] [--yes]  strip junk tags / --undo restores; dry run unless --yes
@@ -466,8 +466,8 @@ to apply: mmx admin noindex-pass --yes`;
   if (op === 'noindex') return data.note ? `item ${data.id}: ${data.note} (${data.noindex})` : `item ${data.id} is out of the index: ${data.chunks_deleted} vector rows deleted`;
   if (op === 'index') {
     if (data.note) return `item ${data.id}: ${data.note}`;
-    const e = data.enrich === 'queued' ? `enrich queued (estimate ${data.estimate}, ~${Number(data.cost_usd).toFixed(4)} USD)`
-      : data.enrich === 'held' ? `enrich waits: ${data.confirm}` : `no enrich (${data.reason}); found by its words`;
+    const e = data.enrich === 'queued' ? `enrich queued (~${Number(data.cost_usd).toFixed(4)} USD, within the daily limit)`
+      : `no enrich (${data.reason}); found by its words`;
     return `item ${data.id} is back in the index; ${e}`;
   }
   if (op === 'repairpages') {
