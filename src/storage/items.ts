@@ -77,6 +77,9 @@ const COLS = `i.id,i.kind,i.source,i.source_key,i.title,i.body,i.url,i.author,i.
  * private scope), public items, and items shared with a group the principal belongs to (directly or
  * via the item's source); held-back items only the admin. Returns SQL using params from $start.
  */
+/** A pure research request (M39), on the items alias i. */
+const REQUEST_I = PURE_REQUEST_SQL.replace(/\b(research_marker|kind|url|extra)\b/g, 'i.$1');
+
 export function visibleSql(p: Principal, params: unknown[], alias = 'i'): string {
   params.push(p.user);
   const u = `$${params.length}`;
@@ -305,12 +308,17 @@ export class Items {
     return r.rows.map(norm);
   }
 
-  /** Research suggestions waiting for the owner (Research.md). */
+  /**
+   * Research suggestions waiting for the owner (Research.md): a suggested item in the feed, or a research request,
+   * which is archived and out of the index by design (M39, M43), whatever its route: To confirm lists what the feed
+   * strip lists. A dismissed one is 'dismissed', not 'suggested'.
+   */
   async suggestions(p: Principal, limit = 50): Promise<ItemRow[]> {
     const params: unknown[] = [];
     const where = filterSql(p, {}, params);
+    const vis = visibleSql(p, params);
     params.push(Math.min(limit, 200));
-    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where i.extra->'research'->>'state' = 'suggested' and ${where} order by i.id desc limit $${params.length}`, params);
+    const r = await this.db.query<ItemRow>(`select ${COLS} from items i where i.extra->'research'->>'state' = 'suggested' and ((${where}) or (${REQUEST_I} and ${vis})) order by i.id desc limit $${params.length}`, params);
     return r.rows.map(norm);
   }
 
@@ -927,9 +935,15 @@ export class Items {
     return (await this.db.query<{ n: number }>(`select count(*)::int n from items where held and archived_at is null`)).rows[0].n;
   }
 
-  /** Not-archived items whose research is only suggested. */
+  /** Research suggestions, counted as To confirm lists them (suggestions()): in the feed, or a research request. */
   async suggestedResearchCount(): Promise<number> {
-    return (await this.db.query<{ n: number }>(`select count(*)::int n from items where extra->'research'->>'state' = 'suggested' and archived_at is null`)).rows[0].n;
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from items i where i.extra->'research'->>'state' = 'suggested'
+      and ((i.archived_at is null and coalesce(i.route, '') <> 'ignore' and ${indexableSql('i')}) or ${REQUEST_I})`)).rows[0].n;
+  }
+
+  /** M53: research requests that ask which of several things to research (To confirm's select-matches card). */
+  async chooseCount(): Promise<number> {
+    return (await this.db.query<{ n: number }>(`select count(*)::int n from items i where ${REQUEST_I} and i.extra->'research'->>'state' = 'choose'`)).rows[0].n;
   }
 
   /** Items that arrived in the last 7 days, by day and source, newest day first. */

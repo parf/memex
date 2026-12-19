@@ -1497,6 +1497,13 @@ details[data-mmx-item-menu][open] > .mmx-more-dropdown {
 .mmx-edge-amber {
   border-left: 3px solid var(--tblr-warning) !important;
 }
+/* the pick checkboxes on To confirm and the request's page: outlines at least 3:1 on the card (4.5:1 light, 4.4:1 dark) */
+[data-mmx-choose-form] .form-check-input:not(:checked) {
+  border-color: #767676;
+}
+[data-bs-theme="dark"] [data-mmx-choose-form] .form-check-input:not(:checked) {
+  border-color: #8a8a8a;
+}
 .mmx-edge-grey {
   border-left: 3px solid var(--tblr-secondary) !important;
 }

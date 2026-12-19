@@ -120,27 +120,33 @@ test('chat: 5 things → the question in plain words, one line and link each; th
   await core.close();
 });
 
-test('web: the strip row and the To confirm card (amber edge, checkboxes, "Research these" the one primary, no cost); a pick researches', async () => {
+test('web: the strip row and the To confirm card (amber edge, checkboxes for one or more, "Research matches" the one primary, Dismiss in the same btn-list, no cost; the badge counts it); a pick researches', async () => {
   const { core, drain, req, admin } = await setup();
   things = 4;
   const id = await research(core, 'api-anything web');
   await drain();
   const feed = await (await req('/', { headers: admin })).text();
   const row = feed.match(/<div class="mmx-research-entry mmx-edge-amber[^"]*" data-mmx-research-entry="choose">[^]*?<\/div>/)![0];
-  expect(row).toContain('found 4 different “api-anything”: which one?');
+  expect(row).toContain('found 4 different “api-anything”: select one or more');
   expect(row).toContain(`href="/confirm#pick-${id}"`);
   const page = await (await req('/confirm', { headers: admin })).text();
-  expect(page).toContain('Which one to research');
+  expect(page).not.toContain('Which one');                                                       // the title and the checkboxes say the same: one or more
   // one amber edge on the To confirm card, like its neighbours; the rows carry none
-  expect(page).toMatch(/<div class="card[^"]*mmx-edge-amber[^"]*"[^>]*>\s*<div class="card-header">\s*<h3 class="card-title">Which one to research/);
-  const card = page.match(new RegExp(`<div class="list-group-item" id="pick-${id}"[^]*?Dismiss</button></form></div>`))![0];
+  expect(page).toMatch(/<div class="card[^"]*mmx-edge-amber[^"]*"[^>]*>\s*<div class="card-header">\s*<h3 class="card-title">Research: select one or more matches/);
+  const card = page.match(new RegExp(`<div class="list-group-item" id="pick-${id}"[^]*?Dismiss</button></form></div></div>`))![0];
+  expect(card).toContain(`Select one or more matches for <a href="/item/${id}" class="fw-medium">“api-anything”</a>.`);
+  expect(card).not.toContain('Found 4 different');
+  // each select-matches card is one decision in the To confirm badge
+  expect((await core.api.call(adminPrincipal('owner'), 'status', {}) as any).data.confirm_count).toBe(1);
+  // Research matches and Dismiss share one btn-list (its gap), the submit reaching its form by the form attribute
+  expect(card).toMatch(new RegExp(`<div class="btn-list mt-2"><button form="choose-${id}" class="btn btn-primary btn-sm">Research matches</button><form method=post action="/confirm" class="memex-inline">[^]*?>Dismiss</button></form></div>`));
+  expect(card).toContain(`id="choose-${id}" data-mmx-choose-form`);
   expect(card.match(/type="checkbox" name="pick"/g)).toHaveLength(4);
   expect(card.match(/btn-primary/g)).toHaveLength(1);
-  expect(card).toContain('>Research these</button>');
   expect(card).toMatch(/<a href="https:\/\/w\d+\.example\.org\/a" rel="noopener noreferrer" target="_blank"/);   // art. 3: the page it was found at
   expect(card).not.toMatch(/USD|\$\d/);                                                         // D74: no cost shown
-  expect(page.match(/badge[^>]*>Which one\?/)).toBeNull();                                       // the badge is for the item page
-  expect(card).toContain(`action="/item/${id}/research" data-mmx-choose-form`);
+  expect(page.match(/badge[^>]*>Select matches/)).toBeNull();                                       // the badge is for the item page
+  expect(card).toContain(`action="/item/${id}/research" id="choose-${id}" data-mmx-choose-form`);
   const f = card.match(/name=_f value="([^"]+)"/)![1];
   const body = new URLSearchParams({ _f: f, action: 'pick', back: '/confirm' });
   body.append('pick', '2'); body.append('pick', '4');
@@ -158,16 +164,30 @@ test('web: the strip row and the To confirm card (amber edge, checkboxes, "Resea
   await core.close();
 });
 
-test('web: 6+ things → a narrow row with a few of them and Dismiss, no Retry; Dismiss clears it', async () => {
+test('web: 6+ things → a narrow row (amber edge) with a few of them, Refine and Dismiss, no Retry; Refine opens Add with the words; Dismiss clears it', async () => {
   const { core, drain, req, admin } = await setup();
   things = 8;
   const id = await research(core, 'api-anything many');
   await drain();
   const feed = await (await req('/', { headers: admin })).text();
-  const row = feed.match(/data-mmx-research-entry="narrow">[^]*?<\/form><\/div>/)![0];
-  expect(row).toContain('found 8 different “api-anything”, among them');
+  const row = feed.match(/<div class="mmx-research-entry mmx-edge-amber[^"]*" data-mmx-research-entry="narrow">[^]*?<\/form><\/span><\/div>/)![0];
+  expect(row).toMatch(new RegExp(`<span class="btn-list"><a href="/add\\?text=api-anything%20many&amp;refine=${id}" class="btn btn-outline-primary btn-sm py-0 px-2">Refine</a><form `));
+  // opened from Refine: Research first, the one primary and the default submit; Add secondary; the refine hint
+  const add = await (await req(`/add?text=api-anything%20many&refine=${id}`, { headers: admin })).text();
+  expect(add).toMatch(/<textarea id="add-text" name="text"[^>]*>api-anything many<\/textarea>/);
+  expect(add).toContain('Add detail to narrow your research.');
+  expect(add).toMatch(/<div class="btn-list align-items-center">\s*<button name="action" value="research" class="btn btn-primary memex-icon-btn">[^]*?Research<\/button>\s*<button name="action" value="add" class="btn btn-outline-primary memex-icon-btn">/);
+  expect(add).toContain('data-mmx-research-depth');
+  expect(add).toContain('<input type=hidden name=refine value="1">');
+  // a plain Add is unchanged
+  const plain = await (await req('/add', { headers: admin })).text();
+  expect(plain).toMatch(/<div class="btn-list align-items-center">\s*<button name="action" value="add" class="btn btn-primary memex-icon-btn">/);
+  expect(plain).not.toContain('Add detail to narrow your research.');
+  expect(plain).not.toContain('name=refine');
+  expect(await (await req('/add?text=%3Cb%3Ex', { headers: admin })).text()).toContain('>&lt;b&gt;x</textarea>');
+  expect(row).toContain('— 8 matches for “api-anything”, among them');
   expect(row.match(/>Thing \d</g)).toHaveLength(5);
-  expect(row).toContain('Narrow the request and research again.');
+  expect(row).toContain('Add detail to narrow your search.');
   expect(row).toContain('>Dismiss</button>');
   expect(row).not.toContain('Retry');
   expect(await (await req(`/item/${id}`, { headers: admin })).text()).toContain('Found 8 different &quot;api-anything&quot;: narrow the request: reword it and research again');
@@ -207,7 +227,7 @@ test('web: a client owner picks on the request\'s page (the strip leads there, n
   const feed = await (await req('/', { headers: client })).text();
   expect(feed).toContain(`href="/item/${id}#pick-${id}"`);
   const page = await (await req(`/item/${id}`, { headers: client })).text();
-  const form = page.match(/<div class="mmx-edge-amber" id="pick-\d+">[^]*?<\/form><\/div>/)![0];
+  const form = page.match(/<div class="mmx-edge-amber" id="pick-\d+">[^]*?Research matches<\/button><\/div><\/div>/)![0];
   expect(form).toContain('Found 4 different &quot;api-anything&quot;: pick one or more to research');
   expect(form.match(/type="checkbox" name="pick"/g)).toHaveLength(4);
   expect(form.match(/btn-primary/g)).toHaveLength(1);
