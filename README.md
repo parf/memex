@@ -4,7 +4,7 @@ Memex is a knowledge base with a built-in AI assistant: it does research, identi
 and rewrites and simplifies documents. It also gives your other AI assistants a memory of your work.
 Ask a question in your own words and get an answer you can check against the original emails, chats and notes.
 
-> **Pre-release.** [v0.1.0-pre.2](https://github.com/parf/memex/releases) runs from source; expect changes.
+> **Version 1.0.0** — [release notes](https://github.com/parf/memex/releases/tag/v1.0.0). Runs from source ([SETUP.md](SETUP.md)).
 
 ![Memex connects related emails, chats and notes so your AI assistant can answer with sources.](docs/images/memex-overview.svg)
 
@@ -55,7 +55,7 @@ on a shared server and let you choose who can see each item.
 
 ## Development status
 
-Pre-release: [v0.1.0-pre.2](https://github.com/parf/memex/releases). It runs from source ([SETUP.md](SETUP.md)); expect changes.
+Released: [v1.0.0](https://github.com/parf/memex/releases/tag/v1.0.0). It runs from source ([SETUP.md](SETUP.md)).
 
 AI assistants use MCP, a standard way to connect to tools. The Memex tools (`mmx_*`)
 let them add material, search it and retrieve results with sources.
