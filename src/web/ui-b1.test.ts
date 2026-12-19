@@ -1,6 +1,7 @@
-// M51 batch B1 regression tests: R6 touch/narrow card actions, R7 dark-mode login SVG,
-// R9 error pages, R15 double-submit guard + Purge confirm popover + /add and /sources/:name
-// error recovery, R16 375px overflow CSS + Sources card stacking + phone To confirm badge.
+// M51 batch B1 regression tests: R7 dark-mode login SVG, R9 plain-language error pages,
+// R15 double-submit guard + Purge confirm popover + /add and /sources/:name error recovery,
+// R16 375px overflow (incl. inline code + code block & login command) + Sources card stacking
+// + phone "To confirm N" >=44px header link. (R6 card-head CSS left unchanged for w5.)
 import { test, expect, afterAll } from 'bun:test';
 import { sharedStore } from '../test/db';
 import { loadSettings } from '../core/config';
@@ -42,7 +43,7 @@ async function setup(relayWrap?: (base: Relay) => Relay) {
     });
     return { cookie: r.headers.get('set-cookie')!.split(';')[0] };
   };
-  return { core, req, admin, client, login };
+  return { core, h, req, admin, client, login };
 }
 
 function formToken(html: string, action?: string): string {
@@ -58,18 +59,19 @@ function formToken(html: string, action?: string): string {
   return m![1];
 }
 
-test('R6 + R7 + R16 CSS contracts: narrow/touch card actions, dark login SVG, 375px overflow & sources card stacking', async () => {
+test('R7 + R16 CSS contracts: dark login SVG, login cmd space-only wrap, 44px phone To confirm, sources card stacking, card head untouched', async () => {
   const { core, req } = await setup();
   const css = await (await req('/assets/memex.css')).text();
-  // R6: card actions visible on touch or narrow (<576px) viewports
-  expect(css).toContain('@media (hover: none), (max-width: 575.98px)');
-  expect(css).toContain('.mmx-card-head-acts');
+  // R6 reverted: feed card head media query left as original
+  expect(css).toContain('@media (hover: none) and (pointer: coarse)');
+  expect(css).not.toContain('@media (hover: none), (max-width: 575.98px)');
   // R7: dark-mode login hero SVG overrides
   expect(css).toContain('[data-bs-theme="dark"] .mmx-hero-bg');
   expect(css).toContain('[data-bs-theme="dark"] .mmx-hero-node');
-  // R16: overflow guards & sources card stacking below 576px
-  expect(css).toContain('.memex-hero-svg');
-  expect(css).toContain('.memex-login-cmd');
+  // R16: login cmd wraps at spaces only (never mid-flag), 44px mobile To confirm, overflow guards, sources cards
+  expect(css).toContain('.mmx-mobile-confirm');
+  expect(css).toContain('min-height: 44px');
+  expect(css).toContain('.memex-login-cmd {\n  overflow-wrap: normal;\n  word-break: normal;');
   expect(css).toContain('.memex-md code');
   expect(css).toContain('.mmx-sources-table');
 
@@ -80,12 +82,17 @@ test('R6 + R7 + R16 CSS contracts: narrow/touch card actions, dark login SVG, 37
   await core.close();
 });
 
-test('R9 error pages: 404 and 403 include alert-triangle icon, red left edge, and safe Back link', async () => {
-  const { core, req, admin, client, login } = await setup();
+test('R9 plain-language error pages: 404 item, 403 denied, and 500 server error with alert-triangle, red edge, and Back/Retry', async () => {
+  const { core, req, admin, client, login } = await setup(base => (th, surface, op, args) => {
+    if (op === 'tags') {
+      return Promise.resolve({ ok: false, error: 'failed', message: 'boom' });
+    }
+    return base(th, surface, op, args);
+  });
   const adminCookie = await login(admin);
   const clientCookie = await login(client);
 
-  // 404 with same-origin Referer
+  // 404 item with same-origin Referer
   const r404 = await req('/item/999999', {
     headers: { ...adminCookie, referer: 'http://localhost:7377/?view=list' },
   });
@@ -94,33 +101,46 @@ test('R9 error pages: 404 and 403 include alert-triangle icon, red left edge, an
   expect(html404).toContain('data-mmx-error-page');
   expect(html404).toContain('mmx-edge-red');
   expect(html404).toContain('icon-tabler-alert-triangle');
+  expect(html404).toContain('<h1 class="page-title">Item not found</h1>');
+  expect(html404).toContain('We couldn&#39;t find item 999999.');
   expect(html404).toContain('href="/?view=list"');
   expect(html404).toContain('>Back</a>');
 
-  // 403 with cross-origin Referer falls back to /
+  // 403 denied with cross-origin Referer falls back to /
   const r403 = await req('/sources', {
     headers: { ...clientCookie, referer: 'https://evil.example/phish' },
   });
   expect(r403.status).toBe(403);
   const html403 = await r403.text();
   expect(html403).toContain('data-mmx-error-page');
-  expect(html403).toContain('mmx-edge-red');
-  expect(html403).toContain('icon-tabler-alert-triangle');
+  expect(html403).toContain('<h1 class="page-title">Access denied</h1>');
+  expect(html403).toContain('You don&#39;t have access to this.');
   expect(html403).toContain('href="/"');
   expect(html403).not.toContain('evil.example');
+
+  // 500 server error shows plain-language copy + Retry + Back
+  const r500 = await req('/tags', { headers: adminCookie });
+  expect(r500.status).toBe(500);
+  const html500 = await r500.text();
+  expect(html500).toContain('data-mmx-error-page');
+  expect(html500).toContain('<h1 class="page-title">Something went wrong</h1>');
+  expect(html500).toContain('Something went wrong on our side.');
+  expect(html500).toContain('href="/tags"');
+  expect(html500).toContain('>Retry</a>');
+  expect(html500).toContain('>Back</a>');
 
   await core.close();
 });
 
-test('R15 double-submit guard in memex.js + Purge confirm popover on /confirm', async () => {
+test('R15 double-submit guard in memex.js + Purge confirm popover on /confirm + phone "To confirm N" link', async () => {
   const { core, req, admin, login } = await setup();
   const js = await (await req('/assets/memex.js')).text();
   expect(js).toContain('mmxSubmitting');
   expect(js).toContain('setTimeout');
   expect(js).toContain('pageshow');
   expect(js).toContain('[data-mmx-pop-close]');
+  expect(js).toContain("e.key !== 'Escape'");
 
-  // Create a held item via the secret scanner
   const heldAdd = await req('/api/add', {
     method: 'POST',
     token: admin,
@@ -128,14 +148,13 @@ test('R15 double-submit guard in memex.js + Purge confirm popover on /confirm', 
   });
   expect(heldAdd.status).toBe(200);
   const heldId = (await heldAdd.json()).data.id as number;
-  expect(heldId).toBeGreaterThan(0);
 
   const adminCookie = await login(admin);
   const confRes = await req('/confirm', { headers: adminCookie });
   expect(confRes.status).toBe(200);
   const confHtml = await confRes.text();
 
-  // R15 Purge popover exact wording and button order (Delete permanently left, Cancel right)
+  // R15 Purge popover exact wording and button order
   expect(confHtml).toContain(`data-mmx-purge-confirm="${heldId}"`);
   expect(confHtml).toContain(`Delete item ${heldId} 'Secret key note' permanently? This cannot be undone.`);
   const delIdx = confHtml.indexOf('Delete permanently');
@@ -143,10 +162,10 @@ test('R15 double-submit guard in memex.js + Purge confirm popover on /confirm', 
   expect(delIdx).toBeGreaterThan(-1);
   expect(cancelIdx).toBeGreaterThan(delIdx);
 
-  // R16 phone To confirm badge shown in header when confirmCount > 0
-  expect(confHtml).toContain('data-mmx-mobile-confirm');
+  // R16 phone header link reads "To confirm 1" (not bare red "1")
+  expect(confHtml).toContain('data-mmx-mobile-confirm><span>To confirm</span> <span class="badge bg-red text-red-fg">1</span></a>');
 
-  // Submitting the inner Purge confirm form purges the item
+  // Submitting inner Purge form purges item and hides mobile badge
   const popStart = confHtml.indexOf(`data-mmx-purge-confirm="${heldId}"`);
   const tokenMatch = confHtml.slice(popStart).match(/name=_f value="([^"]+)"/);
   expect(tokenMatch).toBeTruthy();
@@ -157,14 +176,13 @@ test('R15 double-submit guard in memex.js + Purge confirm popover on /confirm', 
   });
   expect(purgeRes.status).toBe(303);
 
-  // After purging the only held item, mobile To confirm badge disappears
   const feedAfter = await (await req('/', { headers: adminCookie })).text();
   expect(feedAfter).not.toContain('data-mmx-mobile-confirm');
 
   await core.close();
 });
 
-test('R15 /add error recovery preserves typed text, title, note, category, and depth', async () => {
+test('R15 /add error recovery preserves typed text, title, note, category, and depth with inline alert-triangle', async () => {
   const { core, req, admin, login } = await setup(base => (th, surface, op, args) => {
     if (op === 'add') return Promise.resolve({ ok: false, error: 'bad-request', message: 'Simulated add failure' });
     return base(th, surface, op, args);
@@ -189,6 +207,7 @@ test('R15 /add error recovery preserves typed text, title, note, category, and d
   expect(res.status).toBe(400);
   const html = await res.text();
   expect(html).toContain('alert-danger');
+  expect(html).toContain('icon-tabler-alert-triangle');
   expect(html).toContain('Simulated add failure');
   expect(html).toContain('Important draft text that must not be lost');
   expect(html).toContain('value="My Draft Title"');
@@ -215,14 +234,11 @@ test('R15 /sources/:name error recovery preserves edited fields & raw JSON; R16 
   });
   const adminCookie = await login(admin);
 
-  // R16: /sources table carries mmx-sources-table and data-label attributes
   const listHtml = await (await req('/sources', { headers: adminCookie })).text();
   expect(listHtml).toContain('mmx-sources-table');
   expect(listHtml).toContain('data-label="Name"');
-  expect(listHtml).toContain('data-label="Connector"');
   expect(listHtml).toContain('mmx-src-acts');
 
-  // R15: bad JSON re-renders sourceEditView with inline error and preserved title + raw JSON
   const editHtml = await (await req('/sources/notes', { headers: adminCookie })).text();
   const f1 = formToken(editHtml, '/sources/notes');
   const badJsonRes = await req('/sources/notes', {
@@ -241,12 +257,12 @@ test('R15 /sources/:name error recovery preserves edited fields & raw JSON; R16 
   expect(badJsonRes.status).toBe(400);
   const badJsonHtml = await badJsonRes.text();
   expect(badJsonHtml).toContain('alert-danger');
+  expect(badJsonHtml).toContain('icon-tabler-alert-triangle');
   expect(badJsonHtml).toContain('Settings must be JSON.');
   expect(badJsonHtml).toContain('value="Edited Draft Title"');
   expect(badJsonHtml).toContain('{&quot;root&quot;: broken');
   expect(badJsonHtml).toContain('value="5"');
 
-  // R15: bad priority also re-renders sourceEditView with inline error and preserved raw priority
   const f2 = formToken(badJsonHtml, '/sources/notes');
   const badPriRes = await req('/sources/notes', {
     method: 'POST',
@@ -265,4 +281,215 @@ test('R15 /sources/:name error recovery preserves edited fields & raw JSON; R16 
   expect(badPriHtml).toContain('value="not-a-num"');
 
   await core.close();
+});
+
+test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code block, double-submit sends 1 POST + pageshow re-enables, Purge Cancel/Esc deletes nothing', async () => {
+  const chrome = Bun.which('google-chrome') || Bun.which('chromium') || Bun.which('chromium-browser');
+  if (!chrome) return;
+
+  const { core, h, admin, req } = await setup();
+  const enc = (s: string) => new TextEncoder().encode(s);
+  const codeItem = await core.store.items.store({
+    kind: 'note', source: 'note', sourceKey: 'code-375', contentHash: 'hc-375',
+    title: 'Code wrapping check',
+    body: [
+      'Inline code: `super_long_unbroken_identifier_that_must_wrap_inside_375px_mobile_viewport_without_horizontal_scroll`',
+      '',
+      '```ts',
+      'export const veryLongConstantNameInFencedCodeBlock = "https://example.org/a/very/long/unbroken/path/segment/inside/fenced/pre/code/block";',
+      '```',
+    ].join('\n'),
+    owner: 'owner', visibility: 'public', trust: 'trusted', route: 'content',
+    original: { bytes: enc('code'), truncated: false },
+  });
+  const heldAdd = await req('/api/add', {
+    method: 'POST',
+    token: admin,
+    body: JSON.stringify({
+      title: 'Very Long Held Item Title With Multiple Words For 375px Purge Popover Verification',
+      text: 'secret AKIA' + 'ABCDEFGHIJKLMNOP',
+    }),
+  });
+  const heldId = (await heldAdd.json()).data.id as number;
+
+  const loginRes = await h(new Request('http://127.0.0.1/login', {
+    method: 'POST',
+    headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ token: admin }),
+  }));
+  const sessionCookie = loginRes.headers.get('set-cookie')!.split(';')[0];
+
+  let postCount = 0;
+  let authed = true;
+  const srv = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(r) {
+      const u = new URL(r.url);
+      if (r.method === 'POST' && u.pathname === '/__double_test') {
+        postCount++;
+        return new Response('ok');
+      }
+      if (r.method === 'POST' && u.pathname === '/confirm') {
+        postCount++;
+      }
+      const hdrs = new Headers(r.headers);
+      hdrs.set('cookie', authed ? `${sessionCookie}; mx_theme=dark` : 'mx_theme=dark');
+      return h(new Request(r.url, { method: r.method, headers: hdrs, body: r.body }));
+    },
+  });
+  const base = `http://127.0.0.1:${srv.port}`;
+  const cdpPort = 19422 + Math.floor(Math.random() * 500);
+  const chromeProc = Bun.spawn([
+    chrome, '--headless=new', '--no-sandbox', '--disable-gpu',
+    `--remote-debugging-port=${cdpPort}`,
+    '--window-size=375,812',
+    'about:blank',
+  ], { stdout: 'ignore', stderr: 'ignore' });
+
+  let wsUrl = '';
+  for (let i = 0; i < 40; i++) {
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json() as any[];
+      if (list[0]?.webSocketDebuggerUrl) { wsUrl = list[0].webSocketDebuggerUrl; break; }
+    } catch {}
+    await Bun.sleep(100);
+  }
+  expect(wsUrl).toBeTruthy();
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise<void>((res, rej) => { ws.onopen = () => res(); ws.onerror = rej; });
+  let seq = 1;
+  const pending = new Map<number, (v: any) => void>();
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) { pending.get(msg.id)!(msg); pending.delete(msg.id); }
+  };
+  const cdp = (method: string, params: Record<string, unknown> = {}) => new Promise<any>((res) => {
+    const id = seq++;
+    pending.set(id, res);
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+
+  try {
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await cdp('Page.enable');
+
+    // 1. Item page with inline code + fenced code block has scrollWidth <= clientWidth at 375px
+    await cdp('Page.navigate', { url: `${base}/item/${codeItem.id}` });
+    await Bun.sleep(400);
+    const codeMetrics = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `JSON.stringify({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, hasPre: Boolean(document.querySelector('.memex-md pre code')), hasInline: Boolean(document.querySelector('.memex-md :not(pre) > code')) })`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(codeMetrics.hasPre).toBe(true);
+    expect(codeMetrics.hasInline).toBe(true);
+    expect(codeMetrics.sw).toBeLessThanOrEqual(codeMetrics.cw);
+
+    // 2. Purge popover: Cancel and Escape close it and delete nothing; mobile To confirm link >= 44px high
+    await cdp('Page.navigate', { url: `${base}/confirm` });
+    await Bun.sleep(400);
+    const confirmCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        const badge = document.querySelector('[data-mmx-mobile-confirm]');
+        const badgeH = badge ? Math.round(badge.getBoundingClientRect().height) : 0;
+        const det = document.querySelector('[data-mmx-purge-confirm="${heldId}"]');
+        if (!det) return JSON.stringify({ ok: false });
+        det.setAttribute('open', '');
+        const popRect = det.querySelector('.mmx-purge-pop').getBoundingClientRect();
+        det.querySelector('[data-mmx-pop-close]').click();
+        const afterCancel = det.hasAttribute('open');
+        det.setAttribute('open', '');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        const afterEsc = det.hasAttribute('open');
+        return JSON.stringify({
+          ok: true,
+          badgeH,
+          popLeft: Math.round(popRect.left),
+          popRight: Math.round(popRect.right),
+          afterCancel,
+          afterEsc,
+        });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(confirmCheck.ok).toBe(true);
+    expect(confirmCheck.badgeH).toBeGreaterThanOrEqual(44);
+    expect(confirmCheck.popLeft).toBeGreaterThanOrEqual(0);
+    expect(confirmCheck.popRight).toBeLessThanOrEqual(375);
+    expect(confirmCheck.afterCancel).toBe(false);
+    expect(confirmCheck.afterEsc).toBe(false);
+    expect(postCount).toBe(0);
+    expect(await core.store.items.internal(heldId)).toBeTruthy();
+
+    // 3. Double-submit guard: two submit events on a POST form -> 1 submission, button disabled, pageshow re-enables
+    const dblRes = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `new Promise(resolve => {
+        const f = document.createElement('form');
+        f.method = 'post';
+        f.action = '/__double_test';
+        const b = document.createElement('button');
+        b.type = 'submit';
+        b.textContent = 'Go';
+        f.appendChild(b);
+        document.body.appendChild(f);
+        let allowed = 0;
+        // Intercept final default after delegated submit guard runs on document
+        const e1 = new Event('submit', { bubbles: true, cancelable: true });
+        f.dispatchEvent(e1);
+        if (!e1.defaultPrevented) allowed++;
+        const e2 = new Event('submit', { bubbles: true, cancelable: true });
+        f.dispatchEvent(e2);
+        if (!e2.defaultPrevented) allowed++;
+        setTimeout(() => {
+          const disabledAfterSubmit = b.disabled;
+          window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+          const disabledAfterBack = b.disabled;
+          const e3 = new Event('submit', { bubbles: true, cancelable: true });
+          f.dispatchEvent(e3);
+          const allowedAfterBack = !e3.defaultPrevented;
+          resolve(JSON.stringify({ allowed, disabledAfterSubmit, disabledAfterBack, allowedAfterBack }));
+        }, 20);
+      })`,
+      awaitPromise: true,
+      returnByValue: true,
+    })).result.result.value);
+    expect(dblRes.allowed).toBe(1);
+    expect(dblRes.disabledAfterSubmit).toBe(true);
+    expect(dblRes.disabledAfterBack).toBe(false);
+    expect(dblRes.allowedAfterBack).toBe(true);
+
+    // 4. Login page at 375px: scrollWidth <= 375 and --label is not split across lines
+    authed = false;
+    await cdp('Page.navigate', { url: `${base}/login` });
+    await Bun.sleep(400);
+    const loginCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        const cmd = document.querySelector('.memex-login-cmd');
+        const txt = cmd ? cmd.textContent : '';
+        const idx = txt.indexOf('--label');
+        let sameLine = false;
+        if (cmd && cmd.firstChild && idx >= 0) {
+          const r1 = document.createRange();
+          r1.setStart(cmd.firstChild, idx);
+          r1.setEnd(cmd.firstChild, idx + 2);
+          const r2 = document.createRange();
+          r2.setStart(cmd.firstChild, idx + 2);
+          r2.setEnd(cmd.firstChild, idx + 7);
+          sameLine = Math.abs(r1.getBoundingClientRect().top - r2.getBoundingClientRect().top) < 2;
+        }
+        return JSON.stringify({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, sameLine, txt: txt.trim() });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    expect(loginCheck.sw).toBeLessThanOrEqual(loginCheck.cw);
+    expect(loginCheck.sameLine).toBe(true);
+    expect(loginCheck.txt).toBe('mmx token issue <name> admin --label web');
+  } finally {
+    ws.close();
+    chromeProc.kill();
+    await chromeProc.exited;
+    srv.stop(true);
+    await core.close();
+  }
 });

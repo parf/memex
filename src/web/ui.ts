@@ -300,7 +300,8 @@ export class WebUi {
         ...extraOpts,
       });
     const errBack = safeLocalBack(refererBack(req, url, path), '/');
-    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true), errBack);
+    const errRetry = req.method === 'GET' ? `${path}${url.search}` : null;
+    const err = (r: ApiResult) => this.err(r, (t, b, st) => P(t, b, st, '', true), errBack, errRetry);
 
     // M49: session-authenticated JSON API for WebMCP tools and pending-confirm bar
     if (req.method === 'GET' && path === '/webmcp/pending') {
@@ -360,7 +361,7 @@ export class WebUi {
         if (!text) {
           const cr = await call('categories');
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-          return P('Add', '<div class="alert alert-danger" role="alert">Enter a link, topic, or note.</div>' + addView(form, { text, title, note, category, depth }, cats), 400, '/add');
+          return P('Add', `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>Enter a link, topic, or note.</span></div>` + addView(form, { text, title, note, category, depth }, cats), 400, '/add');
         }
         const plan = classifyAddInput(text, action, note);
         const deep = depth === 'deep';
@@ -374,7 +375,7 @@ export class WebUi {
           const cr = await call('categories');
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
           const st = r.error === 'bad-request' ? 400 : r.error === 'not-found' ? 404 : 500;
-          return P('Add', `<div class="alert alert-danger" role="alert">${esc(r.message)}</div>` + addView(form, { text, title, note, category, depth }, cats), st, '/add');
+          return P('Add', `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(r.message)}</span></div>` + addView(form, { text, title, note, category, depth }, cats), st, '/add');
         }
         const d = r.data as any;
         if (!d?.id) return redirect('/');
@@ -1885,20 +1886,51 @@ export class WebUi {
     r: ApiResult,
     P: (title: string, body: string, status?: number) => Response | Promise<Response> = page,
     backHref = '/',
+    retryHref: string | null = null,
   ): Response | Promise<Response> {
     if (r.ok) return P('OK', '');
     if (r.message === 'no valid token') return redirect('/login');
     const status = r.error === 'denied' ? 403 : r.error === 'not-found' ? 404 : r.error === 'bad-request' ? 400 : 500;
+    let title = 'Something went wrong';
+    let headline = 'Something went wrong on our side.';
+    let detail = '';
+    if (status === 404) {
+      const itemM = r.message.match(/^no item (\d+)$/i);
+      const srcM = r.message.match(/^no source (.+)$/i);
+      if (itemM) {
+        title = 'Item not found';
+        headline = `We couldn't find item ${itemM[1]}.`;
+      } else if (srcM) {
+        title = 'Source not found';
+        headline = `We couldn't find source ${srcM[1]}.`;
+      } else {
+        title = 'Not found';
+        headline = "We couldn't find that.";
+        if (r.message) detail = r.message;
+      }
+    } else if (status === 403) {
+      title = 'Access denied';
+      headline = "You don't have access to this.";
+      if (r.message) detail = r.message;
+    } else if (status === 400) {
+      title = 'Could not complete that';
+      headline = r.message || 'Check your input and try again.';
+    }
+    const safeBack = safeLocalBack(backHref, '/');
+    const retryBtn = status === 500 && retryHref
+      ? `<a href="${esc(safeLocalBack(retryHref, '/'))}" class="btn btn-primary btn-sm">Retry</a>`
+      : '';
     const body = `<div class="alert alert-danger mmx-edge-red" role="alert" data-mmx-error-page>
       <div class="d-flex align-items-start gap-2">
         <span class="text-danger mt-1" aria-hidden="true">${icon('alert-triangle')}</span>
         <div>
-          <div class="fw-medium">${esc(r.message)}</div>
-          <div class="mt-2"><a href="${esc(safeLocalBack(backHref, '/'))}" class="btn btn-outline-secondary btn-sm">Back</a></div>
+          <div class="fw-medium">${esc(headline)}</div>
+          ${detail ? `<div class="text-secondary small mt-1">${esc(detail)}</div>` : ''}
+          <div class="btn-list mt-2">${retryBtn}<a href="${esc(safeBack)}" class="btn btn-outline-secondary btn-sm">Back</a></div>
         </div>
       </div>
     </div>`;
-    return P('Not possible', body, status);
+    return P(title, body, status);
   }
 }
 
@@ -3506,7 +3538,9 @@ function sourceEditView(
   const formVis = draft?.visibility !== undefined ? draft.visibility : (s.visibility === 'public' ? 'public' : 'private');
   const formPri = draft?.priority !== undefined ? draft.priority : String(s.priority ?? 0);
   const formSettings = draft?.settingsRaw !== undefined ? draft.settingsRaw : JSON.stringify(otherSettings, null, 2);
-  const errBanner = catCtx.error ? `<div class="alert alert-danger mb-3" role="alert">${esc(catCtx.error)}</div>` : '';
+  const errBanner = catCtx.error
+    ? `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2 mb-3" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(catCtx.error)}</span></div>`
+    : '';
   const main = `${errBanner}${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
@@ -3741,7 +3775,7 @@ function page(
     ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mmx-panel-toggle aria-controls="mmx-facets-drawer">Filters</button></li>`
     : '';
   const mobileConfirmBadge = showConfirm
-    ? `<a href="/confirm" class="d-md-none ms-2 badge bg-red text-red-fg text-decoration-none" data-mmx-mobile-confirm aria-label="To confirm: ${opts.confirmCount}">${opts.confirmCount}</a>`
+    ? `<a href="/confirm" class="d-md-none ms-1 text-decoration-none mmx-mobile-confirm" data-mmx-mobile-confirm><span>To confirm</span> <span class="badge bg-red text-red-fg">${opts.confirmCount}</span></a>`
     : '';
   const header = opts.showHeader ? `<div class="page-header d-print-none"><div class="${ctr}" data-mmx-container><h1 class="page-title">${esc(title)}</h1></div></div>` : '';
   const theme = opts.theme ?? { pref: 'auto' };

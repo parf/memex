@@ -664,7 +664,7 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-card.memex-card-selected [data-shortcut-action="star"][aria-pressed="false"] {
   opacity: 1;
 }
-@media (hover: none), (max-width: 575.98px) {
+@media (hover: none) and (pointer: coarse) {
   .mmx-card-head {
     padding-right: 0;
     flex-wrap: wrap;
@@ -825,7 +825,7 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-prop-pencil svg { width: 0.85rem; height: 0.85rem; }
 .mmx-prop-name-wrap:hover .mmx-prop-pencil,
 .mmx-prop-name-wrap:focus-within .mmx-prop-pencil { opacity: 0.7; }
-@media (hover: none), (max-width: 575.98px) {
+@media (hover: none) and (pointer: coarse) {
   .mmx-prop-pencil { opacity: 0.65; }
 }
 @media (max-width: 575.98px) {
@@ -961,8 +961,44 @@ header.navbar .mmx-tip[data-tip]::after,
   min-width: 14rem;
 }
 .mmx-purge-pop {
-  min-width: 16rem;
-  max-width: min(22rem, 90vw);
+  min-width: 17rem;
+  max-width: min(22rem, calc(100vw - 1.5rem));
+  padding: 0.75rem;
+  background: var(--tblr-bg-surface);
+  color: var(--tblr-body-color);
+  border: 1px solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+  box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.18);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mmx-mobile-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 0.45rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--tblr-body-color);
+  white-space: nowrap;
+}
+.mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
+  top: auto;
+  bottom: calc(100% + 0.25rem);
+}
+@media (max-width: 575.98px) {
+  .mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    top: auto;
+    bottom: 1rem;
+    min-width: 0;
+    width: auto;
+    max-width: none;
+    margin-top: 0;
+  }
 }
 .mmx-edge-red {
   border-inline-start: 4px solid var(--tblr-danger);
@@ -992,9 +1028,9 @@ header.navbar .mmx-tip[data-tip]::after,
   height: auto;
 }
 .memex-login-cmd {
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  white-space: pre-wrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
   max-width: 100%;
 }
 .memex-md code {
@@ -1322,6 +1358,12 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     }
     document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
       if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
+      d.removeAttribute('open');
     });
   });
   // R15: global double-submit guard for POST forms (re-enabled on pageshow / bfcache restore)
