@@ -193,7 +193,7 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
         row.above = [];
         for (let j = 0; j < first; j++) {
           const item = await store.items.internal(hits[j].id);
-          if (item) row.above.push({ id: hits[j].id, kind: item.kind, source: item.source, created: item.created_at.toISOString().slice(0, 10) });
+          if (item) row.above.push({ id: hits[j].id, kind: item.kind, source: item.source, created: new Date(item.created_at).toISOString().slice(0, 10) });
         }
       }
       perQuery.push(row);
