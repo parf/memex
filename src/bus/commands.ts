@@ -16,7 +16,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   vote <id> up|down|none     thumbs up or down on the document; none takes it back
   settings [languages [<code>,<code>,...]]  view or set your language preferences
   status                    counts, jobs, today's spend
-Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, unarchive <id>, purge <id>,
+Admin: research mixed (reports that may mix subjects, listed only), trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, unarchive <id>, purge <id>,
   folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset|remove> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,
@@ -32,6 +32,7 @@ Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archi
   admin reindex [yes] (the keyword index built again for every item; without yes the counts only),
   admin ref-cleanup [yes] (once: backfill research_references from stored reports and delete old reference pages),
   admin enrich-missing [yes] (queue enrich for eligible items missing summary or body vectors),
+  admin tag-cleanup [--source s] [--undo] [--yes] (strip junk tags and re-digest; --undo restores; without --yes the counts only),
   agents, agent grant '<#agent>' [group:<g>[,<g>…]] [--add] [--research], agent revoke '<#agent>', agent migrate [go]
   (a bus agent may do nothing without a grant: groups to read, --add to add notes and links, --research to start research)`;
 
@@ -105,6 +106,8 @@ export function parseCommand(body: string): Command {
       let r = ps.join(' ').trim();
       const d = deep ? { deep: true } : {};
       if (!r) throw new Error('usage: research [--deep] <id|url|topic>');
+      // M53: reports that may mix subjects, listed for the owner to split or archive ("research \"mixed\"" researches the word)
+      if (ps.length === 1 && !deep && r.toLowerCase() === 'mixed') return { op: 'researchmixed', args: {} };
       // M43 (item 479): "research list" was meant as a command, not a topic; the word in quotes is researched
       if (ps.length === 1 && RESEARCH_NOT_TOPICS.has(r.toLowerCase())) throw new Error(`research ${r} is not a command (research runs: runs); to research the word itself: ${researchWordHint(r)}`);
       if (/^(["'«“]).+(["'»”])$/u.test(r)) r = r.slice(1, -1).trim();
@@ -224,7 +227,17 @@ export function parseCommand(body: string): Command {
     }
     case 'admin': {
       // one-time passes, a dry run (the counts) unless yes: M43 noindex-pass, M46 extract-pass, M42 ref-cleanup, M44 digest-backfill
-      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes] | admin ref-cleanup [--yes] | admin digest-backfill [--yes] | admin reindex [--yes] | admin enrich-missing [--source s] [--yes]';
+      const usage = 'usage: admin noindex-pass [yes] | admin extract-pass [--yes] | admin ref-cleanup [--yes] | admin digest-backfill [--yes] | admin reindex [--yes] | admin enrich-missing [--source s] [--yes] | admin tag-cleanup [--source s] [--undo] [--yes]';
+      if (parts[0] === 'tag-cleanup') {
+        const aa: Record<string, unknown> = {};
+        for (let i = 1; i < parts.length; i++) {
+          if (parts[i] === '--source' && parts[i + 1]) { aa.source = parts[++i]; continue; }
+          if (parts[i] === '--yes' || parts[i] === 'yes') { aa.yes = true; continue; }
+          if (parts[i] === '--undo') { aa.undo = true; continue; }
+          throw new Error(usage);
+        }
+        return { op: 'tagcleanup', args: aa };
+      }
       if (parts[0] === 'enrich-missing') {
         if (parts.length > 2 || (parts[1] && parts[1] !== 'yes' && parts[1] !== '--yes')) throw new Error(usage);
         return { op: 'enrichmissing', args: parts[1] ? { yes: true } : {} };

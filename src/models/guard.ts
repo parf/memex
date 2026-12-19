@@ -1,6 +1,6 @@
 // Models: the check before every call, cutting to the model-input cap, and validation of what a
 // model returns (Models.md, H34, H36, H48).
-import { normTags } from '../core/tags.js';
+import { normTags, filterTags } from '../core/tags.js';
 
 export interface ModelTarget { trust: string; held: boolean; extra: Record<string, unknown> }
 
@@ -197,7 +197,7 @@ export function checkSummary(raw: string, itemTitle?: string): { title: string; 
   if (rawSummary.length > 800) throw new InvalidModelOutput('summary: bad summary');
   const cleanTitle = title.slice(0, 90);
   const summary = cleanSummary(cleanTitle, rawSummary, itemTitle);
-  const tags = normTags(o.tags).slice(0, 5);                // M33: one spelling per tag
+  const tags = filterTags(normTags(o.tags)).slice(0, 5);     // M33 + M52: one spelling, no junk
   return { title: cleanTitle, summary, tags };
 }
 

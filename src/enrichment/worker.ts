@@ -138,6 +138,14 @@ export class Worker {
   /** Lets the daily-limit waiters run again (the admin raised the limit). */
   async limitRaised(): Promise<void> { await this.store.jobs.release('daily_limit'); this.wake(); }
 
+  /**
+   * A settled reservation may free room under the daily limit: its waiters try again now, not at midnight (still over:
+   * they wait again, with the new numbers).
+   */
+  private async releaseWaiters(): Promise<void> {
+    if ((await this.budget.state()).left_usd > 0) await this.store.jobs.release('daily_limit');
+  }
+
   /** The members of a pack in flight, by the first job's id (the topic the answer comes on). */
   private readonly packs = new Map<number, number[]>();
 
@@ -192,7 +200,8 @@ export class Worker {
         if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
         return null;
       }
-      const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step) : true;
+      const want: { amount?: number } = {};
+      const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step, want) : true;
       if (ok === 'capped') {
         await this.store.jobs.dropCapped(job.id);
         this.o.log(`job ${job.id} ${job.step} dropped: the run reached its estimate`);
@@ -200,8 +209,9 @@ export class Worker {
         return null;
       }
       if (!ok) {
-        await this.store.jobs.wait(job.id, 'daily_limit');
-        this.o.log(`job ${job.id} ${job.step} waits: daily limit reached`);
+        const why = await this.budget.refusal(want.amount, job.step === 'research' ? 'this run' : `this ${job.step} job`);
+        await this.store.jobs.wait(job.id, 'daily_limit', why);   // the reason stays the key: raising the limit releases it
+        this.o.log(`job ${job.id} ${job.step} waits: ${why}`);
         return null;
       }
       return { ctx, payload };
@@ -287,6 +297,7 @@ export class Worker {
       return;
     }
     await this.budget.settle(jobId, job.item_id, usage);
+    await this.releaseWaiters();
     const spec = this.steps.get(job.step);
     const item = await this.store.items.internal(job.item_id);
     if (!spec || !item) { await this.store.jobs.fail(jobId, 'step or item gone', 0); return; }

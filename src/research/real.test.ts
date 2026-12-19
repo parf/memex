@@ -390,7 +390,7 @@ test('the marker path quotes the configured deep ceiling; the writer reserve is 
   const cfg = loadSettings({ AGENT_BUS_NAME: '#memex', AGENT_BUS_CONFIG: JSON.stringify({ research_deep_ceiling_usd: 2.5, research_standard_writer_reserve_usd: 0.05, research_deep_write_model: 'm' }) });
   expect(cfg.researchDeep).toMatchObject({ ceilingUsd: 2.5, writeModel: 'm', writeReserveUsd: DEFAULT_DEPTHS.deep.writeReserveUsd });
   expect(cfg.researchStandard.writeReserveUsd).toBe(0.05);
-  expect(loadSettings({ AGENT_BUS_NAME: '#memex' }).dailyUsd).toBe(1);   // the code default stays $1; a host sets its own
+  expect(loadSettings({ AGENT_BUS_NAME: '#memex' }).dailyUsd).toBe(10);   // the code default is $10; a host sets its own
   expect(loadSettings({ AGENT_BUS_NAME: '#memex' }).deepConfirmAboveUsd).toBe(1);
   expect(loadSettings({ AGENT_BUS_NAME: '#memex', AGENT_BUS_CONFIG: JSON.stringify({ deep_confirm_above_usd: 0 }) }).deepConfirmAboveUsd).toBe(0);
 });
