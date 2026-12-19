@@ -45,17 +45,26 @@ export function replacedByRewriteId(extra: Record<string, unknown> | null | unde
 }
 
 /** Item action bar "…" menu: only rendered when there is an eligible action (quietest, zero noise). */
-export function itemMoreMenu(itemId: number, est: RewriteEstimate | null, idx?: { noindex: string | null; hidden: string } | null): string {
+export function itemMoreMenu(
+  itemId: number,
+  est: RewriteEstimate | null,
+  idx?: { noindex: string | null; hidden: string } | null,
+  share?: { groups: string[]; hidden: string } | null,
+): string {
   // M43: out of the index and back (not for a request: its report is the document)
   const index = !idx || idx.noindex === 'request' ? ''
     : `<form method=post action="/item/${itemId}/${idx.noindex ? 'index' : 'noindex'}" class="m-0">${idx.hidden}<button class="dropdown-item d-flex align-items-center gap-2" data-mmx-noindex>` +
       `${icon(idx.noindex ? 'eye' : 'eye-off')}${idx.noindex ? 'Back in the index' : 'Leave out of the index'}</button></form>`;
-  if (!est?.eligible && !index) return '';
+  const shareHtml = share && share.groups.length > 0
+    ? `<div class="dropdown-divider"></div><form method=post action="/item/${itemId}/share" class="px-2 py-1 d-flex align-items-center gap-1" data-mmx-share-menu>${share.hidden}<input type=hidden name=action value=add><select name=group class="form-select form-select-sm" aria-label="Share with group">${share.groups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}</select><button class="btn btn-outline-primary btn-sm text-nowrap">Share</button></form>`
+    : '';
+  if (!est?.eligible && !index && !shareHtml) return '';
   return `<details class="mmx-more-menu d-inline-block" data-mmx-item-menu>` +
     `<summary class="btn btn-outline-secondary btn-sm btn-icon mmx-tip" aria-label="More actions" data-tip="More actions">…</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       (est?.eligible ? `<a href="/item/${itemId}?rewrite=1" class="dropdown-item d-flex align-items-center gap-2" data-mmx-rewrite-open>${icon('pencil')}Rewrite…</a>` : '') +
       index +
+      shareHtml +
     `</div></details>`;
 }
 

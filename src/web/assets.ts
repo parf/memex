@@ -35,6 +35,10 @@ const MEMEX_CSS = `.page-body,
 .memex-inline {
   display: inline;
 }
+.page,
+.page-center {
+  overflow-x: clip;
+}
 .memex-hero-svg {
   width: 100%;
   max-width: 320px;
@@ -607,6 +611,10 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-tip[data-tip]:focus-visible::after {
   display: block;
 }
+.mmx-card-head {
+  position: relative;
+  padding-right: 2.5rem;
+}
 .mmx-kind-icon {
   flex-shrink: 0;
   margin-top: 0.2rem;
@@ -852,7 +860,7 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-prop-pencil svg { width: 0.85rem; height: 0.85rem; }
 .mmx-prop-name-wrap:hover .mmx-prop-pencil,
 .mmx-prop-name-wrap:focus-within .mmx-prop-pencil { opacity: 0.7; }
-@media (hover: none), (max-width: 575.98px) {
+@media (hover: none) and (pointer: coarse) {
   .mmx-prop-pencil { opacity: 0.65; }
 }
 @media (max-width: 575.98px) {
@@ -986,6 +994,161 @@ header.navbar .mmx-tip[data-tip]::after,
 }
 .mmx-undo-pop {
   min-width: 14rem;
+}
+.mmx-purge-pop {
+  min-width: 17rem;
+  max-width: min(22rem, calc(100vw - 1.5rem));
+  padding: 0.75rem;
+  background: var(--tblr-bg-surface);
+  color: var(--tblr-body-color);
+  border: 1px solid var(--tblr-border-color);
+  border-radius: var(--tblr-border-radius);
+  box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.18);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mmx-mobile-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 0.45rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--tblr-body-color);
+  white-space: nowrap;
+}
+.mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+@media (max-width: 575.98px) {
+  .list-group-item:has(details[data-mmx-purge-confirm][open]) .btn-list {
+    width: 100%;
+  }
+  details[data-mmx-purge-confirm][open] {
+    display: flex !important;
+    flex-direction: column-reverse;
+    width: 100%;
+  }
+  details[data-mmx-purge-confirm][open] > summary {
+    align-self: flex-start;
+    margin-top: 0.5rem;
+  }
+  .mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
+    position: static;
+    min-width: 0;
+    width: 100%;
+    max-width: none;
+    margin-top: 0.5rem;
+    box-shadow: none;
+  }
+}
+/* R7: login hero SVG theme-aware fills */
+.mmx-hero-bg { fill: #f1f5f9; stroke: #cbd5e1; }
+.mmx-hero-node { fill: #ffffff; stroke: #94a3b8; }
+.mmx-hero-line-muted { stroke: #cbd5e1; }
+[data-bs-theme="dark"] .mmx-hero-bg {
+  fill: var(--tblr-bg-surface-secondary, #1b2434);
+  stroke: var(--tblr-border-color, #2c3a4f);
+}
+[data-bs-theme="dark"] .mmx-hero-node {
+  fill: var(--tblr-bg-surface, #151f2c);
+  stroke: #475569;
+}
+[data-bs-theme="dark"] .mmx-hero-line-muted {
+  stroke: #475569;
+}
+/* R16: prevent horizontal overflow at 375px across feed, item, login, and sources */
+.page,
+.page-center {
+  overflow-x: clip;
+}
+.memex-hero-svg {
+  max-width: 100%;
+  height: auto;
+}
+.memex-login-cmd {
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: normal;
+  max-width: 100%;
+}
+.memex-md code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.memex-md pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.memex-md pre code {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.mmx-feed-shell,
+.mmx-feed-main,
+.mmx-list,
+.mmx-card,
+.mmx-card .card-body {
+  min-width: 0;
+  max-width: 100%;
+}
+.mmx-list-line1,
+.mmx-list-line2 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 575.98px) {
+  .mmx-sources-table thead { display: none; }
+  .mmx-sources-table,
+  .mmx-sources-table tbody,
+  .mmx-sources-table tr,
+  .mmx-sources-table td {
+    display: block;
+    width: 100%;
+  }
+  .mmx-sources-table tr {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--tblr-border-color);
+  }
+  .mmx-sources-table tr:last-child { border-bottom: 0; }
+  .mmx-sources-table td {
+    border: 0;
+    padding: 0.15rem 0;
+    text-align: left !important;
+  }
+  .mmx-sources-table td:empty { display: none; }
+  .mmx-sources-table td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--tblr-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .mmx-sources-table td.mmx-src-acts {
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--tblr-border-color-translucent, rgba(128,128,128,0.15));
+  }
+  .mmx-sources-table td.mmx-src-acts .btn-list {
+    justify-content: flex-start !important;
+    flex-wrap: wrap !important;
+  }
+}
+/* M50: Improve row quick-rewrite popovers */
+.mmx-improve-pop {
+  position: relative;
+}
+.mmx-improve-pop > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.mmx-improve-pop > summary::-webkit-details-marker {
+  display: none;
+}
+.mmx-improve-pop[open] > .dropdown-menu {
+  display: block;
 }
 .mmx-improve-card {
   min-width: 13rem;
@@ -1194,6 +1357,28 @@ header.navbar .mmx-tip[data-tip]::after,
   gap: 0.25rem;
   margin-top: 0.125rem;
 }
+/* M51 rule 9: left-edge status classes (shared; w5 will fold into shared components) */
+.mmx-edge-red {
+  border-left: 3px solid var(--tblr-danger) !important;
+}
+.mmx-edge-orange {
+  border-left: 3px solid var(--tblr-orange) !important;
+}
+.mmx-edge-amber {
+  border-left: 3px solid var(--tblr-warning) !important;
+}
+.mmx-edge-grey {
+  border-left: 3px solid var(--tblr-secondary) !important;
+}
+.mmx-edge-lightgrey {
+  border-left: 3px solid var(--tblr-border-color-dark, var(--tblr-gray-400)) !important;
+}
+.mmx-edge-green {
+  border-left: 3px solid var(--tblr-success) !important;
+}
+.mmx-edge-blue {
+  border-left: 3px solid var(--tblr-primary) !important;
+}
 `;
 
 const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-src 'self', no inline handlers).
@@ -1238,8 +1423,64 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
   });
   document.addEventListener('click', function (e) {
     var t = e.target;
-    document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open]').forEach(function (d) {
+    if (t instanceof Element) {
+      var closer = t.closest('[data-mmx-pop-close]');
+      if (closer) {
+        var det = closer.closest('details');
+        if (det) det.removeAttribute('open');
+        return;
+      }
+    }
+    document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
       if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
+    });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    document.querySelectorAll('details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
+      d.removeAttribute('open');
+    });
+  });
+  // R15: global double-submit guard for POST forms (re-enabled on pageshow / bfcache restore)
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (e.defaultPrevented) return;
+    if ((form.method || '').toLowerCase() !== 'post') return;
+    if (form.hasAttribute('data-mmx-no-submit-guard')) return;
+    if (form.dataset.mmxSubmitting === '1') {
+      e.preventDefault();
+      return;
+    }
+    form.dataset.mmxSubmitting = '1';
+    window.setTimeout(function () {
+      var btns = form.querySelectorAll('button:not([type="button"]):not([type="reset"]), input[type="submit"]');
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if ((b instanceof HTMLButtonElement || b instanceof HTMLInputElement) && !b.disabled) {
+          b.disabled = true;
+          b.setAttribute('data-mmx-submit-disabled', '1');
+        }
+      }
+    }, 0);
+  });
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-mmx-submitting]').forEach(function (f) {
+      if (f instanceof HTMLFormElement) delete f.dataset.mmxSubmitting;
+    });
+    document.querySelectorAll('[data-mmx-submit-disabled]').forEach(function (b) {
+      if (b instanceof HTMLButtonElement || b instanceof HTMLInputElement) b.disabled = false;
+      b.removeAttribute('data-mmx-submit-disabled');
+    });
+  });
+  document.querySelectorAll('details.mmx-improve-pop').forEach(function (d) {
+    d.addEventListener('toggle', function () {
+      if (!d.hasAttribute('open')) return;
+      document.querySelectorAll('details.mmx-improve-pop[open]').forEach(function (other) {
+        if (other !== d) other.removeAttribute('open');
+      });
+      var ta = d.querySelector('textarea');
+      if (ta instanceof HTMLTextAreaElement) ta.focus();
     });
   });
 
