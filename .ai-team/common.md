@@ -36,6 +36,9 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
   active worktrees and uncommitted changes. Leave other people's files alone and do not retry a
   deletion that was denied.
 - Commit messages end with a `Co-Authored-By:` trailer naming the runtime.
+- **mdhouse conventions** (owner, 2026-12-18): plans, glyphs and agent markup follow mdhouse's agent reference
+  (`agents/README.md` in the mdhouse repository: plans.md, skills/glyphs.md, skills/qa-states.md, agent-markup.md).
+  A request that arrives through Agent Bus is answered through Agent Bus on its full return route (topic + tag).
 - **UI/UX is mandatory** (owner decision 2026-12-18): every new or changed UI element follows
   [`docs/ui-ux.md`](../docs/ui-ux.md) and passes its "Before approval" checklist; name the reused
   pattern in the handoff.

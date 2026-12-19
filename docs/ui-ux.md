@@ -34,7 +34,9 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
 
 7. **Consistent colors.** Use the shared theme colors by meaning. Pair color with a glyph, label
    or position. Keep the meaning and readable contrast in light and dark themes.
-8. **Consistent glyphs.** One glyph, one meaning, everywhere. Icon-only controls get an accessible
+8. **Consistent glyphs.** One glyph, one meaning, everywhere; memex uses the mdhouse
+   [glyph dictionary](https://github.com/parf/mdhouse/blob/main/agents/skills/glyphs.md) (severity 🔴 🟠 ⚪ 🔵;
+   open ❓ ⁉️ ⏳; status ✅ 🚫 ⏸️ 📌 🎫 ⛔ ❌ ⚠️; green always means OK). Icon-only controls get an accessible
    name and a tooltip on hover and focus. A bare icon whose meaning could be misread (a bin next to
    a document reads as "delete the document") gets a word instead.
 9. **Visual hierarchy.** The strongest signal goes to urgent problems; settled items are dimmed.
@@ -77,7 +79,7 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
     retry. Confirm irreversible actions with the target and consequence in plain words. Single-item
     AI actions run on the click without a cost screen; only mass work shows a count and cost and
     asks ([D74](../Plans/mvp/DECISIONS.md#D74)).
-16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap.
+16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap (at least 44 px).
     The main action stays reachable at phone width.
 
 ## Before approval (build and review checklist)
