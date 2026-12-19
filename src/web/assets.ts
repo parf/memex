@@ -2184,7 +2184,7 @@ const WEBMCP_JS = `(function () {
     {
       name: 'ask',
       naturalLanguageProperties: {
-        description: 'Ask a question answered from the user\\'s saved items. Paid.',
+        description: 'Ask a question answered from the user\\'s saved items.',
         inputSchema: { type: 'object', properties: { question: { type: 'string', description: 'The question to answer' } }, required: ['question'] },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
@@ -2198,7 +2198,7 @@ const WEBMCP_JS = `(function () {
       name: 'research',
       naturalLanguageProperties: {
         description: 'Start research on an item. Standard research runs directly. Deep research may require confirmation in the memex page; call again with pending to check status.',
-        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, deep: { type: 'boolean', description: 'Deep research (higher cost)' }, pending: { type: 'string', description: 'Pending ID from deep research to check status' } } },
+        inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, deep: { type: 'boolean', description: 'Deep research; may ask to confirm in the page' }, pending: { type: 'string', description: 'Pending ID from deep research to check status' } } },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
       execute: function (input) {
@@ -2214,7 +2214,7 @@ const WEBMCP_JS = `(function () {
     {
       name: 'rewrite',
       naturalLanguageProperties: {
-        description: 'Rewrite an item into clean readable text. Paid.',
+        description: 'Rewrite an item into clean readable text.',
         inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' } }, required: ['id'] },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },
@@ -2227,7 +2227,7 @@ const WEBMCP_JS = `(function () {
     {
       name: 'chat_item',
       naturalLanguageProperties: {
-        description: 'Send a message or action to an item\\'s document chat. Paid.',
+        description: 'Send a message or action to an item\\'s document chat.',
         inputSchema: { type: 'object', properties: { id: { type: 'number', description: 'Item ID' }, text: { type: 'string', description: 'Free-text message' }, action: { type: 'string', description: 'One-click action: summarize, related, tasks, reply, wiki' } }, required: ['id'] },
         annotations: { consequentialHint: true, untrustedContentHint: true }
       },

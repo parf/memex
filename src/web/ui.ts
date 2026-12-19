@@ -247,8 +247,8 @@ export class WebUi {
     const sid = cookie(req, 'mx_s');
     const s = sid ? this.sessions.get(sid) : undefined;
     if (!s) {
-      if (path === '/webmcp' || path === '/webmcp/pending') return jsonResponse(401, { ok: false, error: 'denied', message: 'not authenticated' });
-      if (path === '/webmcp/confirm' && (req.headers.get('accept') ?? '').includes('application/json')) return jsonResponse(401, { ok: false, error: 'denied', message: 'not authenticated' });
+      if (path === '/webmcp' || path === '/webmcp/pending') return jsonResponse(401, { ok: false, error: 'denied', message: 'not signed in; sign in to memex' });
+      if (path === '/webmcp/confirm' && (req.headers.get('accept') ?? '').includes('application/json')) return jsonResponse(401, { ok: false, error: 'denied', message: 'not signed in; sign in to memex' });
       return redirect('/login');
     }
     const noticeKey = sha256(sid!);

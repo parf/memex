@@ -3,6 +3,7 @@
 // topic job:<id>) and schedule firings from #bus. The connector inboxes (mail.in, folder.in, chat.in)
 // go through their sources. The core itself never calls #ai or #fetch: the executors do.
 import { randomBytes } from 'node:crypto';
+import { plural } from '../core/plural.js';
 import type { Settings } from '../core/config.js';
 import { searchConfigs, unknownSearchLanguages } from '../core/languages.js';
 import { Store } from '../storage/db.js';
@@ -96,7 +97,7 @@ export class Core {
   private readonly dispatched = new Map<number, string>();
   private readonly eventlog: string;
   private readonly searchState = new Map<string, { query: string; offset: number }>();
-  private readonly pendingActions = new Map<string, { kind: string; itemId: number; expiresAt: number; askCtx?: { src: string; chat: ChatExtra; p: Principal; pending_id: string } }>();
+  private readonly pendingActions = new Map<string, { kind: string; itemId: number; estimateId?: number; expiresAt: number }>();
 
   constructor(readonly s: Settings, readonly store: Store, private bus: CoreBus, readonly log: (m: string) => void) {
     this.limitUsd = s.dailyUsd;
@@ -691,18 +692,21 @@ export class Core {
 
   private async chatAsk(src: string, chat: ChatExtra, question: string, p: Principal): Promise<void> {
     const r = await this.askEstimate(p, question);
-    if (!r.ok) { await this.chatReply(src, chat, r.message === 'daily budget used up' ? 'Daily budget used up.' : 'No items found that can answer this question.'); return; }
-    const d = r.data as { items_found: number; budget_left_usd: number; pending_id: string };
-    const chatKey = `${chat.network}:${chat.id}`;
-    this.pendingActions.set(chatKey, { kind: 'ask', itemId: 0, expiresAt: Date.now() + 600_000, askCtx: { src, chat, p, pending_id: d.pending_id } });
-    await this.chatReply(src, chat, `Found ${d.items_found} item(s). Answering will use budget. Left: $${d.budget_left_usd.toFixed(2)}. Reply yes to confirm.`);
-  }
-
-  private async chatAskConfirm(ctx: { src: string; chat: ChatExtra; p: Principal; pending_id: string }): Promise<string> {
-    const r = await this.askGo(ctx.p, ctx.pending_id);
-    if (!r.ok) return `Could not answer: ${r.message}`;
-    const d = r.data as { answer: string; sources: { id: number; title: string; url: string }[]; cost_usd: number };
-    return askAnswerText(d.answer, d.sources.map(s => ({ id: s.id, title: s.title })), this.s.webUrl, d.cost_usd);
+    if (!r.ok) {
+      const msg = r.message === 'daily budget used up'
+        ? '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.'
+        : 'No items found that can answer this question.';
+      await this.chatReply(src, chat, msg);
+      return;
+    }
+    const d = r.data as { pending_id: string };
+    const ans = await this.askGo(p, d.pending_id);
+    if (!ans.ok) {
+      await this.chatReply(src, chat, `⚠ Could not answer: ${ans.message}. Try asking again.`);
+      return;
+    }
+    const ad = ans.data as { answer: string; sources: { id: number; title: string; url: string }[]; cost_usd: number };
+    await this.chatReply(src, chat, askAnswerText(ad.answer, ad.sources.map(s => ({ id: s.id, title: s.title })), this.s.webUrl, ad.cost_usd));
   }
 
   private async rewriteSearchQuery(raw: string, p: Principal): Promise<string> {
@@ -775,7 +779,7 @@ export class Core {
             }
           }
         } catch (e) {
-          reply = `Not saved: ${(e as Error).message.slice(0, 100)}`;
+          reply = `⚠ Not saved: ${(e as Error).message.slice(0, 100)}. Try again or add in the web UI.`;
           break;
         }
         return true;
@@ -840,15 +844,13 @@ export class Core {
         }
         this.pendingActions.delete(chatKey);
         if (pending.kind === 'deep') {
-          const r = await this.api.call(p, 'research', { id: pending.itemId, deep: true }, 'bus');
-          reply = r.ok ? 'Deep research started.' : `Error: ${r.message}`;
-        } else if (pending.kind === 'rewrite') {
-          const r = await this.api.call(p, 'rewrite', { id: pending.itemId, action: 'go' }, 'bus');
-          reply = r.ok ? 'Rewrite started.' : `Error: ${r.message}`;
-        } else if (pending.kind === 'ask' && pending.askCtx) {
-          reply = await this.chatAskConfirm(pending.askCtx);
+          const link = itemLink(this.s.webUrl, pending.itemId);
+          const r = pending.estimateId
+            ? await this.api.call(p, 'confirm', { estimate: pending.estimateId, yes: true }, 'bus')
+            : await this.api.call(p, 'research', { id: pending.itemId, deep: true }, 'bus');
+          reply = r.ok ? `Deep research started — ${link}` : `⚠ Could not start deep research: ${r.message}.`;
         } else {
-          reply = `Unknown pending action: ${pending.kind}`;
+          reply = `⚠ Unknown pending action: ${pending.kind}. Run help for commands.`;
         }
         break;
       }
@@ -860,7 +862,7 @@ export class Core {
         break;
       }
       default:
-        reply = `Command "${cmd.kind}" is not yet implemented.`;
+        reply = `⚠ Command "${cmd.kind}" is not supported. Run help for commands.`;
     }
     await this.chatReply(src, chat, reply);
     return true;
@@ -871,39 +873,47 @@ export class Core {
     switch (kind) {
       case 'star': {
         const r = await this.api.call(p, 'mark', { id: itemId, starred: true }, 'bus');
-        if (!r.ok) return `Error: ${r.message}`;
+        if (!r.ok) return `⚠ Could not star: ${r.message}.`;
         return `Starred — ${link}`;
       }
       case 'archive': {
         const r = await this.api.call(p, 'archive', { id: itemId }, 'bus');
-        if (!r.ok) return `Error: ${r.message}`;
+        if (!r.ok) return `⚠ Could not archive: ${r.message}.`;
         return `Archived — ${link}`;
       }
       case 'undo': {
         const r = await this.api.call(p, 'undo', { id: itemId }, 'bus');
-        if (!r.ok) return r.message;
+        if (!r.ok) return `⚠ ${r.message}`;
         const d = r.data as { kind: string; jobs_dropped?: number };
         if (d.kind === 'request') return `Undone: research stopped — ${link}`;
-        return `Undone: archived${d.jobs_dropped ? `, ${d.jobs_dropped} queued job(s) dropped` : ''} — ${link}`;
+        return `Undone: archived${d.jobs_dropped ? `, ${plural(d.jobs_dropped, 'queued job')} dropped` : ''} — ${link}`;
       }
       case 'deep': {
-        this.pendingActions.set(chatKey, { kind: 'deep', itemId, expiresAt: Date.now() + 600_000 });
-        const budget = await this.budget.state();
-        return `Deep research will use ~$${this.budget.estimate('research').toFixed(3)}. Budget left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
+        const r = await this.api.call(p, 'research', { id: itemId, deep: true }, 'bus');
+        if (!r.ok) {
+          if (r.message === 'daily budget used up') return '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.';
+          return `⚠ Could not start deep research: ${r.message}.`;
+        }
+        const d = r.data as { research?: string; estimate?: number; cost_usd?: number };
+        if (d?.research === 'waiting' && d.estimate) {
+          this.pendingActions.set(chatKey, { kind: 'deep', itemId, estimateId: d.estimate, expiresAt: Date.now() + 600_000 });
+          const budget = await this.budget.state();
+          const cost = Number(d.cost_usd ?? this.s.researchDeep.ceilingUsd);
+          return `Deep research costs up to $${cost.toFixed(2)}. Budget left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
+        }
+        return `Deep research started — ${link}`;
       }
       case 'again': {
         const r = await this.api.call(p, 'research', { id: itemId }, 'bus');
-        if (!r.ok) return `Error: ${r.message}`;
+        if (!r.ok) return `⚠ Could not restart research: ${r.message}.`;
         return `Research restarted — ${link}`;
       }
       case 'rewrite': {
-        const r = await this.api.call(p, 'rewrite', { id: itemId, action: 'estimate' }, 'bus');
-        if (!r.ok) return `Error: ${r.message}`;
-        this.pendingActions.set(chatKey, { kind: 'rewrite', itemId, expiresAt: Date.now() + 600_000 });
-        const budget = await this.budget.state();
-        return `Rewrite will use budget. Left: $${budget.left_usd.toFixed(2)}. Reply yes to confirm.`;
+        const r = await this.api.call(p, 'rewrite', { id: itemId, action: 'go' }, 'bus');
+        if (!r.ok) return `⚠ Could not rewrite: ${r.message}.`;
+        return `Rewrite started — ${link}`;
       }
-      default: return `Command "${kind}" is not yet implemented.`;
+      default: return `⚠ Command "${kind}" is not supported. Run help for commands.`;
     }
   }
 

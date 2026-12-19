@@ -301,7 +301,7 @@ test('D74: rewrite no longer creates pending entries', async () => {
   await core.close();
 });
 
-test('M45 chat ask flow is unchanged', async () => {
+test('M45/D74 chat ask answers directly without confirm', async () => {
   const { bus, getCalls } = makeEnrichBus();
   const sent: { topic?: string; body: string }[] = [];
   const chatBus: CoreBus = {
@@ -313,7 +313,7 @@ test('M45 chat ask flow is unchanged', async () => {
   await core.connectors.ensureSource('tg-ask-m49', 'chat', 'owner', { agent: '#telegram/o@t', channel: '955', replies: 'all' }, { external_models: true });
   await core.store.items.store({
     kind: 'note', source: 'tg-ask-m49', sourceKey: 'chat-ask-m45', contentHash: 'chat-ask-m45-h',
-    title: 'M45 chat note', body: 'Memex chat ask answers directly from saved items after reply yes.',
+    title: 'M45 chat note', body: 'Memex chat ask answers directly from saved items.',
     owner: 'owner', visibility: 'private', trust: 'trusted',
     original: { bytes: new TextEncoder().encode('m45'), truncated: false },
   });
@@ -322,13 +322,8 @@ test('M45 chat ask flow is unchanged', async () => {
     body: JSON.stringify({ id: '6001', chat: { id: '955', name: 'DM' }, from: { name: 'parf', is_self: false }, text: '? m45', date: '2026-04-12T10:00:00Z' }),
   });
   await Bun.sleep(50);
-  expect(sent.some(m => m.topic === 'memex-reply' && m.body.includes('Reply yes to confirm'))).toBe(true);
-  await core.inbox('chat', {
-    from: '#telegram/o@t', topic: 'telegram', tag: '955', message_id: 'c2',
-    body: JSON.stringify({ id: '6002', chat: { id: '955', name: 'DM' }, from: { name: 'parf', is_self: false }, text: 'yes', date: '2026-04-12T10:00:05Z' }),
-  });
-  await Bun.sleep(50);
   expect(getCalls()).toBe(1);
+  expect(sent.some(m => m.topic === 'memex-reply' && m.body.includes('Reply yes to confirm'))).toBe(false);
   expect(sent.some(m => m.topic === 'memex-reply' && m.body.includes('Answer based on context'))).toBe(true);
   await core.close();
 });

@@ -7,7 +7,7 @@ describe('reply texts', () => {
   test('researchingText', () => expect(researchingText('topic')).toBe('Researching: topic'));
   test('reportText with cost', () => expect(reportText('Report: X', 'http://x/item/3', 0.1234)).toBe('Report: Report: X http://x/item/3 (0.1234 USD)'));
   test('reportText zero cost', () => expect(reportText('R', 'http://x/item/3', 0)).toBe('Report: R http://x/item/3'));
-  test('researchFailedText', () => expect(researchFailedText('timeout')).toBe('Research failed: timeout'));
+  test('researchFailedText', () => expect(researchFailedText('timeout')).toBe('⚠ Research failed: timeout — reply again to retry.'));
   test('notSavedText', () => expect(notSavedText('held for review')).toBe('Not saved: held for review'));
   test('long title is truncated', () => {
     const long = 'a'.repeat(200);
@@ -72,7 +72,32 @@ describe('isOwnReply', () => {
   test('detects Saved: with link', () => expect(isOwnReply('Saved: Title http://x/item/1')).toBe(true));
   test('detects Already saved: with link', () => expect(isOwnReply('Already saved: Title http://x/item/2')).toBe(true));
   test('detects Report: with link', () => expect(isOwnReply('Report: Title http://x/item/1 (0.0100 USD)')).toBe(true));
-  test('detects Research failed:', () => expect(isOwnReply('Research failed: timeout')).toBe(true));
+  test('detects Research failed:', () => expect(isOwnReply('⚠ Research failed: timeout — reply again to retry.')).toBe(true));
+  test('detects all ⚠ chat errors', () => {
+    for (const msg of [
+      '⚠ Research failed: timeout — reply again to retry.',
+      '⚠ Search failed: db error. Try again.',
+      '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.',
+      '⚠ Could not answer: model down. Try asking again.',
+      '⚠ Could not save note: denied. Try again.',
+      '⚠ Could not check status: err. Try again.',
+      '⚠ Could not list recent items: err. Try again.',
+      '⚠ Could not star item: err. Try again.',
+      '⚠ Could not archive item: err. Try again.',
+      '⚠ Could not restart research: err. Try again.',
+      '⚠ Could not start deep research: err. Try again.',
+      '⚠ Could not rewrite: err. Try again.',
+      '⚠ Too late to undo; reply archive to archive it.',
+      '⚠ Research already started; wait for the report or check Status.',
+      '⚠ Could not undo: err. Try again.',
+      '⚠ Confirmation expired. Send the command again.',
+      '⚠ Could not confirm: err. Try again.',
+      '⚠ Nothing to confirm. Send a command first.',
+      '⚠ Could not run command: err. Try again.',
+    ]) {
+      expect(isOwnReply(msg), msg).toBe(true);
+    }
+  });
   test('detects Researching:', () => expect(isOwnReply('Researching: green tea')).toBe(true));
   test('detects Not saved:', () => expect(isOwnReply('Not saved: held for review')).toBe(true));
   test('regular text is not own', () => expect(isOwnReply('hello world')).toBe(false));
