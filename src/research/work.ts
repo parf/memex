@@ -7,7 +7,7 @@ import { effectiveLanguages } from '../core/languages.js';
 import { canonicalUrl } from '../core/url.js';
 import { cut } from '../models/guard.js';
 import { RESEARCH_PICK } from '../models/instructions.js';
-import { checkPlan, checkGap, pickSources, stripChrome, terms, renumber, passagesFor, type Candidate, type Depth, type DepthSettings } from './rules.js';
+import { checkPlan, checkGap, checkSubject, pickSources, stripChrome, terms, renumber, passagesFor, type Candidate, type Depth, type DepthSettings } from './rules.js';
 import { extractMain, extractStep1 } from '../connectors/extract.js';
 
 export interface FetchedPage {
@@ -436,7 +436,9 @@ export interface RealPayload {
   have: { url: string; item_id: number; title: string; text: string }[];   // memex's own pages: the writer only
   known: { id: number; title: string; text: string }[];                   // memex items about the question: the writer only
   languages?: string[];
-  instructions: { plan: Instr; search: Instr; gap: Instr; write: Instr; pick?: Instr };
+  instructions: { plan: Instr; search: Instr; gap: Instr; write: Instr; pick?: Instr; subject?: Instr };
+  /** M53: a child of a forked request (one of the things its name meant): never checked for a fork again */
+  child?: boolean;
   /** M46: optional cheap-model extraction for fetched public pages, counted inside budgetUsd & writeReserveUsd */
   extract?: { model: string; instruction: Instr; minLineRatio?: number; minParagraphRatio?: number; estimateUsd?: number };
 }
@@ -556,6 +558,24 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
     }
     const searchNotes: { text: string; citations: { url: string; title: string }[] }[] = [];
 
+    // M53 (D77): one subject per report. After the first searches and pages, one cheap check: does the request name
+    // distinct things? Then the run stops before the writer and answers the candidates (the core forks or asks).
+    let subjectChecked = false;
+    const subjectCheck = async () => {
+      if (subjectChecked || p.child || !p.instructions.subject || mode === 'link') return null;   // a link names one page
+      subjectChecked = true;
+      if (!fits(0.01) || late()) { notes.push('subject check skipped'); return null; }
+      const seenUrls = new Set<string>([...publicRefs().map(r => r.url), ...searchNotes.flatMap(s => s.citations.map(ct => ct.url))]);
+      const answers = searchNotes.map((s, i) => `(${i + 1}) ${s.text.slice(0, 1200)}\n${s.citations.slice(0, 8).map(ct => `- ${ct.title || ct.url}: ${ct.url}`).join('\n')}`).join('\n\n');
+      const r = await call('research-subject', c.planModel, p.instructions.subject,
+        `${request}\n\nSearch answers:\n\n${answers || '(none)'}${publicRefs().length ? `\n\nPages read:\n\n${excerpt(publicRefs(), 1200)}` : ''}`, 700);
+      const s = checkSubject(r.text, seenUrls);
+      if ('one' in s) return null;
+      notes.push(`the request names ${s.candidates.length} different things`);
+      return { result: { mode, depth: p.depth, fork: s, report: '', citations: [], pages: [], notes, failed, capped: false, spent_usd: Number(spent.toFixed(6)),
+        instructions: { plan: iid(p.instructions.plan), search: iid(p.instructions.search), subject: iid(p.instructions.subject) } }, usage };
+    };
+
     // 2. rounds: searches, sources chosen by code, pages read; between rounds the gap check
     let queries = plan.queries;
     const asked = new Set<string>();
@@ -578,6 +598,7 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
         if (late()) break;
         await fetchRef(s.url, s.title);
       }
+      if (round === 1) { const fork = await subjectCheck(); if (fork) return fork; }
       if (refs.length >= c.refs && pickSources(cands, seen, qTerms, 1).length && !notes.some(n => n.startsWith('reference cap'))) notes.push(`reference cap ${c.refs} reached`);
       if (round >= c.rounds || refs.length >= c.refs || late()) break;
       if (!fits(0.01 + searchCost)) { notes.push(`no gap check: the rest of ${c.ceilingUsd} USD is kept for the report`); break; }   // a gap check is worth it only when a search can follow
@@ -585,6 +606,8 @@ export async function runRealResearch(d: ResearchDoors, p: RealPayload, now: () 
         `${request}\n\nSub-questions:\n${plan.questions.map(x => `- ${x}`).join('\n') || '- (none)'}\nNeeds:\n${plan.needs.map(x => `- ${x}`).join('\n') || '- (none)'}\nSearches made:\n${[...asked].map(x => `- ${x}`).join('\n')}\n\nReferences read:\n\n${excerpt(publicRefs(), 1500)}`, 600);
       queries = checkGap(g.text, 3).queries;
     }
+
+    { const fork = await subjectCheck(); if (fork) return fork; }   // no round ran (the named pages filled the cap)
 
     // 3. the writer: every reference (web, memex's own pages, memex items about the question), each cut evenly
     for (const k of p.known) if (k.text.trim()) refs.push({ url: `memex:item/${k.id}`, title: k.title, text: k.text, memex: true, item_id: k.id });

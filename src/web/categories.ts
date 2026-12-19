@@ -136,7 +136,7 @@ export function recatActionsCard(
 
   return `${noticeHtml}${errHtml}<div class="card mb-3"><div class="card-header"><h3 class="card-title mb-0">Categorize items</h3></div><div class="card-body">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <div><span class="fw-medium">${esc(o.uncategorized)} item${o.uncategorized === 1 ? '' : 's'} have no category</span><div class="text-secondary small">Runs at once up to $1 (within today's budget); larger runs wait in To confirm.</div></div>
+      <div><span class="fw-medium">${esc(o.uncategorized)} ${o.uncategorized === 1 ? 'item has' : 'items have'} no category</span><div class="text-secondary small">Runs at once up to $1 (within today's budget); larger runs wait in To confirm.</div></div>
       <div class="btn-list">${recatBtn}${lowBtn}${allBtn}</div>
     </div>
     ${suggestRow}

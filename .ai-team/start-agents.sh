@@ -23,7 +23,7 @@ protected=ceo
 declare -A ACCOUNT=(
     [claude-1]='ab-claude' [claude-2]='ab-claude -2' [claude-3]='ab-claude -3'
     [claude-4]='ab-claude -4' [claude-5]='ab-claude -5'
-    [codex]='ab-codex' [astra]='ab-codex -m gpt-6.3-astra' [glm]='ab-opencode' [api]='ab-opencode-claude'
+    [codex]='ab-codex' [astra]='ab-codex -m gpt-6.3-astra -c model_reasoning_effort=high' [glm]='ab-opencode' [api]='ab-opencode-claude'
     [agy]='ab-agy'
 )
 # Account → its key in `~/bin/ai-usage -c`.

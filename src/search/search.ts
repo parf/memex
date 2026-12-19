@@ -19,7 +19,7 @@ export type EmbedQuery = (q: string, principal?: string, onWordsOnly?: (reason: 
  * `digestWeight` (M44): how much an item's digest counts beside its body; 0 reads the body alone, as before M44.
  * `kwWeights` (M47): the keyword half's field weights; absent, the store's (the settings'); all 0 = as before M47.
  */
-export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number; kwWeights?: KeywordWeights }
+export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number; kwWeights?: KeywordWeights; noOwnerDigest?: boolean }
 export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75, digestWeight: 0 };
 /** The weights with the configured digest weight. */
 export const weightsWith = (digestWeight = 0): SearchWeights => ({ ...DEFAULT_WEIGHTS, digestWeight: Math.max(0, digestWeight) });
@@ -56,7 +56,7 @@ export interface Hit {
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null; categories?: CatEntry[];
   tags?: string[]; citations_count?: number;
   research_status?: { state: string; reason?: string | null };
-  read?: boolean; starred?: boolean; archived?: boolean;
+  read?: boolean; starred?: boolean; archived?: boolean; held?: boolean;
   vote?: VoteValue | null;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
 }
@@ -82,7 +82,7 @@ function researchStatusOf(
   }
   const er = ex(r).research as Record<string, any> | undefined;
   const st = typeof er?.state === 'string' ? er.state : '';
-  if (st === 'queued' || st === 'suggested' || st === 'failed' || st === 'not-allowed') {
+  if (st === 'queued' || st === 'waiting' || st === 'suggested' || st === 'failed' || st === 'not-allowed') {
     const reason = typeof er?.reason === 'string' && er.reason ? er.reason.slice(0, 140) : null;
     return { state: st, ...(reason ? { reason } : {}) };
   }
@@ -109,6 +109,7 @@ function toHit(
     ...(citationsCount !== undefined ? { citations_count: citationsCount } : {}),
     ...(researchStatus ? { research_status: researchStatus } : {}),
     read: state?.read ?? false, starred: state?.starred ?? false,
+    ...(r.held ? { held: true } : {}),
     ...(r.archived_at ? { archived: true } : {}),
     ...(r.noindex ? { noindex: r.noindex } : {}),   // M43
     ...(tally !== null ? { vote: tally?.mine ?? null, votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),
@@ -164,7 +165,7 @@ export async function searchWithReason(
     let reported: WordsOnlyReason | undefined;
     const qv = await embed(q, undefined, r => { reported = r; }).catch(() => null);
     if (qv) {
-      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit, w.digestWeight ?? 0)).filter(v => v.distance <= w.maxVectorDistance);
+      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit, w.digestWeight ?? 0, w.noOwnerDigest)).filter(v => v.distance <= w.maxVectorDistance);
     } else {
       wordsOnly = reported ?? 'the model call failed';
     }

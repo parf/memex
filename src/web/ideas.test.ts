@@ -182,12 +182,13 @@ test('M36 web: /ideas directory, /ideas/:id detail (quotes, quote_changed, held,
   const { req, signIn } = makeTestApp();
   const sid = await signIn();
 
-  // 1. /ideas directory: "All time ▾", single count, no redundant pager on 1 page, single date form, "Ideas" wording
+  // 1. /ideas directory: "All time ▾", single Updated column, no redundant counter or pager on 1 page, "Ideas" wording
   const dirHtml = await (await req('/ideas', { headers: { cookie: sid } })).text();
   expect(dirHtml).toContain('All time ▾');
-  expect(dirHtml).toContain('First added');
-  expect(dirHtml).toContain('Last added');
-  expect(dirHtml).toContain('2 ideas');
+  expect(dirHtml).toContain('>Updated<');
+  expect(dirHtml).not.toContain('First added');
+  expect(dirHtml).not.toContain('Last added');
+  expect(dirHtml).not.toContain('2 ideas');
   expect(dirHtml).not.toContain('1–2 of 2');
   expect(dirHtml).not.toContain('IDEAs');
   expect(dirHtml).toContain('persistent agent memory');
@@ -282,7 +283,7 @@ test('M36 web end-to-end with real Core: + Idea, edits (rename/alias/meaning/nes
   const ideasPage = await admin.get('/ideas');
   expect(ideasPage.status).toBe(200);
   expect(ideasPage.html).toContain('persistent agent memory');
-  expect(ideasPage.html).toContain('href="/ideas/suggestions"');
+  expect(ideasPage.html).toContain('action="/ideas/suggestions"');
   expect(ideasPage.html).toContain('Suggested documents (1)');
 
   const ideaId = Number(ideasPage.html.match(/href="\/ideas\/(\d+)"/)![1]);
@@ -508,7 +509,7 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
 
   // 1. /ideas idle -> Suggest -> waiting (Start + Cancel) -> Cancel -> back to normal button only (no stopped banner!)
   const idle = await admin.get('/ideas');
-  expect(idle.html).toContain('Suggest ideas</button>');
+  expect(idle.html).toContain('Find new ideas</button>');
   expect((await admin.post('/ideas/suggest', [], '/ideas')).status).toBe(303);
   const waiting = await admin.get('/ideas');
   expect(waiting.html).toContain('action="/ideas/suggest/go"');
@@ -516,7 +517,7 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   const cancelRunId = waiting.html.match(/action="\/ideas\/suggest\/stop"[^>]*>[\s\S]*?name=run value="(\d+)"/)![1];
   expect((await admin.post('/ideas/suggest/stop', [['run', cancelRunId]], '/ideas')).status).toBe(303);
   const afterCancel = await admin.get('/ideas');
-  expect(afterCancel.html).toContain('Suggest ideas</button>');
+  expect(afterCancel.html).toContain('Find new ideas</button>');
   expect(afterCancel.html).not.toContain('Suggest ideas stopped');
 
   // 1b. Suggest -> Start -> stop after ONE answer -> shows Stopped + Continue + Discard -> Discard -> normal button only
@@ -540,7 +541,7 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   expect(stoppedWithWork.html).toContain('>Discard</button>');
   expect((await admin.post('/ideas/suggest/stop', [['run', discRunId]], '/ideas')).status).toBe(303);
   const afterDiscard = await admin.get('/ideas');
-  expect(afterDiscard.html).toContain('Suggest ideas</button>');
+  expect(afterDiscard.html).toContain('Find new ideas</button>');
   expect(afterDiscard.html).not.toContain('Suggest ideas stopped');
   expect(afterDiscard.html).not.toContain('>Discard</button>');
 
@@ -551,19 +552,29 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   expect((await admin.post('/ideas/suggest/go', [['run', runId]], '/ideas')).status).toBe(303);
   await drive();
 
-  // /ideas now shows Suggested ideas (5) + Settings menu badge 5
+  // /ideas now shows inline Waiting for you · 5 with per-row amber edges, Saved tab, single Save button, and no duplicate counts
   const afterRun = await admin.get('/ideas');
-  expect(afterRun.html).toContain('href="/ideas/review"');
-  expect(afterRun.html).toContain('Suggested ideas (5)');
-  expect(afterRun.html).toContain('href="/ideas"><span>Ideas</span> <span class="badge bg-primary-lt text-primary ms-auto">5</span></a>');
+  expect(afterRun.html).toContain('action="/ideas/review"');
+  expect(afterRun.html).toContain('Waiting for you · 5');
+  expect(afterRun.html).toContain('>Saved</a>');
+  expect(afterRun.html).toContain('>Suggested</a>');
+  expect(afterRun.html).not.toContain('5 suggested ideas');
+  expect(afterRun.html.match(/<button class="btn btn-primary btn-sm[^>]*>Save /g)?.length).toBe(1);
+  expect(afterRun.html).toContain('Ctrl+Enter');
+  expect(afterRun.html.match(/mmx-prop-row[^"]*mmx-edge-amber/g)?.length).toBe(5);
+  expect(afterRun.html).toContain('aria-label="Suggested ideas count">5</span>');
+  expect(afterRun.html.match(/href="\/ideas"[^>]*><span class="nav-link-title">Ideas/g)?.length).toBe(1);
 
-  // 3. /ideas/review renders all 5 real proposals, Later checked, children indented, pencil, zero inline styles
+  // 3. /ideas/review renders all 5 real proposals, Later checked, children indented, ⋯ overflow menu, zero inline styles
   const rev = await admin.get('/ideas/review');
   expect(rev.status).toBe(200);
   expect(rev.html).toContain('Suggested ideas (5)');
   expect(rev.html).toContain('value="later" checked');
   expect(rev.html).toContain('mmx-prop-child');
-  expect(rev.html).toContain('mmx-prop-pencil');
+  expect(rev.html).toContain('mmx-prop-overflow');
+  expect(rev.html).toContain('data-mmx-prop-edit=');
+  expect(rev.html).not.toContain('mmx-prop-pencil');
+  expect(rev.html).not.toContain('More…');
   expect(rev.html).not.toContain('style=');
   expect(rev.html).not.toContain('data-mmx-review-dirty="1"');
 
@@ -821,7 +832,7 @@ test('M37 web UI states: failed/capped/stopped with Discard+Continue, too-many r
   expect(sHtml).toContain('>Discard</button>');
   expect((await post('/ideas/suggest/stop', [['run', '9']], '/ideas')).status).toBe(303);
   const afterDiscard = (await get('/ideas')).html;
-  expect(afterDiscard).toContain('Suggest ideas</button>');
+  expect(afterDiscard).toContain('Find new ideas</button>');
   expect(afterDiscard).not.toContain('Suggest ideas stopped');
 
   // done with 0 new shows notice once; done with failed > 0 also shows failed count once
@@ -904,7 +915,9 @@ test('icon bundle includes pencil and every icon used in src/web, and ideaReview
     [mkBrief({ id: 1, name: 'persistent agent memory' })],
     () => 'tok123',
   );
-  expect(html).toContain('icon-tabler-pencil');
+  expect(html).toContain('mmx-prop-overflow');
+  expect(html).toContain('data-mmx-prop-edit="101"');
+  expect(html).not.toContain('icon-tabler-pencil');
   expect(html).toContain('local indexing');
   expect(html).toContain('(held item)');
   expect(html).toContain('in persistent agent memory');

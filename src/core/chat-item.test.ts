@@ -166,7 +166,9 @@ test('spend: the turn is reserved on the daily limit and settled with the real c
   expect(tr).toContain('chat-item');                                            // in the item's trace
   expect(tr).toContain('0.0042');
   const poor = api(s, d.call, 0.0045);                                          // 0.0003 left: less than any turn
-  expect(ok(await poor.call(owner, 'chatitem', { id, action: 'summarize' }))).toEqual({ refused: 'budget_used_up' });
+  const refused = ok(await poor.call(owner, 'chatitem', { id, action: 'summarize' }));
+  expect(refused).toMatchObject({ refused: 'budget_used_up' });
+  expect(refused.message).toMatch(/^Daily limit: spent \$0\.0042 \+ this answer up to \$0\.00\d+ would pass \$0\.0045\. Raise the limit in Settings or retry tomorrow\.$/);
   // the model door failing: the reservation is released, no turn is written
   const bad = api(s, async () => { throw new Error('down'); });
   expect(await bad.call(owner, 'chatitem', { id, text: 'Q' })).toMatchObject({ ok: false, error: 'failed' });

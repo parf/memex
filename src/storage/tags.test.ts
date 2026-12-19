@@ -63,18 +63,18 @@ test('Top and New tags: last 3 months, first seen in 2 weeks and not in the top 
   rows.push({ tags: ['top-10'], daysAgo: 1 });                                                // top-10 is 11th: may be new? first seen 30 days ago: no
   rows.push({ tags: ['secret'], daysAgo: 1, visibility: 'private' });                         // the client may not see it
   rows.push({ tags: ['gone'], daysAgo: 1, archived: true });
-  rows.push({ tags: ['mailtag'], daysAgo: 1, source: 'mail' });
+  rows.push({ tags: ['mailtag'], daysAgo: 1, source: 'mail' }, { tags: ['mailtag'], daysAgo: 2, source: 'mail' }); // M52: count >= 2 to appear in topTags
   await put(s, rows);
   const f = await s.items.facets(client, {});
   expect(f.topTags.slice(0, 3)).toEqual([{ name: 'top-0', count: 13 }, { name: 'top-1', count: 11 }, { name: 'top-2', count: 10 }]);
   expect(f.topTags.map(t => t.name)).not.toContain('old');
   expect(f.topTags.map(t => t.name)).not.toContain('secret');
   expect(f.topTags.map(t => t.name)).not.toContain('gone');
-  expect(f.newTags.map(t => `${t.name}:${t.count}`)).toEqual(['fresh-a:2', 'fresh-b:1', 'mailtag:1']);
+  expect(f.newTags.map(t => `${t.name}:${t.count}`)).toEqual(['fresh-a:2', 'mailtag:2', 'fresh-b:1']);
   expect((await s.items.facets(admin, {})).newTags.map(t => t.name)).toContain('secret');
   // another filter narrows the counts
   const m = await s.items.facets(client, { source: 'mail' });
-  expect(m.topTags).toEqual([{ name: 'mailtag', count: 1 }]);
+  expect(m.topTags).toEqual([{ name: 'mailtag', count: 2 }]);
   expect(m.newTags).toEqual([]);                                                              // mailtag is in its top 10
   await s.close();
 });
@@ -133,13 +133,13 @@ test('the tags op: readers that see facets get it; a bad sort or limit is refuse
   const { Budget } = await import('../models/budget');
   const { Connectors } = await import('../connectors/contract');
   const s = await db.open();
-  await put(s, [{ tags: ['tea'] }]);
+  await put(s, [{ tags: ['tea'] }, { tags: ['tea'] }]); // M52: count >= 2 to show in topTags
   const api = new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: new Connectors(s, []), budget: new Budget(s, () => 1), maxOriginalBytes: 1 << 20 });
-  expect(await api.call(client, 'tags', { sort: 'name' })).toMatchObject({ ok: true, data: { total: 1, tags: [{ name: 'tea', count: 1 }] } });
+  expect(await api.call(client, 'tags', { sort: 'name' })).toMatchObject({ ok: true, data: { total: 1, tags: [{ name: 'tea', count: 2 }] } });
   expect(await api.call(client, 'tags', { sort: 'random' })).toMatchObject({ ok: false, error: 'bad-request' });
   expect(await api.call(client, 'tags', { limit: 0 })).toMatchObject({ ok: false, error: 'bad-request' });
   expect(await api.call({ ...client, role: 'capture' }, 'tags', {})).toMatchObject({ ok: false, error: 'denied' });
   const f: any = await api.call(client, 'facets', {});
-  expect(f.data.topTags).toEqual([{ name: 'tea', count: 1 }]);
+  expect(f.data.topTags).toEqual([{ name: 'tea', count: 2 }]);
   await s.close();
 });

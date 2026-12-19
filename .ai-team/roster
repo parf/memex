@@ -9,7 +9,7 @@
 #   agy      ab-agy       (Antigravity CLI, Google AI Pro: Gemini pool)
 #
 # role   account   title      description
-ceo      claude-5  mmx/ceo     memex CEO — product and coordination
+ceo      claude-1  mmx/ceo     memex CEO — product and coordination
 cto      claude-5  MMX-CTO     memex CTO — technical direction
 w1       claude-3  MMX-W1      memex worker 1 — implementation
 w2       agy       MMX-W2      memex worker 2 — implementation (Antigravity, Gemini)
