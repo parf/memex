@@ -53,9 +53,10 @@ function fakeBus(o: { busy?: boolean; doors?: Doors } = {}) {
   return { bus, sent, setCore: (c: Core) => { core = c; }, settle: async () => { while (pending.length) await Promise.all(pending.splice(0)); } };
 }
 
-async function start(o: { busy?: boolean; doors?: Doors } = {}) {
+async function start(o: { busy?: boolean; doors?: Doors; cfg?: Record<string, unknown> } = {}) {
   const f = fakeBus(o);
-  const core = await Core.open(S, f.bus, () => {}, await db.open());
+  const settings = o.cfg ? loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', workers: 4, ...o.cfg }) }) : S;
+  const core = await Core.open(settings, f.bus, () => {}, await db.open());
   f.setCore(core);
   const drain = async (rounds = 12) => {
     for (let i = 0; i < rounds; i++) {
@@ -1287,7 +1288,7 @@ test('D74: chat rewrite runs directly and chat deep follows deepNeedsConfirm cei
     kind: 'note', source: 'tg-d74a', sourceKey: 'd74-item-1',
     contentHash: 'h-d74-1', title: 'Clean me', body: 'Some raw notes about caching and latency.',
     url: null, original: { bytes: enc.encode('raw'), truncated: false },
-    owner: 'owner', visibility: 'private', trust: 'own',
+    owner: 'owner', visibility: 'private', trust: 'trusted',
   });
   await c1.store.chatPosts.record('telegram', '951', 'p74a', it1.id, 'saved');
   f1.sent.length = 0;
@@ -1306,7 +1307,7 @@ test('D74: chat rewrite runs directly and chat deep follows deepNeedsConfirm cei
   await c1.close();
 
   // 2. Ceiling ($2.00) > confirm threshold ($1.00): deep asks with real ceilingUsd, yes confirms estimate
-  const { core: c2, f: f2 } = await start({ env: { MEMEX_DEEP_CEILING_USD: '2', MEMEX_DAILY_LIMIT_USD: '10' } });
+  const { core: c2, f: f2 } = await start({ cfg: { research_deep_ceiling_usd: 2, daily_limit_usd: 10 } });
   await c2.connectors.ensureSource('tg-d74b', 'chat', 'owner', { agent: '#telegram/o@t', channel: '952', replies: 'all' }, { external_models: true });
   const it2 = await c2.store.items.store({
     kind: 'note', source: 'tg-d74b', sourceKey: 'd74-item-2',
@@ -1323,13 +1324,20 @@ test('D74: chat rewrite runs directly and chat deep follows deepNeedsConfirm cei
   const confirmText = JSON.parse(askConfirm[0].body).text as string;
   expect(confirmText).toContain('Deep research costs up to $2.00.');
   expect(confirmText).toContain('Reply yes to confirm.');
+  const estBefore = (await c2.store.db.query<{ id: number; state: string }>(`select id, state from estimates order by id`)).rows;
+  expect(estBefore.length).toBe(1);
+  expect(estBefore[0].state).toBe('waiting');
 
   f2.sent.length = 0;
-  await c2.inbox('chat', msg('#telegram/o@t', cmdChatMsg('yes', 'parf', '5202'), { topic: 'telegram', tag: '952' }));
+  await c2.inbox('chat', msg('#telegram/o@t', JSON.stringify({ chat: '952', user_name: 'parf', message_id: '5202', text: 'yes' }), { topic: 'telegram', tag: '952' }));
   await Bun.sleep(50);
   const confirmed = f2.sent.filter(s => s.topic === 'memex-reply');
   expect(confirmed.length).toBe(1);
   expect(JSON.parse(confirmed[0].body).text).toContain('Deep research started —');
+  const estAfter = (await c2.store.db.query<{ id: number; state: string }>(`select id, state from estimates order by id`)).rows;
+  expect(estAfter.length).toBe(1);
+  expect(estAfter[0].id).toBe(estBefore[0].id);
+  expect(estAfter[0].state).toBe('confirmed');
   await c2.close();
 });
 
@@ -1409,7 +1417,7 @@ test('M45: undo after 10 min — too late', async () => {
   await Bun.sleep(30);
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(1);
-  expect(JSON.parse(replies[0].body).text).toBe('⚠ Too late to undo; reply archive to archive it.');
+  expect(JSON.parse(replies[0].body).text).toBe('⚠ Too late to undo; use archive.');
   await core.close();
 });
 
@@ -1460,7 +1468,7 @@ test('M45: undo research request already running — cannot stop', async () => {
   await Bun.sleep(30);
   const replies = f.sent.filter(s => s.topic === 'memex-reply');
   expect(replies.length).toBe(1);
-  expect(JSON.parse(replies[0].body).text).toBe('⚠ Research already started; wait for the report or check Status.');
+  expect(JSON.parse(replies[0].body).text).toBe('⚠ Research already started; it will report.');
   // verify job is NOT dropped
   const job = await core.store.db.query<{ state: string }>(`select state from jobs where item_id=$1 and step='research'`, [itemId]);
   expect(job.rows[0].state).toBe('running');

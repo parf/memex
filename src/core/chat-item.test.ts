@@ -249,7 +249,7 @@ test('surfaces: the REST paths map onto the ops; the CLI parses mmx chat and pri
   expect(() => cliRequest(['chat', '5', 'who?', '--yes'])).toThrow('--yes is for the admin passes');   // D74: one item never asks
   expect(cliRequest(['chat', '5', '--action', 'summarize']).cmd).toEqual({ op: 'chatitem', args: { id: 5, action: 'summarize' } });
   expect(cliRequest(['chat', '5']).cmd).toEqual({ op: 'chathistory', args: { id: 5 } });
-  expect(format('chatitem', { refused: 'external_models_off' })).toBe('refused: external models off');
+  expect(format('chatitem', { refused: 'external_models_off' })).toBe('⚠ refused: external models off; enable external models on the source');
   expect(format('chatitem', { user_turn: { id: 1, role: 'user', text: 'Q', action: null, cost_usd: 0 }, turn: { id: 2, role: 'assistant', text: 'A', action: null, cost_usd: 0.004 } }))
     .toBe('[1] you:\nQ\n\n[2] memex 0.004 USD:\nA');
   expect(format('chatsave', { note_id: 9 })).toBe('saved as note 9');
