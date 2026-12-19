@@ -48,13 +48,15 @@ async function setup() {
 const row = (html: string, id: number) => html.match(new RegExp(`data-mmx-research-entry="suggested">(?:(?!data-mmx-research-entry)[^])*?/item/${id}"[^]*?</span></div>`))?.[0] ?? null;
 const researchJobs = async (core: Core, id: number) => (await core.store.jobs.ofItem(id)).filter(j => j.step === 'research');
 
-test('the strip: Dismiss next to Confirm; the suggestion goes, no research, the note stays, and it stays gone on reload', async () => {
+test('the strip: an amber row, Dismiss next to Research; the suggestion goes, no research, the note stays, and it stays gone on reload', async () => {
   const { core, req, admin, suggested } = await setup();
   const id = await suggested('d-1');
   const feed = await (await req('/', { headers: admin })).text();
   const r = row(feed, id)!;
   expect(r).toContain('Research suggested:');
-  expect(r).toContain('>Confirm</a>');
+  expect(feed).toMatch(new RegExp(`<div class="mmx-research-entry mmx-edge-amber[^"]*" data-mmx-research-entry="suggested">[^<]*<span[^]*?/item/${id}"`));
+  expect(r).not.toContain('Confirm');                                                    // the same word as on To confirm
+  expect(r).toMatch(new RegExp(`<form method=post action="/confirm" class="memex-inline"><input type=hidden name=_f value="[^"]+"><input type=hidden name=suggestion value="${id}">[^]*?>Research</button></form>`));
   expect(r).toContain(`action="/item/${id}/research"`);
   expect(r).toContain('>Dismiss</button>');
   const f = r.match(/name=_f value="([^"]+)"/)![1];
@@ -74,7 +76,7 @@ test('who may dismiss: the owner (a client) and an admin; not another person; no
   const id = await suggested('d-2');
   // a client owner sees the row (no Confirm: To confirm is the admin's) and dismisses it
   const r = row(await (await req('/', { headers: client })).text(), id)!;
-  expect(r).not.toContain('>Confirm</a>');
+  expect(r).not.toContain('>Research</button>');
   const noCsrf = await req(`/item/${id}/research`, { method: 'POST', body: new URLSearchParams({ action: 'dismiss' }), headers: { ...client, 'content-type': 'application/x-www-form-urlencoded' } });
   expect(noCsrf.status).toBeGreaterThanOrEqual(400);
   expect(((await core.store.items.internal(id))!.extra as any).research.state).toBe('suggested');
@@ -153,5 +155,24 @@ test('item 479 path closed: "research: list" from a caller without the research 
   // the item page says why it was not researched
   expect(await (await req(`/item/${(await core.api.call(cli, 'add', { text: 'research: ls' }, 'cli') as any).data.id}`, { headers: client })).text())
     .toContain('Not researched: &quot;ls&quot; is a command word');
+  await core.close();
+});
+
+test('the strip: Research on a suggestion starts it at once (the admin); a failed request has the red edge and ⚠ by Retry', async () => {
+  const { core, req, admin, suggested } = await setup();
+  const id = await suggested('d-9', 'research: orca whales');
+  const r = row(await (await req('/', { headers: admin })).text(), id)!;
+  const f = r.match(/name=_f value="([^"]+)"/)![1];
+  const post = await req('/confirm', { method: 'POST', body: new URLSearchParams({ _f: f, suggestion: String(id), back: '/' }), headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' } });
+  expect(post.status).toBe(303);
+  expect(post.headers.get('location')).toBe('/');
+  expect(((await core.store.items.internal(id))!.extra as any).research.state).toBe('queued');
+  expect((await researchJobs(core, id)).length).toBe(1);
+  await core.store.items.setResearch(id, { state: 'failed', reason: 'the search engine did not answer' });
+  const feed = await (await req('/', { headers: admin })).text();
+  const failed = feed.match(/<div class="mmx-research-entry[^"]*" data-mmx-research-entry="failed">[^]*?<\/span><\/div>/)![0];
+  expect(failed).toContain('mmx-edge-red');
+  expect(failed).toContain('<button class="btn btn-outline-primary btn-sm py-0 px-2"><span class="text-danger me-1" aria-hidden="true">⚠</span>Retry</button>');
+  expect(failed).toContain('>Dismiss</button>');
   await core.close();
 });

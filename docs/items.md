@@ -17,8 +17,8 @@ If research has been suggested, queued, run, or completed for an item, the **Res
 - **Done** — links directly to the generated report item and shows the run cost.
 - **Failed / Stopped** — shows why it stopped.
 - **Split** — the request's name meant several different things (two products, two repositories). With 2 or 3 of them memex researches each on its own and puts a short note in the request's place: one line per thing, the page it was found at, and a link to its research. The note is not indexed.
-- **Which one?** — with 4 or 5 of them memex asks: tick the ones to research on To confirm and press **Research these**, or answer the chat question with their numbers ("2" or "1 3").
-- **Narrow the request** — with more than 5, nothing runs: the feed shows a few of them; reword the request and research again.
+- **Select matches** — with 4 or 5 of them memex asks: select one or more on To confirm and press **Research selected**, or answer the chat question with their numbers ("2" or "1 3").
+- **Narrow the request** — with more than 5, nothing runs: the feed shows a few of them; **Refine** opens Add with the request's words, to reword it and press Research.
 
 Click **Research** (or **Research again** once a run exists) to start a fresh research run on the item.
 
