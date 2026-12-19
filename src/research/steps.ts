@@ -13,7 +13,7 @@ import { canonicalUrl } from '../core/url.js';
 import { researchSubject } from './marker.js';
 import { isPureRequest, type SourcePolicy } from '../core/model.js';
 import type { RealPayload } from './work.js';
-import { DEFAULT_DEPTHS, DEFAULT_DEEP_CONFIRM_ABOVE_USD, TIME_BUDGET_MS, deepNeedsConfirm, depthOf, isDepth, stripDeep, terms, coverage, forkPlan, FORK_NARROW_SHOWN, type Depth, type DepthSettings, type SubjectCandidate } from './rules.js';
+import { DEFAULT_DEPTHS, DEFAULT_DEEP_CONFIRM_ABOVE_USD, TIME_BUDGET_MS, deepNeedsConfirm, depthOf, isDepth, stripDeep, terms, coverage, forkPlan, FORK_NARROW_SHOWN, NO_PAGE, type Depth, type DepthSettings, type SubjectCandidate } from './rules.js';
 import type { Store } from '../storage/db.js';
 import type { InternalItem } from '../enrichment/worker.js';
 import { languageOwner } from '../core/languages.js';
@@ -345,7 +345,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
 /** The chat question for a request whose name means several things (the owner answers with numbers). */
 export function chooseQuestion(name: string, cands: SubjectCandidate[]): string {
   return `I found ${cands.length} different "${name}". Which one? Reply with numbers, e.g. "2" or "1 3".\n`
-    + cands.map((c, i) => `${i + 1}. ${c.name}${c.line ? ` — ${c.line}` : ''}${c.url ? ` ${c.url}` : ''}`).join('\n');
+    + cands.map((c, i) => `${i + 1}. ${c.name}${c.line ? ` — ${c.line}` : ''} ${c.url ?? NO_PAGE}`).join('\n');
 }
 
 /**
@@ -382,7 +382,7 @@ export async function forkInto(store: Store, parent: InternalItem, name: string,
   const children: number[] = [];
   for (const c of cands) {
     const title = `research: ${name} — ${c.name}`.slice(0, 200);
-    const text = `${title}\n\n${c.line}${c.url ? `\n\nFound at ${c.url}` : ''}`;
+    const text = `${title}\n\n${c.line}${c.url ? `\n\nFound at ${c.url}` : `\n\n${NO_PAGE}`}`;
     const r = await ingest(store, {
       kind: 'note', source: parent.source, sourceKey: `fork:${parent.id}:${c.n}`, title, text, original: enc(text), researchMarker: true,
       trust: parent.trust as 'trusted' | 'untrusted', parentId: parent.id, extra: { fork_of: parent.id, fork_candidate: { name: c.name, line: c.line, url: c.url } },
@@ -394,8 +394,10 @@ export async function forkInto(store: Store, parent: InternalItem, name: string,
   // art. 4: an earlier report of the request (one that mixed them) is archived and linked, never deleted
   const pure = isPureRequest({ researchMarker: parent.research_marker, kind: parent.kind, url: parent.url ?? undefined, extra: parent.extra as Record<string, unknown> });
   const prev = pure ? await store.replacements.of(parent.id) : null;
-  const lines = cands.map((c, i) => `- **${c.name}**${c.line ? ` — ${c.line}` : ''}${c.url ? ` Found at ${c.url}.` : ''}${children[i] ? ` Research: [#${children[i]}](/item/${children[i]})` : ''}`);
-  const body = `Found ${cands.length} different "${name}". Each is researched on its own:\n\n${lines.join('\n')}`
+  // model words are data (art. 6): no Markdown of theirs; a thing without a page is marked as the AI's (art. 3)
+  const md = (t: string) => t.replace(/([\\`*_[\]()<>#!|~])/g, '\\$1');
+  const lines = cands.map((c, i) => `- **${md(c.name)}**${c.line ? ` — ${md(c.line)}` : ''}${c.url ? ` Found at <${c.url}>.` : ` ${NO_PAGE}`}${children[i] ? ` Research: [#${children[i]}](/item/${children[i]})` : ''}`);
+  const body = `Found ${cands.length} different "${md(name)}". Each is researched on its own:\n\n${lines.join('\n')}`
     + (prev ? `\n\nThe earlier report, which mixed them, is archived: [#${prev.id}](/item/${prev.id})` : '');
   const rp: SourcePolicy = { name: 'research', owner: parent.owner, visibility: parent.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: false };
   const note = await ingest(store, {

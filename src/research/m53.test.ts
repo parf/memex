@@ -7,7 +7,7 @@ afterAll(() => db.close());
 import { Budget } from '../models/budget';
 import { ingest } from '../ingest/ingest';
 import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
-import { researchSteps, chooseQuestion } from './steps';
+import { researchSteps, chooseQuestion, forkInto } from './steps';
 import { runResearch, runRealResearch, type ResearchDoors, type RealPayload } from './work';
 import { DEFAULT_DEPTHS, checkSubject, forkPlan, mixedPhrase, FORK_LIST_MAX } from './rules';
 import { RESEARCH_PLAN, RESEARCH_SEARCH, RESEARCH_GAP, RESEARCH_WRITE, RESEARCH_PICK, RESEARCH_SUBJECT } from '../models/instructions';
@@ -83,7 +83,7 @@ test('the subject answer, checked by code: a made-up source is dropped, a broken
   expect('candidates' in many && many.candidates.length).toBe(FORK_LIST_MAX);
   expect([1, 2, 3, 4, 5, 6, 12].map(forkPlan)).toEqual(['one', 'auto', 'auto', 'ask', 'ask', 'narrow', 'narrow']);
   expect(chooseQuestion('api-anything', [{ name: 'A', line: 'first', url: 'https://a.example.org/' }, { name: 'B', line: '', url: null }]))
-    .toBe('I found 2 different "api-anything". Which one? Reply with numbers, e.g. "2" or "1 3".\n1. A — first https://a.example.org/\n2. B');
+    .toBe('I found 2 different "api-anything". Which one? Reply with numbers, e.g. "2" or "1 3".\n1. A — first https://a.example.org/\n2. B (AI, no page cited)');
 });
 
 test('mixed reports by phrase: an ambiguity phrase is found and quoted; an ordinary report is not', () => {
@@ -183,8 +183,9 @@ test('2 things: two linked children researched on their own (never forking), a f
   const fn = await s.items.internal(rs.report);
   expect(fn!.kind).toBe('report');
   expect(fn!.title).toBe('Found 2 different "api-anything"');
-  expect(fn!.body).toContain(`**Thing 1** — the 1th api-anything Found at https://s1.example.org/a. Research: [#${rs.children[0]}](/item/${rs.children[0]})`);
-  expect(fn!.body).toContain(`**Thing 2** — the 2th api-anything Research: [#${rs.children[1]}](/item/${rs.children[1]})`);
+  expect(fn!.body).toContain(`**Thing 1** — the 1th api-anything Found at <https://s1.example.org/a>. Research: [#${rs.children[0]}](/item/${rs.children[0]})`);
+  // art. 3: the made-up page is dropped, and the line is marked as the AI's own words
+  expect(fn!.body).toContain(`**Thing 2** — the 2th api-anything (AI, no page cited) Research: [#${rs.children[1]}](/item/${rs.children[1]})`);
   expect(fn!.body).not.toContain('made-up.example.net');
   expect(fn!.noindex).toBe('request');
   expect(isIndexable(fn!)).toBe(false);
@@ -308,5 +309,20 @@ test('Research again on a request with a report: a split archives the earlier (m
   const old = await s.items.internal(first);
   expect(old).not.toBeNull();                                                      // kept
   expect(old!.archived_at).not.toBeNull();                                         // archived
+  await s.close();
+});
+
+test('the fork note: a model\'s words carry no Markdown of their own (art. 6); a page is an autolink', async () => {
+  const { s } = await setup();
+  const req = await request(s, 'm53-md');
+  const it = (await s.items.internal(req))!;
+  const r = await forkInto(s, it, 'x*y', [
+    { n: 1, name: '[click](/item/1) **bold**', line: '<b>hi</b> `code`', url: 'https://a.example.org/p' },
+    { n: 2, name: 'Plain', line: '', url: null },
+  ], 1e6);
+  const body = (await s.items.internal(r.note))!.body;
+  expect(body).toContain('Found 2 different "x\\*y"');
+  expect(body).toContain('- **\\[click\\]\\(/item/1\\) \\*\\*bold\\*\\*** — \\<b\\>hi\\</b\\> \\`code\\` Found at <https://a.example.org/p>.');
+  expect(body).toContain('- **Plain** (AI, no page cited) Research:');
   await s.close();
 });

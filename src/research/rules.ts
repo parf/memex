@@ -255,6 +255,9 @@ export const FORK_ASK_MAX = 5;
 export const FORK_LIST_MAX = 12;
 export const FORK_NARROW_SHOWN = 5;
 
+/** Art. 3: a thing the AI named without a page the run saw is marked as the AI's own words. */
+export const NO_PAGE = '(AI, no page cited)';
+
 export function forkPlan(n: number): 'one' | 'auto' | 'ask' | 'narrow' {
   return n < 2 ? 'one' : n <= FORK_AUTO_MAX ? 'auto' : n <= FORK_ASK_MAX ? 'ask' : 'narrow';
 }

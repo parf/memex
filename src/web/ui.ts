@@ -3275,7 +3275,7 @@ type ChooseCandidate = { name: string; line: string; url: string | null };
 
 /** M53: the pick form, the same on To confirm and on the request's page: one checkbox per thing, "Research these". */
 function chooseForm(id: number, cands: readonly ChooseCandidate[], form: () => string, back: string): string {
-  const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ''}</span></label>`).join('');
+  const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ` <span class="text-secondary small">(AI, no page cited)</span>`}</span></label>`).join('');
   return `<form method=post action="/item/${id}/research" data-mmx-choose-form>${hidden(form())}<input type=hidden name=action value="pick"><input type=hidden name=back value="${esc(back)}">${boxes}` +
     `<div class="btn-list mt-2"><button class="btn btn-primary btn-sm">Research these</button></div></form>`;
 }
