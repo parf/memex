@@ -169,7 +169,9 @@ export async function runSearch(store: Store, p: Principal, set: GoldenQuerySet,
   const perQuery: PerQueryRow[] = [];
   let model: string | null = null;
   for (const [i, g] of set.queries.entries()) {
+    // nothing expected, nothing to score: named by its position, no call made (it would count as a free hit)
     if (!g.expect.length) { unscored.push(i + 1); continue; }
+    // the daily limit is checked before each query: past it a query would run on words only, so the run stops
     if (embed && leftUsd && (await leftUsd()) < perCall) { stop = 'the daily limit is reached'; break; }
     await yieldTurn();
     ran++;
