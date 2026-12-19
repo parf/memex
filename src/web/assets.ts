@@ -750,6 +750,18 @@ header.navbar .mmx-tip[data-tip]::after,
     align-items: center;
     gap: 0.5rem;
   }
+  .mmx-info-btn {
+    position: relative;
+  }
+  .mmx-info-btn::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
   .mmx-facet-link {
     min-inline-size: auto;
   }

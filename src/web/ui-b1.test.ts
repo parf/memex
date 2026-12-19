@@ -942,12 +942,15 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.offsetParent === null && !el.closest('[open]')) continue;
-      if (el.classList.contains('mmx-info-btn')) continue;
+      if (el.getAttribute('aria-hidden') === 'true' && !el.hasAttribute('tabindex')) continue;
       var cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       var r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
       if (r.height < 43.5 || r.width < 43.5) {
+        var before = getComputedStyle(el, '::before');
+        if (before.position === 'absolute' && before.content !== 'none' &&
+            parseFloat(before.width) >= 43.5 && parseFloat(before.height) >= 43.5) continue;
         under44.push({ tag: el.tagName, cls: el.className.slice(0, 50), w: Math.round(r.width), h: Math.round(r.height), text: (el.textContent || '').trim().slice(0, 20) });
       }
     }
