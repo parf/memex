@@ -150,15 +150,15 @@ export function keywordRankSql(k: KeywordWeights, q: string, alias = 'i'): strin
  * approximation of the hybrid search). The IDEA counts (M36) use it too, so they count as the tags do.
  */
 export function facetWhere(p: Principal, o: ListOptions & { q?: string }, params: unknown[], k: KeywordWeights = OLD_KEYWORD): string {
-  const base = filterSql(p, o, params);
   const q = o.q?.trim() || '';
+  const base = filterSql(p, o, params, 'i', Boolean(q));
   if (!q) return base;
   params.push(q);
   return `${keywordMatchSql(k, `$${params.length}`)} and ${base}`;
 }
 
 /** Filters shared by the feed, search and counts. */
-export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias = 'i'): string {
+export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias = 'i', search = false): string {
   const w = [visibleSql(p, params, alias)];
   const add = (sql: string, v: unknown) => { params.push(v); w.push(sql.replaceAll('?', `$${params.length}`)); };
   if (!o.includeArchived) w.push(`${alias}.archived_at is null`);
@@ -167,8 +167,9 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.route) add(`${alias}.route = ?`, o.route);
   else if (!o.includeJunk) w.push(`coalesce(${alias}.route, '') <> 'ignore'`);
   // M43: not indexed = not in the feed, search, counts or IDEA selection; Junk (route ignore) still lists its junk
-  // M53: a fork note is out of the index (no vectors, digest or IDEAs) but listed where its request's report would be
-  if (!o.includeNoindex && o.route !== 'ignore') w.push(`(${indexableSql(alias)} or ${alias}.extra ? 'fork')`);
+  // M53: a fork note is out of the index (no vectors, digest or IDEAs) and of search (its text only names other items),
+  // but listed in the feed where its request's report would be
+  if (!o.includeNoindex && o.route !== 'ignore') w.push(search ? indexableSql(alias) : `(${indexableSql(alias)} or ${alias}.extra ? 'fork')`);
   if (o.trust) add(`${alias}.trust = ?`, o.trust);
   if (o.since && o.since !== 'all') {
     const days = scopeDays(o.since);
@@ -603,7 +604,7 @@ export class Items {
     if (!keywordForms(k)) {
       // the keyword half as before M47, exactly
       const params: unknown[] = [q];
-      const where = filterSql(p, o, params);
+      const where = filterSql(p, o, params, 'i', true);
       params.push(limit);
       const r = await this.db.query<any>(
         `select ${COLS}, ts_rank(i.tsv, websearch_to_tsquery('simple',$1)) score,
@@ -615,7 +616,7 @@ export class Items {
     const t0 = performance.now();
     const kq = (await this.db.query<{ q: string }>(`select mmx_kwq($1)::text q`, [q])).rows[0]?.q ?? '';
     const params: unknown[] = [q, kq];
-    const where = filterSql(p, o, params);
+    const where = filterSql(p, o, params, 'i', true);
     params.push(limit);
     const K = `$2::tsquery`, old = `websearch_to_tsquery('simple',$1)`;
     const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;
@@ -672,7 +673,7 @@ export class Items {
     if (wqs.length < 2) return [];
     const orq = wqs.map(x => `(${x})`).join(' | ');
     const params: unknown[] = [q, kq, orq, ...wqs];
-    const where = filterSql(p, o, params);
+    const where = filterSql(p, o, params, 'i', true);
     params.push(limit);
     const need = k.or ?? 0;   // the share alone (0.25 of five words is two of them; 0.1 lets one word do)
     const w = (x: number) => Number.isFinite(x) && x > 0 ? Math.min(x, 1) : 0;

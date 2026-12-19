@@ -7,6 +7,7 @@ import { Core, type CoreBus } from '../bus/core';
 import { handleExecutorMessage, type Doors, type InMessage } from '../bus/executor';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
+import { adminPrincipal } from '../core/model';
 import { RESEARCH_PLAN, RESEARCH_GAP, RESEARCH_SEARCH, RESEARCH_PICK, RESEARCH_SUBJECT } from '../models/instructions';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner', ask_agent: '#telegram/o@t', ask_chat: '-100' }) });
@@ -185,6 +186,11 @@ test('web: a split request\'s fork note shows in the feed where its report would
   const feed = await (await req('/', { headers: admin })).text();
   expect(feed).toContain(`href="/item/${rs.report}"`);                               // listed, though out of the index
   expect(feed).toContain('Found 2 different');
+  // not in search: its text only names other items (keyword search finds the children's reports, not the note)
+  const found = await (await req('/?q=different', { headers: admin })).text();
+  expect(found).not.toContain(`href="/item/${rs.report}"`);
+  expect(((await core.api.call(adminPrincipal('owner'), 'search', { q: 'different' })) as any).data.map((x: any) => x.id)).not.toContain(rs.report);
+  expect(((await core.api.call(adminPrincipal('owner'), 'search', { q: 'Thing' })) as any).data.map((x: any) => x.id)).not.toContain(rs.report);
   const page = await req(`/item/${id}`, { headers: admin });
   expect(page.status).toBe(200);
   expect(await page.text()).toContain(`/item/${rs.report}`);
