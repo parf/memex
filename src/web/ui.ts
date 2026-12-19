@@ -402,9 +402,8 @@ export class WebUi {
           const openForm = v('from_form') === '1' ? 'rewrite=1&' : '';
           return redirect(`/item/${id}?${openForm}rewrite_err=${encodeURIComponent(r.message)}`);
         }
-        const d = r.data as any;
-        if (d?.state === 'done' && Number(d?.rewrite_id) > 0) return redirect(`/item/${Number(d.rewrite_id)}`);
-        return redirect(`/item/${id}?rewriting=1`);
+        const origId = Number((r.data as any)?.id) || id;
+        return redirect(`/item/${origId}?rewriting=1`);
       }
       const itemShare = path.match(/^\/item\/(\d+)\/share$/);
       if (itemShare) {
@@ -3124,7 +3123,7 @@ function itemView(
     canRewrite: Boolean(rewriteCtx?.canRewrite),
     form,
   });
-  const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
+  const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(rwEst.id || it.id, rwEst.pending) : '';
   const rwMenuHtml = itemMoreMenu(it.id, rwEst, perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null);
   const improveRowHtml = improveRow(it.id, rwEst, form);
   const rwErrBannerHtml = rewriteCtx?.error && !rewriteCtx.formOpen

@@ -170,11 +170,11 @@ export function rewriteFormCard(
   </div></div>`;
 }
 
-/** Pending banner shown while a rewrite job is queued/running; polled by memex.js until done. */
-export function rewritePendingBanner(itemId: number, pending: { job: number; state: string }): string {
-  return `<div class="alert alert-info mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" data-mmx-rewrite-pending data-mmx-rewrite-poll="/item/${itemId}/rewrite-status">` +
+/** Pending banner shown while a rewrite job is queued/running; always polls the original's status URL. */
+export function rewritePendingBanner(originalId: number, pending: { job: number; state: string }): string {
+  return `<div class="alert alert-info mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" data-mmx-rewrite-pending data-mmx-rewrite-poll="/item/${originalId}/rewrite-status">` +
     `<span><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span><strong>Rewriting…</strong> <span class="text-secondary">(${esc(pending.state)})</span></span>` +
-    `<a href="/item/${itemId}" class="btn btn-outline-secondary btn-sm">Refresh</a>` +
+    `<a href="/item/${originalId}?rewriting=1" class="btn btn-outline-secondary btn-sm">Refresh</a>` +
   `</div>`;
 }
 
