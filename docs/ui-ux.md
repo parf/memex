@@ -79,7 +79,7 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
 15. **Safe interaction.** Prevent double submits. Keep drafts and selections on failure; offer
     retry. Confirm irreversible actions with the target and consequence in plain words. Single-item
     AI actions run on the click without a cost screen; only mass work shows a count and cost and
-    asks ([D74](../Plans/mvp/DECISIONS.md#D74)).
+    asks.
 16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap (at least 44 px).
     The main action stays reachable at phone width.
 
