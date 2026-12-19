@@ -262,7 +262,7 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
   const jobs = st.jobs ?? {};
   const parkedCount = Number(jobs.failed ?? (st.parked ?? []).length ?? 0);
   const parkedHint = parkedCount > 0
-    ? (admin ? '<a href="/confirm" class="text-danger">Retry or drop on To confirm</a>' : '<a href="#mmx-parked-jobs" class="text-danger">Needs attention</a>')
+    ? (admin ? '<a href="/confirm">Review job</a>' : '<a href="#mmx-parked-jobs">Needs attention</a>')
     : '';
   const top = `<div class="row row-cards mb-3">
     ${stat('items', esc(st.items ?? 0))}
@@ -304,7 +304,7 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
   const hasParked = (st.parked ?? []).length > 0;
   const parked = card(
     hasParked ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>Parked jobs' : 'Parked jobs',
-    hasParked ? `<div class="list-group list-group-flush">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div><div class="card-footer"><a href="/confirm">Retry or drop on To confirm</a></div>` : '<div class="card-body text-secondary">None.</div>',
+    hasParked ? `<div class="list-group list-group-flush" id="mmx-parked-jobs">${st.parked.map((j: any) => `<div class="list-group-item">job ${esc(j.id)} <span class="badge bg-secondary-lt">${esc(j.step)}</span> on <a href="/item/${esc(j.item_id)}">item ${esc(j.item_id)}</a>: <span class="text-secondary">${esc(j.error ?? '')}</span></div>`).join('')}</div>` : '<div class="card-body text-secondary">None.</div>',
     hasParked ? 'mb-3 mmx-edge-red' : 'mb-3',
   );
   const folders = (st.folders ?? []).length ? card('Folders (FileScan)', `<div class="table-responsive"><table class="table table-vcenter card-table">
