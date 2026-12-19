@@ -1237,8 +1237,8 @@ header.navbar .mmx-tip[data-tip]::after,
   vertical-align: -0.15em;
 }
 details[data-mmx-item-menu][open] > .mmx-more-dropdown {
-  left: 0;
-  right: auto;
+  right: 0;
+  left: auto;
   top: calc(100% + 0.35rem);
 }
 @media (max-width: 575.98px) {
