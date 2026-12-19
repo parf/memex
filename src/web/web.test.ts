@@ -2463,7 +2463,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   const notAllowedId = await mkItem('rv-notallowed', 'Private mail topic');
   await core.store.items.mergeExtra(notAllowedId, { research: { state: 'not-allowed', reason: 'external models off' } });
   const notAllowedHtml = await (await req(`/item/${notAllowedId}`, { headers: cookie })).text();
-  expect(notAllowedHtml).toContain('Not researched: external models off for this source');
+  expect(notAllowedHtml).toContain('Not researched: external models off');   // the stored reason (item 479: a command word says why)
 
   // Failed + admin Retry button -> POST /confirm with back=/item/N requeues job
   const failedId = await mkItem('rv-failed', 'Failed research topic');

@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { parseChatCommand, helpText, statusText, searchResultText, recentText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText, askAnswerText } from './chat-commands';
+import { parseChatCommand, helpText, statusText, searchResultText, recentText, runsText, notSavedCommandText, needsPrivateChat, needsAuth, privateChatText, askAnswerText } from './chat-commands';
 import { isOwnReply } from './replies';
 
 // ---- parser ----
@@ -168,6 +168,34 @@ test('recentText is caught by isOwnReply', () => {
   expect(isOwnReply(recentText([], 'http://localhost:7377'))).toBe(true);
 });
 
+test('runsText (research list, item 479) is caught by isOwnReply, in every state it prints; a real note is not', () => {
+  expect(isOwnReply(runsText([], 'http://localhost:7377'))).toBe(true);
+  for (const state of ['queued', 'running', 'suggested', 'failed', 'capped', 'choose', 'narrow']) {
+    for (const reason of [null, 'Daily limit: 0.20 of 0.20 USD used']) {
+      const t = runsText([{ id: 5, title: 'research "list"', state, reason }, { id: 6, title: 'research: orca', state: 'queued', reason: null }], 'https://memex.example');
+      expect(isOwnReply(t)).toBe(true);
+    }
+  }
+  for (const note of ['queued: buy milk', 'failed: the exam — retake in May', 'running: 5k this morning', 'No open research requests at work, sadly'])
+    expect(isOwnReply(note)).toBe(false);
+});
+
+test('every list reply is caught by isOwnReply (recent, search pages, ask without sources); a pasted memex link is a note', () => {
+  const u = 'https://memex.example';
+  expect(recentText([{ id: 3, title: 'Green tea' }, { id: 4, title: 'Orca' }], u)).toBe(`Recent:\nGreen tea — ${u}/item/3\nOrca — ${u}/item/4`);
+  expect(isOwnReply(recentText([{ id: 3, title: 'Green tea' }], u))).toBe(true);
+  expect(searchResultText([], 5, 5, u, 'q')).toBe('No more results.');
+  expect(isOwnReply(searchResultText([], 5, 5, u, 'q'))).toBe(true);
+  expect(isOwnReply(searchResultText([{ id: 1, title: 'A', summary: 'B', starred: false, vote: 1 }], 5, 9, u, 'q'))).toBe(true);
+  for (const cost of [0, 0.01]) {
+    const t = askAnswerText('Tea is good.', [], u, cost);
+    expect(t).toContain('\n\nSources: none');
+    expect(isOwnReply(t)).toBe(true);
+  }
+  for (const note of [`Green tea — ${u}/item/3`, `look at this — ${u}/item/3\nand this — ${u}/item/4`, 'Recent: a trip to Oslo', 'No more results from the lab', 'Sources: none of them agree'])
+    expect(isOwnReply(note)).toBe(false);
+});
+
 test('notSavedCommandText is caught by isOwnReply', () => {
   expect(isOwnReply(notSavedCommandText('junk', 'https://example.com'))).toBe(true);
 });
@@ -203,4 +231,14 @@ test('undo texts are caught by isOwnReply', () => {
   expect(isOwnReply('Undone: research stopped — http://localhost/item/1')).toBe(true);
   expect(isOwnReply('Too late to undo; use archive.')).toBe(true);
   expect(isOwnReply('Research already started; it will report.')).toBe(true);
+});
+
+test('item 479: "list" and "research list" are commands; a quoted word or a longer topic is not', () => {
+  expect(parseChatCommand('list')).toEqual({ kind: 'recent', args: '' });
+  expect(parseChatCommand('ls 5')).toEqual({ kind: 'recent', args: '5' });
+  for (const t of ['research list', 'Research LIST', 'research: list', 'research ls', 'research runs', 'research queue', 'research history', 'research status', '/research list', 'runs'])
+    expect(parseChatCommand(t)).toEqual({ kind: 'runs', args: '' });
+  for (const t of ['research "list"', 'research list of terminals', 'research: orca', 'list of terminals'])
+    expect(parseChatCommand(t)).toBeNull();
+  expect(needsPrivateChat('runs')).toBe(true);
 });

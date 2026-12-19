@@ -40,7 +40,7 @@ import { ideaSteps, runSettings, advance as advanceIdeas, type ModelCall } from 
 import { readStatus, lastWatch, saveWatch, pausedText, watchFailText, WATCH_TIMEOUT_MS, WATCH_FAIL_THRESHOLD, type FolderWatch } from './filescan.js';
 import { decisionOf, replyText, isPostReceipt, questionText, QUESTION_BUTTONS, digestText, digestLines, type Decision } from './ask.js';
 import { shouldReplyIngest, shouldReplyResearch, replyCount, savedText, alreadySavedText, researchingText, reportText, researchFailedText, notSavedText, replyBody, itemLink, messageKey, isOwnReply, type ReplyMode, type ChatExtra, type ReplyState } from './replies.js';
-import { parseChatCommand, needsPrivateChat, needsAuth, REPLY_COMMANDS, helpText, statusText, searchResultText, recentText, notSavedCommandText, privateChatText, askAnswerText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
+import { parseChatCommand, needsPrivateChat, needsAuth, REPLY_COMMANDS, helpText, statusText, searchResultText, recentText, runsText, notSavedCommandText, privateChatText, askAnswerText, type ParsedChatCommand, type ChatCommandKind } from './chat-commands.js';
 import { explicitLinks } from '../enrichment/text.js';
 import { canonicalUrl } from '../core/url.js';
 import { search as searchItems, feed as feedItems } from '../search/search.js';
@@ -745,6 +745,8 @@ export class Core {
     if (mode === 'off') return false;
     const isOwnerChat = mode === 'all';
     const authorAllowed = authors.length === 0 ? isOwnerChat : authors.includes(chat.author || '');
+    // "research list" (item 479) is never a research, whoever types it: pointed to the private chat, not stored
+    if (!authorAllowed && cmd.kind === 'runs') { await this.chatReply(src, chat, privateChatText()); return true; }
     if (!authorAllowed) return false;
     // reply commands without a reply context → normal text
     if (REPLY_COMMANDS.has(cmd.kind) && !chat.thread) return false;
@@ -793,6 +795,11 @@ export class Core {
         const n = Math.min(Math.max(1, parseInt(cmd.args, 10) || 10), 20);
         const hits = await feedItems(this.store, p, { limit: n });
         reply = recentText(hits.map(h => ({ id: h.id, title: h.title })), this.s.webUrl);
+        break;
+      }
+      case 'runs': {
+        const rs = await this.store.requests.active(p.user, 10);
+        reply = runsText(rs.map(r => ({ id: r.id, title: r.title, state: r.state, reason: r.limit_wait ?? r.reason })), this.s.webUrl);
         break;
       }
       case 'ask': {

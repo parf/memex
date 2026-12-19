@@ -360,14 +360,25 @@ test('words: noindex <id>, index <id>, admin noindex-pass (a dry run unless yes)
   expect(cliRequest(['admin', 'noindex-pass', '--yes']).cmd).toEqual({ op: 'noindexpass', args: { yes: true } });
   expect(() => cliRequest(['admin', 'extract-pass', '--dry-run'])).toThrow('--dry-run for noindex-pass');
   expect(() => cliRequest(['search', 'x', '--yes'])).toThrow('--yes is for the admin passes');
-  // item 479: "mmx research list" is refused, not stored as the note "list"; the word in quotes is researched
-  expect(() => parseCommand('research list')).toThrow('research list is not a command');
-  expect(() => cliRequest(['research', 'list'])).toThrow('to research the word itself: add "research: list"');
-  expect(() => cliRequest(['list'])).toThrow('to research it: mmx add "research: list"');
+  // item 479: "research list" runs the research runs list, never a research or a note of the word "list";
+  // "list" alone is the recent list; the word in quotes is researched
+  expect(parseCommand('research list')).toEqual({ op: 'research-runs', args: {} });
+  for (const w of ['ls', 'runs', 'status', 'history', 'queue', 'LIST']) expect(parseCommand(`research ${w}`)).toEqual({ op: 'research-runs', args: {} });
+  expect(cliRequest(['research', 'list']).cmd).toEqual({ op: 'research-runs', args: {} });
+  expect(cliRequest(['r', 'status']).cmd).toEqual({ op: 'research-runs', args: {} });
+  expect(parseCommand('research help')).toEqual({ op: 'help', args: {} });
+  expect(parseCommand('list')).toEqual({ op: 'feed', args: { order: 'newest' } });
+  expect(cliRequest(['list']).cmd).toEqual({ op: 'feed', args: { order: 'newest' } });
   expect(() => cliRequest(['orca'])).toThrow('to research it: mmx r orca');
-  // the hint works from a shell: mmx add "research: list" arrives as argv ['add', 'research: list']
-  expect(cliRequest(['add', 'research: list']).cmd).toEqual({ op: 'add', args: { text: 'research: list', surface: 'cli' } });
-  expect(() => cliRequest(['r', 'status'])).toThrow('research status is not a command');
+  // a word that needs an item says how, and how to research the word itself (quoted: never the marker note)
+  expect(() => parseCommand('research stop')).toThrow(`research stop needs an item: confirm item <id> dismiss (research runs: research list); to research the word itself: research '"stop"'`);
+  expect(cliRequest(['r', '"stop"']).cmd).toEqual({ op: 'add', args: { text: 'stop', research: true, surface: 'cli' } });
+  expect(parseCommand(`research '"stop"'`)).toEqual({ op: 'add', args: { text: 'stop', research: true } });   // the hint typed on the bus
+  expect(() => parseCommand('research show')).toThrow('research show needs an item: show <id>');
+  expect(() => parseCommand('research retry')).toThrow('research retry needs an item: confirm item <id> retry');
+  expect(cliText('research-runs', [{ id: 7, state: 'suggested', title: 'research: x', reason: 'the caller may not start research', limit_wait: null }]))
+    .toBe('     7  suggested research: x  (the caller may not start research)');
+  expect(cliText('research-runs', [])).toBe('no open research requests');
   expect(parseCommand('research "list"')).toEqual({ op: 'add', args: { text: 'list', research: true } });
   expect(parseCommand('research Orca')).toEqual({ op: 'add', args: { text: 'Orca', research: true } });
   expect(parseCommand('research list of terminals')).toEqual({ op: 'add', args: { text: 'list of terminals', research: true } });

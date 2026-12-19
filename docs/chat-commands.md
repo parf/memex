@@ -17,7 +17,8 @@ everyone else's messages are stored as items.
 |---------|-------------|
 | `note: <text>` or `+ <text>` | Save a note without research |
 | `status` or `today` | Spend, limit, running research, saved count |
-| `recent [n]` | Last saved items (default 10) |
+| `recent [n]` or `list` | Last saved items (default 10) |
+| `research list` | Open and recent research requests (also `research runs`); to research the word itself, quote it: `research "list"` |
 | `help` | List commands |
 
 ## Reply Commands

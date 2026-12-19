@@ -8,8 +8,8 @@ export type ReplyMode = 'all' | 'requests' | 'off';
 
 const OWN_RE = /^(?:Saved|Already saved|Report): .+\/item\/\d+/;
 const OWN_SHORT_RE = /^(?:Researching|Research failed|Not saved): /;
-const OWN_CMD_RE = /^(?:search <query>|Spent today:|Nothing found\.|No items saved|No previous search|Use the private chat|Usage: (?:search|ask|note)|Command "|[★👍·] .+ — .+\/item\/\d+|Daily budget used up\.|Daily limit(?::| is \$0:) |Could not answer:|No items found that can answer|Found \d+ item\(s\)\. Answering will use|Starred — .+\/item\/\d+|Archived — .+\/item\/\d+|Undone: (?:archived|research stopped)|Too late to undo|Research already started|Deep research will use ~\$|Research restarted — .+\/item\/\d+|Rewrite will use budget|Deep research started\.|Rewrite started\.|Unknown pending action:|Error: )/;
-const OWN_ASK_RE = /\nSources:\n· .+ — .+\/item\/\d+/;
+const OWN_CMD_RE = /^(?:search <query>|Spent today:|Nothing found\.|No items saved|No previous search|Use the private chat|Usage: (?:search|ask|note)|Command "|(?:★|👍|·) .+ — .+\/item\/\d+|Daily budget used up\.|Daily limit(?::| is \$0:) |Could not answer:|No items found that can answer|Found \d+ item\(s\)\. Answering will use|Starred — .+\/item\/\d+|Archived — .+\/item\/\d+|Undone: (?:archived|research stopped)|Too late to undo|Research already started|Deep research will use ~\$|Research restarted — .+\/item\/\d+|Rewrite will use budget|Deep research started\.|Rewrite started\.|Unknown pending action:|Error: |No open research requests\.|No more results\.|Recent:\n.+ — \S+\/item\/\d+|(?:queued|running|suggested|failed|capped|choose|narrow): .+ — \S+\/item\/\d+)/;
+const OWN_ASK_RE = /\nSources:\n· .+ — .+\/item\/\d+|\n\nSources: none(?:\n|$)/;
 export function isOwnReply(text: string): boolean {
   return OWN_RE.test(text) || OWN_SHORT_RE.test(text) || OWN_CMD_RE.test(text) || OWN_ASK_RE.test(text);
 }

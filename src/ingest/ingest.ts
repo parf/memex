@@ -19,7 +19,7 @@ export interface IngestResult {
   estimate?: number;
 }
 
-import { hasDeepMarker } from '../research/marker.js';
+import { hasDeepMarker, isCommandWord, quotedResearchHint, researchSubject } from '../research/marker.js';
 import { DEFAULT_DEPTHS, deepNeedsConfirm } from '../research/rules.js';
 import { freeJunkReason } from './junk.js';
 
@@ -112,6 +112,11 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
 
   // 6. route and first jobs
   const researchMade = Boolean(c.inheritFrom) || c.source === 'research';
+  // item 479: "research: list" is a command someone expected, not a research subject; kept as the plain note it was
+  // written as, never a request nor a suggestion. A quoted word or a longer topic stays a request.
+  const commandWord = !researchMade && c.researchMarker ? researchSubject(c.title ?? '', c.text ?? '') : '';
+  const notSubject = Boolean(commandWord) && isCommandWord(commandWord);
+  if (notSubject) c = { ...c, researchMarker: false };
   const jobs: { step: string; priority?: number; heldBy?: number | null }[] = [{ step: STEP.free, priority: src.priority ?? 0 }];
   let route: string | null = null;
   let research: IngestResult['research'] = null;
@@ -140,6 +145,10 @@ export async function ingest(store: Store, c: Candidate, src: SourcePolicy, o: I
     route = 'content';                         // stored and found by keywords only
   }
   for (const step of c.jobs ?? []) jobs.push({ step, priority: src.priority ?? 0 });
+  if (notSubject) {
+    research = 'not-allowed';
+    researchReason = `"${commandWord}" is a command word, not a research subject; to research the word itself, quote it: ${quotedResearchHint(commandWord)}`;
+  }
   if (!researchMade && c.researchMarker) {
     const right = o.by ? o.by.mayResearch : src.acceptsResearch;
     if (!src.acceptsResearch) { research = 'not-allowed'; researchReason = 'this source does not accept research requests'; }
