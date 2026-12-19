@@ -2322,7 +2322,7 @@ test('ui-batch3 (N, O, P): navbar ? button, Archived switch, time scope switch +
   expect(defHtml).toContain('data-tip="Include archived"');
   expect(defHtml).toContain('data-mmx-scope-switch');
   expect(defHtml).toContain('data-tip="Last 2 weeks (default)" aria-current="true">2W</a>');
-  expect(defHtml).toContain('data-tip="More periods">…<');
+  expect(defHtml).toContain('data-tip="More periods">Dates ▾<');
   expect(defHtml).toContain('<kbd>t</kbd>');
 
   // ?since=3m overrides default, shows both, sets mx_scope=3m cookie, highlights "3M ▾" in dropdown summary
@@ -2469,7 +2469,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
 
   // Feed card badges with instant .mmx-tip reason tooltips
   const feedHtml = await (await req('/', { headers: cookie })).text();
-  expect(feedHtml).toContain('class="badge bg-azure-lt mmx-tip" tabindex="0" data-tip="Research queued"');
+  expect(feedHtml).toContain('class="badge bg-secondary-lt text-secondary mmx-tip" tabindex="0" data-tip="Research queued"');
   expect(feedHtml).toContain('class="badge bg-warning-lt mmx-tip" tabindex="0" data-tip="Daily limit reached (resumes at 00:00)"');
   expect(feedHtml).toContain('class="badge bg-danger-lt mmx-tip" tabindex="0" data-tip="Research failed: upstream timeout"');
 
@@ -3282,13 +3282,11 @@ test('filter-row: active filters render on their own line under the top row with
   expect(srcBar.activeRow).toContain('Clear</a>');
   expect(srcHtml.match(/Clear<\/a>/g)?.length).toBe(1);
 
-  // 4. q-only filter: active-filters line present with Filters: and one Clear
+  // 4. q-only filter (M51 B3): no empty "Filters:" row; single Clear sits beside the search field
   const qOnlyHtml = await (await req('/?q=orca', { headers: cookie })).text();
   const qBar = extractFilterBar(qOnlyHtml);
-  expect(qBar.topRow).not.toContain('Clear</a>');
-  expect(qBar.activeRow).toContain('data-mmx-active-filters');
-  expect(qBar.activeRow).toContain('>Filters:</span>');
-  expect(qBar.activeRow).toContain('Clear</a>');
+  expect(qBar.topRow).toContain('Clear</a>');
+  expect(qBar.activeRow).toBe('');
   expect(qOnlyHtml.match(/Clear<\/a>/g)?.length).toBe(1);
 
   // 5. IDEA-scoped feed (/ and /feed): idea chip + Clear on the active-filters line, not top row
@@ -3545,17 +3543,24 @@ test('M51 B2+B3: rule 9 left edges (feed, To confirm, Status) and noise removal'
   const job = (await core.store.jobs.ofItem(normal.id)).find(j => j.step === 'enrich')!;
   await core.store.db.query(`update jobs set state='failed', error='boom' where id=$1`, [job.id]);
 
-  // B2 feed cards: red + ⚠ for held, amber for confirm-waiting, grey for AI-waiting; Review menu labeled
+  // B2 feed cards: red + ⚠ for held, amber for confirm-waiting, grey for AI-waiting; menus distinctly labeled; empty Route facet hidden
   const feedHtml = await (await req('/', { headers: cookie })).text();
   expect(feedHtml).toContain(`id="i${held.id}" class="card mmx-card mmx-unread mmx-edge-red"`);
   expect(feedHtml).toContain('⚠</span> Held back');
   expect(feedHtml).toContain(`id="i${wait.id}" class="card mmx-card mmx-unread mmx-edge-amber"`);
   expect(feedHtml).toContain(`id="i${ai.id}" class="card mmx-card mmx-unread mmx-edge-grey"`);
+  expect(feedHtml).toContain('bg-secondary-lt text-secondary mmx-tip" tabindex="0" data-tip="Research queued"');
+  expect(feedHtml).toContain('>Dates ▾</summary>');
+  expect(feedHtml).toContain('>Filters ▾</summary>');
   expect(feedHtml).toContain('>Review ▾</summary>');
+  expect(feedHtml).not.toContain('data-mmx-sec="route"');
 
-  // B3 search 0 results: facet panel hidden, single Clear
+  // B3 search 0 results: facet panel hidden, single Clear beside search, muted line (no card), no Remove search
   const emptySearch = await (await req('/?q=zzzznomatch999', { headers: cookie })).text();
   expect(emptySearch).not.toContain('id="mmx-facets-drawer"');
+  expect(emptySearch).not.toContain('data-mmx-active-filters');
+  expect(emptySearch).not.toContain('Remove search');
+  expect(emptySearch).toContain('data-mmx-empty-search');
   expect(emptySearch.match(/Clear<\/a>/g)?.length).toBe(1);
 
   // B2 To confirm: amber for Estimates, red + ⚠ for Parked jobs and Held back
@@ -3564,11 +3569,13 @@ test('M51 B2+B3: rule 9 left edges (feed, To confirm, Status) and noise removal'
   expect(confirmHtml).toContain('card mb-3 mmx-edge-red"><div class="card-header"><h3 class="card-title"><span class="text-danger me-1" aria-hidden="true">⚠</span>Parked jobs');
   expect(confirmHtml).toContain('card mb-3 mmx-edge-red"><div class="card-header"><h3 class="card-title"><span class="text-danger me-1" aria-hidden="true">⚠</span>Held back');
 
-  // B2 + B3 Status: red + ⚠ on Parked jobs, no zero queue badges
+  // B2 + B3 Status: red + ⚠ on Parked jobs, no "1 ready" under Parked jobs, red + ⚠ links on failed/held queue badges
   const statusHtml = await (await req('/status', { headers: cookie })).text();
   expect(statusHtml).toContain('mmx-edge-red');
   expect(statusHtml).toContain('⚠</span>Parked jobs');
   expect(statusHtml).not.toContain('0 ready · 0 running');
+  expect(statusHtml).toContain('href="/confirm" class="badge bg-red-lt text-danger text-decoration-none"><span aria-hidden="true">⚠</span> failed: 1</a>');
+  expect(statusHtml).toContain('href="/confirm" class="badge bg-red-lt text-danger text-decoration-none"><span aria-hidden="true">⚠</span> held: 1</a>');
 
   // B3 Ideas empty: no "0 ideas"
   const ideasHtml = await (await req('/ideas', { headers: cookie })).text();

@@ -261,19 +261,25 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
   const stat = (label: string, value: string, hint = '', extraCls = '') => `<div class="col-sm-6 col-lg-3"><div class="card card-sm${extraCls ? ` ${extraCls}` : ''}"><div class="card-body"><div class="subheader">${label}</div><div class="h2 mb-0">${value}</div>${hint ? `<div class="text-secondary small">${hint}</div>` : ''}</div></div></div>`;
   const jobs = st.jobs ?? {};
   const parkedCount = Number(jobs.failed ?? (st.parked ?? []).length ?? 0);
-  const activeQueueParts = [
-    Number(jobs.ready ?? 0) > 0 ? `${esc(jobs.ready)} ready` : '',
-    Number(jobs.running ?? 0) > 0 ? `${esc(jobs.running)} running` : '',
-  ].filter(Boolean);
-  const queueHint = activeQueueParts.length ? activeQueueParts.join(' · ') : 'Idle';
+  const parkedHint = parkedCount > 0
+    ? (admin ? '<a href="/confirm" class="text-danger">Retry or drop on To confirm</a>' : '<a href="#mmx-parked-jobs" class="text-danger">Needs attention</a>')
+    : '';
   const top = `<div class="row row-cards mb-3">
     ${stat('items', esc(st.items ?? 0))}
     ${stat('spent today', esc(usd(st.spent_today_usd)), `limit ${esc(usd(st.daily_limit_usd))} · left ${esc(usd(st.left_usd))}`)}
     ${stat('cost per item', esc(usd(st.cost_per_item_usd)), 'last 7 days')}
-    ${stat(parkedCount > 0 ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>parked jobs' : 'parked jobs', esc(parkedCount), queueHint, parkedCount > 0 ? 'mmx-edge-red' : '')}
+    ${stat(parkedCount > 0 ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>parked jobs' : 'parked jobs', esc(parkedCount), parkedHint, parkedCount > 0 ? 'mmx-edge-red' : '')}
   </div>`;
   const nonZeroQueues = Object.entries(jobs).filter(([, v]) => Number(v) > 0);
-  const queues = card('Queues', `<div class="card-body"><div class="d-flex flex-wrap gap-2">${nonZeroQueues.map(([k, v]) => `<span class="badge bg-secondary-lt">${esc(k)}: ${esc(v)}</span>`).join('') || '<span class="text-secondary">Idle</span>'}</div></div>`);
+  const queueBadge = ([k, v]: [string, unknown]) => {
+    if (k === 'failed' || k === 'held') {
+      return admin
+        ? `<a href="/confirm" class="badge bg-red-lt text-danger text-decoration-none"><span aria-hidden="true">⚠</span> ${esc(k)}: ${esc(v)}</a>`
+        : `<span class="badge bg-red-lt text-danger"><span aria-hidden="true">⚠</span> ${esc(k)}: ${esc(v)}</span>`;
+    }
+    return `<span class="badge bg-secondary-lt">${esc(k)}: ${esc(v)}</span>`;
+  };
+  const queues = card('Queues', `<div class="card-body"><div class="d-flex flex-wrap gap-2">${nonZeroQueues.map(queueBadge).join('') || '<span class="text-secondary">Idle</span>'}</div></div>`);
   const limit = admin ? card('Daily spending limit', `<div class="card-body"><form method=post action="/status" class="row g-2 align-items-end">${hidden(form())}<input type=hidden name=action value=limit>
     <div class="col-auto"><label class="form-label" for="s-usd">USD per day</label><input id="s-usd" name=usd type=number min=0 max=1000 step=0.01 value="${esc(st.daily_limit_usd ?? '')}" class="form-control"></div>
     <div class="col-auto"><button class="btn btn-primary">Set</button></div></form>

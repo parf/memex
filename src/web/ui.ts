@@ -2238,7 +2238,7 @@ function facetPanel(
     renderTagSection('newTags', 'new', 'New tags', '2w', facets.newTags ?? []) +
     renderSection('source', 'Source', 'source', srcItems) +
     renderSection('kind', 'Kind', 'kind', kindItems) +
-    renderSection('route', 'Route', 'route', routeItems);
+    (routeItems.length > 0 || url.searchParams.get('route') ? renderSection('route', 'Route', 'route', routeItems) : '');
 
   const collapseBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-collapse d-none d-xl-inline-flex" data-mmx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Hide panel" data-tip="Hide panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-collapse')}</button>`;
   return `<aside id="mmx-facets-drawer" class="mmx-panel offcanvas-xl offcanvas-start" tabindex="-1" aria-label="Facets">
@@ -2307,7 +2307,7 @@ function filterBar(
     return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
   }).join('');
   const scopeDropdown = `<details class="mmx-more-menu mmx-scope-menu d-inline-block">` +
-    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : '…'}</summary>` +
+    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : 'Dates ▾'}</summary>` +
     `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
       moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join('') +
     `</div></details>`;
@@ -2332,7 +2332,7 @@ function filterBar(
     : '';
   const moreActive = isStarred || isArchived;
   const moreMenu = `<details class="mmx-more-menu d-sm-none">` +
-    `<summary class="btn btn-sm btn-icon ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">⋯</summary>` +
+    `<summary class="btn btn-sm ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">Filters ▾</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
@@ -2436,10 +2436,13 @@ function filterBar(
   if (activeTagChips) chipParts.push(activeTagChips);
 
   const queryOnly = Boolean(q && chipParts.length === 1);
-  const activeFiltersRow = hasFilters
+  const queryClearBtn = queryOnly
+    ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn" data-mmx-clear-search>${icon('x')}Clear</a>`
+    : '';
+  const activeFiltersRow = hasFilters && !queryOnly
     ? `<div class="mmx-active-filters d-flex flex-wrap align-items-center gap-2 mt-2" data-mmx-active-filters>` +
         `<span class="mmx-active-filters-label">Filters:</span>` +
-        `${queryOnly ? '' : chipParts.join('')}` +
+        `${chipParts.join('')}` +
         `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Clear</a>` +
       `</div>`
     : '';
@@ -2447,7 +2450,7 @@ function filterBar(
   return `<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mmx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
+    ${queryClearBtn}${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
     ${viewSwitch}${reviewMenu}
   </div>${activeFiltersRow}</div>`;
 }
@@ -2604,22 +2607,20 @@ function hits(
       const allLink = ` · <a href="${esc(toggleHref(u, '/', 'since', 'all'))}">Show all</a>`;
       return `<div class="card"><div class="card-body text-secondary py-4 text-center">Nothing in ${esc(phrase)}${widerLink}${allLink}</div></div>`;
     }
-    const clearBtns: string[] = [];
-    if (q && opts.url) {
-      clearBtns.push(`<a href="${esc(toggleHref(opts.url, '/', 'q', null))}" class="btn btn-outline-secondary btn-sm">Remove search</a>`);
+    if (q) {
+      return `<p class="text-secondary small py-2 mb-0" data-mmx-empty-search>No results for "${esc(q)}".</p>`;
     }
+    const clearBtns: string[] = [];
     if (opts.hasFilters) {
-      if (!q && opts.scope && opts.scope !== DEFAULT_WEB_SCOPE) {
+      if (opts.scope && opts.scope !== DEFAULT_WEB_SCOPE) {
         clearBtns.push(`<a href="/?since=${DEFAULT_WEB_SCOPE}" class="btn btn-primary btn-sm">Clear filters</a>`);
       }
     } else {
       clearBtns.push(`<a href="/add" class="btn btn-primary btn-sm">Add something</a>`);
     }
-    const msg = q
-      ? `No results for "${esc(q)}".`
-      : opts.hasFilters
-        ? 'No items match these filters.'
-        : 'Nothing here yet.';
+    const msg = opts.hasFilters
+      ? 'No items match these filters.'
+      : 'Nothing here yet.';
     const btnsHtml = clearBtns.length ? `<div class="btn-list justify-content-center">${clearBtns.join('')}</div>` : '';
     return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary ${clearBtns.length ? 'mb-3' : 'mb-0'}">${msg}</p>${btnsHtml}</div></div>`;
   }
@@ -2833,9 +2834,9 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
   switch (st.state) {
     case 'ready':
     case 'queued':
-      return mk('bg-azure-lt', 'Research queued', 'Research queued');
+      return mk('bg-secondary-lt text-secondary', 'Research queued', 'Research queued');
     case 'running':
-      return mk('bg-azure-lt', 'Researching…', 'Researching…');
+      return mk('bg-secondary-lt text-secondary', 'Researching…', 'Researching…');
     case 'waiting': {
       const tip = st.reason === 'daily_limit' ? 'Daily limit reached (resumes at 00:00)' : (st.reason || 'Research waiting');
       return mk('bg-warning-lt', tip, 'Research waiting');
