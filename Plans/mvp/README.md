@@ -1,6 +1,6 @@
 # memex: MVP, high level plan
 
-**Start with the [constitution](CONSTITUTION.md):** the owner's standing principles, above every plan and task.
+**Start with the [constitution](../CONSTITUTION.md):** the project's foundational rules, which must never be broken.
 
 memex is short for Memex Knowledge Base ([№D9](DECISIONS.md#D9)).
 
