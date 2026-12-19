@@ -2907,12 +2907,18 @@ function feedCards(
       if (opts.q && mine === 'up') metaParts.push(`<span class="mmx-hit-mark text-success" title="Upvoted" aria-label="Upvoted">${icon('thumb-up', true)}</span>`);
       if (mine === 'down') metaParts.push('<span class="badge bg-warning-lt" data-mmx-downvoted-badge>Downvoted</span>');
       if (archived) metaParts.push('<span class="badge bg-secondary text-secondary-fg">Archived</span>');
-      if (form && opts.isAdmin) {
-        metaParts.push(`<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mmx-list-act${starred ? ' text-warning' : ''}" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${starred ? 'unstar' : 'star'}</button></form>`);
-        metaParts.push(`<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="mmx-list-act" data-shortcut-action="archive" aria-label="${archived ? 'Unhide' : 'Hide'}" title="${archived ? 'Unhide (e)' : 'Hide (e)'}">${archived ? 'unhide' : 'hide'}</button></form>`);
-      }
+      const listStarBtn = form && opts.isAdmin
+        ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mmx-list-toggle mmx-toggle mmx-toggle-star" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${icon('star', starred)}</button></form>`
+        : '';
+      const listMoreMenu = form && opts.isAdmin ? `<details class="mmx-more-menu mmx-list-more">` +
+        `<summary class="mmx-list-toggle" aria-label="More actions" title="More">${icon('dots-vertical')}</summary>` +
+        `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+        `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="dropdown-item" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')} ${unread ? 'Mark read' : 'Mark unread'}</button></form>` +
+        `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="dropdown-item" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')} ${archived ? 'Unarchive' : 'Archive'}</button></form>` +
+        `<a href="/item/${h.id}/delete${delBack}" class="dropdown-item text-danger">${icon('trash')} Delete</a>` +
+        `</div></details>` : '';
       return `<li id="i${h.id}" class="mmx-list-row${unread ? ' mmx-unread' : ''}${edgeCls}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
-        `<div class="mmx-list-line1"><span class="mmx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mmx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mmx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span></div>` +
+        `<div class="mmx-list-line1"><span class="mmx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mmx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mmx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span>${listStarBtn}${listMoreMenu}</div>` +
         `<div class="mmx-list-line2">${metaParts.join(' <span aria-hidden="true">·</span> ')}</div>` +
         `</li>`;
     };

@@ -414,9 +414,24 @@ const MEMEX_CSS = `.page-body,
 }
 .mmx-list-line1 {
   display: grid;
-  grid-template-columns: 1.85rem auto minmax(0, 1fr);
+  grid-template-columns: 1.85rem auto minmax(0, 1fr) auto auto;
   column-gap: 0.35rem;
   align-items: baseline;
+}
+.mmx-list-toggle {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.5;
+  padding: 0.1rem;
+}
+.mmx-list-toggle:hover,
+.mmx-list-toggle:focus-visible {
+  opacity: 1;
+}
+.mmx-list-more {
+  position: relative;
 }
 .mmx-list-title-wrap {
   min-width: 0;
@@ -473,18 +488,6 @@ const MEMEX_CSS = `.page-body,
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem;
-}
-.mmx-list-act {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: inherit;
-  cursor: pointer;
-  font-size: inherit;
-}
-.mmx-list-act:hover {
-  text-decoration: underline;
-  color: var(--tblr-body-color);
 }
 .mmx-card.mmx-archived {
   border-style: dashed;
@@ -705,6 +708,12 @@ header.navbar .mmx-tip[data-tip]::after,
   [data-shortcut-item] .btn-list .mmx-more-menu > summary {
     min-inline-size: 44px;
     min-block-size: 44px;
+  }
+  .mmx-list-toggle {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    justify-content: center;
+    opacity: 1;
   }
 }
 @media (hover: none) and (pointer: coarse) and (min-width: 576px) {

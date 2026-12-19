@@ -2643,7 +2643,7 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   expect(listHtml).toContain('2 sources');
   expect(listHtml).toContain('data-shortcut-action="star"');
   expect(listHtml).toContain('data-shortcut-action="archive"');
-  expect(listHtml).toContain('>hide</button>');
+  expect(listHtml).toContain('Archive</button>');
   // Unread vs read + demoted row classes
   expect(listHtml).toContain(`id="i${rep.id}" class="mmx-list-row mmx-unread" data-shortcut-card data-item-id="${rep.id}"`);
   expect(listHtml).toContain(`id="i${readDemoted.id}" class="mmx-list-row mmx-demoted" data-shortcut-card data-item-id="${readDemoted.id}"`);
@@ -2651,7 +2651,7 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   // 3. Cookie mx_view=list persists without query param; client sees no hide button
   const cookieListHtml = await (await req('/', { headers: { cookie: `${clientSid}; mx_view=list` } })).text();
   expect(cookieListHtml).toContain('<ol class="mmx-list card list-unstyled mb-0">');
-  expect(cookieListHtml).not.toContain('>hide</button>');
+  expect(cookieListHtml).not.toContain('data-shortcut-action="archive"');
 
   // 4. memex.js registers 'v' shortcut
   const mjs = await (await req('/assets/memex.js')).text();
