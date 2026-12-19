@@ -712,6 +712,12 @@ header.navbar .mmx-tip[data-tip]::after,
   .mmx-card .memex-card-actions {
     display: none !important;
   }
+  [data-shortcut-item] .btn-list .mmx-toggle,
+  [data-shortcut-item] .btn-list .btn-icon,
+  [data-shortcut-item] .btn-list .mmx-more-menu > summary {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
 }
 @media (hover: none) and (pointer: coarse) and (min-width: 576px) {
   .mmx-card .mmx-vote-idle,

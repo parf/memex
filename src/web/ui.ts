@@ -3362,7 +3362,7 @@ function itemView(
           </div>
           <div class="mmx-chat-input-row d-flex gap-1">
             <textarea class="form-control form-control-sm" data-mmx-chat-input placeholder="Ask about this document…" rows="1"></textarea>
-            <button class="btn btn-sm btn-primary mmx-tip" data-mmx-chat-send title="Send (Ctrl+Enter)" data-tip="Send (Ctrl+Enter)">Send</button>
+            <button class="btn btn-sm btn-primary" data-mmx-chat-send>Send <kbd class="mmx-btn-kbd">Ctrl+Enter</kbd></button>
           </div>
         </div>
       </details>

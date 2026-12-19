@@ -651,6 +651,32 @@ test('browser E2E (375px): feed card title visible, scrollWidth <= clientWidth o
     })).result.result.value);
     expect(itemCheck.sw).toBeLessThanOrEqual(itemCheck.cw);
 
+    // 2b. Item page at 375px: vote toggles, star, AI opener all >= 44x44
+    const itemTargets = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var selectors = [
+          ['upvote', '[data-shortcut-action="up"]'],
+          ['downvote', '[data-shortcut-action="down"]'],
+          ['star', '[data-shortcut-action="star"]'],
+          ['ai-opener', '[data-mmx-chat-pop] > summary'],
+        ];
+        var results = [];
+        for (var s of selectors) {
+          var el = document.querySelector('[data-shortcut-item] ' + s[1]);
+          if (!el) { results.push({ name: s[0], found: false }); continue; }
+          var r = el.getBoundingClientRect();
+          results.push({ name: s[0], found: true, w: Math.round(r.width), h: Math.round(r.height) });
+        }
+        return JSON.stringify(results);
+      })()`,
+      returnByValue: true,
+    })).result.result.value) as { name: string; found: boolean; w?: number; h?: number }[];
+    for (const t of itemTargets) {
+      expect(t.found).toBe(true);
+      expect(t.w).toBeGreaterThanOrEqual(44);
+      expect(t.h).toBeGreaterThanOrEqual(44);
+    }
+
     // 3. AI popover at 375px: within viewport when opened
     const popCheck = JSON.parse((await cdp('Runtime.evaluate', {
       expression: `(() => {
