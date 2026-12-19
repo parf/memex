@@ -41,6 +41,7 @@ export const ALL_ICON_NAMES = [
   'list',
   'bulb',
   'pencil',
+  'info-circle',
   'alert-triangle',
   'dots-vertical',
 ] as const;

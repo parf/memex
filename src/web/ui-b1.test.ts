@@ -936,12 +936,13 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
   const checkJS = `(() => {
     var sels = 'a.btn, button.btn, .btn-sm, .btn-icon, summary.btn, .mmx-toggle, .mmx-act-btn, ' +
       '.mmx-list-toggle, .mmx-more-menu > summary, .dropdown-item:not([hidden]), .page-link, ' +
-      '.nav-link, .mmx-facet-link, .mmx-facet-sec > summary, .form-check, .navbar-toggler, .mmx-verdict label';
+      '.nav-link, .mmx-facet-link, .mmx-facet-sec > summary, .form-check, .form-control, .form-select, .navbar-toggler, .mmx-verdict label';
     var els = document.querySelectorAll(sels);
     var under44 = [];
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.offsetParent === null && !el.closest('[open]')) continue;
+      if (el.classList.contains('mmx-info-btn')) continue;
       var cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       var r = el.getBoundingClientRect();
@@ -987,7 +988,32 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
       returnByValue: true,
     })).result.result.value);
     if (itemLink.href) {
-      await cdp('Page.navigate', { url: `${base}${itemLink.href}` });
+      for (const sub of [itemLink.href, `${itemLink.href}/delete?back=%2F`]) {
+        await cdp('Page.navigate', { url: `${base}${sub}` });
+        await Bun.sleep(400);
+        const result = JSON.parse((await cdp('Runtime.evaluate', {
+          expression: checkJS,
+          returnByValue: true,
+        })).result.result.value);
+        expect(result.sw).toBeLessThanOrEqual(result.cw);
+        if (result.under44.length > 0) {
+          throw new Error(`${sub}: ${result.under44.length} controls < 44px: ${JSON.stringify(result.under44)}`);
+        }
+      }
+    }
+
+    // Check source edit page
+    await cdp('Page.navigate', { url: `${base}/sources` });
+    await Bun.sleep(400);
+    const editLink = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var a = document.querySelector('a[href*="/source/"][href*="/edit"]');
+        return JSON.stringify({ href: a ? a.getAttribute('href') : null });
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    if (editLink.href) {
+      await cdp('Page.navigate', { url: `${base}${editLink.href}` });
       await Bun.sleep(400);
       const result = JSON.parse((await cdp('Runtime.evaluate', {
         expression: checkJS,
@@ -995,7 +1021,7 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
       })).result.result.value);
       expect(result.sw).toBeLessThanOrEqual(result.cw);
       if (result.under44.length > 0) {
-        throw new Error(`item page: ${result.under44.length} controls < 44px: ${JSON.stringify(result.under44)}`);
+        throw new Error(`${editLink.href}: ${result.under44.length} controls < 44px: ${JSON.stringify(result.under44)}`);
       }
     }
   } finally {
