@@ -77,7 +77,8 @@ describe('isOwnReply', () => {
     for (const msg of [
       '⚠ Research failed: timeout — reply again to retry.',
       '⚠ Search failed: db error. Try again.',
-      '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.',
+      '⚠ Daily limit: spent $1.00 of $1.00, nothing is left today. Raise the limit in Settings or retry tomorrow.',
+      '⚠ Daily limit is $0: paid AI and data requests are stopped. Raise the limit in Settings.',
       '⚠ Could not answer: model down. Try asking again.',
       '⚠ Could not save note: denied. Try again.',
       '⚠ Could not check status: err. Try again.',

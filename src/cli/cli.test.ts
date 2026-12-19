@@ -472,7 +472,8 @@ test('M51 step 4 CLI human output: plural, zero counters, show duplicate title, 
   expect(format('chatclear', { cleared: 0 })).toBe('no turns to clear');
   expect(format('chatclear', { cleared: 1 })).toBe('cleared 1 turn');
   expect(format('chatclear', { cleared: 3 })).toBe('cleared 3 turns');
-  expect(format('chatitem', { refused: 'daily_budget_used_up' })).toBe('⚠ refused: daily budget used up; raise the daily limit in Status or try again tomorrow');
+  expect(format('chatitem', { refused: 'daily_limit', message: 'Daily limit: spent $1.00 of $1.00, nothing is left today. Raise the limit in Settings or retry tomorrow.' }))
+    .toBe('⚠ Daily limit: spent $1.00 of $1.00, nothing is left today. Raise the limit in Settings or retry tomorrow.');
   expect(format('chatitem', { refused: 'external_models_off' })).toBe('⚠ refused: external models off; enable external models on the source');
   expect(format('feed', [{ id: 1, kind: 'note', title: 'Top', starred: true, vote: 'up' }])).toContain('★ 👍 Top');
   // show omits duplicate sum.title

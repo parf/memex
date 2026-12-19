@@ -734,9 +734,7 @@ export function chatText(d: any): string {
     }
     const raw = String(d.refused);
     const reason = raw.replace(/_/g, ' ');
-    const hint = raw.includes('budget') ? '; raise the daily limit in Status or try again tomorrow'
-      : raw.includes('external_models') ? '; enable external models on the source'
-      : '';
+    const hint = raw.includes('external_models') ? '; enable external models on the source' : '';
     return `⚠ refused: ${reason}${hint}`;
   }
   const one = (t: any) => `[${t.id}] ${t.role === 'user' ? 'you' : 'memex'}${t.action ? ` (${t.action})` : ''}${t.cost_usd ? ` ${t.cost_usd} USD` : ''}:\n${t.text}`

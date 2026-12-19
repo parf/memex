@@ -696,16 +696,14 @@ export class Core {
     if (!r.ok) {
       const msg = r.message?.startsWith(LIMIT_WORDS)
         ? `⚠ ${r.message}`
-        : r.message === 'daily budget used up'
-          ? '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.'
-          : 'No items found that can answer this question.';
+        : 'No items found that can answer this question.';
       await this.chatReply(src, chat, msg);
       return;
     }
     const d = r.data as { pending_id: string };
     const ans = await this.askGo(p, d.pending_id);
     if (!ans.ok) {
-      await this.chatReply(src, chat, `⚠ Could not answer: ${ans.message}. Try asking again.`);
+      await this.chatReply(src, chat, ans.message?.startsWith(LIMIT_WORDS) ? `⚠ ${ans.message}` : `⚠ Could not answer: ${ans.message}. Try asking again.`);
       return;
     }
     const ad = ans.data as { answer: string; sources: { id: number; title: string; url: string }[]; cost_usd: number };
@@ -894,7 +892,7 @@ export class Core {
       case 'deep': {
         const r = await this.api.call(p, 'research', { id: itemId, deep: true }, 'bus');
         if (!r.ok) {
-          if (r.message === 'daily budget used up') return '⚠ Daily budget used up. Raise the limit in Status or try again tomorrow.';
+          if (r.message?.startsWith(LIMIT_WORDS)) return `⚠ ${r.message}`;
           return `⚠ Could not start deep research: ${r.message}.`;
         }
         const d = r.data as { research?: string; estimate?: number; cost_usd?: number };
@@ -908,12 +906,12 @@ export class Core {
       }
       case 'again': {
         const r = await this.api.call(p, 'research', { id: itemId }, 'bus');
-        if (!r.ok) return `⚠ Could not restart research: ${r.message}.`;
+        if (!r.ok) return r.message?.startsWith(LIMIT_WORDS) ? `⚠ ${r.message}` : `⚠ Could not restart research: ${r.message}.`;
         return `Research restarted — ${link}`;
       }
       case 'rewrite': {
         const r = await this.api.call(p, 'rewrite', { id: itemId, action: 'go' }, 'bus');
-        if (!r.ok) return `⚠ Could not rewrite: ${r.message}.`;
+        if (!r.ok) return r.message?.startsWith(LIMIT_WORDS) ? `⚠ ${r.message}` : `⚠ Could not rewrite: ${r.message}.`;
         return `Rewrite started — ${link}`;
       }
       default: return `⚠ Command "${kind}" is not supported. Run help for commands.`;
