@@ -33,6 +33,7 @@ import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
 import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, formatParkedJob, type Who, type ThemePref } from './admin.js';
+import { estimateNeedsDecision } from '../core/estimates.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -3509,7 +3510,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
   });
   const titleBySource = new Map<string, string>();
   for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
-  const est = (st.estimates ?? []).map((e: any) => {
+  const est = (st.estimates ?? []).filter(estimateNeedsDecision).map((e: any) => {
     const costNum = Number(e.cost_usd ?? 0);
     const costStr = costNum > 0 && costNum < 0.01 ? costNum.toFixed(4) : costNum.toFixed(2);
     const nItems = Number(e.items ?? 0);
@@ -3528,9 +3529,6 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
     if (catchUpMatch) {
       const srcLabel = titleBySource.get(e.source) ?? displaySourceTitle(e.source);
       const msgLabel = catchUpMatch[1] ? `Check ${catchUpMatch[1]} ${Number(catchUpMatch[1]) === 1 ? 'message' : 'messages'}` : 'Check missed messages';
-      if (nItems === 0 && costNum === 0) {
-        return `<div class="list-group-item d-flex flex-column align-items-start gap-1"><div><strong>${esc(srcLabel)}</strong>: ${esc(msgLabel)} — no paid work needed.</div></div>`;
-      }
       return `<div class="list-group-item d-flex flex-column align-items-start gap-2"><div><strong>${esc(srcLabel)}</strong>: ${esc(msgLabel)}${nItems > 0 ? ` · ${esc(nItems)} ${nItems === 1 ? 'item' : 'items'}` : ''} · Up to ${esc(costStr)} USD</div><div class="btn-list">${f({ estimate: e.id, yes: true }, 'Start', 'btn btn-primary btn-sm')}${f({ estimate: e.id, yes: false }, 'Decline', 'btn btn-outline-secondary btn-sm')}</div></div>`;
     }
     const srcLabel = titleBySource.get(e.source) ?? displaySourceTitle(e.source);

@@ -5,6 +5,7 @@ import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { displaySourceTitle } from '../core/sources.js';
 import { icon } from './icons.js';
+import { estimateNeedsDecision } from '../core/estimates.js';
 
 export interface Who { name: string; role: string; sees_private?: boolean; may_research?: boolean }
 
@@ -300,9 +301,10 @@ export function formatParkedJob(j: any): string {
 
 /** /status: readable sections; the admin sees everything and may set the daily limit. */
 export function statusView(st: any, usage: any | null, admin: boolean, form: () => string): string {
-  const stat = (label: string, value: string, hint = '', extraCls = '') => `<div class="col-sm-6 col-lg-3"><div class="card card-sm${extraCls ? ` ${extraCls}` : ''}"><div class="card-body"><div class="subheader">${label}</div><div class="h2 mb-0">${value}</div>${hint ? `<div class="text-secondary small">${hint}</div>` : ''}</div></div></div>`;
   const jobs = st.jobs ?? {};
   const parkedCount = Number(jobs.failed ?? (st.parked ?? []).length ?? 0);
+  const tileCol = parkedCount > 0 ? 'col-sm-6 col-lg-3' : 'col-sm-4';
+  const stat = (label: string, value: string, hint = '', extraCls = '') => `<div class="${tileCol}"><div class="card card-sm${extraCls ? ` ${extraCls}` : ''}"><div class="card-body"><div class="subheader">${label}</div><div class="h2 mb-0">${value}</div>${hint ? `<div class="text-secondary small">${hint}</div>` : ''}</div></div></div>`;
   const parkedHint = parkedCount > 0
     ? (admin ? '<a href="/confirm">Review job</a>' : '<a href="#mmx-parked-jobs">Needs attention</a>')
     : '';
@@ -310,7 +312,7 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
     ${stat('items', esc(st.items ?? 0))}
     ${stat('spent today', esc(usd(st.spent_today_usd)), `limit ${esc(usd(st.daily_limit_usd))} · left ${esc(usd(st.left_usd))}`)}
     ${stat('cost per item', esc(usd(st.cost_per_item_usd)), 'last 7 days')}
-    ${stat(parkedCount > 0 ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>parked jobs' : 'parked jobs', esc(parkedCount), parkedHint, parkedCount > 0 ? 'mmx-edge-red' : '')}
+    ${parkedCount > 0 ? stat('<span class="text-danger me-1" aria-hidden="true">⚠</span>parked jobs', esc(parkedCount), parkedHint, 'mmx-edge-red') : ''}
   </div>`;
   const nonZeroQueues = Object.entries(jobs).filter(([, v]) => Number(v) > 0);
   const queueBadge = ([k, v]: [string, unknown]) => {
@@ -337,15 +339,15 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
   const cost = new Map<string, number>();
   for (const u of usage?.days ?? []) cost.set(u.day, (cost.get(u.day) ?? 0) + Number(u.cost_usd));
   const days = [...new Set([...byDay.keys(), ...cost.keys()])].sort().reverse();
-  const arrivals = card('Arrivals and spending, last 7 days', `<div class="table-responsive"><table class="table table-vcenter card-table">
+  const arrivals = card('Arrivals and spending, last 7 days', `<div class="table-responsive"><table class="table table-vcenter card-table mmx-sources-table">
     <thead><tr><th>day</th><th>items</th><th>by source</th><th>spent</th><th>per item</th></tr></thead>
-    <tbody>${days.map(d => { const a = byDay.get(d); const c = cost.get(d) ?? 0; return `<tr><td>${esc(d)}</td><td>${esc(a?.items ?? 0)}</td><td class="text-secondary small">${esc((a?.sources ?? []).join(', '))}</td><td>${esc(usd(c))}</td><td>${a?.items ? esc(usd(c / a.items)) : '—'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="text-secondary">Nothing arrived.</td></tr>'}</tbody></table></div>`);
+    <tbody>${days.map(d => { const a = byDay.get(d); const c = cost.get(d) ?? 0; return `<tr><td data-label="Day">${esc(d)}</td><td data-label="Items">${esc(a?.items ?? 0)}</td><td data-label="By source" class="text-secondary small">${esc((a?.sources ?? []).join(', '))}</td><td data-label="Spent">${esc(usd(c))}</td><td data-label="Per item">${a?.items ? esc(usd(c / a.items)) : '—'}</td></tr>`; }).join('') || '<tr><td colspan="5" class="text-secondary">Nothing arrived.</td></tr>'}</tbody></table></div>`);
   const srcList = st.sources ?? [];
   const srcHasRun = srcList.some((s: any) => Boolean(s.last_run));
   const srcHasErr = srcList.some((s: any) => Boolean(s.last_error || s.subscription_error));
-  const sources = card('Sources', `<div class="table-responsive"><table class="table table-vcenter card-table">
+  const sources = card('Sources', `<div class="table-responsive"><table class="table table-vcenter card-table mmx-sources-table">
     <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models allowed</th>${srcHasRun ? '<th>last run</th>' : ''}${srcHasErr ? '<th>last error</th>' : ''}</tr></thead>
-    <tbody>${srcList.map((s: any) => { const t = srcName(s.name); const errs = [s.last_error, s.subscription_error].filter(Boolean).join(' · '); return `<tr><td class="fw-medium">${esc(t)}${t !== s.name ? `<div class="text-secondary small">${esc(s.name)}</div>` : ''}</td><td><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td>${s.enabled ? 'on' : 'paused'}</td><td>${yesNo(s.external_models)}</td>${srcHasRun ? `<td class="text-secondary small">${day(s.last_run)}</td>` : ''}${srcHasErr ? `<td class="text-danger small">${esc(errs)}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>`);
+    <tbody>${srcList.map((s: any) => { const t = srcName(s.name); const errs = [s.last_error, s.subscription_error].filter(Boolean).join(' · '); return `<tr><td data-label="Name" class="fw-medium">${esc(t)}${t !== s.name ? `<div class="text-secondary small">${esc(s.name)}</div>` : ''}</td><td data-label="Connector"><span class="badge bg-azure-lt">${esc(s.connector)}</span></td><td data-label="State">${s.enabled ? 'on' : 'paused'}</td><td data-label="External models allowed">${yesNo(s.external_models)}</td>${srcHasRun ? `<td data-label="Last run" class="text-secondary small">${day(s.last_run)}</td>` : ''}${srcHasErr ? `<td data-label="Last error" class="text-danger small">${esc(errs)}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>`);
   const hasParked = (st.parked ?? []).length > 0;
   const parked = hasParked ? card(
     '<span class="text-danger me-1" aria-hidden="true">⚠</span>Parked jobs',
@@ -367,7 +369,7 @@ export function statusView(st: any, usage: any | null, admin: boolean, form: () 
   const backup = card('Last backup check', `<div class="card-body">${b ? `backup ${day(b.at)} with ${esc(b.items)} items; ${b.checked_at ? `checked ${day(b.checked_at)}: ${b.check_ok ? '<span class="badge bg-green-lt">restore ok</span>' : '<span class="badge bg-red-lt">restore failed</span>'}` : 'not checked yet'}` : '<span class="text-secondary">No backup yet.</span>'}${bkErrHtml}</div>`);
   const other = card('Other', `<div class="card-body"><div class="d-flex flex-wrap gap-3 small">
     <span>held by the secret scan: <strong>${esc(st.held_items ?? 0)}</strong></span><span>could not ingest (24 h): <strong>${esc(st.could_not_ingest_24h ?? 0)}</strong></span>
-    <span>estimates waiting: <strong>${esc((st.estimates ?? []).length)}</strong></span><span>database schema: <strong>${esc(st.schema ?? '')}</strong></span></div></div>`);
+    <span>estimates waiting: <strong>${esc((st.estimates ?? []).filter(estimateNeedsDecision).length)}</strong></span><span>database schema: <strong>${esc(st.schema ?? '')}</strong></span></div></div>`);
   return top + limit + arrivals + queues + parked + sources + folders + backup + other;
 }
 

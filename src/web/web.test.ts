@@ -3617,15 +3617,23 @@ test('M51 B5: To confirm plain wording, hidden empty cards, catch-up, held conse
   const login = await req('/login', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: admin }) });
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
-  // Empty /confirm hides empty cards; empty /status hides Parked jobs card
+  // Empty /confirm (even with a 0-work catch-up estimate alone) hides empty cards & badge; empty /status hides Parked jobs tile + card
+  await core.store.sources.openEstimate('mail', 'catch-up 42 messages');
   const emptyConfirm = await (await req('/confirm', { headers: cookie })).text();
   expect(emptyConfirm).toContain('Nothing waiting for your confirmation.');
   expect(emptyConfirm).not.toContain('None.');
+  expect(emptyConfirm).not.toContain('Estimates');
+  expect(emptyConfirm).not.toContain('aria-label="To confirm count"');
+  expect(emptyConfirm).not.toContain('data-mmx-mobile-confirm');
   const emptyStatus = await (await req('/status', { headers: cookie })).text();
   expect(emptyStatus).not.toContain('Parked jobs');
+  expect(emptyStatus).not.toContain('>parked jobs<');
+  expect(emptyStatus).toContain('col-sm-4');
+  expect(emptyStatus).toContain('mmx-sources-table');
+  expect(emptyStatus).toContain('data-label="External models allowed"');
   expect(emptyStatus).toContain('At the limit, paid AI and data requests pause for the day. Set 0 to stop them now.');
 
-  // Seed items + deep research estimate + zero-work catch-up + suggestions + parked job + held item
+  // Seed items + deep research estimate + catch-up with work + suggestions + parked job + held item
   const enc = (t: string) => new TextEncoder().encode(t);
   const it1 = await core.store.items.store({
     kind: 'note', source: 'note', sourceKey: 'b5-it-1', contentHash: 'h-b5-1',
@@ -3647,14 +3655,17 @@ test('M51 B5: To confirm plain wording, hidden empty cards, catch-up, held conse
   });
   const deepEst = await core.store.sources.openEstimate('research', `deep research of item ${it1.id}`);
   await core.store.sources.addToEstimate(deepEst, 1, 1, 2.0);
-  await core.store.sources.openEstimate('mail', 'catch-up 42 messages');
+  const catchWork = await core.store.sources.openEstimate('mail', 'catch-up 15 messages');
+  await core.store.sources.addToEstimate(catchWork, 15, 15, 0.08);
   await core.store.db.query(`insert into jobs(item_id, step, state, error, attempts) values($1, 'enrich', 'failed', 'executor timeout', 3)`, [it1.id]);
 
   const confHtml = await (await req('/confirm', { headers: cookie })).text();
   expect(confHtml).toContain(`<strong>Deep research</strong> · <a href="/item/${it1.id}">Item ${it1.id}</a> · Up to 2.00 USD`);
   expect(confHtml).toContain('>Approve</button>');
   expect(confHtml).toContain('>Decline</button>');
-  expect(confHtml).toContain('Check 42 messages — no paid work needed.');
+  expect(confHtml).toContain('Check 15 messages · 15 items · Up to 0.08 USD');
+  expect(confHtml).toContain('>Start</button>');
+  expect(confHtml).not.toContain('Check 42 messages');
   expect(confHtml).toContain('The requester needs your approval.');
   expect(confHtml).toContain('Requested by a client');
   expect(confHtml).toContain(`Enrichment of <a href="/item/${it1.id}">item ${it1.id}</a> timed out after 3 attempts.`);
@@ -3666,6 +3677,8 @@ test('M51 B5: To confirm plain wording, hidden empty cards, catch-up, held conse
   const stHtml = await (await req('/status', { headers: cookie })).text();
   expect(stHtml).toContain(`Enrichment of <a href="/item/${it1.id}">item ${it1.id}</a> timed out after 3 attempts.`);
   expect(stHtml).toContain('>Review job</a>');
+  expect(stHtml).toContain('col-sm-6 col-lg-3');
+  expect(stHtml).toContain('data-label="Per item"');
 
   await core.close();
 });
