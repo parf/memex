@@ -353,7 +353,7 @@
     },
     "daily_cents": {
       "type": "int",
-      "help": "Hard daily limit on paid model calls, in US cents; default 100 (1 USD). Can be changed at run time with: limit <usd>"
+      "help": "Hard daily limit on paid model calls, in US cents; default 1000 (10 USD). Can be changed at run time with: limit <usd>"
     },
     "workers": {
       "type": "int",

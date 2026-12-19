@@ -22,6 +22,7 @@ import { renderMarkdown, shouldRenderMarkdown } from './markdown.js';
 import { esc } from './rss.js';
 import { LocalNames } from '../bus/names.js';
 import { icon } from './icons.js';
+import { stoppedEarly } from '../research/rules.js';
 import { listOf, CAT_UNSCORED, type CatEntry } from '../core/catlist.js';
 import { ideaChips, addIdeaControl, ideasDirectoryView, ideaDetailView, ideaSuggestionsCard, ideaReviewView, type AddIdeaDraft, type IdeaReviewDraft, type IdeaReviewRowDraft } from './ideas.js';
 import { formatHiddenLine, type HiddenCounts } from '../search/search.js';
@@ -31,7 +32,7 @@ import type { RewriteEstimate } from '../core/rewrite.js';
 import { isLength } from '../core/rewrite-rules.js';
 import type { IdeaBrief, IdeaDecision, IdeaOps, IdeaPeriod, IdeaRunBusy, IdeaRunStatus } from '../core/ideas-api.js';
 import { runCost, upTo } from '../core/recategorize.js';
-import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
+import { userBlock, settingsNavFor, meView, usersView, issuedView, auditView, statusView, limitView, groupsView, shareCard, type Who, type ThemePref } from './admin.js';
 import { recatActionsCard, recatProgressCard, proposalsView, type RecatStatus, type SuggestSummary, type ProposalsData, type ApplyResult } from './categories.js';
 import { tagsView } from './tags.js';
 
@@ -727,6 +728,15 @@ export class WebUi {
           : null;
         if (!r) return P('Not found', '<div class="alert alert-warning" role="alert">Unknown action.</div>', 404);
         return r.ok ? redirect('/users') : err(r);
+      }
+      if (path === '/config/limit') {
+        const raw = (v('usd') ?? '').trim();
+        const back = (q: string) => redirect(`/config/limit?${q}`);
+        // an empty field is not 0 (0 stops every paid call): refused with the draft kept
+        if (!raw || !Number.isFinite(Number(raw))) return back(`err=${encodeURIComponent('Enter an amount in USD, e.g. 10.')}&usd=${encodeURIComponent(raw)}`);
+        const r = await call('limit', { usd: Number(raw) });
+        if (!r.ok) return r.error === 'denied' ? err(r) : back(`err=${encodeURIComponent(r.message)}&usd=${encodeURIComponent(raw)}`);
+        return back('saved=1');
       }
       if (path === '/status' && v('action') === 'limit') {
         const r = await call('limit', { usd: Number(v('usd')) });
@@ -1500,6 +1510,13 @@ export class WebUi {
         error: url.searchParams.get('recat_err') ?? undefined,
       }) + (st.ok ? recatProgressCard(st.data as RecatStatus, form) : '');
       return P('Categories', topCards + categoriesView(d.yaml, form, { saved: url.searchParams.get('saved') === '1', isDefault: d.is_default, count: Object.keys(d.categories ?? {}).length }), 200, '/config/categories');
+    }
+    if (path === '/config/limit') {
+      if (s.who?.role !== 'admin') return err({ ok: false, error: 'denied', message: 'the daily limit is set by an admin' });
+      const r = await call('usage', { days: 1 });
+      if (!r.ok) return err(r);
+      const q = url.searchParams;
+      return P('Daily limit', limitView(r.data as any, form, { saved: q.get('saved') === '1', error: q.get('err') ?? undefined, draft: q.get('err') ? q.get('usd') ?? '' : undefined }), 200, '/config/limit');
     }
     if (path === '/status') {
       const r = await getStatus();
@@ -2841,7 +2858,7 @@ function researchRunsStrip(
   const rows = runs.map(r => {
     const subj = researchSubject(r.title || '', r.body || '') || r.title || r.body || `#${r.id}`;
     if (r.state === 'failed' || r.state === 'capped') {
-      const reason = String(r.reason || (r.state === 'capped' ? 'daily limit reached' : 'unknown error')).slice(0, 140);
+      const reason = String(r.reason || (r.state === 'capped' ? 'it stopped early' : 'unknown error')).slice(0, 140);
       return `<div class="mmx-research-entry d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="failed">` +
         `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><span class="text-danger fw-medium">Research failed:</span> <a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— ${esc(reason)}</span></span></span>` +
         `<span class="btn-list">` +
@@ -2908,10 +2925,11 @@ function renderResearchBlock(
     statusHtml = er?.depth === 'deep' ? 'Deep researching…' : 'Researching…';
     statusCls = 'text-azure';
   } else if (job?.state === 'waiting') {
+    // the daily limit: its numbers and the way out (raising the limit lets the job go at once)
     statusHtml = job.wait_reason === 'daily_limit'
-      ? 'Waiting: daily limit reached (resumes at 00:00)'
+      ? `⚠ ${esc(job.error || 'Daily limit reached. Raise the limit in Settings or retry tomorrow.')}`
       : `Waiting: ${esc(job.wait_reason || 'paused')}`;
-    statusCls = 'text-warning';
+    statusCls = job.wait_reason === 'daily_limit' ? 'text-danger' : 'text-warning';
   } else if (job?.state === 'ready') {
     statusHtml = er?.depth === 'deep' ? 'Deep research queued' : 'Research queued';
     statusCls = 'text-azure';
@@ -2957,6 +2975,8 @@ function renderResearchBlock(
     if (fetchedCount > 0) meta.push(`${fetchedCount} page${fetchedCount === 1 ? '' : 's'} fetched`);
     const cost = fmtUsdShort(r.cost_usd);
     if (cost) meta.push(cost);
+    const early = r.state === 'capped' ? stoppedEarly(r.note) : null;   // done with its report; what limited it, in plain words
+    if (early) meta.push(early);
     const dt = shortMonthDay(r.finished_at || r.report_created_at || r.created_at);
     if (dt) meta.push(dt);
     const metaStr = meta.length ? ` <span class="text-secondary">· ${esc(meta.join(' · '))}</span>` : '';

@@ -77,7 +77,7 @@ and every agent as a principal with its own scope.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `owner` | the user who owns the items | `owner` |
-| `daily_cents` | hard daily limit on paid calls, in US cents | 100 |
+| `daily_cents` | hard daily limit on paid calls, in US cents | 1000 |
 | `triage_model`, `research_model`, `text_model`, `embed_model` | model ids as `#ai` knows them | see `agent.json` |
 | `imap_agent`, `mail_folder` | the mail source; without them there is no mail source | none |
 | `mail_external_models` | may mail go to external models (summaries, research)? asked once, when the mail source is made | false |

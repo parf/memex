@@ -121,9 +121,18 @@ test('daily limit: paid work waits with a reason and resumes when the limit is r
   await s.items.setRoute(a.id!, 'content', {}); await s.jobs.add(a.id!, 'enrich');
   await w.tick(); await Bun.sleep(30);
   expect(t.sent.length).toBe(0);
-  expect((await s.jobs.ofItem(a.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'waiting', wait_reason: 'daily_limit' });
-  limit = 1;
+  expect((await s.jobs.ofItem(a.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'waiting', wait_reason: 'daily_limit',
+    error: 'Daily limit is $0: paid AI and data requests are stopped. Raise the limit in Settings.' });
+  // a limit too low for the job: the numbers and the way out are written with the wait
+  limit = 0.0001;
   await w.limitRaised(); await w.tick(); await Bun.sleep(30);
+  expect(t.sent.length).toBe(0);
+  expect((await s.jobs.ofItem(a.id!)).find(j => j.step === 'enrich')!.error)
+    .toMatch(/^Daily limit: spent \$0\.00 \+ this enrich job up to \$[\d.]+ would pass \$0\.0001\. Raise the limit in Settings or retry tomorrow\.$/);
+  limit = 1;
+  await w.limitRaised();
+  expect((await s.jobs.ofItem(a.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready', error: null });   // released: no stale words
+  await w.tick(); await Bun.sleep(30);
   expect(t.sent.length).toBe(1);
   await s.close();
 });

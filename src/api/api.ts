@@ -339,8 +339,9 @@ export class Api {
         const category = await this.validCategory(str(a, 'category', false));
         const research = bool(a, 'research') ?? false;
         const deep = bool(a, 'deep') ?? false;
-        if (research && deep && p.mayResearch && (await this.d.budget.state()).left_usd <= 0) {
-          throw new Bad('denied', 'daily budget used up');
+        if (research && deep && p.mayResearch) {
+          const used = await this.d.budget.used();
+          if (used) throw new Bad('denied', used);
         }
         const body = JSON.stringify({
           text, title: str(a, 'title', false), note: str(a, 'note', false),
@@ -592,7 +593,10 @@ export class Api {
         try {
           if (action === 'estimate') return await rewriteEstimate(store, p, id, a);
           if (action === 'go') {
-            if ((await this.d.budget.state()).left_usd <= 0) throw new Bad('bad-request', 'the daily limit is reached');
+            // the job would wait for tomorrow: say so now, in numbers, with the way out (a retry after raising it works)
+            const est = await rewriteEstimate(store, p, id, a);
+            const over = est.eligible ? await this.d.budget.wouldPass(est.cost_usd, 'this rewrite') : null;
+            if (over) throw new Bad('bad-request', over);
             return await rewriteGo(store, p, id, a, this.d.wake);
           }
           if (action === 'undo') return await rewriteUndo(store, p, id);
@@ -669,6 +673,8 @@ export class Api {
             return { item: id, research: 'dismissed' };
           }
           if (action === 'retry') {
+            const rs = ((await store.items.internal(id))?.extra as { research?: { state?: string; report?: unknown } } | undefined)?.research;
+            if (rs?.state === 'capped' && rs.report != null) throw new Bad('bad-request', `its research is done: the report is item ${rs.report}; use Research again to run it once more`);
             if (!await store.requests.retry(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
             await store.jobs.add(id, 'research', 1);
             this.d.wake?.();
@@ -1133,7 +1139,8 @@ export class Api {
       return { research: 'suggested', id: it.id };
     }
     if (deep) {
-      if ((await this.d.budget.state()).left_usd <= 0) throw new Bad('denied', 'daily budget used up');
+      const used = await this.d.budget.used();
+      if (used) throw new Bad('denied', used);
       const res = await startDeepResearch(this.d.store, it, how ?? 'topic', p.name, { ceilingUsd: this.d.deepCeilingUsd, confirmAboveUsd: this.d.deepConfirmAboveUsd });
       if (res.state === 'waiting') return this.waiting(it.id, res.estimate);
       this.d.wake?.();
@@ -1180,7 +1187,8 @@ export class Api {
   private async link(p: Principal, url: string, research: boolean, note: string | undefined, surface: Surface, title?: string, category?: string, deep = false) {
     const cat = await this.validCategory(category);
     const allowed = research && p.mayResearch;
-    if (allowed && deep && (await this.d.budget.state()).left_usd <= 0) throw new Bad('denied', 'daily budget used up');
+    const used = allowed && deep ? await this.d.budget.used() : null;
+    if (used) throw new Bad('denied', used);
     const r = await this.deliver('link', JSON.stringify({ url, title, research: allowed, deep: allowed && deep, note, surface, by: p.name }), p);
     if (cat && r.id && r.seen && r.status !== 'refused') await this.setCategory(r.id, cat, p.name);   // new, or one the caller sees
     if (!research || !r.id || r.status === 'refused') return this.delivered(r);

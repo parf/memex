@@ -26,6 +26,7 @@ export const SETTINGS_NAV: readonly SettingsNavItem[] = [
   { href: '/ideas', label: 'Ideas', group: 'ops', roles: ['admin'], personOnly: true },
   { href: '/sources', label: 'Sources', group: 'ops', roles: ['admin'] },
   { href: '/status', label: 'Status', group: 'ops', roles: ['admin', 'client', 'agent'] },
+  { href: '/config/limit', label: 'Daily limit', group: 'ops', roles: ['admin'] },
   { href: '/config/categories', label: 'Categories', group: 'admin', roles: ['admin'] },
   { href: '/users', label: 'Users', group: 'admin', roles: ['admin'] },
   { href: '/groups', label: 'Groups', group: 'admin', roles: ['admin'] },
@@ -254,6 +255,26 @@ export function auditView(list: any[], pageSize: number): string {
     <thead><tr><th>at</th><th>who</th><th>operation</th><th>target</th><th>detail</th></tr></thead>
     <tbody>${rows || '<tr><td colspan="5" class="text-secondary">Nothing here.</td></tr>'}</tbody>
   </table></div></div><div class="btn-list">${older}</div>`;
+}
+
+/**
+ * /config/limit (admin): the daily limit, today's spending against it, and the one form that sets it (the same setter
+ * as `mmx limit`, audited). A refused value keeps what was typed and says why next to the field.
+ */
+export function limitView(st: { spent_today_usd?: number; reserved_usd?: number; daily_limit_usd?: number; left_usd?: number }, form: () => string, o: { saved?: boolean; error?: string; draft?: string } = {}): string {
+  const held = Number(st.reserved_usd ?? 0);
+  const today = `Spent today ${esc(usd(st.spent_today_usd ?? 0))}${held > 0 ? ` · held by running work ${esc(usd(held))}` : ''} · left ${esc(usd(st.left_usd ?? 0))}`;
+  const value = o.draft ?? String(st.daily_limit_usd ?? '');
+  const bad = o.error ? ' is-invalid' : '';
+  return `<div class="card mb-3" data-mmx-limit><div class="card-body">
+    <div class="text-secondary mb-3">${today}</div>
+    <form method=post action="/config/limit" class="row g-2 align-items-end">${hidden(form())}
+      <div class="col-auto"><label class="form-label" for="limit-usd">USD per day</label><input id="limit-usd" name=usd type=number min=0 max=1000 step=0.01 required value="${esc(value)}" class="form-control${bad}" aria-describedby="limit-help"${o.error ? ' aria-invalid="true"' : ''}>${o.error ? `<div class="invalid-feedback d-block">⚠ ${esc(o.error)}</div>` : ''}</div>
+      <div class="col-auto"><button class="btn btn-primary">Save</button></div>
+      ${o.saved ? '<div class="col-auto text-success small" role="status">Saved</div>' : ''}
+    </form>
+    <div class="form-hint mt-2" id="limit-help">At the limit, paid AI and data requests pause for the day. Set 0 to stop them now.</div>
+  </div></div>`;
 }
 
 /** /status: readable sections; the admin sees everything and may set the daily limit. */

@@ -192,7 +192,8 @@ export class Worker {
         if (this.o.afterJob) void this.o.afterJob(job.item_id, job.step, 'failed').catch(() => undefined);
         return null;
       }
-      const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step) : true;
+      const want: { amount?: number } = {};
+      const ok = spec.paid ? await this.budget.reserve(job.id, item.id, job.step, want) : true;
       if (ok === 'capped') {
         await this.store.jobs.dropCapped(job.id);
         this.o.log(`job ${job.id} ${job.step} dropped: the run reached its estimate`);
@@ -200,8 +201,9 @@ export class Worker {
         return null;
       }
       if (!ok) {
-        await this.store.jobs.wait(job.id, 'daily_limit');
-        this.o.log(`job ${job.id} ${job.step} waits: daily limit reached`);
+        const why = await this.budget.refusal(want.amount, job.step === 'research' ? 'this run' : `this ${job.step} job`);
+        await this.store.jobs.wait(job.id, 'daily_limit', why);   // the reason stays the key: raising the limit releases it
+        this.o.log(`job ${job.id} ${job.step} waits: ${why}`);
         return null;
       }
       return { ctx, payload };
