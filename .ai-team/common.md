@@ -1,6 +1,6 @@
 # memex AI team — shared instructions
 
-Read the [team README](README.md), [`../README.md`](../README.md) and the plan files it names. Follow
+Read the [constitution](../Plans/mvp/CONSTITUTION.md) first: the owner's standing principles outrank every plan and task. Read the [team README](README.md), [`../README.md`](../README.md) and the plan files it names. Follow
 the owner's latest decisions. The common Agent Bus tag is `memex-team`; your identity is
 `AGENT_BUS_NAME`.
 

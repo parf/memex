@@ -1,5 +1,7 @@
 # memex: MVP, high level plan
 
+**Start with the [constitution](CONSTITUTION.md):** the owner's standing principles, above every plan and task.
+
 memex is short for Memex Knowledge Base ([№D9](DECISIONS.md#D9)).
 
 > ‼️ **Agent Bus is a required component of memex** ([№D37](DECISIONS.md#D37)), in the product and not only in the MVP. Mail, chat and folders reach memex through Agent Bus agents that already run on parf's host ([№D2](DECISIONS.md#D2)). That models are reached the same way is decided for Jev ([№D31](DECISIONS.md#D31)) and a hypothesis for the rest ([№H4](DECISIONS.md#H4), tried in [№M0](TODO.md#M0)). Components that others can reuse are built as Agent Bus agents and called by memex; the candidates are a hypothesis ([№H60](DECISIONS.md#H60)): the fetch agent with its guard, web search for research, possibly the job queue and secret-pattern scanning.
