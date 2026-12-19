@@ -11,7 +11,7 @@ import { REPAIR_MARK } from '../connectors/pagetext.js';
 import { randomBytes } from 'node:crypto';
 import type { Principal, Surface } from '../core/model.js';
 import { ROUTES, ROLES, isIndexable, type Role } from '../core/model.js';
-import { holdEnrich as holdIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
+import { queueEnrich as queueIndexEnrich, REQUEST_NOT_DOCUMENT } from '../core/noindex.js';
 import type { InternalItem } from '../enrichment/worker.js';
 import type { Store } from '../storage/db.js';
 import { requeue, type ListOptions } from '../storage/items.js';
@@ -536,10 +536,10 @@ export class Api {
         if (!(ROUTES as readonly string[]).includes(route)) throw new Bad('bad-request', `route is one of ${ROUTES.join(', ')}`);
         const before = await store.items.internal(it.id);
         await store.items.setRoute(it.id, route, { by: p.name }, true);   // a person's route sticks (H50)
-        // M43: junk or unclear decided as content comes into the index: its enrich waits behind an estimate
+        // M43, D74: junk or unclear decided as content comes into the index: its enrich is queued at once
         const now = await store.items.internal(it.id);
         if (before && now && (before.route === 'ignore' || before.route === 'unclear') && (route === 'content' || route === 'research-suggested') && isIndexable(now)) {
-          return { id: it.id, route, ...(await this.holdEnrich(now, p)) };
+          return { id: it.id, route, ...(await this.queueEnrich(now, p)) };
         }
         const extra = it.extra as Record<string, unknown>;
         const reportId = typeof extra?.replaced_by === 'number' ? extra.replaced_by : null;
@@ -565,14 +565,14 @@ export class Api {
           if (ex.decided?.as !== 'request' || ex.noindex?.by !== DECIDE_STEP) throw new Bad('bad-request', REQUEST_NOT_DOCUMENT);
           const { stopped } = await store.items.undoDecidedRequest(it.id, p.name);
           const now = (await store.items.internal(it.id))!;
-          return { id: it.id, noindex: null, was: 'decided request', run: stopped ? 'stopped' : 'kept', ...(await this.holdEnrich(now, p)) };
+          return { id: it.id, noindex: null, was: 'decided request', run: stopped ? 'stopped' : 'kept', ...(await this.queueEnrich(now, p)) };
         }
         if (!cur.noindex && cur.route !== 'ignore') return { id: it.id, noindex: null, note: 'indexed already' };
         // junk becomes content by this choice (a person's route sticks); a person's own flag simply goes
         if (cur.route === 'ignore' || cur.route === 'unclear') await store.items.setRoute(it.id, 'content', { by: p.name }, true);
         if (cur.noindex) await store.items.setNoindex(it.id, null, p.name);
         const now = (await store.items.internal(it.id))!;
-        return { id: it.id, noindex: null, ...(await this.holdEnrich(now, p)) };
+        return { id: it.id, noindex: null, ...(await this.queueEnrich(now, p)) };
       }
       // M43, once: stored requests and junk out of the index; without yes the counts only (a dry run). Nothing paid.
       case 'noindexpass': {
@@ -1267,14 +1267,9 @@ export class Api {
   /** M44: the search weights, with the configured digest weight (0 = the body alone). */
   private get weights() { return weightsWith(this.d.digestWeight ?? 0); }
 
-  /**
-   * M43: an item back in the index gets its enrich behind an estimate, confirmed at once when small and the caller
-   * is an admin (who may confirm estimates); a client's waits for the admin's "confirm estimate N yes".
-   */
-  private async holdEnrich(it: InternalItem, p: Principal) {
-    const left = (await this.d.budget.state()).left_usd;
-    const above = p.role === 'admin' ? this.d.recategorizeConfirmAboveUsd ?? 1 : -1;
-    return holdIndexEnrich(this.d.store, it, p.name, { leftUsd: left, confirmAboveUsd: above, wake: this.d.wake });
+  /** M43, D74: an item back in the index gets its enrich queued at once; the daily limit guards it. */
+  private async queueEnrich(it: InternalItem, p: Principal) {
+    return queueIndexEnrich(this.d.store, it, p.name, this.d.wake);
   }
 
   /** M42: a deep run asks first: its estimate and the words that confirm it. */

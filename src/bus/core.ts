@@ -127,7 +127,6 @@ export class Core {
         maxModelChars: s.maxModelChars, maxOriginalBytes: s.maxOriginalBytes, refsCap: s.fetchSources, unclearBelow: s.unclearBelow,
         depths: { standard: s.researchStandard, deep: s.researchDeep }, memexMinCoverage: s.researchMemexMinCoverage,
         extractModel: s.extractModel, extractMinLineRatio: s.extractMinLineRatio, extractMinParagraphRatio: s.extractMinParagraphRatio,
-        leftUsd: async () => (await this.budget.state()).left_usd,   // M43, D68
         askOwner: (id, text) => this.askChoice(id, text) }),   // M53
       fetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes, deepCeilingUsd: s.researchDeep.ceilingUsd, deepConfirmAboveUsd: s.deepConfirmAboveUsd }),
       refetchStep({ researchExecutor: s.research, maxOriginalBytes: s.maxOriginalBytes }),

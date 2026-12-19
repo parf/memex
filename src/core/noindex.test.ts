@@ -78,6 +78,7 @@ async function pass(s: Store, w: Worker, t: Loop, route = 'note', o: { p?: numbe
 const add = (s: Store, key: string, text: string, extra: Partial<Parameters<typeof ingest>[1]> = {}) =>
   ingest(s, { kind: 'note', source: 'note', sourceKey: key, title: text.split('\n')[0].slice(0, 80), text, original: enc(key + text), ...extra }, note, opts);
 const chunkRows = async (s: Store, id: number) => (await s.db.query<{ n: number }>(`select count(*)::int n from chunks where item_id=$1`, [id])).rows[0].n;
+const estimateRows = async (s: Store) => (await s.db.query<{ n: number }>(`select count(*)::int n from estimates`)).rows[0].n;
 const stepsOf = async (s: Store, id: number) => (await s.jobs.ofItem(id)).map(j => j.step).sort();
 
 async function apiSetup() {
@@ -156,7 +157,7 @@ test('free check: a chat follow-up joined onto junk makes it something to triage
 
 // ---- triage ----
 
-test('done when: an unclear item has no chunks rows; it keeps its words; deciding content holds enrich behind an estimate', async () => {
+test('done when: an unclear item has no chunks rows; it keeps its words; deciding content queues its enrich (D74: no estimate)', async () => {
   const { store: s2, api: api2 } = await apiSetup();
   const u = await add(s2, 'u2', 'something about the thing we said', { route: 'content' } as any);
   await s2.db.query(`update jobs set state='done' where item_id=$1`, [u.id!]);
@@ -168,11 +169,12 @@ test('done when: an unclear item has no chunks rows; it keeps its words; decidin
   expect(await chunkRows(s2, u.id!)).toBe(0);
   expect((await s2.items.searchText(admin, 'thing')).map(x => x.id)).toContain(u.id!);
   expect((await s2.items.folder(admin, 'unclear')).map(x => x.id)).toEqual([u.id!]);
-  // the person decides content: enrich waits behind an estimate of its own source (confirmed at once: small)
+  // the person decides content: the enrich is queued at once, no estimate (the daily limit guards it)
+  const before = await estimateRows(s2);
   const d = await api2.call(admin, 'route', { id: u.id!, route: 'content' });
   expect(d).toMatchObject({ ok: true, data: { route: 'content', enrich: 'queued' } });
-  const est = (d as any).data.estimate as number;
-  expect((await s2.db.query<{ source: string; state: string }>(`select source, state from estimates where id=$1`, [est])).rows[0]).toEqual({ source: INDEX_ESTIMATE_SOURCE, state: 'confirmed' });
+  expect((d as any).data.estimate).toBeUndefined();
+  expect(await estimateRows(s2)).toBe(before);
   expect((await s2.jobs.ofItem(u.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready' });
   await s2.close();
 });
@@ -284,7 +286,7 @@ test('every gated read leaves out each noindex reason; related and similar never
 
 // ---- by hand ----
 
-test('done when: mmx noindex removes an item\'s vectors and it leaves search; index brings it back behind an estimate', async () => {
+test('done when: mmx noindex removes an item\'s vectors and it leaves search; index brings it back and queues its enrich (D74)', async () => {
   const { store: s, api } = await apiSetup();
   const r = await add(s, 'h1', 'stalwart mail server notes', { route: 'content' } as any);
   await s.vectors.putChunks(r.id!, MODEL, 'h', [{ ord: 0, text: 'stalwart', vector: vec(0.4) }, { ord: 1, text: 'mail', vector: vec(0.6) }]);
@@ -295,21 +297,35 @@ test('done when: mmx noindex removes an item\'s vectors and it leaves search; in
   expect(await chunkRows(s, r.id!)).toBe(0);
   expect((await s.items.searchText(admin, 'stalwart'))).toEqual([]);
   expect((await s.vectors.search(admin, MODEL, vec(0.4))).length).toBe(0);
+  const before = await estimateRows(s);
   const idx = await api.call(admin, 'index', { id: r.id! });
   expect(idx).toMatchObject({ ok: true, data: { id: r.id!, noindex: null, enrich: 'queued' } });
+  expect(await estimateRows(s)).toBe(before);                               // no estimate row
+  expect(cliText('index', (idx as any).data)).toBe(`item ${r.id!} is back in the index; enrich queued (~${(ESTIMATE_USD.enrich ?? 0.003).toFixed(4)} USD, within the daily limit)`);
   expect((await s.items.searchText(admin, 'stalwart')).map(x => x.id)).toEqual([r.id!]);
   expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready' });
   // a request is not a document
   const rq = await add(s, 'h2', 'research: widgets for the kitchen', { researchMarker: true });
   await s.items.setNoindex(rq.id!, 'request', null);
   expect(await api.call(admin, 'index', { id: rq.id! })).toEqual({ ok: false, error: 'bad-request', message: REQUEST_NOT_DOCUMENT });
-  // more than the confirm-above amount: enrich waits for "confirm estimate N yes"
+  // no confirm amount applies any more: a single item is never held (D74)
   await api.call(admin, 'noindex', { id: r.id! });
   (api as any).d.recategorizeConfirmAboveUsd = 0;
-  const held = await api.call(admin, 'index', { id: r.id! });
-  expect(held).toMatchObject({ ok: true, data: { enrich: 'held' } });
-  expect((held as any).data.confirm).toBe(`confirm estimate ${(held as any).data.estimate} yes`);
+  expect(await api.call(admin, 'index', { id: r.id! })).toMatchObject({ ok: true, data: { enrich: 'queued' } });
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready' });
+  expect(await estimateRows(s)).toBe(before);
+  // an old "index:N" estimate still waiting on live: Decline and Go keep working; indexing again confirms it
+  await api.call(admin, 'noindex', { id: r.id! });
+  const old = await s.sources.openEstimate(INDEX_ESTIMATE_SOURCE, `index:${r.id!}`);
+  await s.items.holdJobs([r.id!], 'enrich', old, -1);
   expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'held' });
+  expect(await api.call(admin, 'index', { id: r.id! })).toMatchObject({ ok: true, data: { enrich: 'queued' } });
+  expect((await s.db.query<{ state: string }>(`select state from estimates where id=$1`, [old])).rows[0].state).toBe('confirmed');
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready' });
+  const old2 = await s.sources.openEstimate(INDEX_ESTIMATE_SOURCE, `index:${r.id!}:old`);
+  await s.items.holdJobs([r.id!], 'enrich', old2, -1);
+  expect(await api.call(admin, 'confirm', { estimate: old2, yes: false })).toMatchObject({ ok: true });
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'dropped' });
   await s.close();
 });
 
@@ -323,10 +339,11 @@ test('noindex and index: the item\'s owner or an admin; a client that does not o
   expect((await s.items.internal(r.id!))!.noindex).toBeNull();
   const own: Principal = { name: 'tok-1', user: 'owner', role: 'client', seesPrivate: true, mayResearch: false };
   expect(await api.call(own, 'noindex', { id: r.id! })).toMatchObject({ ok: true, data: { noindex: 'manual' } });
-  // a client may bring it back, but may not confirm estimates: its enrich waits for the admin
+  // a client may bring it back; its enrich is queued like an admin's (D74: the daily limit guards it, no estimate)
   const back = await api.call(own, 'index', { id: r.id! });
-  expect(back).toMatchObject({ ok: true, data: { noindex: null, enrich: 'held' } });
-  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'held' });
+  expect(back).toMatchObject({ ok: true, data: { noindex: null, enrich: 'queued' } });
+  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready' });
+  expect(await estimateRows(s)).toBe(0);
   await api.call(own, 'noindex', { id: r.id! });
   const agent: Principal = { name: '#bot', user: 'owner', role: 'agent', seesPrivate: true, mayResearch: false, grant: { groups: [], add: false, research: false } } as any;
   expect((await api.call(agent, 'index', { id: r.id! })).ok).toBe(false);
@@ -423,14 +440,15 @@ test('done when: the one-time pass shows the counts first, applies in batches, k
 // ---- D68: what triage cannot place goes to the research planner ----
 
 const mail: SourcePolicy = { name: 'mail', owner: 'owner', visibility: 'private', externalModels: true, acceptsResearch: false };
-async function decideSetup(o: { left?: number } = {}) {
+async function decideSetup(o: { limit?: number } = {}) {
   const s = await db.open();
   await s.sources.ensure({ name: 'note', connector: 'note', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: true, enrichers: null, priority: 0 });
   await s.sources.ensure({ name: 'mail', connector: 'mail', settings: {}, owner: 'owner', visibility: 'private', external_models: true, accepts_research: false, enrichers: null, priority: 0 });
   const t = new Loop();
-  const w = new Worker(s, new Budget(s, () => 1), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} },
-    [...enrichSteps(ENRICH), ...researchSteps({ ...RS, leftUsd: async () => o.left ?? 1 })]);
-  return { s, t, w };
+  const lim = { usd: o.limit ?? 1 };
+  const w = new Worker(s, new Budget(s, () => lim.usd), t, { concurrency: 4, maxAttempts: 2, baseDelaySec: 0, log: () => {} },
+    [...enrichSteps(ENRICH), ...researchSteps(RS)]);
+  return { s, t, w, lim };
 }
 const decided = async (s: Store, id: number) => ((await s.items.internal(id))!.extra as any).decided;
 
@@ -496,15 +514,29 @@ test('D68: a broken answer is content with no run; a source switched off after a
   await s.close();
 });
 
-test('D68: a request found on a short day waits behind an estimate of the standard ceiling', async () => {
-  const { s, t, w } = await decideSetup({ left: 0.01 });
+test('D68, D74: a request found on a short day waits for the daily limit in numbers (no estimate); a raise lets it go', async () => {
+  // the day's limit covers triage and decide but not the standard ceiling
+  const { s, t, w, lim } = await decideSetup({ limit: 0.05 });
   const r = await add(s, 'sd', 'Orca the new terminal thing');
-  await pass(s, w, t, 'note', { p: 0.5, decide: '{"as":"request","why":"x"}' });
+  await pass(s, w, t, 'note', { p: 0.5, decide: '{"as":"request","why":"x"}', stop: ['research'] });
   const it = (await s.items.internal(r.id!))!;
   expect(it.noindex).toBe('request');
-  expect((it.extra as any).research).toMatchObject({ state: 'waiting', depth: 'standard' });
-  expect((await s.jobs.ofItem(r.id!)).find(j => j.step === 'research')).toMatchObject({ state: 'held' });
+  expect((it.extra as any).research).toMatchObject({ how: 'decided', depth: 'standard' });
+  expect((it.extra as any).research.state).not.toBe('waiting');              // not held behind an estimate
+  expect((it.extra as any).research.estimate).toBeUndefined();
+  expect(await estimateRows(s)).toBe(0);                                    // no estimate row
+  const job = (await s.jobs.ofItem(r.id!)).find(j => j.step === 'research')!;
+  expect(job).toMatchObject({ state: 'waiting', wait_reason: 'daily_limit' });
+  expect(job.error).toStartWith('Daily limit: spent $');                    // Budget.limitText, in numbers
+  expect(job.error).toContain('Raise the limit in Settings or retry tomorrow.');
   expect(t.sent.filter(m => m.body.step === 'research')).toEqual([]);
+  // the feed strip shows why
+  expect((await s.requests.active('owner')).find(x => x.id === r.id!)?.limit_wait).toBe(job.error);
+  // raising the limit releases it at once
+  lim.usd = 5;
+  await w.limitRaised();
+  await w.tick(); await Bun.sleep(5);
+  expect(t.sent.filter(m => m.body.step === 'research')).toHaveLength(1);
   await s.close();
 });
 
@@ -612,7 +644,7 @@ test('category counts for suggestions leave out what is not indexed', async () =
 const apiOn = (s: Store) => new Api({ store: s, owner: 'owner', access: new Access(s, 'owner'), connectors: new Connectors(s, [noteConnector]), budget: new Budget(s, () => 1), maxOriginalBytes: 1 << 20, wake: () => {} });
 
 test('index on a DECIDED request turns it back into a document; its run stops when nothing was paid yet', async () => {
-  const { s, t, w } = await decideSetup({ left: 0.01 });                    // the run waits behind an estimate: unpaid
+  const { s, t, w } = await decideSetup({ limit: 0.05 });   // the run waits for the limit: unpaid
   const r = await add(s, 'ud', 'Orca the new terminal thing');
   await pass(s, w, t, 'note', { p: 0.5, decide: '{"as":"request","why":"x"}' });
   expect((await s.items.internal(r.id!))!.noindex).toBe('request');
@@ -624,7 +656,7 @@ test('index on a DECIDED request turns it back into a document; its run stops wh
   expect((it.extra as any).decided).toMatchObject({ as: 'request', undone_by: admin.name });
   const jobs = await s.jobs.ofItem(r.id!);
   expect(jobs.find(j => j.step === 'research')).toMatchObject({ state: 'dropped' });
-  expect(jobs.find(j => j.step === 'enrich')).toBeDefined();               // enrich behind an estimate
+  expect(jobs.find(j => j.step === 'enrich')).toMatchObject({ state: 'ready' });   // enrich queued, no estimate
   expect((await s.requests.active('owner')).map(x => x.id)).not.toContain(r.id!);
   await s.close();
 });
