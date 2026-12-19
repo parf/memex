@@ -2470,7 +2470,7 @@ test('research visibility: backfilled legacy report, all pending/failed/not-allo
   // Feed card badges with instant .mmx-tip reason tooltips
   const feedHtml = await (await req('/', { headers: cookie })).text();
   expect(feedHtml).toContain('class="badge bg-azure-lt mmx-tip" tabindex="0" data-tip="Research queued"');
-  expect(feedHtml).toContain('class="badge bg-warning-lt mmx-tip" tabindex="0" data-tip="Daily limit reached (resumes at 00:00)"');
+  expect(feedHtml).toContain('class="badge bg-warning-lt mmx-tip" tabindex="0" data-tip="Daily limit reached. Raise the limit in Settings or retry tomorrow."');
   expect(feedHtml).toContain('class="badge bg-danger-lt mmx-tip" tabindex="0" data-tip="Research failed: upstream timeout"');
 
   // Submit Retry form -> redirects back to /item/failedId and job becomes ready (Research queued)
