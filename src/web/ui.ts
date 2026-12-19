@@ -364,7 +364,7 @@ export class WebUi {
         if (!text) {
           const cr = await call('categories');
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-          return P('Add', `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>Enter a link, topic, or note.</span></div>` + addView(form, { text, title, note, category, depth }, cats), 400, '/add');
+          return P('Add', errorLine('Enter a link, topic, or note.') + addView(form, { text, title, note, category, depth }, cats), 400, '/add');
         }
         const plan = classifyAddInput(text, action, note);
         const deep = depth === 'deep';
@@ -379,7 +379,7 @@ export class WebUi {
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
           const st = r.error === 'bad-request' ? 400 : r.error === 'not-found' ? 404 : 500;
           const msg = r.error === 'bad-request' && r.message ? r.message : "Couldn't connect. Your draft is here. Try again.";
-          return P('Add', `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(msg)}</span></div>` + addView(form, { text, title, note, category, depth }, cats), st, '/add');
+          return P('Add', errorLine(msg) + addView(form, { text, title, note, category, depth }, cats), st, '/add');
         }
         const d = r.data as any;
         if (!d?.id) return redirect('/');
@@ -2025,6 +2025,38 @@ function cookie(req: Request, name: string): string | null {
 }
 const redirect = (to: string, setCookie?: string) => new Response(null, { status: 303, headers: { location: to, ...(setCookie ? { 'set-cookie': setCookie } : {}) } });
 const hidden = (f: string) => `<input type=hidden name=_f value="${f}">`;
+
+/** Tooltip: appends mmx-tip class + data-tip + aria-label to an open class attribute.
+ *  Usage: `class="btn${tip('Help')}"` → `class="btn mmx-tip" data-tip="Help" aria-label="Help"` */
+function tip(text: string, pos?: 'below' | 'right'): string {
+  const cls = pos ? ` mmx-tip mmx-tip-${pos}` : ' mmx-tip';
+  return `${cls}" data-tip="${esc(text)}" aria-label="${esc(text)}`;
+}
+
+/** Left-edge accent class string. */
+function edge(kind: 'red' | 'amber' | 'grey'): string {
+  return ` mmx-edge-${kind}`;
+}
+
+/** Error banner: ⚠ + red left edge + escaped text. */
+function errorLine(text: string): string {
+  return `<div class="alert alert-danger${edge('red')} d-flex align-items-center gap-2" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(text)}</span></div>`;
+}
+
+/** Empty-state hint: muted centered text with optional pre-built action buttons HTML. */
+function emptyHint(msg: string, actions?: string): string {
+  return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary ${actions ? 'mb-3' : 'mb-0'}">${msg}</p>${actions ? `<div class="btn-list justify-content-center">${actions}</div>` : ''}</div></div>`;
+}
+
+/** Details-based popover (⋯ menu, dropdown). summary = everything after `<summary ` up to `</summary>` (the helper adds both tags). */
+function morePopover(summary: string, body: string, opts?: { cls?: string; attrs?: string; menuCls?: string }): string {
+  const extra = opts?.cls != null ? opts.cls : 'd-inline-block';
+  const clsAttr = extra ? `mmx-more-menu ${extra}` : 'mmx-more-menu';
+  const attrs = opts?.attrs ? ` ${opts.attrs}` : '';
+  const menuCls = opts?.menuCls ?? 'dropdown-menu-end';
+  return `<details class="${clsAttr}"${attrs}><summary ${summary}</summary><div class="dropdown-menu ${menuCls} mmx-more-dropdown">${body}</div></details>`;
+}
+
 const loginForm = () => `<form method=post action="/login"><div class="mb-3"><label class="form-label" for="login-token">Access token</label><input id="login-token" name=token type=password class="form-control" placeholder="mmx_… token" autocomplete=off required autofocus></div><div class="form-footer"><button class="btn btn-primary w-100">Sign in</button></div></form>`;
 
 function safeLocalBack(raw: string | null | undefined, fallback: string): string {
@@ -2105,7 +2137,7 @@ function renderNotice(notices: Map<string, Notice>, key: string, form: () => str
 
 function deleteConfirmView(it: any, form: () => string, backUrl: string): string {
   const title = displayItemTitle(it);
-  return `<div class="card mmx-edge-amber"><div class="card-body">
+  return `<div class="card${edge('amber')}"><div class="card-body">
     <h2 class="card-title mb-2">Delete item ${esc(it.id)} '${esc(title)}' permanently?</h2>
     <p class="text-secondary mb-3">This permanently removes the text, original and search data. You can't undo this.</p>
     <div class="d-flex align-items-center justify-content-between gap-2">
@@ -2332,15 +2364,17 @@ function facetPanel(
     const items = data.ideas;
     const extraCount = Math.max(0, items.length - 10);
     const pInfo = scopeInfo(activePeriod as TimeScope);
-    const periodMenu = `<details class="mmx-more-menu mmx-panel-period"><summary aria-label="${esc(title)} period: ${esc(pInfo.tip)}">${esc(pInfo.label)} ▾</summary><div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+    const periodMenu = morePopover(
+      `aria-label="${esc(title)} period: ${esc(pInfo.tip)}">${esc(pInfo.label)} ▾`,
       TIME_SCOPES.map(s => {
         const q = new URLSearchParams(url.searchParams);
         q.set(periodParam, s.key);
         q.delete('page');
         const on = s.key === activePeriod;
         return `<a href="${esc(`${basePath}?${q.toString()}`)}" class="dropdown-item d-flex align-items-center justify-content-between${on ? ' active' : ''}"${on ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`;
-      }).join('') +
-      `</div></details>`;
+      }).join(''),
+      { cls: 'mmx-panel-period' }
+    );
     const rows = items.length ? items.slice(0, 50).map((it, idx) => {
       const active = opts.activeIdeaId === it.id;
       const hiddenCls = idx >= 10 && !expanded ? ' class="d-none"' : '';
@@ -2444,13 +2478,13 @@ function filterBar(
   const scopeButtons = primaryScopes.map(s => {
     const active = scope === s.key;
     const cls = active ? 'btn-primary' : 'btn-outline-secondary';
-    return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
+    return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls}${tip(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
   }).join('');
-  const scopeDropdown = `<details class="mmx-more-menu mmx-scope-menu d-inline-block">` +
-    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : 'Dates ▾'}</summary>` +
-    `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
-      moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join('') +
-    `</div></details>`;
+  const scopeDropdown = morePopover(
+    `class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : 'Dates ▾'}`,
+    moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join(''),
+    { cls: 'mmx-scope-menu d-inline-block', menuCls: 'dropdown-menu-start' }
+  );
   const scopeSwitch = `<div class="d-inline-flex align-items-center gap-1" data-mmx-scope-switch role="group" aria-label="Time scope"><div class="btn-group btn-group-sm">${scopeButtons}</div>${scopeDropdown}</div>`;
 
   const orderButtons = q
@@ -2471,12 +2505,12 @@ function filterBar(
     ? `<a href="${esc(archHref)}" class="btn btn-sm btn-icon d-none d-sm-inline-flex align-items-center justify-content-center mmx-tip ${isArchived ? 'btn-primary' : 'btn-outline-secondary'}" aria-pressed="${isArchived ? 'true' : 'false'}" aria-label="Include archived" data-tip="Include archived">${icon('archive', isArchived)}</a>`
     : '';
   const moreActive = isStarred || isArchived;
-  const moreMenu = `<details class="mmx-more-menu d-sm-none">` +
-    `<summary class="btn btn-sm ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">Filters ▾</summary>` +
-    `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
-      `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
-      (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
-    `</div></details>`;
+  const moreMenu = morePopover(
+    `class="btn btn-sm ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">Filters ▾`,
+    `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
+      (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : ''),
+    { cls: 'd-sm-none' }
+  );
   const hiddenKeys = ['source', 'category', 'kind', 'route', 'read', 'starred', 'since', 'view', 'idea', ...(isAdmin ? ['archived'] : [])];
   const keepHidden = hiddenKeys.map(k => {
     const val = url.searchParams.get(k);
@@ -2723,7 +2757,7 @@ export function catChips(list: readonly CatEntry[], sourceName?: string): string
       return `<span class="badge bg-secondary-lt cat mmx-cat-by-source mmx-tip" tabindex="0" title="${esc(tip)}" data-tip="${esc(tip)}" aria-label="${esc(aria)}"><span class="hb p100" aria-hidden="true"></span>${esc(c.category)}<span class="mmx-cat-src-mark">by source</span></span>`;
     }
     const label = c.by_person ? `${c.category}, chosen by a person` : `${c.category}, ${Math.round(c.weight * 100)}% confidence`;
-    return `<span class="badge bg-secondary-lt cat mmx-tip" tabindex="0" data-tip="${esc(label)}" aria-label="${esc(label)}"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
+    return `<span class="badge bg-secondary-lt cat${tip(label)}" tabindex="0"><span class="hb p${c.by_person ? 100 : p}" aria-hidden="true"></span>${esc(c.category)}</span>`;
   }).join(' ');
 }
 
@@ -2770,8 +2804,7 @@ function hits(
     const msg = opts.hasFilters
       ? 'No items match these filters.'
       : 'Nothing here yet.';
-    const btnsHtml = clearBtns.length ? `<div class="btn-list justify-content-center">${clearBtns.join('')}</div>` : '';
-    return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary ${clearBtns.length ? 'mb-3' : 'mb-0'}">${msg}</p>${btnsHtml}</div></div>`;
+    return emptyHint(msg, clearBtns.length ? clearBtns.join('') : undefined);
   }
 
   return feedCards(list, form, backUrl, opts);
@@ -2798,16 +2831,15 @@ function feedCards(
     const citeCount = typeof h.citations_count === 'number' ? h.citations_count : null;
     const starBtn = form && opts.isAdmin
       ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="btn btn-sm btn-icon mmx-act-btn mmx-toggle mmx-toggle-star mmx-tip${starred ? ' mmx-act-pressed' : ''}" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" data-tip="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}" data-shortcut-action="star">${icon('star', starred)}</button></form>`
-      : (starred ? `<span class="badge bg-yellow-lt mmx-tip" data-tip="Starred" aria-label="Starred">${icon('star', true)}</span>` : '');
+      : (starred ? `<span class="badge bg-yellow-lt${tip('Starred')}">${icon('star', true)}</span>` : '');
     const votesHtml = form ? voteControls(h.id, h.votes, form, backUrl, opts.canVote, true) : '';
-    const cardMoreMenu = form && opts.isAdmin ? `<details class="mmx-more-menu d-inline-block">` +
-      `<summary class="btn btn-sm btn-icon btn-ghost-secondary mmx-tip" data-tip="More" aria-label="More actions">${icon('dots-vertical')}</summary>` +
-      `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+    const cardMoreMenu = form && opts.isAdmin ? morePopover(
+      `class="btn btn-sm btn-icon btn-ghost-secondary mmx-tip" data-tip="More" aria-label="More actions">${icon('dots-vertical')}`,
       `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="dropdown-item" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')} ${unread ? 'Mark read' : 'Mark unread'}</button></form>` +
       `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="dropdown-item" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')} ${archived ? 'Unarchive' : 'Archive'}</button></form>` +
       `<form method=post action="/item/${h.id}/research" class="memex-inline">${hidden(form())}${backField}<button class="dropdown-item">${icon('flask')} Research</button></form>` +
-      `<a href="/item/${h.id}/delete${delBack}" class="dropdown-item text-danger">${icon('trash')} Delete</a>` +
-      `</div></details>` : '';
+      `<a href="/item/${h.id}/delete${delBack}" class="dropdown-item text-danger">${icon('trash')} Delete</a>`
+    ) : '';
     const summaryHtml = opts.q && h.snippet
       ? `<p class="mmx-summary mmx-clamp-3 mb-2">${highlightSnippet(String(h.snippet))}</p>`
       : (h.summary || h.snippet ? `<p class="mmx-summary mmx-clamp-3 mb-2">${esc(String(h.summary || h.snippet).replace(/<\/?b>/g, ''))}</p>` : '');
@@ -2824,11 +2856,11 @@ function feedCards(
     const held = Boolean(h.held);
     const rs = h.research_status?.state;
     const edgeCls = held || rs === 'failed'
-      ? ' mmx-edge-red'
+      ? edge('red')
       : rs === 'held' || rs === 'waiting' || rs === 'suggested'
-        ? ' mmx-edge-amber'
+        ? edge('amber')
         : rs === 'ready' || rs === 'running' || rs === 'queued'
-          ? ' mmx-edge-grey'
+          ? edge('grey')
           : '';
     const heldBadge = held ? '<span class="badge bg-danger text-danger-fg"><span aria-hidden="true">⚠</span> Held back</span>' : '';
 
@@ -2903,11 +2935,11 @@ function feedCards(
       const held = Boolean(h.held);
       const rs = h.research_status?.state;
       const edgeCls = held || rs === 'failed'
-        ? ' mmx-edge-red'
+        ? edge('red')
         : rs === 'held' || rs === 'waiting' || rs === 'suggested'
-          ? ' mmx-edge-amber'
+          ? edge('amber')
           : rs === 'ready' || rs === 'running' || rs === 'queued'
-            ? ' mmx-edge-grey'
+            ? edge('grey')
             : '';
       const metaParts: string[] = [
         ...(up > 0 ? [`<span>${up} ${up === 1 ? 'point' : 'points'}</span>`] : []),
@@ -2939,13 +2971,13 @@ function feedCards(
       const listStarBtn = form && opts.isAdmin
         ? `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mmx-list-toggle mmx-toggle mmx-toggle-star" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${icon('star', starred)}</button></form>`
         : '';
-      const listMoreMenu = form && opts.isAdmin ? `<details class="mmx-more-menu mmx-list-more">` +
-        `<summary class="mmx-list-toggle" aria-label="More actions" title="More">${icon('dots-vertical')}</summary>` +
-        `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
+      const listMoreMenu = form && opts.isAdmin ? morePopover(
+        `class="mmx-list-toggle" aria-label="More actions" title="More">${icon('dots-vertical')}`,
         `<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${unread ? 'read' : 'unread'}"><button class="dropdown-item" data-shortcut-action="read">${icon(unread ? 'eye' : 'eye-off')} ${unread ? 'Mark read' : 'Mark unread'}</button></form>` +
         `<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="dropdown-item" data-shortcut-action="archive">${icon(archived ? 'archive-off' : 'archive')} ${archived ? 'Unarchive' : 'Archive'}</button></form>` +
-        `<a href="/item/${h.id}/delete${delBack}" class="dropdown-item text-danger">${icon('trash')} Delete</a>` +
-        `</div></details>` : '';
+        `<a href="/item/${h.id}/delete${delBack}" class="dropdown-item text-danger">${icon('trash')} Delete</a>`,
+        { cls: 'mmx-list-more' }
+      ) : '';
       return `<li id="i${h.id}" class="mmx-list-row${unread ? ' mmx-unread' : ''}${edgeCls}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
         `<div class="mmx-list-line1"><span class="mmx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mmx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mmx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span>${listStarBtn}${listMoreMenu}</div>` +
         `<div class="mmx-list-line2">${metaParts.join(' <span aria-hidden="true">·</span> ')}</div>` +
@@ -3057,7 +3089,7 @@ function researchRunsStrip(
         `</div>`;
     }
     if (r.state === 'choose') {
-      return `<div class="mmx-research-entry mmx-edge-amber d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="choose">` +
+      return `<div class="mmx-research-entry${edge('amber')} d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="choose">` +
         `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? r.candidates?.length ?? 0)} different “${esc(r.name || subj)}”: which one?</span></span></span>` +
         `<a href="${opts.isAdmin ? `/confirm#pick-${r.id}` : `/item/${r.id}#pick-${r.id}`}" class="btn btn-outline-primary btn-sm py-0 px-2">Choose</a></div>`;
     }
@@ -3334,12 +3366,12 @@ function itemView(
   const researchPrimaryBtn = lastRun
     ? `<form method=post action="/item/${it.id}/research" class="memex-inline">${hidden(form())}<button class="btn btn-outline-primary btn-sm memex-icon-btn mmx-tip" data-tip="${esc(researchAgainTip)}" aria-label="${esc(`Research again (${researchAgainTip})`)}">${icon('flask')}Research again</button></form>`
     : btn('research', `${icon('flask')}Research`, '', 'btn btn-outline-primary btn-sm memex-icon-btn');
-  const researchDepthMenu = `<details class="mmx-more-menu d-inline-block" data-mmx-research-depth-menu>` +
-    `<summary class="btn btn-outline-primary btn-sm px-2" aria-label="Research depth" title="Standard or Deep research">▾</summary>` +
-    `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
-      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="standard"><button class="dropdown-item">Standard (default)</button></form>` +
-      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="deep"><button class="dropdown-item">Deep</button></form>` +
-    `</div></details>`;
+  const researchDepthMenu = morePopover(
+    `class="btn btn-outline-primary btn-sm px-2" aria-label="Research depth" title="Standard or Deep research">▾`,
+    `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="standard"><button class="dropdown-item">Standard (default)</button></form>` +
+      `<form method=post action="/item/${it.id}/research" class="m-0">${hidden(form())}<input type=hidden name=depth value="deep"><button class="dropdown-item">Deep</button></form>`,
+    { attrs: 'data-mmx-research-depth-menu', menuCls: 'dropdown-menu-start' }
+  );
   const researchBtnHtml = `<span class="d-inline-flex align-items-center gap-1" data-mmx-research-control>${researchPrimaryBtn}${researchDepthMenu}</span>`;
   const routeChoices: string[] = [...ALL_ROUTES];
   if (curRoute && !routeChoices.includes(curRoute)) routeChoices.push(curRoute);
@@ -3562,7 +3594,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
       const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
       const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn">${icon('flask')}Suggest</button></form><span class="text-secondary small">${esc(costLabel)}</span>`;
       const readyPart = catSuggest.selected > 0 ? ` <span class="text-secondary small">· ${esc(catSuggest.selected)} ${catSuggest.selected === 1 ? 'summary' : 'summaries'} ready</span>` : '';
-      catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-column align-items-start gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> uncategorized${readyPart}</div><div class="btn-list align-items-center">${viewBtn}${goBtn}</div></div></div>`;
+      catCard = `<div class="card mb-3${edge('amber')}"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-column align-items-start gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> uncategorized${readyPart}</div><div class="btn-list align-items-center">${viewBtn}${goBtn}</div></div></div>`;
     }
   }
   const sections = [
@@ -3797,7 +3829,7 @@ function sourceEditView(
   const formPri = draft?.priority !== undefined ? draft.priority : String(s.priority ?? 0);
   const formSettings = draft?.settingsRaw !== undefined ? draft.settingsRaw : JSON.stringify(otherSettings, null, 2);
   const errBanner = catCtx.error
-    ? `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2 mb-3" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(catCtx.error)}</span></div>`
+    ? `<div class="alert alert-danger${edge('red')} d-flex align-items-center gap-2 mb-3" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(catCtx.error)}</span></div>`
     : '';
   const titleOrName = `${title} ${s.name}`.toLowerCase();
   const connLower = String(s.connector ?? '').toLowerCase();
@@ -3811,9 +3843,9 @@ function sourceEditView(
       ${yesNo('edit-ext', 'external_models', 'Allow external models?', formExt)}
       ${yesNo('edit-res', 'accepts_research', 'Accept research requests?', formRes)}
       <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${formVis !== 'public' ? ' selected' : ''}>private</option><option value="public"${formVis === 'public' ? ' selected' : ''}>public</option></select></div>
-      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control${catCtx.priorityError ? ' is-invalid' : ''}" value="${esc(formPri)}"${catCtx.priorityError ? ' autofocus aria-invalid="true"' : ''}>${catCtx.priorityError ? `<div class="invalid-feedback d-flex align-items-center gap-1 mmx-edge-red ps-2" role="alert" data-mmx-field-error="priority">${icon('alert-triangle')}<span>${esc(catCtx.priorityError)}</span></div>` : ''}</div>
+      <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control${catCtx.priorityError ? ' is-invalid' : ''}" value="${esc(formPri)}"${catCtx.priorityError ? ' autofocus aria-invalid="true"' : ''}>${catCtx.priorityError ? `<div class="invalid-feedback d-flex align-items-center gap-1${edge('red')} ps-2" role="alert" data-mmx-field-error="priority">${icon('alert-triangle')}<span>${esc(catCtx.priorityError)}</span></div>` : ''}</div>
     </div>
-    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace${catCtx.settingsError ? ' is-invalid' : ''}" rows="5"${catCtx.settingsError ? ' autofocus aria-invalid="true"' : ''}>${esc(formSettings)}</textarea>${catCtx.settingsError ? `<div class="invalid-feedback d-flex align-items-center gap-1 mmx-edge-red ps-2" role="alert" data-mmx-field-error="settings">${icon('alert-triangle')}<span>${esc(catCtx.settingsError)}</span></div>` : ''}<div class="form-hint">Changes merge with existing settings. Enter names only. Never paste secrets.</div></div>
+    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace${catCtx.settingsError ? ' is-invalid' : ''}" rows="5"${catCtx.settingsError ? ' autofocus aria-invalid="true"' : ''}>${esc(formSettings)}</textarea>${catCtx.settingsError ? `<div class="invalid-feedback d-flex align-items-center gap-1${edge('red')} ps-2" role="alert" data-mmx-field-error="settings">${icon('alert-triangle')}<span>${esc(catCtx.settingsError)}</span></div>` : ''}<div class="form-hint">Changes merge with existing settings. Enter names only. Never paste secrets.</div></div>
     <div class="d-flex align-items-center justify-content-between gap-2"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
   </form></div></div>`;
   const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)
