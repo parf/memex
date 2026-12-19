@@ -391,18 +391,21 @@ export async function forkInto(store: Store, parent: InternalItem, name: string,
     await store.items.setResearch(r.id, { how: 'fork', by, depth: 'standard', fork_of: parent.id });
     children.push(r.id);
   }
+  // art. 4: an earlier report of the request (one that mixed them) is archived and linked, never deleted
+  const pure = isPureRequest({ researchMarker: parent.research_marker, kind: parent.kind, url: parent.url ?? undefined, extra: parent.extra as Record<string, unknown> });
+  const prev = pure ? await store.replacements.of(parent.id) : null;
   const lines = cands.map((c, i) => `- **${c.name}**${c.line ? ` — ${c.line}` : ''}${c.url ? ` Found at ${c.url}.` : ''}${children[i] ? ` Research: [#${children[i]}](/item/${children[i]})` : ''}`);
-  const body = `Found ${cands.length} different "${name}". Each is researched on its own:\n\n${lines.join('\n')}`;
+  const body = `Found ${cands.length} different "${name}". Each is researched on its own:\n\n${lines.join('\n')}`
+    + (prev ? `\n\nThe earlier report, which mixed them, is archived: [#${prev.id}](/item/${prev.id})` : '');
   const rp: SourcePolicy = { name: 'research', owner: parent.owner, visibility: parent.visibility as SourcePolicy['visibility'], externalModels: true, acceptsResearch: false };
   const note = await ingest(store, {
     kind: 'report', source: 'research', sourceKey: `fork:${parent.id}:note:${children.join('-')}`, title: `Found ${cands.length} different "${name}"`.slice(0, 200), text: body,
     original: enc(body), parentId: parent.id, inheritFrom: parent.id,
-    extra: { fork: { of: parent.id, name, children, candidates: cands.map(({ n: _n, ...c }) => c) }, request_item: parent.id, ...(run ? { research_run: run } : {}) },
+    extra: { fork: { of: parent.id, name, children, candidates: cands.map(({ n: _n, ...c }) => c), ...(prev ? { earlier: prev.id } : {}) }, request_item: parent.id, ...(run ? { research_run: run } : {}) },
   }, rp, { maxOriginalBytes });
   await store.items.setNoindex(note.id!, 'request', 'memex');   // an index of the children, not content (D65)
-  if (isPureRequest({ researchMarker: parent.research_marker, kind: parent.kind, url: parent.url ?? undefined, extra: parent.extra as Record<string, unknown> })) {
-    const prev = await store.replacements.of(parent.id);
-    if (prev) await store.replacements.swap(parent.id, prev.id, note.id!);
+  if (pure) {
+    if (prev) { await store.replacements.swap(parent.id, prev.id, note.id!); await store.items.archive(prev.id); }
     else await store.replacements.takePlace(parent.id, note.id!, 'report');
   }
   await store.items.setResearch(parent.id, { state: 'forked', report: note.id, children, name, ...(run ? { run } : {}) });

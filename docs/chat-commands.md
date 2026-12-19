@@ -33,6 +33,10 @@ Reply to a memex message with:
 | `star` | Star the item | — |
 | `rewrite` | Rewrite the item. Shows the estimate first, starts on `yes` | varies |
 
+When research finds that a request's name means 4 or 5 different things, memex asks "I found 5 different "…". Which one?" with one numbered line and link each. Reply with the numbers to research those, e.g. `2` or `1 3`. With 2 or 3 things it researches each without asking; with more than 5 it asks you to narrow the request.
+
+Admins: `research mixed` lists stored reports whose text says the subject is ambiguous, with the phrase found. It only lists.
+
 ## What a Plain Message Does
 
 Not every message is a command. A short message or a link alone triggers

@@ -79,7 +79,13 @@ async function setup() {
   const tok = JSON.parse((await core.command(msg('parf', 'token issue boss admin')))!).token as string;
   const lr = await req('/login', { method: 'POST', body: new URLSearchParams({ token: tok }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   const admin = { cookie: lr.headers.get('set-cookie')!.split(';')[0] };
-  return { core, f, drain, req, admin };
+  // a client with the research right (scope research): it may not use To confirm (admin), it picks on the item page
+  const ct = JSON.parse((await core.command(msg('parf', 'token issue cli1 client')))!).token as string;
+  await core.command(msg('parf', 'scope cli1 research'));
+  await core.command(msg('parf', 'scope cli1 private'));   // it sees the owner's private requests
+  const lc = await req('/login', { method: 'POST', body: new URLSearchParams({ token: ct }), headers: { 'content-type': 'application/x-www-form-urlencoded' } });
+  const client = { cookie: lc.headers.get('set-cookie')!.split(';')[0] };
+  return { core, f, drain, req, admin, client };
 }
 
 const msg = (from: string, body: string, extra: Partial<InMessage> = {}): InMessage => ({ from, body, message_id: 'x' + Math.random(), ...extra });
@@ -106,6 +112,10 @@ test('chat: 5 things → the question in plain words, one line and link each; th
   expect(f.sent.filter(x => x.to === '#telegram/o@t')).toHaveLength(1);                         // no second question
   // the same reply again finds nothing to pick
   expect(await core.command(msg('#telegram/o@t', '[parf (TG)] 2', { re: post.id }))).toBeNull();
+  // the ask chat is the configured owner's: another person's request is never asked there (picked on the web)
+  await core.store.db.query(`update items set owner='someone' where id=$1`, [id]);
+  await (core as any).askChoice(id, 'I found 5 different "x". Which one?');
+  expect(f.sent.filter(x => x.to === '#telegram/o@t')).toHaveLength(1);
   await core.close();
 });
 
@@ -127,12 +137,13 @@ test('web: the strip row and the To confirm card (amber edge, checkboxes, "Resea
   expect(card).toMatch(/<a href="https:\/\/w\d+\.example\.org\/a" rel="noopener noreferrer" target="_blank"/);   // art. 3: the page it was found at
   expect(card).not.toMatch(/USD|\$\d/);                                                         // D74: no cost shown
   expect(page.match(/badge[^>]*>Which one\?/)).toBeNull();                                       // the badge is for the item page
+  expect(card).toContain(`action="/item/${id}/research" data-mmx-choose-form`);
   const f = card.match(/name=_f value="([^"]+)"/)![1];
-  const body = new URLSearchParams({ _f: f, item: String(id), action: 'pick', back: '/confirm' });
+  const body = new URLSearchParams({ _f: f, action: 'pick', back: '/confirm' });
   body.append('pick', '2'); body.append('pick', '4');
-  const r = await req('/confirm', { method: 'POST', body, headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' } });
+  const r = await req(`/item/${id}/research`, { method: 'POST', body, headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' } });
   expect(r.status).toBe(303);
-  expect(r.headers.get('location')).toBe('/confirm');
+  expect(r.headers.get('location')).toStartWith('/confirm');
   const rs = ((await core.store.items.internal(id))!.extra as any).research;
   expect(rs.state).toBe('forked');
   expect(rs.children).toHaveLength(2);
@@ -156,9 +167,50 @@ test('web: 6+ things → a narrow row with a few of them and Dismiss, no Retry; 
   expect(row).toContain('Narrow the request and research again.');
   expect(row).toContain('>Dismiss</button>');
   expect(row).not.toContain('Retry');
+  expect(await (await req(`/item/${id}`, { headers: admin })).text()).toContain('Found 8 different &quot;api-anything&quot;: narrow the request: reword it and research again');
   const f = row.match(/name=_f value="([^"]+)"/)![1];
   const r = await req('/confirm', { method: 'POST', body: new URLSearchParams({ _f: f, item: String(id), action: 'dismiss', back: '/' }), headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' } });
   expect(r.status).toBe(303);
   expect(await (await req('/', { headers: admin })).text()).not.toContain('data-mmx-research-entry="narrow"');
+  await core.close();
+});
+
+test('web: a split request\'s fork note shows in the feed where its report would; the request\'s page leads to it', async () => {
+  const { core, drain, req, admin } = await setup();
+  things = 2;
+  const id = await research(core, 'api-anything split');
+  await drain();
+  const rs = ((await core.store.items.internal(id))!.extra as any).research;
+  expect(rs.state).toBe('forked');
+  const feed = await (await req('/', { headers: admin })).text();
+  expect(feed).toContain(`href="/item/${rs.report}"`);                               // listed, though out of the index
+  expect(feed).toContain('Found 2 different');
+  const page = await req(`/item/${id}`, { headers: admin });
+  expect(page.status).toBe(200);
+  expect(await page.text()).toContain(`/item/${rs.report}`);
+  await core.close();
+});
+
+test('web: a client owner picks on the request\'s page (the strip leads there, not to To confirm); the page shows the form', async () => {
+  const { core, drain, req, client } = await setup();
+  things = 4;
+  const id = await research(core, 'api-anything client');
+  await drain();
+  const feed = await (await req('/', { headers: client })).text();
+  expect(feed).toContain(`href="/item/${id}#pick-${id}"`);
+  const page = await (await req(`/item/${id}`, { headers: client })).text();
+  const form = page.match(/<div class="mmx-edge-amber" id="pick-\d+">[^]*?<\/form><\/div>/)![0];
+  expect(form).toContain('Found 4 different &quot;api-anything&quot;: pick one or more to research');
+  expect(form.match(/type="checkbox" name="pick"/g)).toHaveLength(4);
+  expect(form.match(/btn-primary/g)).toHaveLength(1);
+  const f = form.match(/name=_f value="([^"]+)"/)![1];
+  const body = new URLSearchParams({ _f: f, action: 'pick', back: `/item/${id}` });
+  body.append('pick', '3');
+  const r = await req(`/item/${id}/research`, { method: 'POST', body, headers: { ...client, 'content-type': 'application/x-www-form-urlencoded' } });
+  expect(r.status).toBe(303);
+  const rs = ((await core.store.items.internal(id))!.extra as any).research;
+  expect(rs.state).toBe('forked');
+  expect(rs.children).toHaveLength(1);
+  expect((await core.store.items.internal(rs.children[0]))!.title).toBe('research: api-anything — Thing 3');
   await core.close();
 });

@@ -269,6 +269,7 @@ export function checkSubject(text: string, seen: Set<string>): { one: true } | {
   if (!o || o.one === true || !Array.isArray(o.candidates)) return { one: true };
   const out: SubjectCandidate[] = [];
   const names = new Set<string>();
+  const canon = new Map([...seen].map(u => [canonicalUrl(u) ?? u, u]));   // a trailing slash or a tracking tag is the same page
   for (const c of o.candidates as unknown[]) {
     if (!c || typeof c !== 'object') continue;
     const x = c as { name?: unknown; line?: unknown; url?: unknown };
@@ -276,7 +277,7 @@ export function checkSubject(text: string, seen: Set<string>): { one: true } | {
     if (!name || names.has(name.toLowerCase())) continue;
     names.add(name.toLowerCase());
     const line = typeof x.line === 'string' ? x.line.replace(/\s+/g, ' ').trim().slice(0, 240) : '';
-    const url = typeof x.url === 'string' && seen.has(x.url.trim()) ? x.url.trim() : null;
+    const url = typeof x.url === 'string' ? canon.get(canonicalUrl(x.url.trim()) ?? x.url.trim()) ?? null : null;
     out.push({ name, line, url });
     if (out.length >= FORK_LIST_MAX) break;
   }

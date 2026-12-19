@@ -357,6 +357,7 @@ export class Api {
       case 'link': return this.link(p, str(a, 'url')!, bool(a, 'research') ?? false, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
       case 'research': {
         if (a.url !== undefined) return this.link(p, str(a, 'url')!, true, str(a, 'note', false), surface, str(a, 'title', false), str(a, 'category', false), bool(a, 'deep') ?? false);
+        if (a.pick !== undefined) return this.pickCandidates(p, await this.item(p, a), a.pick);   // M53: the owner's pick
         return this.researchItem(p, await this.item(p, a), str(a, 'how', false), bool(a, 'deep') ?? false);
       }
       case 'research-runs': return store.requests.active(p.user, num(a, 'limit', false) ?? 50);
@@ -667,10 +668,9 @@ export class Api {
           if (!it) throw new Bad('not-found', `no item ${id}`);
           if (action === 'release') { await store.items.setHeld(id, false); return { item: id, held: false }; }
           if (action === 'purge') { await store.items.purge(id); return { item: id, purged: true }; }
-          if (action === 'dismiss' || action === 'retry' || action === 'pick') {
-            if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss, retry or pick');
+          if (action === 'dismiss' || action === 'retry') {
+            if (p.role !== 'admin' && it.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may dismiss or retry');
           }
-          if (action === 'pick') return await this.pickCandidates(p, id, a.pick);
           if (action === 'dismiss') {
             if (!await store.requests.dismiss(id)) throw new Bad('bad-request', 'item is not a failed or capped request');
             return { item: id, research: 'dismissed' };
@@ -684,7 +684,7 @@ export class Api {
             this.d.wake?.();
             return { item: id, research: 'queued' };
           }
-          throw new Bad('bad-request', 'action is release, purge, dismiss, retry or pick');
+          throw new Bad('bad-request', 'action is release, purge, dismiss or retry');
         }
         if (a.suggestion !== undefined) return this.run(p, 'research', { id: a.suggestion, how: a.how }, surface);
         throw new Bad('bad-request', 'give estimate, job, item or suggestion');
@@ -1137,6 +1137,8 @@ export class Api {
     if (ex?.ingest?.external_models === false) throw new Bad('denied', 'external models are off for this item\'s source');
     if (it.held) throw new Bad('denied', 'item is held back by the secret scan; release it first');
     const state = ex?.research?.state;
+    // M53: a request forks once; its parts are researched again one by one
+    if (state === 'forked') throw new Bad('bad-request', `its research was split: see item ${ex.research.report}; use Research again on one of its parts`);
     if (state === 'queued' || state === 'running') return { research: state, id: it.id };
     // M42: a deep run waiting for its confirm stays as it is while its estimate waits (a decline lets it be asked again)
     if (state === 'waiting' && ex?.research?.estimate && (await this.d.store.sources.estimates('waiting')).some(e => e.id === Number(ex.research.estimate))) {
@@ -1425,7 +1427,10 @@ export class Api {
    * M53: the owner's pick among a request's candidates (the web's checkboxes, or numbers in a chat reply): each picked
    * one is researched on its own, linked from a fork note in the request's place. Only a request that asks ('choose').
    */
-  private async pickCandidates(p: Principal, id: number, raw: unknown): Promise<{ item: number; research: 'forked'; children: number[]; note: number }> {
+  private async pickCandidates(p: Principal, seen: { id: number; owner: string }, raw: unknown): Promise<{ item: number; research: 'forked'; children: number[]; note: number }> {
+    const id = seen.id;
+    if (p.role !== 'admin' && seen.owner !== p.user) throw new Bad('denied', 'only the owner or an admin may pick');
+    if (!p.mayResearch) throw new Bad('denied', 'the caller may not start research');
     const it = await this.d.store.items.internal(id);
     const rs = (it?.extra as { research?: { state?: string; name?: string; candidates?: SubjectCandidate[] } } | undefined)?.research;
     if (!it || rs?.state !== 'choose' || !Array.isArray(rs.candidates)) throw new Bad('bad-request', 'item does not ask which one to research');

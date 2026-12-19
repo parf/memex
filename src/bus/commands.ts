@@ -16,7 +16,7 @@ export const HELP = `memex: your knowledge base. Send one command as text, or JS
   vote <id> up|down|none     thumbs up or down on the document; none takes it back
   settings [languages [<code>,<code>,...]]  view or set your language preferences
   status                    counts, jobs, today's spend
-Admin: trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, unarchive <id>, purge <id>,
+Admin: research mixed (reports that may mix subjects, listed only), trace <id>, route <id> <content|research-suggested|unclear|ignore>, archive <id>, unarchive <id>, purge <id>,
   folder junk|unclear|proposals (also: junk, unclear, proposals),
   usage, sources, source <add|test|pause|resume|set|sync|reset|remove> <name> [connector],
   suggestions, held, confirm estimate <id> yes|no, confirm job <id> retry|drop,

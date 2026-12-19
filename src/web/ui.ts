@@ -437,6 +437,7 @@ export class WebUi {
         if (op === 'category') args.category = v('category');
         if (op === 'vote') args.value = v('value');
         if (op === 'research' && v('depth') === 'deep') args.deep = true;
+        if (op === 'research' && v('action') === 'pick') args.pick = fd.getAll('pick').map(x => Number(x));   // M53: the checked things
         let itemTitle = `#${id}`;
         if (op === 'archive' || op === 'unarchive') {
           const prev = await call('get', { id });
@@ -506,7 +507,6 @@ export class WebUi {
           if (val !== undefined) { const n = Number(val); args[k] = Number.isFinite(n) ? n : val; }
         }
         for (const k of ['action', 'yes'] as const) if (v(k) !== undefined) args[k] = v(k);
-        if (args.action === 'pick') args.pick = fd.getAll('pick').map(x => Number(x));   // M53: the checked candidates
         const r = await call('confirm', args);
         return r.ok ? redirect(safeLocalBack(v('back'), '/confirm')) : err(r);
       }
@@ -2879,7 +2879,7 @@ function researchRunsStrip(
     if (r.state === 'choose') {
       return `<div class="mmx-research-entry mmx-edge-amber d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="choose">` +
         `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? r.candidates?.length ?? 0)} different “${esc(r.name || subj)}”: which one?</span></span></span>` +
-        `<a href="/confirm#pick-${r.id}" class="btn btn-outline-primary btn-sm py-0 px-2">Choose</a></div>`;
+        `<a href="${opts.isAdmin ? `/confirm#pick-${r.id}` : `/item/${r.id}#pick-${r.id}`}" class="btn btn-outline-primary btn-sm py-0 px-2">Choose</a></div>`;
     }
     if (r.state === 'narrow') {
       const shown = (r.candidates ?? []).map(c => c.url && safeHref(c.url) ? `<a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank">${esc(c.name)}</a>` : esc(c.name)).join(', ');
@@ -2978,6 +2978,13 @@ function renderResearchBlock(
       : '';
     statusHtml = `Research failed: ${esc(shortErr)}${retryForm}`;
     statusCls = 'text-danger';
+  } else if (er?.state === 'choose') {   // M53: the owner picks which of its things to research
+    const cands = Array.isArray((er as { candidates?: unknown }).candidates) ? (er as { candidates: ChooseCandidate[] }).candidates : [];
+    statusHtml = `<div class="mmx-edge-amber" id="pick-${it.id}"><div>${esc(er.reason || 'Found several different things')}</div>${chooseForm(it.id, cands, form, `/item/${it.id}`)}</div>`;
+    statusCls = 'text-body';
+  } else if (er?.state === 'narrow') {
+    statusHtml = `${esc(er.reason || 'Found too many different things')}: reword it and research again`;
+    statusCls = 'text-warning';
   } else if (er?.state === 'not-allowed') {
     statusHtml = 'Not researched: external models off for this source';
     statusCls = 'text-secondary';
@@ -3264,14 +3271,21 @@ function itemView(
  * M53: a request whose name means several things asks which to research. One amber-edged entry per request (owner
  * action), one checkbox per candidate with the page it was found at, "Research these" the one primary; no cost (D74).
  */
+type ChooseCandidate = { name: string; line: string; url: string | null };
+
+/** M53: the pick form, the same on To confirm and on the request's page: one checkbox per thing, "Research these". */
+function chooseForm(id: number, cands: readonly ChooseCandidate[], form: () => string, back: string): string {
+  const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ''}</span></label>`).join('');
+  return `<form method=post action="/item/${id}/research" data-mmx-choose-form>${hidden(form())}<input type=hidden name=action value="pick"><input type=hidden name=back value="${esc(back)}">${boxes}` +
+    `<div class="btn-list mt-2"><button class="btn btn-primary btn-sm">Research these</button></div></form>`;
+}
+
 function chooseRows(runs: readonly ActiveResearchRun[], form: () => string): string[] {
   return runs.map(r => {
     const cands = Array.isArray(r.candidates) ? r.candidates : [];
-    const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ''}</span></label>`).join('');
     return `<div class="list-group-item mmx-edge-amber" id="pick-${r.id}" data-mmx-choose="${r.id}">` +
       `<div class="mb-1">Found ${esc(cands.length)} different “${esc(r.name || r.title)}” for <a href="/item/${r.id}" class="fw-medium">${esc(researchSubject(r.title || '', r.body || '') || r.title)}</a>. Which to research?</div>` +
-      `<form method=post action="/confirm">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="pick"><input type=hidden name=back value="/confirm">${boxes}` +
-      `<div class="btn-list mt-2"><button class="btn btn-primary btn-sm">Research these</button></div></form>` +
+      chooseForm(r.id, cands, form, '/confirm') +
       `<form method=post action="/confirm" class="memex-inline mt-2">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="/confirm"><button class="btn btn-outline-secondary btn-sm">Dismiss</button></form>` +
       `</div>`;
   });

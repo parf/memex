@@ -167,7 +167,8 @@ export function filterSql(p: Principal, o: ListOptions, params: unknown[], alias
   if (o.route) add(`${alias}.route = ?`, o.route);
   else if (!o.includeJunk) w.push(`coalesce(${alias}.route, '') <> 'ignore'`);
   // M43: not indexed = not in the feed, search, counts or IDEA selection; Junk (route ignore) still lists its junk
-  if (!o.includeNoindex && o.route !== 'ignore') w.push(indexableSql(alias));
+  // M53: a fork note is out of the index (no vectors, digest or IDEAs) but listed where its request's report would be
+  if (!o.includeNoindex && o.route !== 'ignore') w.push(`(${indexableSql(alias)} or ${alias}.extra ? 'fork')`);
   if (o.trust) add(`${alias}.trust = ?`, o.trust);
   if (o.since && o.since !== 'all') {
     const days = scopeDays(o.since);

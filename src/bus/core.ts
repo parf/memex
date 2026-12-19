@@ -934,6 +934,8 @@ export class Core {
 
   /** M53: ask the owner which of a request's candidates to research; the reply (numbers) is matched to the post. */
   private async askChoice(id: number, text: string): Promise<void> {
+    // the ask chat is the configured owner's: another person's request is picked on the web only
+    if ((await this.store.items.internal(id))?.owner !== this.s.owner) return;
     const bus = await this.post(text, `pick-${id}`);
     if (bus) await this.store.items.setResearch(id, { ask_bus_id: bus });
   }
@@ -995,7 +997,7 @@ export class Core {
     const re = m.re ?? '';
     const choice = re ? await this.store.items.byChoiceAsk(re) : null;
     if (choice !== null) {
-      const r = await this.api.call(adminPrincipal(this.s.owner), 'confirm', { item: choice, action: 'pick', pick: text.match(/\d+/g) ?? [] }, 'bus');
+      const r = await this.api.call(adminPrincipal(this.s.owner), 'research', { id: choice, pick: text.match(/\d+/g) ?? [] }, 'bus');
       if (!r.ok) return `❓ ${r.message}`;
       const kids = (r.data as { children: number[] }).children;
       return `✅ researching ${kids.map(k => '#' + k).join(' ')}`;

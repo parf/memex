@@ -73,6 +73,9 @@ test('the subject answer, checked by code: a made-up source is dropped, a broken
     { name: 'Orca terminal', line: 'a GPU terminal', url: 'https://a.example.org/1' },
     { name: 'Orca screen reader', line: 'GNOME accessibility', url: null },   // art. 3: never a source the run did not see
   ] });
+  // the same page with a trailing slash is the page the run saw (kept as the run saw it)
+  expect(checkSubject(JSON.stringify({ candidates: [{ name: 'X', url: 'https://a.example.org/1/' }, { name: 'Y', url: 'https://b.example.org/2' }] }), seen))
+    .toEqual({ name: 'X', candidates: [{ name: 'X', line: '', url: 'https://a.example.org/1' }, { name: 'Y', line: '', url: 'https://b.example.org/2' }] });
   expect(checkSubject('{"one":true}', seen)).toEqual({ one: true });
   expect(checkSubject('not json', seen)).toEqual({ one: true });
   expect(checkSubject('{"candidates":[{"name":"only one"}]}', seen)).toEqual({ one: true });
@@ -209,10 +212,13 @@ test('2 things: two linked children researched on their own (never forking), a f
   const el = await s.ideaRuns.eligible(admin, [], []);
   expect(el.ids).not.toContain(rs.report);
   expect((await s.items.digestsMissing('toy')).ids).not.toContain(rs.report);
-  // a retry of a split request is refused like a capped run with a report
+  // a request forks once: a retry or Research again of a split request is refused (its parts are researched instead)
   const again = await api.call(admin, 'confirm', { item: req, action: 'retry' });
   expect(again.ok).toBe(false);
   expect((again as any).message).toContain(`its research was split: see item ${rs.report}`);
+  const rerun = await api.call(admin, 'research', { id: req });
+  expect(rerun.ok).toBe(false);
+  expect((rerun as any).message).toContain(`its research was split: see item ${rs.report}; use Research again on one of its parts`);
   await s.close();
 });
 
@@ -228,9 +234,15 @@ test('5 things: nothing runs; the owner is asked in plain words; a pick starts o
   expect(asked[0].text).toStartWith('I found 5 different "api-anything". Which one? Reply with numbers, e.g. "2" or "1 3".\n1. Thing 1 — the 1th api-anything https://s1.example.org/a\n2. Thing 2');
   expect((await s.db.query(`select id from items where extra->>'fork_of' = $1`, [String(req)])).rows).toHaveLength(0);
   // the pick: out of range or none is refused; a pick of 2 and 4 makes two children and the fork note
-  expect((await api.call(admin, 'confirm', { item: req, action: 'pick', pick: [9] })).ok).toBe(false);
-  expect((await api.call(admin, 'confirm', { item: req, action: 'pick', pick: [] })).ok).toBe(false);
-  const r = await api.call(admin, 'confirm', { item: req, action: 'pick', pick: [2, 4, 2] });
+  expect((await api.call(admin, 'research', { id: req, pick: [9] })).ok).toBe(false);
+  expect((await api.call(admin, 'research', { id: req, pick: [] })).ok).toBe(false);
+  // not the owner: no pick, even when the request is visible to that person (a public request)
+  await s.db.query(`update items set visibility='public' where id=$1`, [req]);
+  const other = await api.call({ ...admin, role: 'client', user: 'other', name: 'other', seesPrivate: false, mayResearch: true } as any, 'research', { id: req, pick: [1] });
+  expect(other.ok).toBe(false);
+  expect((other as any).message).toBe('only the owner or an admin may pick');
+  await s.db.query(`update items set visibility='private' where id=$1`, [req]);
+  const r = await api.call(admin, 'research', { id: req, pick: [2, 4, 2] });
   expect(r.ok).toBe(true);
   const kids = (r as any).data.children as number[];
   expect(kids).toHaveLength(2);
@@ -239,7 +251,7 @@ test('5 things: nothing runs; the owner is asked in plain words; a pick starts o
   expect(after.state).toBe('forked');
   expect((await s.items.internal(after.report))!.body).toContain('Found 2 different "api-anything"');
   // a second pick is refused (it no longer asks); the children run as normal standard runs
-  expect((await api.call(admin, 'confirm', { item: req, action: 'pick', pick: [1] })).ok).toBe(false);
+  expect((await api.call(admin, 'research', { id: req, pick: [1] })).ok).toBe(false);
   await drive(s, w, t, () => 1);
   for (const k of kids) expect(((await s.items.internal(k))!.extra as any).research.state).toBe('capped');   // done at the 3-reference cap
   await s.close();
@@ -254,7 +266,7 @@ test('7 things: narrow the request: the first 5 shown, nothing runs, no question
   expect(rs).toMatchObject({ state: 'narrow', total: 7, reason: 'Found 7 different "api-anything": narrow the request' });
   expect(rs.candidates).toHaveLength(5);
   expect(asked).toHaveLength(0);
-  expect((await api.call(admin, 'confirm', { item: req, action: 'pick', pick: [1] })).ok).toBe(false);   // nothing to pick from
+  expect((await api.call(admin, 'research', { id: req, pick: [1] })).ok).toBe(false);   // nothing to pick from
   const act = await s.requests.active('owner');
   expect(act.find(a => a.id === req)).toMatchObject({ state: 'narrow', name: 'api-anything', total: 7 });
   expect((await api.call(admin, 'confirm', { item: req, action: 'dismiss' })).ok).toBe(true);
@@ -276,5 +288,25 @@ test('researchmixed lists reports by phrase, with the phrase, and changes nothin
   expect(list.find(x => x.id === plain)).toBeUndefined();
   expect((await s.db.query(`select id, body, archived_at from items where id in ($1,$2) order by id`, [mixed, plain])).rows).toEqual(before);
   expect((await api.call({ ...admin, role: 'client' } as any, 'researchmixed', {})).ok).toBe(false);
+  await s.close();
+});
+
+test('Research again on a request with a report: a split archives the earlier (mixed) report and links it, never deletes it (art. 4)', async () => {
+  const { s, t, w, api } = await setup();
+  const req = await request(s, 'm53-again');
+  await drive(s, w, t, () => 1);                                                   // first run: one report, as before
+  const first = ((await s.items.internal(req))!.extra as any).research.report as number;
+  expect((await s.replacements.of(req))?.id).toBe(first);
+  expect((await api.call(admin, 'research', { id: req })).ok).toBe(true);
+  await drive(s, w, t, p => p.child ? 1 : 2);
+  const rs = ((await s.items.internal(req))!.extra as any).research;
+  expect(rs.state).toBe('forked');
+  const fn = await s.items.internal(rs.report);
+  expect((await s.replacements.of(req))?.id).toBe(rs.report);
+  expect(fn!.body).toContain(`The earlier report, which mixed them, is archived: [#${first}](/item/${first})`);
+  expect((fn!.extra as any).fork.earlier).toBe(first);
+  const old = await s.items.internal(first);
+  expect(old).not.toBeNull();                                                      // kept
+  expect(old!.archived_at).not.toBeNull();                                         // archived
   await s.close();
 });
