@@ -913,7 +913,7 @@ header.navbar .mmx-tip[data-tip]::after,
   max-width: 100%;
 }
 .mmx-prop-name:hover { border-color: var(--tblr-border-color); background: var(--tblr-bg-surface); }
-.mmx-prop-name:focus { border-color: var(--tblr-primary); background: var(--tblr-bg-surface); outline: 0; box-shadow: 0 0 0 0.15rem rgba(var(--tblr-primary-rgb), 0.18); }
+.mmx-prop-name:focus { border-color: var(--mmx-focus-ring); background: var(--tblr-bg-surface); outline: 0; box-shadow: 0 0 0 0.15rem var(--mmx-focus-ring); }
 .mmx-prop-overflow {
   flex: none;
   opacity: 0;
@@ -971,7 +971,7 @@ header.navbar .mmx-tip[data-tip]::after,
   min-height: 1.35rem;
 }
 .mmx-prop-meaning:hover { border-color: var(--tblr-border-color); background: var(--tblr-bg-surface); }
-.mmx-prop-meaning:focus { border-color: var(--tblr-primary); background: var(--tblr-bg-surface); color: var(--tblr-body-color); outline: 0; box-shadow: 0 0 0 0.15rem rgba(var(--tblr-primary-rgb), 0.18); }
+.mmx-prop-meaning:focus { border-color: var(--mmx-focus-ring); background: var(--tblr-bg-surface); color: var(--tblr-body-color); outline: 0; box-shadow: 0 0 0 0.15rem var(--mmx-focus-ring); }
 .mmx-verdict { display: inline-flex; border: 1px solid var(--tblr-border-color); border-radius: var(--tblr-border-radius-sm); overflow: hidden; flex: none; }
 .mmx-verdict input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .mmx-verdict label {
@@ -1507,6 +1507,46 @@ details[data-mmx-item-menu][open] > .mmx-more-dropdown {
 }
 .mmx-edge-blue {
   border-left: 3px solid var(--tblr-primary) !important;
+}
+/* Accessibility: button contrast ≥ 4.5:1 against #fbfbfb text; solid fills, no gradient */
+:root {
+  --mmx-btn-primary-bg: #0064c3;
+  --mmx-btn-primary-hover: #005ab4;
+  --mmx-btn-primary-active: #0055aa;
+  --mmx-btn-danger-bg: #c82d2f;
+  --mmx-btn-danger-hover: #be2326;
+  --mmx-btn-danger-active: #af1e20;
+  --mmx-btn-fg: #fbfbfb;
+  --mmx-focus-ring: #066fd1;
+}
+.btn-primary {
+  --tblr-btn-bg: var(--mmx-btn-primary-bg);
+  --tblr-btn-hover-bg: var(--mmx-btn-primary-hover);
+  --tblr-btn-active-bg: var(--mmx-btn-primary-active);
+  --tblr-btn-color: var(--mmx-btn-fg);
+  --tblr-btn-hover-color: var(--mmx-btn-fg);
+  --tblr-btn-active-color: var(--mmx-btn-fg);
+  background-image: none;
+}
+.btn-danger {
+  --tblr-btn-bg: var(--mmx-btn-danger-bg);
+  --tblr-btn-hover-bg: var(--mmx-btn-danger-hover);
+  --tblr-btn-active-bg: var(--mmx-btn-danger-active);
+  --tblr-btn-color: var(--mmx-btn-fg);
+  --tblr-btn-hover-color: var(--mmx-btn-fg);
+  --tblr-btn-active-color: var(--mmx-btn-fg);
+  background-image: none;
+}
+[data-bs-theme="dark"] {
+  --mmx-focus-ring: #3585d4;
+}
+/* Accessibility: focus ring ≥ 3:1 against card surface in both themes */
+.form-control:focus,
+.form-control:focus-within,
+.form-select:focus,
+textarea.form-control:focus {
+  --tblr-focus-ring-color: var(--mmx-focus-ring);
+  --tblr-control-focus-border-color: var(--mmx-focus-ring);
 }
 `;
 
