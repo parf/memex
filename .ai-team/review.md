@@ -12,4 +12,5 @@ for review only: do not implement fixes, even small ones. You perform independen
   suggestions; give a clear verdict. Drop findings with no concrete impact.
 - Check the public-repository rule: no host names, realm, personal paths or secrets in the diff.
 - Check plan status against delivered work; report false completion.
+- For any UI change, check it against [`docs/ui-ux.md`](../docs/ui-ux.md) and its checklist; a broken rule is a finding citing the rule number.
 - Send findings to `#mmx/cto`. Never approve a review that did not run.
