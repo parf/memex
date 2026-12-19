@@ -69,10 +69,12 @@ test('(19) item page moves Delete into ⋯ more menu and confirmation names exac
   const clientHtml = await (await req(`/item/${it.id}`, { headers: clientCookie })).text();
   expect(clientHtml).not.toContain('data-mmx-item-delete');
 
-  // Confirmation names exact target, Delete permanently left, Cancel right
+  // Confirmation uses amber left edge, exact target, updated wording, Delete permanently left, Cancel right
   const delHtml = await (await req(`/item/${it.id}/delete?back=%2F`, { headers: adminCookie })).text();
+  expect(delHtml).toContain('mmx-edge-amber');
+  expect(delHtml).not.toContain('card-status-top bg-danger');
   expect(delHtml).toContain(`Delete item ${it.id} 'Architecture Decision Record 42' permanently?`);
-  expect(delHtml).toContain('This removes the text, the original and the vectors. This cannot be undone.');
+  expect(delHtml).toContain("This permanently removes the text, original and search data. You can't undo this.");
   const delBtnIdx = delHtml.indexOf('Delete permanently');
   const cancelBtnIdx = delHtml.indexOf('>Cancel</a>');
   expect(delBtnIdx).toBeGreaterThan(-1);
@@ -87,12 +89,17 @@ test('R13 primary-first button order on /config/categories and /sources', async 
   const adminCookie = await login(admin);
 
   const catHtml = await (await req('/config/categories', { headers: adminCookie })).text();
+  expect(catHtml).toContain('Preview shows how many items would lose a category.');
   const saveIdx = catHtml.indexOf('value="save"');
   const prevIdx = catHtml.indexOf('value="preview"');
   expect(saveIdx).toBeGreaterThan(-1);
   expect(prevIdx).toBeGreaterThan(saveIdx);
 
   const srcHtml = await (await req('/sources', { headers: adminCookie })).text();
+  expect(srcHtml).toContain('Display name (optional)');
+  expect(srcHtml).toContain('Allow external models?');
+  expect(srcHtml).toContain('Accept research requests?');
+  expect(srcHtml).toContain('Never paste secrets.');
   const addIdx = srcHtml.indexOf('value=add');
   const testIdx = srcHtml.indexOf('value=test');
   expect(addIdx).toBeGreaterThan(-1);
@@ -106,12 +113,14 @@ test('(20)+(21) /me puts Languages first with Save + ⓘ rules, folds Permission
   const adminCookie = await login(admin);
 
   const meHtml = await (await req('/me', { headers: adminCookie })).text();
+  expect(meHtml).toContain('<h1 class="page-title">Account</h1>');
+  expect(meHtml).not.toContain('<h3 class="card-title">Signed in</h3>');
   const langIdx = meHtml.indexOf('data-mmx-languages-card');
-  const signedIdx = meHtml.indexOf('<h3 class="card-title">Signed in</h3>');
+  const dlIdx = meHtml.indexOf('<dt class="col-sm-3">name</dt>');
   const permsIdx = meHtml.indexOf('data-mmx-me-perms');
   expect(langIdx).toBeGreaterThan(-1);
-  expect(signedIdx).toBeGreaterThan(langIdx);
-  expect(permsIdx).toBeGreaterThan(signedIdx);
+  expect(dlIdx).toBeGreaterThan(langIdx);
+  expect(permsIdx).toBeGreaterThan(dlIdx);
 
   // (21) Languages card copy & Save button & ⓘ disclosure
   expect(meHtml).toContain('Choose up to 3 languages. The first is preferred. Leave all blank for English.');
@@ -153,6 +162,8 @@ test('(22)-(24) source edit header, Display name (optional) without placeholder,
   expect(h3Match1![0]).toContain('>On</span>');
   expect(h3Match1![0]).not.toContain('>folder</span>');
 
+  // Source name appears once (in heading), not repeated in card header
+  expect(h3Match1![0]).not.toContain('realty-doc');
   // When title/name does not mention connector, connector type is shown quietly beside On
   const htmlNoFolder = await (await req('/sources/wiki', { headers: adminCookie })).text();
   const h3Match2 = htmlNoFolder.match(/<h3 class="card-title[^"]*">[\s\S]*?<\/h3>/);

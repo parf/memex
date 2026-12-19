@@ -1522,7 +1522,7 @@ export class WebUi {
             error: url.searchParams.get('lang_err') ?? undefined,
           })
         : '';
-      return P('Signed in', langHtml + meView(r.data as any), 200, '/me', true);
+      return P('Account', langHtml + meView(r.data as any), 200, '/me', true);
     }
     if (path === '/groups') {
       const [gr, pr, sr] = await Promise.all([call('groups'), call('principals'), call('sources')]);
@@ -1949,9 +1949,9 @@ function renderNotice(notices: Map<string, Notice>, key: string, form: () => str
 
 function deleteConfirmView(it: any, form: () => string, backUrl: string): string {
   const title = displayItemTitle(it);
-  return `<div class="card"><div class="card-status-top bg-danger"></div><div class="card-body">
+  return `<div class="card mmx-edge-amber"><div class="card-body">
     <h2 class="card-title mb-2">Delete item ${esc(it.id)} '${esc(title)}' permanently?</h2>
-    <p class="text-secondary mb-3">This removes the text, the original and the vectors. This cannot be undone.</p>
+    <p class="text-secondary mb-3">This permanently removes the text, original and search data. You can't undo this.</p>
     <div class="d-flex align-items-center justify-content-between gap-2">
       <form method=post action="/item/${it.id}/delete" class="memex-inline">${hidden(form())}<input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-danger memex-icon-btn">${icon('trash')}Delete permanently</button></form>
       <a href="${esc(backUrl)}" class="btn btn-outline-secondary">Cancel</a>
@@ -3304,7 +3304,7 @@ function categoriesView(
     <div class="mb-3">
       <label class="form-label" for="cat-yaml">Name: description mapping</label>
       <textarea id="cat-yaml" name="yaml" class="form-control font-monospace" rows="12" required>${esc(yaml)}</textarea>
-      <div class="form-hint">One <code>name: description</code> entry per line. Preview first to see how many items carry a category that would be removed.</div>
+      <div class="form-hint">One <code>name: description</code> entry per line. Preview shows how many items would lose a category.</div>
     </div>
     <div class="btn-list">
       <button name="action" value="save" class="btn btn-primary">Save</button>
@@ -3443,7 +3443,7 @@ function sourceEditView(
   const connLower = String(s.connector ?? '').toLowerCase();
   const showConnector = Boolean(connLower) && !titleOrName.includes(connLower);
   const main = `${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title mb-0 d-flex flex-wrap align-items-center gap-2"><span>${esc(title || s.name)}</span>${title ? `<span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}<span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'On' : 'Paused'}</span>${showConnector ? `<span class="text-secondary fw-normal small">${esc(s.connector)}</span>` : ''}</h3>
+    <h3 class="card-title mb-0 d-flex flex-wrap align-items-center gap-2"><span>${esc(title || 'Settings')}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'On' : 'Paused'}</span>${showConnector ? `<span class="text-secondary fw-normal small">${esc(s.connector)}</span>` : ''}</h3>
     ${heldBadge ? `<div class="d-flex gap-1">${heldBadge}</div>` : ''}
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
     <div class="mb-3"><label class="form-label" for="edit-title">Display name (optional)</label><input id="edit-title" name="title" class="form-control" maxlength="80" value="${esc(title)}"><div class="form-hint">Up to 80 characters. Leave blank to use the source name.</div></div>
@@ -3494,11 +3494,11 @@ function sourcesView(d: any, form: () => string): string {
     <div class="row g-3 mb-3">
       <div class="col-md-6"><label class="form-label" for="src-name">Name</label><input id="src-name" name=name class="form-control" placeholder=name required></div>
       <div class="col-md-6"><label class="form-label" for="src-conn">Connector</label><select id="src-conn" name=connector class="form-select">${conns}</select></div>
-      <div class="col-12"><label class="form-label" for="src-title">Title</label><input id="src-title" name=title class="form-control" maxlength="80" placeholder="Optional human-readable label (up to 80 characters)"></div>
-      <div class="col-md-6"><label class="form-label" for="src-ext">External models allowed?</label><select id="src-ext" name=external_models class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
-      <div class="col-md-6"><label class="form-label" for="src-res">Research requests accepted?</label><select id="src-res" name=accepts_research class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
+      <div class="col-12"><label class="form-label" for="src-title">Display name (optional)</label><input id="src-title" name=title class="form-control" maxlength="80"><div class="form-hint">Up to 80 characters. Leave blank to use the source name.</div></div>
+      <div class="col-md-6"><label class="form-label" for="src-ext">Allow external models?</label><select id="src-ext" name=external_models class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
+      <div class="col-md-6"><label class="form-label" for="src-res">Accept research requests?</label><select id="src-res" name=accepts_research class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
     </div>
-    <div class="mb-3"><label class="form-label" for="src-settings">Settings (JSON)</label><textarea id="src-settings" name=settings class="form-control font-monospace" rows=3 placeholder='settings as JSON, e.g. {"filescan_agent":"#filescan/notes@…","root":"notes"} — names only, never a secret'></textarea></div>
+    <div class="mb-3"><label class="form-label" for="src-settings">Settings (JSON)</label><textarea id="src-settings" name=settings class="form-control font-monospace" rows=3 placeholder='{"filescan_agent":"#filescan/notes@…","root":"notes"}'></textarea><div class="form-hint">Enter names only. Never paste secrets.</div></div>
     <div class="btn-list"><button name=action value=add class="btn btn-primary">Add</button><button name=action value=test class="btn btn-outline-secondary">Test</button></div>
   </form></div></div>`;
 }

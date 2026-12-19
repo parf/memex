@@ -285,10 +285,10 @@ export function languagesCard(
           <select id="mmx-lang-3" name="lang3" class="form-select form-select-sm">${langOptions(l3, true)}</select>
         </div>
       </div>
-      <div class="form-hint mb-3">Choose up to 3 languages. The first is preferred. Leave all blank for English.
-        <details class="mmx-more-menu d-inline-block ms-1" data-mmx-lang-info>
-          <summary class="btn btn-ghost-secondary btn-sm btn-icon p-0 mmx-info-btn" aria-label="How language rules work" title="How language rules work">${icon('info-circle')}</summary>
-          <div class="dropdown-menu mmx-more-dropdown p-2 small text-body mmx-lang-info-pop">Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
+      <div class="form-hint mb-3">
+        <details class="mmx-lang-info" data-mmx-lang-info>
+          <summary><span>Choose up to 3 languages. The first is preferred. Leave all blank for English.</span><span class="btn btn-ghost-secondary btn-sm btn-icon p-0 ms-1 mmx-info-btn" aria-label="How language rules work" title="How language rules work">${icon('info-circle')}</span></summary>
+          <div class="mmx-lang-info-body">Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
         </details>
       </div>
       <button class="btn btn-primary btn-sm">Save</button>
