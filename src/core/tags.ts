@@ -79,7 +79,7 @@ export const TAG_SYNONYMS: Record<string, string> = {
 
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const PATH_RE = /[/]/;
-const EXTENSION_RE = /\.(md|txt|pdf|doc|docx|html|htm|xml|json|yaml|yml|csv|tsv|log|cfg|ini|conf|sh|bat|ps1|py|js|ts|rb|go|rs|java|c|cpp|h|hpp|css|scss|less|sql|toml)$/;
+const EXTENSION_RE = /\.(md|txt|pdf|doc|docx|html|htm|xml|json|yaml|yml|csv|tsv|log|cfg|ini|conf)$/;
 
 /**
  * M52: filter junk tags from a model's output. Pure, deterministic, fixpoint: filterTags(filterTags(x)) === filterTags(x).
@@ -98,8 +98,11 @@ export function filterTags(tags: string[], context?: { kind?: string; source?: s
     if (syn) t = normTag(syn);
     // 3. drop non-ASCII (non-English) tags that weren't in the translation map
     if (NON_ASCII_RE.test(t)) continue;
-    // 4. drop path-like tags (contain /)
-    if (PATH_RE.test(t)) continue;
+    // 4. path-like tags: short segments (≤3 chars each) become hyphenated (ci/cd → ci-cd); longer paths dropped
+    if (PATH_RE.test(t)) {
+      const segs = t.split('/');
+      if (segs.every(s => s.length > 0 && s.length <= 3)) { t = segs.join('-'); } else { continue; }
+    }
     // 5. drop tags that look like file extensions
     if (EXTENSION_RE.test(t)) continue;
     // 6. drop generic tags (after translation, so документация→documentation→dropped)

@@ -28,12 +28,15 @@ test('filterTags: drops generic tags', () => {
   expect(filterTags(['documentation', 'kubernetes', 'readme'])).toEqual(['kubernetes']);
 });
 
-test('filterTags: drops path-like tags', () => {
-  expect(filterTags(['fs/favorites', 'data/readme', 'kubernetes'])).toEqual(['kubernetes']);
+test('filterTags: drops long-segment paths, joins short-segment paths with hyphen', () => {
+  expect(filterTags(['fs/favorites', 'docs/api/x', 'kubernetes'])).toEqual(['kubernetes']);
+  expect(filterTags(['ci/cd', 'tcp/ip', 'i/o', 'a/b'])).toEqual(['ci-cd', 'tcp-ip', 'i-o', 'a-b']);
 });
 
-test('filterTags: drops file extension tags', () => {
-  expect(filterTags(['config.yaml', 'notes.md', 'kubernetes'])).toEqual(['kubernetes']);
+test('filterTags: drops document/config extensions, keeps tech names', () => {
+  expect(filterTags(['config.yaml', 'notes.md', 'readme.txt', 'kubernetes'])).toEqual(['kubernetes']);
+  expect(filterTags(['node.js', 'vue.js', 'next.js', 'd3.js', 'three.js'])).toEqual(['node.js', 'vue.js', 'next.js', 'd3.js', 'three.js']);
+  expect(filterTags(['c++', 'rust'])).toEqual(['c++', 'rust']);
 });
 
 test('filterTags: translates known Russian tags then drops if generic', () => {
@@ -62,7 +65,7 @@ test('filterTags: merges explicit synonyms', () => {
 });
 
 test('filterTags: fixpoint — f(f(x)) === f(x)', () => {
-  const tags = ['документация', 'fs/data', 'notes.md', 'kubernetes', 'readme', 'tax-filing', 'кубернетес', 'ai-agents'];
+  const tags = ['документация', 'fs/data', 'notes.md', 'kubernetes', 'readme', 'tax-filing', 'кубернетес', 'ai-agents', 'ci/cd', 'node.js'];
   const once = filterTags(tags);
   const twice = filterTags(once);
   expect(twice).toEqual(once);

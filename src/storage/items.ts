@@ -1428,8 +1428,7 @@ export class Items {
        from items i, jsonb_array_elements_text(
          case when jsonb_typeof(i.extra #> '{enrich,summarize,tags}') = 'array'
               then i.extra #> '{enrich,summarize,tags}' else '[]'::jsonb end) t
-       where i.archived_at is null
-         and coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'
+       where coalesce(i.extra #>> '{enrich,summarize,by_person}', 'false') = 'false'
          ${srcFilter}
        group by t order by count desc`, params);
     return r.rows;
@@ -1475,7 +1474,7 @@ export class Items {
                then extra #> '{enrich,summarize,tags_before}'
                else jsonb_build_object('tags', extra #> '{enrich,summarize,tags}', 'pass', $3::text, 'at', $4::text)
           end
-      ), updated_at = now() where id = $1`,
+      ) where id = $1`,
       [id, JSON.stringify(tags), passId, new Date().toISOString()]);
   }
 
@@ -1496,7 +1495,7 @@ export class Items {
   /** M52: restore original tags and remove the tags_before record. */
   async restoreTags(id: number, tags: string[]): Promise<void> {
     await this.db.query(
-      `update items set extra = jsonb_set(extra #- '{enrich,summarize,tags_before}', '{enrich,summarize,tags}', $2::jsonb), updated_at = now() where id = $1`,
+      `update items set extra = jsonb_set(extra #- '{enrich,summarize,tags_before}', '{enrich,summarize,tags}', $2::jsonb) where id = $1`,
       [id, JSON.stringify(tags)]);
   }
 }
