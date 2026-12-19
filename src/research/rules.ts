@@ -230,3 +230,15 @@ export function passagesFor(report: string, n: number, page: string, max = 3, le
   }
   return found.sort((a, b) => a.at - b.at).slice(0, max).map(f => f.text);
 }
+
+/**
+ * Why a run that wrote its report stopped early ('capped'), in plain words from its notes; null when nothing limited it.
+ * Not a failure and not the daily limit: the report is there (work.ts sets capped from these notes).
+ */
+export function stoppedEarly(notes: string | null | undefined): string | null {
+  const n = String(notes ?? '');
+  if (/reference cap \d+ reached/.test(n)) return 'Stopped at the reference limit';
+  if (/stopped for time/.test(n)) return 'Stopped at the time limit';
+  if (/left out to stay within|is kept for the report|over the run's/.test(n)) return 'Stopped at the cost ceiling';
+  return null;
+}

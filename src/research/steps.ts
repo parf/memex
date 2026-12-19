@@ -216,7 +216,7 @@ export function researchSteps(s: ResearchSettings): StepSpec[] {
         if (fresh && !fresh.items) await ctx.store.sources.addToEstimate(est, 1, 1, depths.standard.ceilingUsd);
         await ctx.store.items.holdJobs([ctx.item.id], 'research', est, 1);
         await ctx.store.items.setResearch(ctx.item.id, { state: 'waiting', how: 'decided', by: DECIDE_STEP, depth: 'standard', estimate: est,
-          reason: `research costs up to ${depths.standard.ceilingUsd.toFixed(2)} USD and today's budget is short; confirm estimate ${est} yes` });
+          reason: `research costs up to ${depths.standard.ceilingUsd.toFixed(2)} USD and ${Math.max(0, left).toFixed(2)} USD is left today: raise the limit in Settings or wait for tomorrow, then confirm estimate ${est} yes` });
         return { as: d.as, research: 'waiting', estimate: est };
       }
       await requestResearch(ctx, ctx.item.id, 'decided', DECIDE_STEP, 'standard');

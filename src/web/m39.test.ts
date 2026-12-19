@@ -7,6 +7,7 @@ import { loadSettings } from '../core/config';
 import { Core, type CoreBus } from '../bus/core';
 import { gateway, type Relay } from './gateway';
 import { WebUi } from './ui';
+import { adminPrincipal } from '../core/model';
 
 const S = loadSettings({ AGENT_BUS_NAME: '#memex@t', AGENT_BUS_CONFIG: JSON.stringify({ owner: 'owner' }) });
 const nobus: CoreBus = {
@@ -227,5 +228,50 @@ test('M39 web: deep waiting entry on feed shows estimate + Confirm; report shows
   expect(feedAfter).toContain('Orca Report v2');
   expect(feedAfter).not.toContain(`id="i${reqItem.id}"`);
 
+  await core.close();
+});
+
+test('a run that stopped early but wrote its report is done: no "Research failed", no paid Retry, what limited it in plain words', async () => {
+  const { core, req, adminCookie } = await setup();
+  const mk = async (key: string, research: Record<string, unknown>) => {
+    const it = await core.store.items.store({
+      kind: 'note', source: 'note', sourceKey: key, contentHash: 'h' + key, title: `research: ${key}`, body: `research: ${key}`,
+      owner: 'owner', visibility: 'public', trust: 'trusted', researchMarker: true, extra: { research },
+      original: { bytes: new TextEncoder().encode(key), truncated: false },
+    });
+    await core.store.items.archive(it.id);
+    return it.id;
+  };
+  // the live case: a standard run, capped by its reference cap, with its report
+  const report = (await core.store.items.store({
+    kind: 'report', source: 'research', sourceKey: 'cap-report', contentHash: 'hcap-report', title: 'Report', body: 'The report.',
+    owner: 'owner', visibility: 'public', trust: 'trusted', original: { bytes: new TextEncoder().encode('r'), truncated: false },
+  })).id;
+  const done = await mk('capped-with-report', { state: 'capped', report, depth: 'standard' });
+  const run = await core.store.runs.start(done, 'owner', 'marker', 'capped-with-report', 'topic');
+  await core.store.runs.finish(run, 'capped', report, [], 'reference cap 10 reached');
+
+  const feed = await (await req('/', { headers: adminCookie })).text();
+  expect(feed).not.toContain('capped-with-report');
+  expect(feed).not.toContain('daily limit reached');
+  expect(feed).not.toContain('Research failed:');
+  // the request's page: the report with what limited the run, no Retry
+  const page = await (await req(`/item/${done}`, { headers: adminCookie })).text();
+  expect(page).toContain(`href="/item/${report}"`);
+  expect(page).toContain('Stopped at the reference limit');
+  expect(page).not.toContain('Research failed');
+
+  // Retry of a finished run is refused (it would pay for a second report): no job, the state stays
+  const r = await core.api.call(adminPrincipal('owner'), 'confirm', { item: done, action: 'retry' });
+  expect(r).toMatchObject({ ok: false, error: 'bad-request', message: `its research is done: the report is item ${report}; use Research again to run it once more` });
+  expect((await core.store.jobs.ofItem(done)).filter(j => j.step === 'research')).toEqual([]);
+  expect((await core.store.items.internal(done))!.extra.research).toMatchObject({ state: 'capped', report });
+  expect(await core.store.requests.retry(done)).toBe(false);
+  // a capped run without a report is still a failure to retry (its words are no longer "daily limit reached")
+  const bare = await mk('capped-no-report', { state: 'capped' });
+  const feed2 = await (await req('/', { headers: adminCookie })).text();
+  expect(feed2).toContain('capped-no-report');
+  expect(feed2).toContain('it stopped early');
+  expect(await core.store.requests.retry(bare)).toBe(true);
   await core.close();
 });

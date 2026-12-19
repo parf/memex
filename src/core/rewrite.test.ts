@@ -168,7 +168,8 @@ async function setup(o: { limit?: number } = {}) {
   await store.db.query(`update sources set external_models=false where name='off'`);
   const rw = fakeRewrites(store);
   (store as any).rewrites = rw;
-  const budget = new Budget(store, () => o.limit ?? 1);
+  const lim = { usd: o.limit ?? 1 };
+  const budget = new Budget(store, () => lim.usd);
   const woke: number[] = [];
   const api = new Api({ store, owner: 'owner', access: new Access(store, 'owner'), connectors, budget, maxOriginalBytes: 1 << 20, wake: () => woke.push(1) });
   const sent: { id: number; body: any }[] = [];
@@ -182,7 +183,7 @@ async function setup(o: { limit?: number } = {}) {
   };
   const call = async (args: Record<string, unknown>, p: Principal = admin) => { const r: any = await api.call(p, 'rewrite', args); if (!r.ok) throw new Error(`${r.error}: ${r.message}`); return r.data; };
   const fail = async (args: Record<string, unknown>, p: Principal = admin) => { const r: any = await api.call(p, 'rewrite', args); expect(r.ok).toBe(false); return r; };
-  return { store, api, w, sent, rw, item, call, fail, woke };
+  return { store, api, w, sent, rw, item, call, fail, woke, lim };
 }
 
 const PAGE = 'Home\nPricing\nDocs\nOrca reviews pull requests.\nPro 1,299 per year.\nGet started\nhttps://orca.dev/docs';
@@ -365,13 +366,18 @@ test('the poll is estimate: a job that ended without a rewrite shows how; go sta
   expect((await run(down)).final).toBeUndefined();
 });
 
-test('the daily limit: a rewrite over it waits, nothing is sent', async () => {
+test('the daily limit: go over it is refused in numbers; a queued rewrite over it waits, nothing is sent', async () => {
   const x = await setup({ limit: 0.000001 });
   const id = await x.item('w', PAGE);
+  expect((await x.fail({ action: 'go', id })).message)
+    .toMatch(/^Daily limit: spent \$0\.00 \+ this rewrite up to \$[\d.]+ would pass \$0\.000001\. Raise the limit in Settings or retry tomorrow\.$/);
+  x.lim.usd = 1;                                                    // queued while it fits; the limit drops before it is sent
   const g = await x.call({ action: 'go', id });
+  x.lim.usd = 0.000001;
   await x.w.tick(); await Bun.sleep(20);
   expect(x.sent.length).toBe(0);
   expect(await x.call({ action: 'go', id })).toEqual({ id, job: g.job, state: 'waiting' });
+  expect((await x.store.jobs.ofItem(id)).find(j => j.id === g.job)!.error).toMatch(/^Daily limit: spent \$0\.00 \+ this rewrite job up to /);
 });
 
 test('a long document: parts, one Key points call over them, Key points once on top', async () => {

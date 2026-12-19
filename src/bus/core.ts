@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import type { Settings } from '../core/config.js';
 import { searchConfigs, unknownSearchLanguages } from '../core/languages.js';
 import { Store } from '../storage/db.js';
-import { Budget } from '../models/budget.js';
+import { Budget, LIMIT_WORDS } from '../models/budget.js';
 import { Connectors, type ConnectorIO, type Delivery } from '../connectors/contract.js';
 import { noteConnector } from '../connectors/note.js';
 import { linkConnector, fetchStep, refetchStep } from '../connectors/link.js';
@@ -279,7 +279,8 @@ export class Core {
 
   /** Dry-run summary preview (M32): runs SUMMARIZE on the enrich executor and returns the result without storing. */
   readonly sampleSummarize = async (item: { id: number; kind: string; title: string; body: string }) => {
-    if ((await this.budget.state()).left_usd <= 0) throw new Error('daily budget reached');
+    const used = await this.budget.used();
+    if (used) throw new Error(used);
     const c = cut(`${item.title}\n\n${item.body}`, this.s.maxModelChars);
     const r = await this.bus.call(
       this.s.enrich,
@@ -385,7 +386,7 @@ export class Core {
   async askEstimate(p: Principal, question: string): Promise<ApiResult> {
     if (!question || typeof question !== 'string') return { ok: false, error: 'bad-request', message: 'question is required' };
     const rid = await this.budget.reserveCommand('chat-ask');
-    if (rid === false) return { ok: false, error: 'denied', message: 'daily budget used up' };
+    if (rid === false) return { ok: false, error: 'denied', message: await this.budget.refusal(this.budget.estimate('chat-ask'), 'this question') };
     const hits = await searchItems(this.store, p, question, { limit: 10 }, this.embedQuery);
     const readable: { id: number; title: string; body: string }[] = [];
     for (const h of hits) {
@@ -691,7 +692,7 @@ export class Core {
 
   private async chatAsk(src: string, chat: ChatExtra, question: string, p: Principal): Promise<void> {
     const r = await this.askEstimate(p, question);
-    if (!r.ok) { await this.chatReply(src, chat, r.message === 'daily budget used up' ? 'Daily budget used up.' : 'No items found that can answer this question.'); return; }
+    if (!r.ok) { await this.chatReply(src, chat, r.message?.startsWith(LIMIT_WORDS) ? r.message : 'No items found that can answer this question.'); return; }
     const d = r.data as { items_found: number; budget_left_usd: number; pending_id: string };
     const chatKey = `${chat.network}:${chat.id}`;
     this.pendingActions.set(chatKey, { kind: 'ask', itemId: 0, expiresAt: Date.now() + 600_000, askCtx: { src, chat, p, pending_id: d.pending_id } });

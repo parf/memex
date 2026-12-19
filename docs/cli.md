@@ -79,7 +79,7 @@ The `mmx` command (`memex` stays a working alias) talks to your core (`MEMEX_COR
 
 - `mmx status` — core health, queue counts, last backup, and daily spend.
 - `mmx usage` — model call usage and costs.
-- `mmx limit <usd>` — set the daily paid-call limit in USD.
+- `mmx limit <usd>` — set the daily paid-call limit in USD (default 10; on the web: Settings → Daily limit). At the limit, paid AI and data requests pause for the day, and a refusal says what was spent, what the request would cost and the limit; raising the limit lets waiting work go at once.
 - `mmx backup [check]` — run a backup or verify the latest backup restores cleanly.
 - `mmx audit` — recent admin audit log.
 - `mmx principals` — list principals and roles.
