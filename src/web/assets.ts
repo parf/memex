@@ -404,6 +404,7 @@ const MEMEX_CSS = `.page-body,
   overflow: visible;
 }
 .mmx-list-row {
+  position: relative;
   padding: 0.28rem 0.65rem;
   border-bottom: 1px solid var(--tblr-border-color-translucent);
   border-inline-start: 3px solid transparent;
@@ -439,7 +440,7 @@ const MEMEX_CSS = `.page-body,
   color: var(--tblr-body-color);
 }
 .mmx-list-more {
-  position: relative;
+  position: static;
 }
 .mmx-list-title-wrap {
   min-width: 0;
