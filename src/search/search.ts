@@ -19,7 +19,7 @@ export type EmbedQuery = (q: string, principal?: string, onWordsOnly?: (reason: 
  * `digestWeight` (M44): how much an item's digest counts beside its body; 0 reads the body alone, as before M44.
  * `kwWeights` (M47): the keyword half's field weights; absent, the store's (the settings'); all 0 = as before M47.
  */
-export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number; kwWeights?: KeywordWeights }
+export interface SearchWeights { rrfK: number; keyword: number; vector: number; importance: number; nearCopyPenalty: number; maxVectorDistance: number; digestWeight: number; kwWeights?: KeywordWeights; noOwnerDigest?: boolean }
 export const DEFAULT_WEIGHTS: SearchWeights = { rrfK: 60, keyword: 1, vector: 1, importance: 0.004, nearCopyPenalty: 0.01, maxVectorDistance: 0.75, digestWeight: 0 };
 /** The weights with the configured digest weight. */
 export const weightsWith = (digestWeight = 0): SearchWeights => ({ ...DEFAULT_WEIGHTS, digestWeight: Math.max(0, digestWeight) });
@@ -165,7 +165,7 @@ export async function searchWithReason(
     let reported: WordsOnlyReason | undefined;
     const qv = await embed(q, undefined, r => { reported = r; }).catch(() => null);
     if (qv) {
-      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit, w.digestWeight ?? 0)).filter(v => v.distance <= w.maxVectorDistance);
+      vec = (await store.vectors.search(p, qv.model, qv.vector, pool, poolLimit, w.digestWeight ?? 0, w.noOwnerDigest)).filter(v => v.distance <= w.maxVectorDistance);
     } else {
       wordsOnly = reported ?? 'the model call failed';
     }
