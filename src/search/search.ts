@@ -56,7 +56,7 @@ export interface Hit {
   snippet: string; score: number; via: string[]; summary?: string | null; category?: string | null; categories?: CatEntry[];
   tags?: string[]; citations_count?: number;
   research_status?: { state: string; reason?: string | null };
-  read?: boolean; starred?: boolean; archived?: boolean;
+  read?: boolean; starred?: boolean; archived?: boolean; held?: boolean;
   vote?: VoteValue | null;
   votes?: { up: number; down: number; mine: VoteValue | null }; demoted?: boolean;
 }
@@ -82,7 +82,7 @@ function researchStatusOf(
   }
   const er = ex(r).research as Record<string, any> | undefined;
   const st = typeof er?.state === 'string' ? er.state : '';
-  if (st === 'queued' || st === 'suggested' || st === 'failed' || st === 'not-allowed') {
+  if (st === 'queued' || st === 'waiting' || st === 'suggested' || st === 'failed' || st === 'not-allowed') {
     const reason = typeof er?.reason === 'string' && er.reason ? er.reason.slice(0, 140) : null;
     return { state: st, ...(reason ? { reason } : {}) };
   }
@@ -109,6 +109,7 @@ function toHit(
     ...(citationsCount !== undefined ? { citations_count: citationsCount } : {}),
     ...(researchStatus ? { research_status: researchStatus } : {}),
     read: state?.read ?? false, starred: state?.starred ?? false,
+    ...(r.held ? { held: true } : {}),
     ...(r.archived_at ? { archived: true } : {}),
     ...(r.noindex ? { noindex: r.noindex } : {}),   // M43
     ...(tally !== null ? { vote: tally?.mine ?? null, votes: { up: tally?.up ?? 0, down: tally?.down ?? 0, mine: tally?.mine ?? null }, demoted: isDemoted(tally) } : {}),

@@ -214,7 +214,7 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
       ${suggestBtn}
       ${hasFilter ? `<a href="/ideas" class="btn btn-outline-secondary btn-sm memex-icon-btn">${icon('x')}Reset</a>` : ''}
     </div>
-    <span class="text-secondary small">${data.total} ${data.total === 1 ? 'idea' : 'ideas'}</span>
+    ${data.total > 0 ? `<span class="text-secondary small">${data.total} ${data.total === 1 ? 'idea' : 'ideas'}</span>` : ''}
   </div></div></div>${runBanner}`;
 
   const multiPage = data.total > o.pageSize;
