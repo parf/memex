@@ -570,10 +570,10 @@ test('M15: add a source through the form (asks "External models allowed?"), test
   const cookie = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
 
   const formPage = await (await req('/sources', { headers: cookie })).text();
-  expect(formPage).toContain('External models allowed?');
+  expect(formPage).toContain('Allow external models?');
   expect(formPage).toContain('name=external_models');
   expect(formPage).toContain('<option value=no>no</option>');
-  expect(formPage).toContain('Research requests accepted?');
+  expect(formPage).toContain('Accept research requests?');
 
   const formTokens = [...formPage.matchAll(/action="\/sources"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"/g)].map(m => m[1]);
   const addFormToken = formTokens[formTokens.length - 1];
@@ -1630,7 +1630,8 @@ test('item-actions web: archive redirect+Undo notice, archived item page, Show a
   expect(clientDel.status).toBe(403);
 
   const delConfirm = await (await req(`/item/${b.id}/delete?back=%2F%3Fsource%3Dnote`, { headers: adminCookie })).text();
-  expect(delConfirm).toContain('Delete for good? This removes the text, the original and the vectors');
+  expect(delConfirm).toContain(`Delete item ${b.id} 'Second Item To Delete' permanently?`);
+  expect(delConfirm).toContain("This permanently removes the text, original and search data. You can't undo this.");
   expect(delConfirm).toContain('Second Item To Delete');
   const delTok = delConfirm.match(new RegExp(`action="/item/${b.id}/delete"[^>]*><input type=hidden name=_f value="([0-9a-f]+)"`))![1];
   const delPost = await req(`/item/${b.id}/delete`, {

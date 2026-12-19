@@ -50,6 +50,7 @@ export function itemMoreMenu(
   est: RewriteEstimate | null,
   idx?: { noindex: string | null; hidden: string } | null,
   share?: { groups: string[]; hidden: string } | null,
+  deleteHref?: string | null,
 ): string {
   // M43: out of the index and back (not for a request: its report is the document)
   const index = !idx || idx.noindex === 'request' ? ''
@@ -58,13 +59,19 @@ export function itemMoreMenu(
   const shareHtml = share && share.groups.length > 0
     ? `<div class="dropdown-divider"></div><form method=post action="/item/${itemId}/share" class="px-2 py-1 d-flex align-items-center gap-1" data-mmx-share-menu>${share.hidden}<input type=hidden name=action value=add><select name=group class="form-select form-select-sm" aria-label="Share with group">${share.groups.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}</select><button class="btn btn-outline-primary btn-sm text-nowrap">Share</button></form>`
     : '';
-  if (!est?.eligible && !index && !shareHtml) return '';
+  const del = deleteHref
+    ? `<a href="${esc(deleteHref)}" class="dropdown-item text-danger d-flex align-items-center gap-2" data-mmx-item-delete>${icon('trash')}Delete</a>`
+    : '';
+  if (!est?.eligible && !index && !shareHtml && !del) return '';
+  const hasAbove = Boolean(est?.eligible || index || shareHtml);
   return `<details class="mmx-more-menu d-inline-block" data-mmx-item-menu>` +
     `<summary class="btn btn-outline-secondary btn-sm btn-icon mmx-tip" aria-label="More actions" data-tip="More actions">…</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       (est?.eligible ? `<a href="/item/${itemId}?rewrite=1" class="dropdown-item d-flex align-items-center gap-2" data-mmx-rewrite-open>${icon('pencil')}Rewrite…</a>` : '') +
       index +
       shareHtml +
+      (del && hasAbove ? '<div class="dropdown-divider"></div>' : '') +
+      del +
     `</div></details>`;
 }
 
@@ -288,8 +295,13 @@ export function languagesCard(
           <select id="mmx-lang-3" name="lang3" class="form-select form-select-sm">${langOptions(l3, true)}</select>
         </div>
       </div>
-      <div class="form-hint mb-3">Up to 3 languages in order. The first is your preferred language; leave all empty for English. Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
-      <button class="btn btn-primary btn-sm">Save languages</button>
+      <div class="form-hint mb-3">
+        <details class="mmx-lang-info" data-mmx-lang-info>
+          <summary><span>Choose up to 3 languages. The first is preferred. Leave all blank for English.</span><span class="btn btn-ghost-secondary btn-sm btn-icon p-0 ms-1 mmx-info-btn" aria-label="How language rules work" title="How language rules work">${icon('info-circle')}</span></summary>
+          <div class="mmx-lang-info-body">Rewrites keep a listed language and translate others into your preferred language; new research reports use your preferred language.</div>
+        </details>
+      </div>
+      <button class="btn btn-primary btn-sm">Save</button>
     </form>
   </div></div>`;
 }

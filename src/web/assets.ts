@@ -1212,6 +1212,48 @@ header.navbar .mmx-tip[data-tip]::after,
   min-width: 18rem;
   max-width: min(24rem, 90vw);
 }
+.mmx-lang-info > summary {
+  list-style: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+.mmx-lang-info > summary::-webkit-details-marker {
+  display: none;
+}
+.mmx-lang-info-body {
+  margin-top: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--tblr-border-radius);
+  background: var(--tblr-bg-surface-secondary);
+  color: var(--tblr-body-color);
+  font-size: 0.8125rem;
+}
+.mmx-info-btn {
+  width: 1.25rem;
+  height: 1.25rem;
+  min-width: 1.25rem;
+  min-height: 1.25rem;
+  vertical-align: -0.15em;
+}
+details[data-mmx-item-menu][open] > .mmx-more-dropdown {
+  right: 0;
+  left: auto;
+  top: calc(100% + 0.35rem);
+}
+@media (max-width: 575.98px) {
+  details[data-mmx-item-menu][open] {
+    display: block !important;
+    width: 100%;
+  }
+  details[data-mmx-item-menu][open] > .mmx-more-dropdown {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    margin-top: 0.35rem;
+    box-shadow: none;
+  }
+}
 .mmx-run-detail summary,
 .mmx-cite-passages summary {
   cursor: pointer;

@@ -1618,7 +1618,7 @@ export class WebUi {
             error: url.searchParams.get('lang_err') ?? undefined,
           })
         : '';
-      return P('Signed in', meView(r.data as any) + langHtml, 200, '/me', true);
+      return P('Account', langHtml + meView(r.data as any), 200, '/me', true);
     }
     if (path === '/groups') {
       const [gr, pr, sr] = await Promise.all([call('groups'), call('principals'), call('sources')]);
@@ -2101,12 +2101,11 @@ function renderNotice(notices: Map<string, Notice>, key: string, form: () => str
 
 function deleteConfirmView(it: any, form: () => string, backUrl: string): string {
   const title = displayItemTitle(it);
-  return `<div class="card"><div class="card-status-top bg-danger"></div><div class="card-body">
-    <h2 class="card-title mb-2">Delete for good?</h2>
-    <p class="mb-2"><strong>${esc(title)}</strong></p>
-    <p class="text-secondary mb-3">Delete for good? This removes the text, the original and the vectors</p>
-    <div class="btn-list">
-      <form method=post action="/item/${it.id}/delete" class="memex-inline">${hidden(form())}<input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-danger memex-icon-btn">${icon('trash')}Delete for good</button></form>
+  return `<div class="card mmx-edge-amber"><div class="card-body">
+    <h2 class="card-title mb-2">Delete item ${esc(it.id)} '${esc(title)}' permanently?</h2>
+    <p class="text-secondary mb-3">This permanently removes the text, original and search data. You can't undo this.</p>
+    <div class="d-flex align-items-center justify-content-between gap-2">
+      <form method=post action="/item/${it.id}/delete" class="memex-inline">${hidden(form())}<input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-danger memex-icon-btn">${icon('trash')}Delete permanently</button></form>
       <a href="${esc(backUrl)}" class="btn btn-outline-secondary">Cancel</a>
     </div>
   </div></div>`;
@@ -3356,6 +3355,7 @@ function itemView(
     perms.isAdmin && itemGroups && !itemGroups.shared.length && itemGroups.all.length
       ? { groups: itemGroups.all, hidden: hidden(form()) }
       : null,
+    perms.isAdmin ? delHref : null,
   );
   const improveRowHtml = improveRow(it.id, rwEst, form);
   const rwErrBannerHtml = rewriteCtx?.error && !rewriteCtx.formOpen
@@ -3405,7 +3405,6 @@ function itemView(
       ${perms.isAdmin ? (archived
         ? btn('unarchive', `${icon('archive-off')}Unarchive`, '', 'btn btn-outline-primary btn-sm memex-icon-btn', 'Unarchive (e)', 'archive')
         : iconBtn('archive', icon('archive'), 'Archive', backField, 'btn btn-outline-secondary btn-sm btn-icon', 'e', 'archive')) : ''}
-      ${perms.isAdmin ? `<a href="${esc(delHref)}" class="btn btn-outline-danger btn-sm btn-icon" aria-label="Delete" title="Delete">${icon('trash')}</a>` : ''}
       ${perms.isAdmin ? addIdeaControl(it.id, form, existingIdeas, ideaDraft) : ''}
       ${improveRowHtml}
       <details class="mmx-more-menu d-inline-block" data-mmx-chat-pop>
@@ -3582,11 +3581,11 @@ function categoriesView(
     <div class="mb-3">
       <label class="form-label" for="cat-yaml">Name: description mapping</label>
       <textarea id="cat-yaml" name="yaml" class="form-control font-monospace" rows="12" required>${esc(yaml)}</textarea>
-      <div class="form-hint">One <code>name: description</code> entry per line. Preview first to see how many items carry a category that would be removed.</div>
+      <div class="form-hint">One <code>name: description</code> entry per line. Preview shows how many items would lose a category.</div>
     </div>
     <div class="btn-list">
-      <button name="action" value="preview" class="btn btn-outline-primary">Preview</button>
       <button name="action" value="save" class="btn btn-primary">Save</button>
+      <button name="action" value="preview" class="btn btn-outline-primary">Preview</button>
     </div>
   </form></div></div>`;
 }
@@ -3738,22 +3737,22 @@ function sourceEditView(
   const errBanner = catCtx.error
     ? `<div class="alert alert-danger mmx-edge-red d-flex align-items-center gap-2 mb-3" role="alert"><span class="text-danger" aria-hidden="true">${icon('alert-triangle')}</span><span>${esc(catCtx.error)}</span></div>`
     : '';
-  const srcTitleHeader = title && title !== s.name
-    ? `<h3 class="card-title mb-0">${esc(title)} <span class="text-secondary fw-normal small">${esc(s.name)}</span></h3>`
-    : '';
+  const titleOrName = `${title} ${s.name}`.toLowerCase();
+  const connLower = String(s.connector ?? '').toLowerCase();
+  const showConnector = Boolean(connLower) && !titleOrName.includes(connLower);
   const main = `${errBanner}${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    ${srcTitleHeader}
-    <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
+    <h3 class="card-title mb-0 d-flex flex-wrap align-items-center gap-2"><span>${esc(title || 'Settings')}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'On' : 'Paused'}</span>${showConnector ? `<span class="text-secondary fw-normal small">${esc(s.connector)}</span>` : ''}</h3>
+    ${heldBadge ? `<div class="d-flex gap-1">${heldBadge}</div>` : ''}
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
-    <div class="mb-3"><label class="form-label" for="edit-title">Title</label><input id="edit-title" name="title" class="form-control" maxlength="80" placeholder="Optional human-readable label (e.g. Parf's wiki folder)" value="${esc(formTitle)}"><div class="form-hint">Optional display name (up to 80 characters). Leave empty to use the technical name.</div></div>
+    <div class="mb-3"><label class="form-label" for="edit-title">Display name (optional)</label><input id="edit-title" name="title" class="form-control" maxlength="80" value="${esc(formTitle)}"><div class="form-hint">Up to 80 characters. Leave blank to use the source name.</div></div>
     <div class="row g-3 mb-3">
-      ${yesNo('edit-ext', 'external_models', 'External models allowed?', formExt)}
-      ${yesNo('edit-res', 'accepts_research', 'Research requests accepted?', formRes)}
+      ${yesNo('edit-ext', 'external_models', 'Allow external models?', formExt)}
+      ${yesNo('edit-res', 'accepts_research', 'Accept research requests?', formRes)}
       <div class="col-md-6"><label class="form-label" for="edit-vis">Visibility</label><select id="edit-vis" name="visibility" class="form-select"><option value="private"${formVis !== 'public' ? ' selected' : ''}>private</option><option value="public"${formVis === 'public' ? ' selected' : ''}>public</option></select></div>
       <div class="col-md-6"><label class="form-label" for="edit-pri">Priority</label><input id="edit-pri" name="priority" type="number" class="form-control${catCtx.priorityError ? ' is-invalid' : ''}" value="${esc(formPri)}"${catCtx.priorityError ? ' autofocus aria-invalid="true"' : ''}>${catCtx.priorityError ? `<div class="invalid-feedback d-flex align-items-center gap-1 mmx-edge-red ps-2" role="alert" data-mmx-field-error="priority">${icon('alert-triangle')}<span>${esc(catCtx.priorityError)}</span></div>` : ''}</div>
     </div>
-    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace${catCtx.settingsError ? ' is-invalid' : ''}" rows="5"${catCtx.settingsError ? ' autofocus aria-invalid="true"' : ''}>${esc(formSettings)}</textarea>${catCtx.settingsError ? `<div class="invalid-feedback d-flex align-items-center gap-1 mmx-edge-red ps-2" role="alert" data-mmx-field-error="settings">${icon('alert-triangle')}<span>${esc(catCtx.settingsError)}</span></div>` : ''}<div class="form-hint">Merged with existing settings. Names only — never store a secret here.</div></div>
-    <div class="btn-list"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
+    <div class="mb-3"><label class="form-label" for="edit-settings">Settings (JSON)</label><textarea id="edit-settings" name="settings" class="form-control font-monospace${catCtx.settingsError ? ' is-invalid' : ''}" rows="5"${catCtx.settingsError ? ' autofocus aria-invalid="true"' : ''}>${esc(formSettings)}</textarea>${catCtx.settingsError ? `<div class="invalid-feedback d-flex align-items-center gap-1 mmx-edge-red ps-2" role="alert" data-mmx-field-error="settings">${icon('alert-triangle')}<span>${esc(catCtx.settingsError)}</span></div>` : ''}<div class="form-hint">Changes merge with existing settings. Enter names only. Never paste secrets.</div></div>
+    <div class="d-flex align-items-center justify-content-between gap-2"><button class="btn btn-primary">Save</button><a href="/sources" class="btn btn-outline-secondary">Cancel</a></div>
   </form></div></div>`;
   const shares = srcGroups && (srcGroups.shared.length || srcGroups.all.length)
     ? shareCard(`/sources/${encodeURIComponent(s.name)}/share`, srcGroups.shared, srcGroups.all, form)
@@ -3793,12 +3792,12 @@ function sourcesView(d: any, form: () => string): string {
     <div class="row g-3 mb-3">
       <div class="col-md-6"><label class="form-label" for="src-name">Name</label><input id="src-name" name=name class="form-control" placeholder=name required></div>
       <div class="col-md-6"><label class="form-label" for="src-conn">Connector</label><select id="src-conn" name=connector class="form-select">${conns}</select></div>
-      <div class="col-12"><label class="form-label" for="src-title">Title</label><input id="src-title" name=title class="form-control" maxlength="80" placeholder="Optional human-readable label (up to 80 characters)"></div>
-      <div class="col-md-6"><label class="form-label" for="src-ext">External models allowed?</label><select id="src-ext" name=external_models class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
-      <div class="col-md-6"><label class="form-label" for="src-res">Research requests accepted?</label><select id="src-res" name=accepts_research class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
+      <div class="col-12"><label class="form-label" for="src-title">Display name (optional)</label><input id="src-title" name=title class="form-control" maxlength="80"><div class="form-hint">Up to 80 characters. Leave blank to use the source name.</div></div>
+      <div class="col-md-6"><label class="form-label" for="src-ext">Allow external models?</label><select id="src-ext" name=external_models class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
+      <div class="col-md-6"><label class="form-label" for="src-res">Accept research requests?</label><select id="src-res" name=accepts_research class="form-select"><option value=no>no</option><option value=yes>yes</option></select></div>
     </div>
-    <div class="mb-3"><label class="form-label" for="src-settings">Settings (JSON)</label><textarea id="src-settings" name=settings class="form-control font-monospace" rows=3 placeholder='settings as JSON, e.g. {"filescan_agent":"#filescan/notes@…","root":"notes"} — names only, never a secret'></textarea></div>
-    <div class="btn-list"><button name=action value=test class="btn btn-outline-secondary">Test</button><button name=action value=add class="btn btn-primary">Add</button></div>
+    <div class="mb-3"><label class="form-label" for="src-settings">Settings (JSON)</label><textarea id="src-settings" name=settings class="form-control font-monospace" rows=3 placeholder='{"filescan_agent":"#filescan/notes@…","root":"notes"}'></textarea><div class="form-hint">Enter names only. Never paste secrets.</div></div>
+    <div class="btn-list"><button name=action value=add class="btn btn-primary">Add</button><button name=action value=test class="btn btn-outline-secondary">Test</button></div>
   </form></div></div>`;
 }
 
