@@ -879,7 +879,7 @@ test('login page: token instructions, inline SVG + description, external links, 
   expect(html).toContain('reader');
   // 2) Original inline SVG + description, no inline style= or <style>
   expect(html).toContain('<svg class="memex-hero-svg');
-  expect(html).toContain('A live, semantic, AI-backed knowledge base');
+  expect(html).toContain('Search your notes, mail, chats and files together.');
   expect(html).not.toMatch(/\sstyle=/i);
   expect(html).not.toContain('<style');
   // 3) Links to memex.work and parf.dev with rel="noopener noreferrer"
@@ -1900,7 +1900,7 @@ test('feed-redesign: left panel facets, no duplicate controls, mx_panel cookies,
 
   // 7. feed-polish: range text appears ONCE (by pager, not duplicated in filterBar), mobile "⋯" dropdown, align-items: start on grid
   const homeHtml = await (await req('/', { headers: { cookie: sidCookie } })).text();
-  expect(homeHtml.match(/1–2 of 2/g)?.length).toBe(1);
+  expect(homeHtml.match(/2 items/g)?.length).toBe(1);
   expect(homeHtml).toContain('class="mmx-more-menu d-sm-none"');
   expect(homeHtml).toContain('aria-label="More filters"');
   const css = await (await req('/assets/memex.css')).text();

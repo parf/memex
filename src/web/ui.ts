@@ -1147,14 +1147,16 @@ export class WebUi {
       const panelCollapsed = cookie(req, 'mx_panel') === '0';
       const closedSections = new Set(decodeURIComponent(cookie(req, 'mx_panel_sec') ?? '').split(',').filter(Boolean));
       const noticeHtml = renderNotice(this.notices, noticeKey, form, currentUrl);
+      const singlePage = pageNum <= 1 && !hasNext && (total === null || total <= pageSize);
       const topPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'top');
       const bottomPager = paginationBar(url, '/', { page: pageNum, pageSize, count: items.length, hasNext, total }, 'bottom');
       const unreadIds = items.filter(it => !it.read).map(it => it.id);
+      const markReadLabel = singlePage ? 'Mark read' : `Mark read (page ${pageNum})`;
       const markReadBtn = () => isAdmin && unreadIds.length
-        ? `<form method=post action="/feed/mark-read" class="memex-inline">${hidden(form())}<input type=hidden name=ids value="${unreadIds.join(',')}"><input type=hidden name=back value="${esc(currentUrl)}"><button class="btn btn-outline-secondary btn-sm memex-icon-btn" title="Mark items on this page read">${icon('checks')}Mark page read</button></form>`
+        ? `<form method=post action="/feed/mark-read" class="memex-inline">${hidden(form())}<input type=hidden name=ids value="${unreadIds.join(',')}"><input type=hidden name=back value="${esc(currentUrl)}"><button class="btn btn-outline-secondary btn-sm memex-icon-btn" title="Mark items on this page read">${icon('checks')}${markReadLabel}</button></form>`
         : '';
       const pagerWrap = (bar: string, pos: 'top' | 'bottom') => {
-        const mr = markReadBtn();
+        const mr = pos === 'top' ? markReadBtn() : '';
         if (!bar && !mr) return '';
         return `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 ${pos === 'top' ? 'mb-2' : 'mt-3'}">${bar}${mr}</div>`;
       };
@@ -2105,7 +2107,7 @@ function facetPanel(
       ...list.map(it => {
         const active = selected === it.value;
         const prefix = it.prefixHtml || dotSlot;
-        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''}><span class="mmx-facet-label">${prefix}${esc(it.label)}</span><span class="mmx-facet-count">${it.count}</span></a></li>`;
+        return `<li><a href="${esc(toggleHref(url, basePath, paramKey, it.value))}" class="mmx-facet-link${active ? ' active' : ''}"${active ? ' aria-current="true"' : ''} title="${esc(it.label)}"><span class="mmx-facet-label">${prefix}<span>${esc(it.label)}</span></span><span class="mmx-facet-count">${it.count}</span></a></li>`;
       }),
     ].join('');
     return `<details class="mmx-facet-sec" data-mmx-sec="${secKey}"${openAttr}><summary>${esc(title)}${icon('chevron-down')}</summary><ul class="mmx-facet-list">${rows}</ul></details>`;
@@ -2485,12 +2487,19 @@ export function paginationBar(url: URL, basePath: string, o: PaginationOpts, pos
   const start = o.count > 0 ? (o.page - 1) * o.pageSize + 1 : 0;
   const end = o.count > 0 ? start + o.count - 1 : 0;
   const totalPages = o.total !== null ? Math.max(1, Math.ceil(o.total / o.pageSize)) : null;
-  const rangeText = o.count === 0
-    ? (o.total !== null ? `0 of ${o.total}` : '0 items')
-    : o.total !== null
-      ? `${start}–${end} of ${o.total}`
-      : `${start}–${end}${o.hasNext ? '+' : ''}`;
   const singlePage = o.page <= 1 && !o.hasNext && (totalPages === null || totalPages <= 1);
+  const isSearch = Boolean(url.searchParams.get('q')?.trim());
+  const rangeText = o.count === 0
+    ? (o.total !== null ? `0 of ${o.total}` : (isSearch ? '0 results' : '0 items'))
+    : singlePage
+      ? (() => {
+          const n = o.total ?? o.count;
+          const noun = isSearch ? (n === 1 ? 'result' : 'results') : (n === 1 ? 'item' : 'items');
+          return `${n} ${noun}`;
+        })()
+      : o.total !== null
+        ? `${start}–${end} of ${o.total}`
+        : `${start}–${end}${o.hasNext ? '+' : ''}`;
   if (singlePage) {
     return pos === 'top' ? `<div class="text-secondary small mb-2">${esc(rangeText)}</div>` : '';
   }
@@ -2801,7 +2810,10 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
       const tip = st.reason === 'daily_limit' ? 'Daily limit reached (resumes at 00:00)' : (st.reason || 'Research waiting');
       return mk('bg-warning-lt', tip, 'Research waiting');
     }
-    case 'held':
+    case 'held': {
+      const tip = st.reason || 'Waiting for estimate approval';
+      return mk('bg-warning-lt', tip, 'Review estimate');
+    }
     case 'suggested': {
       const tip = st.reason || 'Waiting for your confirm';
       return mk('bg-warning-lt', tip, 'Confirm research');
@@ -3458,7 +3470,11 @@ function sourceEditView(
 
 function sourcesView(d: any, form: () => string): string {
   const act = (name: string, action: string, label: string) => `<form method=post action="/sources" class="memex-inline">${hidden(form())}<input type=hidden name=name value="${esc(name)}"><input type=hidden name=action value=${action}><button class="btn btn-outline-secondary btn-sm">${label}</button></form>`;
-  const rows = (d.sources ?? []).map((s: any) => {
+  const list = d.sources ?? [];
+  const hasLastRun = list.some((s: any) => Boolean(s.last_run));
+  const hasLastError = list.some((s: any) => Boolean(s.last_error));
+  const colCount = 6 + (hasLastRun ? 1 : 0) + (hasLastError ? 1 : 0);
+  const rows = list.map((s: any) => {
     const title = typeof s.settings?.title === 'string' && s.settings.title ? s.settings.title : '';
     const srcCats: string[] = Array.isArray(s.settings?.categories) ? s.settings.categories.filter((x: unknown): x is string => typeof x === 'string' && Boolean(x)) : [];
     const catMode = s.settings?.category_mode === 'add' ? 'add' : 'fixed';
@@ -3474,15 +3490,15 @@ function sourcesView(d: any, form: () => string): string {
     <td><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${s.held_deliveries > 0 ? ` <span class="badge bg-yellow-lt">${esc(s.held_deliveries)} held</span>` : ''}${s.held_stuck > 0 ? ` <span class="badge bg-red-lt">${esc(s.held_stuck)} stuck</span>` : ''}</td>
     <td>${s.external_models ? 'yes' : 'no'}</td>
     <td>${s.accepts_research ? 'yes' : 'no'}</td>
-    <td class="text-secondary small">${esc(s.last_run ?? '')}</td>
-    <td class="text-danger small">${esc(s.last_error ?? '')}</td>
+    ${hasLastRun ? `<td class="text-secondary small">${esc(s.last_run ?? '')}</td>` : ''}
+    ${hasLastError ? `<td class="text-danger small">${esc(s.last_error ?? '')}</td>` : ''}
     <td class="text-end"><div class="btn-list flex-nowrap justify-content-end"><a href="/sources/${encodeURIComponent(s.name)}" class="btn btn-outline-primary btn-sm">Edit</a>${s.enabled ? act(s.name, 'pause', 'Pause') : act(s.name, 'resume', 'Resume')}${act(s.name, 'sync', 'Sync')}</div></td>
   </tr>`;
   }).join('');
   const conns = (d.connectors ?? []).map((c: any) => `<option>${esc(c.name)}</option>`).join('');
   return `<div class="card mb-3"><div class="table-responsive"><table class="table table-vcenter card-table">
-    <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th><th>last run</th><th>last error</th><th class="w-1"></th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8" class="text-secondary">No sources configured.</td></tr>'}</tbody>
+    <thead><tr><th>name</th><th>connector</th><th>state</th><th>external models</th><th>research</th>${hasLastRun ? '<th>last run</th>' : ''}${hasLastError ? '<th>last error</th>' : ''}<th class="w-1"></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="${colCount}" class="text-secondary">No sources configured.</td></tr>`}</tbody>
   </table></div></div>
   <div class="card"><div class="card-header"><h3 class="card-title">Add a source</h3></div><div class="card-body"><form method=post action="/sources">${hidden(form())}
     <div class="row g-3 mb-3">
@@ -3556,12 +3572,15 @@ const MEMEX_HERO_SVG = `<svg class="memex-hero-svg mx-auto mb-3" viewBox="0 0 32
   <path d="M148 92 H172 M148 100 H172 M148 108 H164" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
 </svg>`;
 
-const loginHelp = () => `<hr class="my-4">
-  <h3 class="h4 mb-2">How to get a token</h3>
-  <p class="text-secondary small mb-2">On the memex host, run:</p>
-  <code class="memex-login-cmd mb-2">mmx token issue &lt;name&gt; admin --label web</code>
-  <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
-  <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>`;
+const loginHelp = () => `<details class="mt-4 pt-3 border-top" data-mmx-login-help>
+  <summary class="text-secondary small fw-medium">How to get a token</summary>
+  <div class="mt-2">
+    <p class="text-secondary small mb-2">On the memex host, run:</p>
+    <code class="memex-login-cmd mb-2">mmx token issue &lt;name&gt; admin --label web</code>
+    <p class="text-secondary small mb-2">The token is shown once; paste it here.</p>
+    <p class="text-secondary small mb-0">Other roles: <strong>client</strong> = an AI tool or another reader with chosen scope; <strong>reader</strong> = the private feed only.</p>
+  </div>
+</details>`;
 
 function authPage(
   title: string,
@@ -3571,22 +3590,22 @@ function authPage(
 ): Response {
   const html = `${head(title, meta.theme)}<body class="d-flex flex-column"><div class="page page-center"><div class="container container-normal py-4">
     <div class="row align-items-center g-4">
-      <div class="col-lg text-center text-lg-start">
-        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
-        ${MEMEX_HERO_SVG}
-        <p class="text-secondary mb-3">A live, semantic, AI-backed knowledge base for teams or localhost. Memex collects notes, links, mail, chat and folders into one searchable memory, with AI summaries, bidirectional links and sourced research.</p>
-        <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
-          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
-          <span class="text-secondary">·</span>
-          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
-        </div>
-      </div>
-      <div class="col-lg">
+      <div class="col-lg order-1 order-lg-2">
         <div class="card card-md"><div class="card-body">
           <h2 class="h2 text-center mb-4">${esc(title)}</h2>
           ${body}
           ${loginHelp()}
         </div></div>
+      </div>
+      <div class="col-lg order-2 order-lg-1 text-center text-lg-start">
+        <div class="mb-3"><a href="/" class="d-inline-flex flex-column align-items-center align-items-lg-start gap-2 text-reset text-decoration-none"><img src="${assetUrl('memex-mark.svg')}" alt="" width="64" height="64" class="memex-brand-mark"><span class="navbar-brand navbar-brand-autodark fs-1 fw-bold p-0">memex</span></a></div>
+        ${MEMEX_HERO_SVG}
+        <p class="text-secondary mb-3">Search your notes, mail, chats and files together.</p>
+        <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
+          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
+          <span class="text-secondary">·</span>
+          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
+        </div>
       </div>
     </div>
     <footer class="text-center text-secondary small mt-4">memex ${esc(meta.version)} installed at ${esc(meta.hostname)}</footer>
