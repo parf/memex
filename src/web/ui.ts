@@ -364,7 +364,7 @@ export class WebUi {
         if (!text) {
           const cr = await call('categories');
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
-          return P('Add', errorLine('Enter a link, topic, or note.') + addView(form, { text, title, note, category, depth }, cats), 400, '/add');
+          return P('Add', errorLine('Enter a link, topic, or note.') + addView(form, { text, title, note, category, depth, refine: v('refine') === '1' }, cats), 400, '/add');
         }
         const plan = classifyAddInput(text, action, note);
         const deep = depth === 'deep';
@@ -379,7 +379,7 @@ export class WebUi {
           const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
           const st = r.error === 'bad-request' ? 400 : r.error === 'not-found' ? 404 : 500;
           const msg = r.error === 'bad-request' && r.message ? r.message : "Couldn't connect. Your draft is here. Try again.";
-          return P('Add', errorLine(msg) + addView(form, { text, title, note, category, depth }, cats), st, '/add');
+          return P('Add', errorLine(msg) + addView(form, { text, title, note, category, depth, refine: v('refine') === '1' }, cats), st, '/add');
         }
         const d = r.data as any;
         if (!d?.id) return redirect('/');
@@ -1527,7 +1527,8 @@ export class WebUi {
       const cr = await call('categories');
       const cats = cr.ok ? (cr.data as any).categories : DEFAULT_LABELS.category;
       const pre = (url.searchParams.get('text') ?? '').slice(0, 2000);   // Refine on the strip: the request's words
-      return P('Add', addView(form, pre ? { text: pre } : {}, cats), 200, '/add');
+      const refine = /^\d+$/.test(url.searchParams.get('refine') ?? '');  // research intent: Research is the primary
+      return P('Add', addView(form, { ...(pre ? { text: pre } : {}), refine }, cats), 200, '/add');
     }
     if (path === '/confirm') {
       const [st, sug, held, catSug, runs] = await Promise.all([
@@ -3097,10 +3098,10 @@ function researchRunsStrip(
     if (r.state === 'narrow') {
       const shown = (r.candidates ?? []).map(c => c.url && safeHref(c.url) ? `<a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank">${esc(c.name)}</a>` : esc(c.name)).join(', ');
       return `<div class="mmx-research-entry${edge('amber')} d-flex flex-wrap align-items-center justify-content-between gap-2" data-mmx-research-entry="narrow">` +
-        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— found ${esc(r.total ?? 0)} different “${esc(r.name || subj)}”, among them ${shown}. Narrow the request and research again.</span></span></span>` +
+        `<span class="d-inline-flex align-items-center gap-1 text-break">${icon('flask')}<span><a href="/item/${r.id}" class="text-reset fw-medium">${esc(subj)}</a> <span class="text-secondary">— ${esc(r.total ?? 0)} matches for “${esc(r.name || subj)}”, among them ${shown}. Add detail to narrow your search.</span></span></span>` +
         `<span class="btn-list">` +
           // Refine: the Add form with the request's words, to make them narrower and press Research
-          `<a href="/add?text=${encodeURIComponent(subj)}" class="btn btn-outline-primary btn-sm py-0 px-2">Refine</a>` +
+          `<a href="/add?text=${encodeURIComponent(subj)}&amp;refine=${r.id}" class="btn btn-outline-primary btn-sm py-0 px-2">Refine</a>` +
           `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="${esc(backUrl)}"><button class="btn btn-outline-secondary btn-sm py-0 px-2">Dismiss</button></form>` +
         `</span></div>`;
     }
@@ -3507,27 +3508,27 @@ function itemView(
 
 /**
  * M53: a request whose name means several things asks which to research. One amber-edged entry per request (owner
- * action), one checkbox per candidate with the page it was found at, "Research selected" the one primary; no cost (D74).
+ * action), one checkbox per candidate with the page it was found at, "Research matches" the one primary; no cost (D74).
  */
 type ChooseCandidate = { name: string; line: string; url: string | null };
 
 /**
  * M53: the pick form, the same on To confirm and on the request's page: one checkbox per thing (the pick op takes one or
- * more), "Research selected" the one primary. `extra` is more buttons for the same btn-list (Dismiss on To confirm): their
+ * more), "Research matches" the one primary. `extra` is more buttons for the same btn-list (Dismiss on To confirm): their
  * own forms sit after this one, and the submit reaches its form by the form attribute.
  */
 function chooseForm(id: number, cands: readonly ChooseCandidate[], form: () => string, back: string, extra = ''): string {
   const boxes = cands.map((c, i) => `<label class="form-check mb-0 py-2"><input class="form-check-input" type="checkbox" name="pick" value="${i + 1}"><span class="form-check-label"><span class="fw-medium">${esc(c.name)}</span>${c.line ? ` <span class="text-secondary">— ${esc(c.line)}</span>` : ''}${c.url && safeHref(c.url) ? ` <a href="${esc(c.url)}" rel="noopener noreferrer" target="_blank" class="small text-break">${esc(c.url)}</a>` : ` <span class="text-secondary small">(AI, no page cited)</span>`}</span></label>`).join('');
   return `<form method=post action="/item/${id}/research" id="choose-${id}" data-mmx-choose-form>${hidden(form())}<input type=hidden name=action value="pick"><input type=hidden name=back value="${esc(back)}">` +
-    `<div class="form-hint mb-1">Select one or more matches.</div>${boxes}</form>` +
-    `<div class="btn-list mt-2"><button form="choose-${id}" class="btn btn-primary btn-sm">Research selected</button>${extra}</div>`;
+    `${boxes}</form>` +
+    `<div class="btn-list mt-2"><button form="choose-${id}" class="btn btn-primary btn-sm">Research matches</button>${extra}</div>`;
 }
 
 function chooseRows(runs: readonly ActiveResearchRun[], form: () => string): string[] {
   return runs.map(r => {
     const cands = Array.isArray(r.candidates) ? r.candidates : [];
     return `<div class="list-group-item" id="pick-${r.id}" data-mmx-choose="${r.id}">` +
-      `<div class="mb-1">Found ${esc(cands.length)} different “${esc(r.name || r.title)}” for <a href="/item/${r.id}" class="fw-medium">${esc(researchSubject(r.title || '', r.body || '') || r.title)}</a>.</div>` +
+      `<div class="mb-1">Select one or more matches for <a href="/item/${r.id}" class="fw-medium">“${esc(r.name || researchSubject(r.title || '', r.body || '') || r.title)}”</a>.</div>` +
       chooseForm(r.id, cands, form, '/confirm',
         `<form method=post action="/confirm" class="memex-inline">${hidden(form())}<input type=hidden name=item value="${r.id}"><input type=hidden name=action value="dismiss"><input type=hidden name=back value="/confirm"><button class="btn btn-outline-secondary btn-sm">Dismiss</button></form>`) +
       `</div>`;
@@ -3619,7 +3620,7 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
   return sections.length ? sections.join('') : '<div class="card"><div class="card-body text-secondary">Nothing waiting for your confirmation.</div></div>';
 }
 
-function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string; depth?: 'standard' | 'deep' } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
+function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string; depth?: 'standard' | 'deep'; refine?: boolean } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
   const cats = Object.entries(categoryMap)
     .map(([k, desc]) => `<option value="${esc(k)}"${vals.category === k ? ' selected' : ''}>${esc(k)} — ${esc(desc)}</option>`).join('');
   const hasOpts = Boolean(vals.title || vals.note || vals.category);
@@ -3627,7 +3628,7 @@ function addView(form: () => string, vals: { text?: string; title?: string; note
     <div class="mb-3">
       <label class="form-label" for="add-text">Link, topic, or note</label>
       <textarea id="add-text" name="text" class="form-control" rows="6" placeholder="Paste a link, a short topic to research, or a longer note" required autofocus>${esc(vals.text ?? '')}</textarea>
-      <div class="form-hint">Add automatically researches a link or short topic, and stores longer text as a note. Research always starts research.</div>
+      <div class="form-hint">${vals.refine ? 'Add detail to narrow your research.' : 'Add automatically researches a link or short topic, and stores longer text as a note. Research always starts research.'}</div>${vals.refine ? '<input type=hidden name=refine value="1">' : ''}
     </div>
     <details class="mb-3"${hasOpts ? ' open' : ''}>
       <summary class="text-secondary small mb-2">Optional: title, note, category</summary>
@@ -3647,8 +3648,12 @@ function addView(form: () => string, vals: { text?: string; title?: string; note
       </div>
     </details>
     <div class="btn-list align-items-center">
-      <button name="action" value="add" class="btn btn-primary memex-icon-btn">${icon('plus')}Add</button>
-      <button name="action" value="research" class="btn btn-outline-primary memex-icon-btn">${icon('flask')}Research</button>
+      ${vals.refine
+        // refining a request (Refine on the strip): Research first, the one primary and the default submit (Enter)
+        ? `<button name="action" value="research" class="btn btn-primary memex-icon-btn">${icon('flask')}Research</button>
+      <button name="action" value="add" class="btn btn-outline-primary memex-icon-btn">${icon('plus')}Add</button>`
+        : `<button name="action" value="add" class="btn btn-primary memex-icon-btn">${icon('plus')}Add</button>
+      <button name="action" value="research" class="btn btn-outline-primary memex-icon-btn">${icon('flask')}Research</button>`}
       <select name="depth" class="form-select form-select-sm w-auto" aria-label="Research depth" data-mmx-research-depth>
         <option value="standard"${vals.depth !== 'deep' ? ' selected' : ''}>Standard</option>
         <option value="deep"${vals.depth === 'deep' ? ' selected' : ''}>Deep</option>

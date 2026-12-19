@@ -176,3 +176,26 @@ test('the strip: Research on a suggestion starts it at once (the admin); a faile
   expect(failed).toContain('>Dismiss</button>');
   await core.close();
 });
+
+test('a suggested request made by ingest shows on BOTH the feed strip and To confirm, the badge counts it once; after Dismiss on neither', async () => {
+  const { core, req, admin } = await setup();
+  const cli = { name: 'cli1', user: 'owner', role: 'client', seesPrivate: true, mayResearch: false } as any;
+  const d = (await core.api.call(cli, 'add', { text: 'research: kubernetes operators' }, 'cli') as any).data;
+  expect(d.research).toBe('suggested');
+  const raw = (await core.store.items.internal(d.id))!;
+  expect(raw.archived_at).not.toBeNull();                                                 // a request is archived at ingest (M39)
+  const count = async () => (await core.api.call(adminPrincipal('owner'), 'status', {}) as any).data.confirm_count;
+  expect(row(await (await req('/', { headers: admin })).text(), d.id)).not.toBeNull();
+  const page = await (await req('/confirm', { headers: admin })).text();
+  expect(page).toContain(`href="/item/${d.id}"`);
+  expect(page).toContain('Research suggestions');
+  expect(await count()).toBe(1);
+  expect(page).toMatch(/To confirm\s*<span class="badge[^"]*"[^>]*>1</);
+  const f = page.match(/name=_f value="([^"]+)"/)![1];
+  const r = await req('/confirm', { method: 'POST', body: new URLSearchParams({ _f: f, item: String(d.id), action: 'dismiss' }), headers: { ...admin, 'content-type': 'application/x-www-form-urlencoded' } });
+  expect(r.status).toBe(303);
+  expect(row(await (await req('/', { headers: admin })).text(), d.id)).toBeNull();
+  expect(await (await req('/confirm', { headers: admin })).text()).not.toContain(`href="/item/${d.id}"`);
+  expect(await count()).toBe(0);
+  await core.close();
+});
