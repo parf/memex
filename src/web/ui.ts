@@ -3752,12 +3752,9 @@ function page(
   const mobileSettingsList = settingsNavFor(who);
   const mobileSettings = mobileSettingsList.length
     ? `<li class="nav-item d-md-none mt-2"><span class="dropdown-header px-0">Settings</span></li>` +
-      mobileSettingsList.map(n => {
-        const badge = n.href === '/ideas' && opts.ideaProposalsCount && opts.ideaProposalsCount > 0
-          ? ` <span class="badge bg-primary-lt text-primary ms-1">${opts.ideaProposalsCount}</span>`
-          : '';
-        return `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}${badge}</span></a></li>`;
-      }).join('')
+      mobileSettingsList.map(n =>
+        `<li class="nav-item d-md-none${active === n.href ? ' active' : ''}"><a class="nav-link" href="${n.href}"><span class="nav-link-title">${esc(n.label)}</span></a></li>`,
+      ).join('')
     : '';
   const mobileFilters = opts.hasPanel
     ? `<li class="nav-item d-xl-none"><button type="button" class="nav-link btn btn-link w-100 text-start" data-mmx-panel-toggle aria-controls="mmx-facets-drawer">Filters</button></li>`

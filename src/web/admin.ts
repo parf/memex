@@ -23,7 +23,6 @@ export interface SettingsNavItem {
 }
 
 export const SETTINGS_NAV: readonly SettingsNavItem[] = [
-  { href: '/ideas', label: 'Ideas', group: 'ops', roles: ['admin'], personOnly: true },
   { href: '/sources', label: 'Sources', group: 'ops', roles: ['admin'] },
   { href: '/status', label: 'Status', group: 'ops', roles: ['admin', 'client', 'agent'] },
   { href: '/config/categories', label: 'Categories', group: 'admin', roles: ['admin'] },
@@ -61,12 +60,8 @@ export function userBlock(
   const settingsActive = settings.some(n => n.href === active);
   const opsItems = settings.filter(n => n.group === 'ops');
   const adminItems = settings.filter(n => n.group === 'admin');
-  const renderItem = (n: SettingsNavItem) => {
-    const badge = n.href === '/ideas' && ideaProposalsCount > 0
-      ? ` <span class="badge bg-primary-lt text-primary ms-auto">${ideaProposalsCount}</span>`
-      : '';
-    return `<a class="dropdown-item d-flex align-items-center justify-content-between gap-2${active === n.href ? ' active' : ''}" href="${n.href}"><span>${esc(n.label)}</span>${badge}</a>`;
-  };
+  const renderItem = (n: SettingsNavItem) =>
+    `<a class="dropdown-item d-flex align-items-center justify-content-between gap-2${active === n.href ? ' active' : ''}" href="${n.href}"><span>${esc(n.label)}</span></a>`;
   const settingsBody = [
     opsItems.map(renderItem).join(''),
     opsItems.length && adminItems.length ? '<div class="dropdown-divider"></div>' : '',

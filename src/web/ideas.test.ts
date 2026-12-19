@@ -562,7 +562,8 @@ test('M37 web end-to-end on real Core with stubbed model: suggest/cancel/go, /id
   expect(afterRun.html.match(/<button class="btn btn-primary btn-sm[^>]*>Save /g)?.length).toBe(1);
   expect(afterRun.html).toContain('Ctrl+Enter');
   expect(afterRun.html.match(/mmx-prop-row[^"]*mmx-edge-amber/g)?.length).toBe(5);
-  expect(afterRun.html).toContain('href="/ideas"><span>Ideas</span> <span class="badge bg-primary-lt text-primary ms-auto">5</span></a>');
+  expect(afterRun.html).toContain('aria-label="Suggested ideas count">5</span>');
+  expect(afterRun.html.match(/href="\/ideas"[^>]*><span class="nav-link-title">Ideas/g)?.length).toBe(1);
 
   // 3. /ideas/review renders all 5 real proposals, Later checked, children indented, ⋯ overflow menu, zero inline styles
   const rev = await admin.get('/ideas/review');

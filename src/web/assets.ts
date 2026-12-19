@@ -812,7 +812,7 @@ header.navbar .mmx-tip[data-tip]::after,
 }
 .mmx-prop-row:hover .mmx-prop-overflow,
 .mmx-prop-row:focus-within .mmx-prop-overflow,
-.mmx-prop-overflow[open] {
+.mmx-prop-overflow[aria-expanded="true"] {
   opacity: 1;
 }
 .mmx-prop-overflow-btn {
@@ -821,22 +821,30 @@ header.navbar .mmx-tip[data-tip]::after,
   padding: 0.25rem 0.45rem;
   line-height: 1;
 }
-.mmx-prop-overflow-menu {
-  min-width: 15rem;
+.mmx-prop-more-box[hidden] {
+  display: none !important;
 }
 .mmx-btn-kbd {
-  font-size: 0.72em;
-  line-height: 1.2;
-  padding: 0.08rem 0.35rem;
-  background: rgba(255, 255, 255, 0.18);
-  color: inherit;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 3px;
+  font-size: 0.85em;
+  font-weight: 500;
+  line-height: 1.25;
+  padding: 0.12rem 0.42rem;
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 4px;
 }
-@media (hover: none) and (pointer: coarse) {
+@media (max-width: 575.98px), (hover: none) and (pointer: coarse) {
   .mmx-prop-overflow { opacity: 1; }
   .mmx-prop-overflow-btn { min-width: 44px; min-height: 44px; }
   .mmx-verdict label { min-height: 44px; padding: 0.5rem 0.75rem; }
+  .mmx-ideas-save { min-height: 44px; padding: 0.5rem 0.9rem; }
+  .mmx-ideas-controls .btn,
+  .mmx-ideas-controls summary.btn {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
 }
 @media (max-width: 575.98px) {
   .mmx-prop-list { padding: 0.5rem 0.6rem; }
@@ -885,6 +893,7 @@ header.navbar .mmx-tip[data-tip]::after,
 .mmx-verdict input[value="accept"]:checked + label { background: var(--tblr-green); color: #fff; font-weight: 600; box-shadow: inset 0 0 0 2px var(--tblr-green-darken, #1b6e35); }
 .mmx-verdict input[value="reject"]:checked + label { background: var(--tblr-red); color: #fff; font-weight: 600; box-shadow: inset 0 0 0 2px var(--tblr-red-darken, #a32020); }
 .mmx-verdict input[value="later"]:checked + label { background: var(--tblr-primary-lt); color: var(--tblr-primary); font-weight: 600; box-shadow: inset 0 0 0 2px var(--tblr-primary); }
+[data-bs-theme="dark"] .mmx-verdict input[value="later"]:checked + label { background: rgba(96, 165, 250, 0.22); color: #93c5fd; box-shadow: inset 0 0 0 2px #60a5fa; }
 .mmx-prop-toggle { display: inline-block; }
 .mmx-prop-toggle[open] { flex-basis: 100%; }
 .mmx-prop-toggle > summary {
@@ -1295,11 +1304,21 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     reviewForm.addEventListener('click', function (e) {
       var t = e.target;
       if (!(t instanceof HTMLElement)) return;
+      var moreBtn = t.closest('[data-mmx-prop-more]');
+      if (moreBtn instanceof HTMLButtonElement) {
+        var pid = moreBtn.getAttribute('data-mmx-prop-more');
+        var box = pid ? document.getElementById('prop-more-' + pid) : null;
+        if (box) {
+          var willOpen = box.hasAttribute('hidden');
+          if (willOpen) box.removeAttribute('hidden');
+          else box.setAttribute('hidden', '');
+          moreBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+        }
+        return;
+      }
       var editBtn = t.closest('[data-mmx-prop-edit]');
       if (!editBtn) return;
       var id = editBtn.getAttribute('data-mmx-prop-edit');
-      var det = editBtn.closest('details');
-      if (det) det.removeAttribute('open');
       var inp = id ? reviewForm.querySelector('input[name="name_' + id + '"]') : null;
       if (inp instanceof HTMLInputElement) {
         inp.focus();

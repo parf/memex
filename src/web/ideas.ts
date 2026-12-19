@@ -224,7 +224,7 @@ export function ideasDirectoryView(url: URL, data: IdeaOps['ideas']['answer'], o
     return `${tabsNav}${runBanner}<div class="d-flex flex-wrap align-items-center gap-3 py-3"><span class="text-secondary">No ideas yet.</span>${findBtn(true)}</div>`;
   }
 
-  const controlsBar = `<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+  const controlsBar = `<div class="mmx-ideas-controls d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
     <div class="d-flex flex-wrap align-items-center gap-2">
       <div class="btn-group btn-group-sm" role="group" aria-label="Sort ideas">${sortBtns}</div>
       ${periodCtrl}
@@ -649,16 +649,7 @@ export function ideaReviewView(
             <input type=radio id="v-${p.id}-r" name="verdict_${p.id}" value="reject"${verdict === 'reject' ? ' checked' : ''}><label for="v-${p.id}-r">Reject</label>
             <input type=radio id="v-${p.id}-l" name="verdict_${p.id}" value="later"${verdict === 'later' ? ' checked' : ''}><label for="v-${p.id}-l">Later</label>
           </div>
-          <details class="mmx-more-menu mmx-prop-overflow"${openMore ? ' open' : ''}>
-            <summary class="btn btn-outline-secondary btn-sm mmx-prop-overflow-btn" aria-label="More actions for ${esc(p.name)}" title="More actions">⋯</summary>
-            <div class="dropdown-menu dropdown-menu-end mmx-more-dropdown p-2 mmx-prop-overflow-menu">
-              <button type="button" class="dropdown-item rounded mb-2" data-mmx-prop-edit="${p.id}">Edit name &amp; meaning</button>
-              <div class="d-flex flex-column gap-2 px-2 pb-1 small">
-                ${finalJoinTargets.length ? `<label class="d-flex flex-column gap-1 mb-0"><span class="text-secondary">Join into</span><select name="into_${p.id}" class="form-select form-select-sm"><option value="">(Keep as new idea)</option>${joinOpts}</select></label>` : ''}
-                <label class="d-flex flex-column gap-1 mb-0"><span class="text-secondary">Parent</span><select name="parent_${p.id}" class="form-select form-select-sm">${parentOpts}</select></label>
-              </div>
-            </div>
-          </details>
+          <button type="button" class="btn btn-outline-secondary btn-sm mmx-prop-overflow mmx-prop-overflow-btn" data-mmx-prop-more="${p.id}" aria-expanded="${openMore ? 'true' : 'false'}" aria-controls="prop-more-${p.id}" aria-label="More actions for ${esc(p.name)}" title="More actions">⋯</button>
         </div>
       </div>
       ${rowErr ? `<div class="text-danger small mt-1" role="alert">${esc(rowErr)}</div>` : ''}
@@ -668,6 +659,11 @@ export function ideaReviewView(
           <summary>${p.documents.length} ${p.documents.length === 1 ? 'document' : 'documents'} ▾</summary>
           <div class="mmx-prop-docs-list">${docSelectAll}${docRows}</div>
         </details>
+      </div>
+      <div id="prop-more-${p.id}" class="mmx-prop-more-box d-flex flex-wrap align-items-center gap-3 small mt-2"${openMore ? '' : ' hidden'}>
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-mmx-prop-edit="${p.id}">Edit name &amp; meaning</button>
+        ${finalJoinTargets.length ? `<label class="d-inline-flex align-items-center gap-2 mb-0"><span class="text-secondary">Join into</span><select name="into_${p.id}" class="form-select form-select-sm w-auto"><option value="">(Keep as new idea)</option>${joinOpts}</select></label>` : ''}
+        <label class="d-inline-flex align-items-center gap-2 mb-0"><span class="text-secondary">Parent</span><select name="parent_${p.id}" class="form-select form-select-sm w-auto">${parentOpts}</select></label>
       </div>
     </div>`;
   }).join('');
@@ -691,7 +687,7 @@ export function ideaReviewView(
       </div>
       <div class="mmx-prop-list">${rowsHtml}</div>
       <div class="card-footer d-flex flex-wrap align-items-center justify-content-start gap-3">
-        <button class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">Save <kbd class="mmx-btn-kbd">Ctrl+Enter</kbd></button>
+        <button class="btn btn-primary btn-sm mmx-ideas-save d-inline-flex align-items-center gap-2">Save <kbd class="mmx-btn-kbd">Ctrl+Enter</kbd></button>
         ${pageInfo}
       </div>
     </div>
