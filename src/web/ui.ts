@@ -1175,19 +1175,34 @@ export class WebUi {
         ? ((stRes.data as any).estimates as { id: number; cost_usd: number }[])
         : [];
       const researchStripHtml = researchRunsStrip(activeResearchRuns, form, currentUrl, { isAdmin, estimates: pendingEstimates });
-      const shell = `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
-        facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId, ideasProposalsCount }) +
-        expandBtn +
-        `<div class="mmx-feed-main">` +
-        noticeHtml +
-        filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea, sourceTitles) +
-        researchStripHtml +
-        pagerWrap(topPager, 'top') +
-        hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
-        hiddenRow +
-        pagerWrap(bottomPager, 'bottom') +
-        `</div></div>`;
-      return P('Feed', shell, 200, '/', false, { hasPanel: true, panelCollapsed, setCookie: setCookies.length ? setCookies : undefined });
+      const hasFacetEntries = facets.categories.length > 0 || facets.sources.length > 0 || facets.kinds.length > 0 || facets.routes.length > 0
+        || (facets.topTags?.length ?? 0) > 0 || (facets.newTags?.length ?? 0) > 0
+        || Boolean(ideasTopData?.ideas.length) || Boolean(ideasNewData?.ideas.length)
+        || ideasProposalsCount > 0;
+      const showFacetPanel = !(q && items.length === 0 && (total === 0 || total === null) && !hasFacetEntries);
+      const shell = showFacetPanel
+        ? `<div class="mmx-feed-shell${panelCollapsed ? ' mmx-panel-collapsed' : ''}">` +
+          facetPanel(url, '/', facets, { isAdmin, sourceStatus, closedSections, panelCollapsed, ideasTop: ideasTopData, ideasNew: ideasNewData, ideasTopPeriod, ideasNewPeriod, activeIdeaId, ideasProposalsCount }) +
+          expandBtn +
+          `<div class="mmx-feed-main">` +
+          noticeHtml +
+          filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea, sourceTitles) +
+          researchStripHtml +
+          pagerWrap(topPager, 'top') +
+          hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
+          hiddenRow +
+          pagerWrap(bottomPager, 'bottom') +
+          `</div></div>`
+        : `<div class="mmx-feed-main">` +
+          noticeHtml +
+          filterBar(url, '/', q, isAdmin, order, scope, view, form, recatPerItemUsd, activeIdea, sourceTitles) +
+          researchStripHtml +
+          pagerWrap(topPager, 'top') +
+          hits(items, form, currentUrl, { canVote, isAdmin, q, order, url, hasFilters, scope, view, offset: (pageNum - 1) * pageSize }) +
+          hiddenRow +
+          pagerWrap(bottomPager, 'bottom') +
+          `</div>`;
+      return P('Feed', shell, 200, '/', false, { hasPanel: showFacetPanel, panelCollapsed, setCookie: setCookies.length ? setCookies : undefined });
     }
     if (path === '/search') {
       const to = url.search ? `/${url.search}` : '/';
@@ -2223,7 +2238,7 @@ function facetPanel(
     renderTagSection('newTags', 'new', 'New tags', '2w', facets.newTags ?? []) +
     renderSection('source', 'Source', 'source', srcItems) +
     renderSection('kind', 'Kind', 'kind', kindItems) +
-    renderSection('route', 'Route', 'route', routeItems);
+    (routeItems.length > 0 || url.searchParams.get('route') ? renderSection('route', 'Route', 'route', routeItems) : '');
 
   const collapseBtn = `<button type="button" class="btn btn-ghost-secondary btn-sm btn-icon mmx-tip mmx-panel-collapse d-none d-xl-inline-flex" data-mmx-panel-toggle aria-expanded="${opts.panelCollapsed ? 'false' : 'true'}" aria-controls="mmx-facets-drawer" aria-label="Hide panel" data-tip="Hide panel (Ctrl+B)" data-tip-pos="right">${icon('layout-sidebar-left-collapse')}</button>`;
   return `<aside id="mmx-facets-drawer" class="mmx-panel offcanvas-xl offcanvas-start" tabindex="-1" aria-label="Facets">
@@ -2292,7 +2307,7 @@ function filterBar(
     return `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="btn ${cls} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${active ? ' aria-current="true"' : ''}>${s.label}</a>`;
   }).join('');
   const scopeDropdown = `<details class="mmx-more-menu mmx-scope-menu d-inline-block">` +
-    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : '…'}</summary>` +
+    `<summary class="btn btn-sm ${activeMore ? 'btn-primary' : 'btn-outline-secondary'} mmx-tip d-inline-flex align-items-center gap-1" aria-label="${esc(activeMore ? activeMore.tip : 'More periods')}" data-tip="${esc(activeMore ? activeMore.tip : 'More periods')}">${activeMore ? `${esc(activeMore.label)} ▾` : 'Dates ▾'}</summary>` +
     `<div class="dropdown-menu dropdown-menu-start mmx-more-dropdown">` +
       moreScopes.map(s => `<a href="${esc(toggleHref(url, action, 'since', s.key))}" class="dropdown-item d-flex align-items-center justify-content-between${scope === s.key ? ' active' : ''} mmx-tip" aria-label="${esc(s.tip)}" data-tip="${esc(s.tip)}"${scope === s.key ? ' aria-current="true"' : ''}><span>${esc(s.label)}</span><span class="text-secondary small">${esc(s.tip)}</span></a>`).join('') +
     `</div></details>`;
@@ -2317,7 +2332,7 @@ function filterBar(
     : '';
   const moreActive = isStarred || isArchived;
   const moreMenu = `<details class="mmx-more-menu d-sm-none">` +
-    `<summary class="btn btn-sm btn-icon ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">⋯</summary>` +
+    `<summary class="btn btn-sm ${moreActive ? 'btn-primary' : 'btn-outline-secondary'}" aria-label="More filters" title="More filters">Filters ▾</summary>` +
     `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown">` +
       `<a href="${esc(starHref)}" class="dropdown-item d-flex align-items-center gap-2${isStarred ? ' active' : ''}" aria-pressed="${isStarred ? 'true' : 'false'}">${icon('star', isStarred)}Starred</a>` +
       (isAdmin ? `<a href="${esc(archHref)}" class="dropdown-item d-flex align-items-center gap-2${isArchived ? ' active' : ''}" aria-pressed="${isArchived ? 'true' : 'false'}">${icon('archive')}Archived</a>` : '') +
@@ -2364,7 +2379,7 @@ function filterBar(
     ).join('');
     const sugCost = upTo(ESTIMATE_USD.suggest ?? 0.02);
     reviewMenu = `<details class="mmx-more-menu" data-mmx-review-menu>` +
-      `<summary class="btn btn-sm btn-icon btn-outline-secondary mmx-tip" aria-label="Review filtered items" data-tip="Review…">…</summary>` +
+      `<summary class="btn btn-sm btn-outline-secondary" aria-label="Review filtered items">Review ▾</summary>` +
       `<div class="dropdown-menu dropdown-menu-end mmx-more-dropdown p-2">` +
         `<div class="dropdown-header px-1 py-1">Review filtered items</div>` +
         `<form method=post action="/feed/review" class="d-flex flex-column gap-2 px-1">` +
@@ -2420,7 +2435,11 @@ function filterBar(
   if (activeIdeaChip) chipParts.push(activeIdeaChip);
   if (activeTagChips) chipParts.push(activeTagChips);
 
-  const activeFiltersRow = hasFilters
+  const queryOnly = Boolean(q && chipParts.length === 1);
+  const queryClearBtn = queryOnly
+    ? `<a href="${esc(clearHref)}" class="btn btn-outline-secondary btn-sm memex-icon-btn" data-mmx-clear-search>${icon('x')}Clear</a>`
+    : '';
+  const activeFiltersRow = hasFilters && !queryOnly
     ? `<div class="mmx-active-filters d-flex flex-wrap align-items-center gap-2 mt-2" data-mmx-active-filters>` +
         `<span class="mmx-active-filters-label">Filters:</span>` +
         `${chipParts.join('')}` +
@@ -2431,7 +2450,7 @@ function filterBar(
   return `<div class="mmx-filter-bar mb-2"><div class="d-flex flex-wrap align-items-center gap-2">
     ${scopeSwitch}
     <form action="${action}" role="search" class="d-flex flex-grow-1 mmx-search-form">${keepHidden}<div class="input-group input-group-sm"><input type="search" name=q value="${esc(q)}" class="form-control" placeholder="Search…" aria-label="Search"><button class="btn btn-primary memex-icon-btn" aria-label="Search">${icon('search')}</button></div></form>
-    ${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
+    ${queryClearBtn}${orderToggle}${readToggle}${starSwitch}${archivedSwitch}${moreMenu}
     ${viewSwitch}${reviewMenu}
   </div>${activeFiltersRow}</div>`;
 }
@@ -2588,22 +2607,22 @@ function hits(
       const allLink = ` · <a href="${esc(toggleHref(u, '/', 'since', 'all'))}">Show all</a>`;
       return `<div class="card"><div class="card-body text-secondary py-4 text-center">Nothing in ${esc(phrase)}${widerLink}${allLink}</div></div>`;
     }
-    const clearBtns: string[] = [];
-    if (q && opts.url) {
-      clearBtns.push(`<a href="${esc(toggleHref(opts.url, '/', 'q', null))}" class="btn btn-outline-secondary btn-sm">Remove search</a>`);
+    if (q) {
+      return `<p class="text-secondary small py-2 mb-0" data-mmx-empty-search>No results for "${esc(q)}".</p>`;
     }
+    const clearBtns: string[] = [];
     if (opts.hasFilters) {
-      const clearHref = opts.scope && opts.scope !== DEFAULT_WEB_SCOPE ? `/?since=${DEFAULT_WEB_SCOPE}` : '/';
-      clearBtns.push(`<a href="${clearHref}" class="btn btn-primary btn-sm">Clear filters</a>`);
+      if (opts.scope && opts.scope !== DEFAULT_WEB_SCOPE) {
+        clearBtns.push(`<a href="/?since=${DEFAULT_WEB_SCOPE}" class="btn btn-primary btn-sm">Clear filters</a>`);
+      }
     } else {
       clearBtns.push(`<a href="/add" class="btn btn-primary btn-sm">Add something</a>`);
     }
-    const msg = q
-      ? `No results for "${esc(q)}".`
-      : opts.hasFilters
-        ? 'No items match these filters.'
-        : 'Nothing here yet.';
-    return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary mb-3">${msg}</p><div class="btn-list justify-content-center">${clearBtns.join('')}</div></div></div>`;
+    const msg = opts.hasFilters
+      ? 'No items match these filters.'
+      : 'Nothing here yet.';
+    const btnsHtml = clearBtns.length ? `<div class="btn-list justify-content-center">${clearBtns.join('')}</div>` : '';
+    return `<div class="card"><div class="card-body text-center py-4"><p class="text-secondary ${clearBtns.length ? 'mb-3' : 'mb-0'}">${msg}</p>${btnsHtml}</div></div>`;
   }
 
   return feedCards(list, form, backUrl, opts);
@@ -2651,6 +2670,16 @@ function feedCards(
     const fullTs = String(h.created_at ?? '');
     const relDate = fullTs ? relativeDate(fullTs) : '';
     const researchBadge = researchStatusBadge(h.research_status);
+    const held = Boolean(h.held);
+    const rs = h.research_status?.state;
+    const edgeCls = held || rs === 'failed'
+      ? ' mmx-edge-red'
+      : rs === 'held' || rs === 'waiting' || rs === 'suggested'
+        ? ' mmx-edge-amber'
+        : rs === 'ready' || rs === 'running' || rs === 'queued'
+          ? ' mmx-edge-grey'
+          : '';
+    const heldBadge = held ? '<span class="badge bg-danger text-danger-fg"><span aria-hidden="true">⚠</span> Held back</span>' : '';
 
     const sourceHref = opts.url ? toggleHref(opts.url, '/', 'source', srcName) : `/?source=${encodeURIComponent(srcName)}`;
     const sourcesBadge = isReport && citeCount !== null
@@ -2661,7 +2690,7 @@ function feedCards(
       ? `<div class="mmx-card-url mb-1"><a href="${esc(cardSafeUrl)}" target="_blank" rel="noopener noreferrer" class="text-secondary small d-inline-flex align-items-center gap-1 mmx-tip text-decoration-none" data-tip="${esc(cardSafeUrl)}" aria-label="${esc(cardSafeUrl)}"><span>${esc(shortUrl(cardSafeUrl))}</span>${icon('external-link')}</a></div>`
       : '';
 
-    return `<article id="i${h.id}" class="card mmx-card${unread ? ' mmx-unread' : ''}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
+    return `<article id="i${h.id}" class="card mmx-card${unread ? ' mmx-unread' : ''}${edgeCls}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">
       <div class="card-body d-flex flex-column p-3">
         <div class="mmx-card-head d-flex align-items-start gap-2 mb-1">
           <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(h.kind))}" aria-label="${esc(kindLabel(h.kind))}">${kindIcon(h.kind)}</span>
@@ -2676,6 +2705,7 @@ function feedCards(
             <span>·</span>
             <time datetime="${esc(fullTs)}" title="${esc(fullTs)}">${esc(relDate)}</time>
             ${sourcesBadge}
+            ${heldBadge}
             ${researchBadge}
             ${isDownvoted ? '<span class="badge bg-warning-lt" data-mmx-downvoted-badge>Downvoted</span>' : ''}
             ${archived ? '<span class="badge bg-secondary text-secondary-fg">Archived</span>' : ''}
@@ -2719,6 +2749,15 @@ function feedCards(
       const primaryCatBySource = Boolean(primaryCatEntry?.by === 'source' && !primaryCatEntry?.by_person);
       const tags: string[] = Array.isArray(h.tags) ? h.tags.slice(0, 2) : [];
       const researchBadge = researchStatusBadge(h.research_status);
+      const held = Boolean(h.held);
+      const rs = h.research_status?.state;
+      const edgeCls = held || rs === 'failed'
+        ? ' mmx-edge-red'
+        : rs === 'held' || rs === 'waiting' || rs === 'suggested'
+          ? ' mmx-edge-amber'
+          : rs === 'ready' || rs === 'running' || rs === 'queued'
+            ? ' mmx-edge-grey'
+            : '';
       const metaParts: string[] = [
         ...(up > 0 ? [`<span>${up} ${up === 1 ? 'point' : 'points'}</span>`] : []),
         `<a href="${esc(sourceHref)}" class="text-reset text-decoration-none">${esc(sourceLabel)}</a>`,
@@ -2740,6 +2779,7 @@ function feedCards(
       if (isReport && citeCount !== null && citeCount > 0) {
         metaParts.push(`<span>${citeCount} source${citeCount === 1 ? '' : 's'}</span>`);
       }
+      if (held) metaParts.push('<span class="badge bg-danger text-danger-fg"><span aria-hidden="true">⚠</span> Held back</span>');
       if (researchBadge) metaParts.push(researchBadge);
       if (opts.q && starred) metaParts.push(`<span class="mmx-hit-mark text-warning" title="Starred" aria-label="Starred">${icon('star', true)}</span>`);
       if (opts.q && mine === 'up') metaParts.push(`<span class="mmx-hit-mark text-success" title="Upvoted" aria-label="Upvoted">${icon('thumb-up', true)}</span>`);
@@ -2749,7 +2789,7 @@ function feedCards(
         metaParts.push(`<form method=post action="/item/${h.id}/mark" class="memex-inline">${hidden(form())}${backField}<input type=hidden name=what value="${starred ? 'unstar' : 'star'}"><button class="mmx-list-act${starred ? ' text-warning' : ''}" data-shortcut-action="star" aria-label="${starred ? 'Unstar' : 'Star'}" title="${starred ? 'Unstar (s)' : 'Star (s)'}" aria-pressed="${starred ? 'true' : 'false'}">${starred ? 'unstar' : 'star'}</button></form>`);
         metaParts.push(`<form method=post action="/item/${h.id}/${archived ? 'unarchive' : 'archive'}" class="memex-inline">${hidden(form())}${backField}<button class="mmx-list-act" data-shortcut-action="archive" aria-label="${archived ? 'Unhide' : 'Hide'}" title="${archived ? 'Unhide (e)' : 'Hide (e)'}">${archived ? 'unhide' : 'hide'}</button></form>`);
       }
-      return `<li id="i${h.id}" class="mmx-list-row${unread ? ' mmx-unread' : ''}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
+      return `<li id="i${h.id}" class="mmx-list-row${unread ? ' mmx-unread' : ''}${edgeCls}${demoted ? ' mmx-demoted' : ''}${archived ? ' mmx-archived' : ''}" data-shortcut-card data-item-id="${h.id}">` +
         `<div class="mmx-list-line1"><span class="mmx-list-rank text-secondary">${startRank + idx}.</span>${upCtrl}<span class="mmx-list-title-wrap"><a data-shortcut-open href="/item/${h.id}" class="mmx-list-title">${unread ? '<span class="visually-hidden">Unread </span>' : ''}${esc(displayHitTitle(h))}</a>${domainHtml ? ` ${domainHtml}` : ''}</span></div>` +
         `<div class="mmx-list-line2">${metaParts.join(' <span aria-hidden="true">·</span> ')}</div>` +
         `</li>`;
@@ -2794,9 +2834,9 @@ function researchStatusBadge(st: { state: string; reason?: string | null } | und
   switch (st.state) {
     case 'ready':
     case 'queued':
-      return mk('bg-azure-lt', 'Research queued', 'Research queued');
+      return mk('bg-secondary-lt text-secondary', 'Research queued', 'Research queued');
     case 'running':
-      return mk('bg-azure-lt', 'Researching…', 'Researching…');
+      return mk('bg-secondary-lt text-secondary', 'Researching…', 'Researching…');
     case 'waiting': {
       const tip = st.reason === 'daily_limit' ? 'Daily limit reached (resumes at 00:00)' : (st.reason || 'Research waiting');
       return mk('bg-warning-lt', tip, 'Research waiting');
@@ -3125,7 +3165,14 @@ function itemView(
     form,
   });
   const rwPendingHtml = rwEst?.pending ? rewritePendingBanner(it.id, rwEst.pending) : '';
-  const rwMenuHtml = itemMoreMenu(it.id, rwEst, perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null);
+  const rwMenuHtml = itemMoreMenu(
+    it.id,
+    rwEst,
+    perms.isAdmin ? { noindex: (it as { noindex?: string | null }).noindex ?? null, hidden: hidden(form()) } : null,
+    perms.isAdmin && itemGroups && !itemGroups.shared.length && itemGroups.all.length
+      ? { groups: itemGroups.all, hidden: hidden(form()) }
+      : null,
+  );
   const improveRowHtml = improveRow(it.id, rwEst, form);
   const rwErrBannerHtml = rewriteCtx?.error && !rewriteCtx.formOpen
     ? `<div class="alert alert-danger py-2 mb-3 small" role="alert" data-mmx-rewrite-err>${esc(rewriteCtx.error)}</div>`
@@ -3139,6 +3186,12 @@ function itemView(
       })
     : '';
   const rwHintHtml = rewriteHint(it.id, String(it.body ?? ''), rwEst, Boolean(rwMeta), Boolean(rewriteCtx?.formOpen));
+  const pageTitleNorm = displayItemTitle(it).trim().toLowerCase();
+  const sumTitle = sum?.title && String(sum.title).trim().toLowerCase() !== pageTitleNorm ? String(sum.title) : '';
+  const sumTags = sum && Array.isArray(sum.tags) ? sum.tags : [];
+  const sumCardHtml = sum && (sumTitle || sumText || sumTags.length)
+    ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body">${sumTitle ? `<h3 class="card-title mb-2">${esc(sumTitle)}</h3>` : ''}${sumText ? `<p class="${sumTags.length ? 'mb-2' : 'mb-0'}">${esc(sumText)}</p>` : ''}${sumTags.length ? `<div class="d-flex flex-wrap gap-1">${sumTags.map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>`
+    : '';
   return `<div class="d-flex flex-wrap align-items-center gap-2 text-secondary small mb-3">
     <span class="mmx-kind-icon mmx-tip text-secondary d-inline-flex align-items-center" tabindex="0" data-tip="${esc(kindLabel(it.kind))}" aria-label="${esc(kindLabel(it.kind))}">${kindIcon(it.kind)}</span>
     ${catChips(listOf(e.enrich?.categorize), String(it.source ?? '') || undefined)}
@@ -3152,7 +3205,7 @@ function itemView(
     ${(it as { noindex?: string | null }).noindex ? '<span class="badge bg-secondary-lt" title="Not in search, the feed or AI enrichment">not indexed</span>' : ''}
   </div>
   ${rwErrBannerHtml}
-  ${sum ? `<div class="card mb-3"><div class="card-status-top bg-primary"></div><div class="card-body"><h3 class="card-title mb-2">${esc(sum.title)}</h3>${sumText ? `<p class="mb-2">${esc(sumText)}</p>` : ''}${(sum.tags ?? []).length ? `<div class="d-flex flex-wrap gap-1">${(sum.tags ?? []).map((t: string) => `<a href="${esc(tagHref(null, '/', t, 'add'))}" class="badge bg-secondary-lt text-reset text-decoration-none">#${esc(t)}</a>`).join('')}</div>` : ''}</div></div>` : ''}
+  ${sumCardHtml}
   ${parent}
   ${replacedByReportHtml}
   ${rwBannersHtml}
@@ -3183,7 +3236,7 @@ function itemView(
   <div class="card mb-3"><div class="card-body">${shouldRenderMarkdown(it) ? `<div class="memex-md">${renderMarkdown(String(it.body ?? ''), { citationCount: it.kind === 'report' ? cites.length : 0 })}</div>` : `<pre class="memex-body mb-0">${esc(it.body)}</pre>`}</div></div>
   ${sources}
   ${failedList}
-  ${itemGroups && (itemGroups.shared.length || itemGroups.all.length) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
+  ${itemGroups && (itemGroups.shared.length > 0 || itemGroups.warning) ? shareCard(`/item/${it.id}/share`, itemGroups.shared, itemGroups.all, form, itemGroups.warning) : ''}
   ${duplicates.length ? `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Duplicates</h3></div><div class="list-group list-group-flush">${duplicates.map(d => `<div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2"><div><a href="/item/${d.id}">${esc(d.title)}</a> <span class="text-secondary small">${esc(d.source)} · ${esc(String(d.created_at).slice(0, 10))}</span></div><span class="badge bg-secondary-lt">${esc(d.how)}</span></div>`).join('')}</div></div>` : ''}
   ${related.length ? `<section class="mmx-related mb-3" aria-label="Related"><h3 class="h4 mb-2">Related</h3>${feedCards(related, form, `/item/${it.id}`, { canVote: perms.canVote, isAdmin: perms.isAdmin, view: perms.view ?? 'cards' })}</section>` : ''}
   </div>
@@ -3213,7 +3266,8 @@ function itemView(
 function confirmView(st: any, sug: any[], held: any[], form: () => string, catSuggest: SuggestSummary | null = null): string {
   const f = (fields: Record<string, string | number | boolean>, label: string, cls = 'btn btn-outline-primary btn-sm') =>
     `<form method=post action="/confirm" class="memex-inline">${hidden(form())}${Object.entries(fields).map(([k, v]) => `<input type=hidden name=${k} value="${esc(v)}">`).join('')}<button class="${cls}">${label}</button></form>`;
-  const card = (title: string, items: string[], empty: string) => `<div class="card mb-3"><div class="card-header"><h3 class="card-title">${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
+  const card = (title: string, items: string[], empty: string, edgeCls = '', warnGlyph = false) =>
+    `<div class="card mb-3${items.length && edgeCls ? ` ${edgeCls}` : ''}"><div class="card-header"><h3 class="card-title">${items.length && warnGlyph ? '<span class="text-danger me-1" aria-hidden="true">⚠</span>' : ''}${title}</h3></div>${items.length ? `<div class="list-group list-group-flush">${items.join('')}</div>` : `<div class="card-body text-secondary">${empty}</div>`}</div>`;
   const s = sug.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a>${x.reason ? ` <span class="text-secondary small">${esc(x.reason)}</span>` : ''}</div><div class="btn-list">${f({ suggestion: x.id }, 'Research', 'btn btn-primary btn-sm')}</div></div>`);
   const titleBySource = new Map<string, string>();
   for (const src of st.sources ?? []) titleBySource.set(src.name, displaySourceTitle(src.name, src.settings?.title));
@@ -3222,16 +3276,22 @@ function confirmView(st: any, sug: any[], held: any[], form: () => string, catSu
   const heldRows = held.map(x => `<div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2"><div><a href="/item/${x.id}" class="fw-medium">${esc(x.title)}</a> <span class="text-secondary small">${esc((x.scan_hits ?? []).join(', '))}</span></div><div class="btn-list">${f({ item: x.id, action: 'release' }, 'Release', 'btn btn-outline-warning btn-sm')}${f({ item: x.id, action: 'purge' }, 'Purge', 'btn btn-danger btn-sm')}</div></div>`);
   let catCard = '';
   if (catSuggest && (catSuggest.uncategorized > 0 || catSuggest.state === 'ready')) {
-    const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
-    const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
-    const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn"${catSuggest.selected === 0 && catSuggest.state !== 'ready' ? ' disabled' : ''}>${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
-    catCard = `<div class="card mb-3"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> item${catSuggest.uncategorized === 1 ? '' : 's'} have no category <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span></div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
+    const uncatPhrase = `${esc(catSuggest.uncategorized)} ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category`;
+    if (catSuggest.selected === 0 && catSuggest.state !== 'ready') {
+      catCard = `<p class="text-secondary small mb-3">${uncatPhrase} (none summarized yet).</p>`;
+    } else {
+      const costLabel = catSuggest.cost_label || upTo(catSuggest.cost_usd);
+      const viewBtn = catSuggest.state === 'ready' ? `<a href="/config/categories/suggest" class="btn btn-primary btn-sm">View proposals</a>` : '';
+      const goBtn = `<form method=post action="/config/categories/suggest" class="memex-inline">${hidden(form())}<input type=hidden name=action value="go"><button class="btn btn-outline-primary btn-sm memex-icon-btn">${icon('flask')}Suggest categories (${esc(costLabel)})</button></form>`;
+      const readyPart = catSuggest.selected > 0 ? ` <span class="text-secondary small">· ${esc(catSuggest.selected)} summarized ready</span>` : '';
+      catCard = `<div class="card mb-3 mmx-edge-amber"><div class="card-header"><h3 class="card-title">Category suggestions</h3></div><div class="card-body d-flex flex-wrap align-items-center justify-content-between gap-2"><div><strong>${esc(catSuggest.uncategorized)}</strong> ${catSuggest.uncategorized === 1 ? 'item has' : 'items have'} no category${readyPart}</div><div class="btn-list">${viewBtn}${goBtn}</div></div></div>`;
+    }
   }
-  return card('Research suggestions', s, 'None.') +
+  return card('Research suggestions', s, 'None.', 'mmx-edge-amber') +
     catCard +
-    card('Estimates', est, 'None.') +
-    card('Parked jobs', parked, 'None.') +
-    card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`);
+    card('Estimates', est, 'None.', 'mmx-edge-amber') +
+    card('Parked jobs', parked, 'None.', 'mmx-edge-red', true) +
+    card('Held back by the secret scan', heldRows, `${esc(st.held_items ?? 0)} items.`, 'mmx-edge-red', true);
 }
 
 function addView(form: () => string, vals: { text?: string; title?: string; note?: string; category?: string } = {}, categoryMap: Record<string, string> = DEFAULT_LABELS.category): string {
@@ -3436,8 +3496,11 @@ function sourceEditView(
       </form>
     </div>
   </div>`;
+  const srcTitleHeader = title && title !== s.name
+    ? `<h3 class="card-title mb-0">${esc(title)} <span class="text-secondary fw-normal small">${esc(s.name)}</span></h3>`
+    : '';
   const main = `${extSkippedBanner}${chatNote}<div class="card mb-3"><div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title mb-0">${esc(title || s.name)}${title ? ` <span class="text-secondary fw-normal small">${esc(s.name)}</span>` : ''}</h3>
+    ${srcTitleHeader}
     <div class="d-flex gap-1"><span class="badge bg-azure-lt">${esc(s.connector)}</span><span class="badge ${s.enabled ? 'bg-green-lt' : 'bg-secondary-lt'}">${s.enabled ? 'on' : 'paused'}</span>${heldBadge}</div>
   </div><div class="card-body"><form method=post action="${action}">${hidden(form())}
     <div class="mb-3"><label class="form-label" for="edit-title">Title</label><input id="edit-title" name="title" class="form-control" maxlength="80" placeholder="Optional human-readable label (e.g. Parf's wiki folder)" value="${esc(title)}"><div class="form-hint">Optional display name (up to 80 characters). Leave empty to use the technical name.</div></div>
