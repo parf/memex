@@ -137,6 +137,33 @@ test('daily limit: paid work waits with a reason and resumes when the limit is r
   await s.close();
 });
 
+test('daily limit: a job waiting behind a hold starts once the hold settles, not at midnight', async () => {
+  const s = await db.open();
+  const t = new FakeTransport();
+  const w = new Worker(s, new Budget(s, () => 0.0045), t, { concurrency: 4, maxAttempts: 3, baseDelaySec: 0, log: () => {} }, enrichSteps(S));
+  const ids: number[] = [];
+  for (const k of ['hold-a', 'hold-b']) {
+    const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: k, title: k, text: `body text ${k}`, original: enc(k) }, note, { maxOriginalBytes: 1e6 });
+    ids.push(a.id!);
+  }
+  await s.db.query(`delete from jobs where step='triage'`);
+  await s.items.setRoute(ids[0], 'content', {}); await s.jobs.add(ids[0], 'enrich');
+  await w.tick(); await Bun.sleep(30);
+  expect(t.sent.length).toBe(1);                                    // A holds 0.003 of 0.0045
+  await s.items.setRoute(ids[1], 'content', {}); await s.jobs.add(ids[1], 'enrich');
+  await w.tick(); await Bun.sleep(30);
+  const waiting = (await s.jobs.ofItem(ids[1])).find(j => j.step === 'enrich')!;
+  expect(waiting).toMatchObject({ state: 'waiting', wait_reason: 'daily_limit' });
+  expect(waiting.error).toContain('+ $0.003 held by running work + this enrich job up to $0.003 would pass $0.0045');
+  // A's answer settles its hold at the real cost: B goes now
+  const a = t.sent[0];
+  await w.onResult(a.body.job, JSON.stringify({ ok: true, result: { title: 'T', summary: 'S.', tags: [] }, usage: [{ purpose: 'enrich', model: 'text-m', cost: 0.0005 }] }));
+  expect((await s.jobs.ofItem(ids[1])).find(j => j.step === 'enrich')).toMatchObject({ state: 'ready', error: null });
+  await w.tick(); await Bun.sleep(30);
+  expect(t.sent.length).toBe(2);
+  await s.close();
+});
+
 test('flow control: a full executor inbox puts the job back without an attempt; a late result is only counted', async () => {
   const { s, t, w } = await setup();
   const a = await ingest(s, { kind: 'note', source: 'note', sourceKey: 'busy', title: 't', text: 'body text', original: enc('b') }, note, { maxOriginalBytes: 1e6 });
