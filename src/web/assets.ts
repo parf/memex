@@ -325,10 +325,10 @@ const MEMEX_CSS = `.page-body,
   min-width: 2rem;
   text-align: right;
 }
-[data-mmx-sec="sources"] .mmx-facet-link {
+[data-mmx-sec="source"] .mmx-facet-link {
   align-items: flex-start;
 }
-[data-mmx-sec="sources"] .mmx-facet-label {
+[data-mmx-sec="source"] .mmx-facet-label {
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
@@ -336,8 +336,8 @@ const MEMEX_CSS = `.page-body,
   word-break: normal;
   line-height: 1.3;
 }
-[data-mmx-sec="sources"] .mmx-src-dot,
-[data-mmx-sec="sources"] .mmx-src-dot-slot {
+[data-mmx-sec="source"] .mmx-src-dot,
+[data-mmx-sec="source"] .mmx-src-dot-slot {
   margin-top: 0.35rem;
 }
 .mmx-src-dot,
