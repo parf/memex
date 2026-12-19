@@ -259,6 +259,7 @@ test('R15 /sources/:name error recovery preserves edited fields & raw JSON; R16 
   expect(badJsonRes.status).toBe(400);
   const badJsonHtml = await badJsonRes.text();
   expect(badJsonHtml).toContain('data-mmx-field-error="settings"');
+  expect(badJsonHtml).toContain('mmx-edge-red');
   expect(badJsonHtml).toContain('icon-tabler-alert-triangle');
   expect(badJsonHtml).toContain('Enter valid JSON.');
   expect(badJsonHtml).toContain('id="edit-settings" name="settings" class="form-control font-monospace is-invalid" rows="5" autofocus aria-invalid="true"');
@@ -412,7 +413,7 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
           badgeH,
           popLeft: Math.round(popRect.left),
           popRight: Math.round(popRect.right),
-          aboveRow: popRect.bottom <= rowRect.top + 1,
+          insideRow: popRect.top >= rowRect.top - 1 && popRect.bottom <= rowRect.bottom + 1,
           afterCancel,
           afterEsc,
         });
@@ -423,7 +424,7 @@ test('browser E2E (375px): scrollWidth <= clientWidth with inline code + code bl
     expect(confirmCheck.badgeH).toBeGreaterThanOrEqual(44);
     expect(confirmCheck.popLeft).toBeGreaterThanOrEqual(0);
     expect(confirmCheck.popRight).toBeLessThanOrEqual(375);
-    expect(confirmCheck.aboveRow).toBe(true);
+    expect(confirmCheck.insideRow).toBe(true);
     expect(confirmCheck.afterCancel).toBe(false);
     expect(confirmCheck.afterEsc).toBe(false);
     expect(postCount).toBe(0);

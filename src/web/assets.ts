@@ -988,22 +988,25 @@ header.navbar .mmx-tip[data-tip]::after,
   bottom: calc(100% + 0.35rem);
 }
 @media (max-width: 575.98px) {
-  details[data-mmx-purge-confirm] {
-    position: static;
+  .list-group-item:has(details[data-mmx-purge-confirm][open]) .btn-list {
+    width: 100%;
   }
-  .list-group-item:has(details[data-mmx-purge-confirm]) {
-    position: relative;
+  details[data-mmx-purge-confirm][open] {
+    display: flex !important;
+    flex-direction: column-reverse;
+    width: 100%;
+  }
+  details[data-mmx-purge-confirm][open] > summary {
+    align-self: flex-start;
+    margin-top: 0.5rem;
   }
   .mmx-more-menu[open] > .mmx-more-dropdown.mmx-purge-pop {
-    position: absolute;
-    left: 0.75rem;
-    right: 0.75rem;
-    top: auto;
-    bottom: calc(100% + 0.35rem);
+    position: static;
     min-width: 0;
-    width: auto;
+    width: 100%;
     max-width: none;
-    margin-top: 0;
+    margin-top: 0.5rem;
+    box-shadow: none;
   }
 }
 /* R7: login hero SVG theme-aware fills */
