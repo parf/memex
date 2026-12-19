@@ -791,7 +791,14 @@ header.navbar .mmx-tip[data-tip]::after,
     display: inline-flex;
     align-items: center;
   }
-  a[href]:not(.btn):not(.navbar-brand):not(.nav-link):not(.page-link):not(.mmx-facet-link):not(.mmx-list-title) {
+  .card-sm a:not(.btn),
+  .footer a,
+  .mmx-card-meta a,
+  .card-body a.badge,
+  .table td a.text-reset,
+  .list-group-item > div > a:not(.btn),
+  .alert a:not(.btn),
+  .d-flex > a:not(.btn):not(.navbar-brand) {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
