@@ -3488,6 +3488,7 @@ function itemView(
     </div>
     ${perms.isAdmin ? `<div class="d-flex flex-wrap align-items-center gap-3">${routeForm}${categoryForm}</div>` : ''}
   </div>
+  ${rwMenuHtml ? '<div class="mmx-item-menu-slot" data-mmx-item-menu-slot hidden></div>' : ''}
   ${rwFormHtml}
   ${rwHintHtml}
   <div class="card mb-3"><div class="card-body">${shouldRenderMarkdown(it) ? `<div class="memex-md">${renderMarkdown(String(it.body ?? ''), { citationCount: it.kind === 'report' ? cites.length : 0 })}</div>` : `<pre class="memex-body mb-0">${esc(it.body)}</pre>`}</div></div>
