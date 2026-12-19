@@ -1,9 +1,16 @@
 # memex constitution
 
+**Version 1.0.0 · ratified 2026-12-18 by parf (owner) · last amended 2026-12-18**
+
 The project's foundational rules. **They must never be broken.** They outrank plans, tasks, defaults and
 deadlines: every design, prompt, task, implementation and review follows them. A change that breaks an article
-is a blocker in review and is not deployed; when a task cannot be done without breaking one, the work stops
-and the owner decides. Only the owner adds or changes an article; each cites its decision.
+is a blocker in review and in release (cite the article number) and is not deployed; when a task cannot be done without breaking one, the work stops
+and the owner decides. Every article is a MUST / MUST NOT; there is no exception by argument. Article numbers are permanent.
+
+**Amendments.** Only the owner adds, changes or removes an article; each cites its decision. Version: major
+when an article is removed or its meaning changes, minor when an article is added, patch for wording only.
+The previous wording and a Sync Impact Report (the plans, templates, agent instructions and checks updated)
+are kept in [resolved/constitution.md](resolved/constitution.md); this file holds only the current text.
 
 1. **One document — one subject.** Everything memex writes or keeps as one document (a research report,
    a rewrite, an IDEA, a summary) is about one thing. Two products, two projects or two meanings of a word
@@ -26,5 +33,6 @@ and the owner decides. Only the owner adds or changes an article; each cites its
 8. **Quality is measured, not guessed.** Search, ranking and enrichment change only with evidence on the
    golden sets; a change that makes them worse is not deployed.
 
-Adopted by parf on 2026-12-18. The UI/UX rules ([docs/ui-ux.md](../docs/ui-ux.md), [№D75](mvp/DECISIONS.md#D75))
-and single-item AI actions without a cost screen ([№D74](mvp/DECISIONS.md#D74)) are binding decisions, not articles.
+**Standards, not articles.** The interface standard is [docs/ui-ux.md](../docs/ui-ux.md) ([№D75](mvp/DECISIONS.md#D75)),
+binding for every screen but not raised to articles. Single-item AI actions without a cost screen are a binding
+decision ([№D74](mvp/DECISIONS.md#D74)).

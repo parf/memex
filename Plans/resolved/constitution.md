@@ -1,0 +1,19 @@
+# Constitution history
+
+Earlier wordings and the Sync Impact Report of each amendment of [../CONSTITUTION.md](../CONSTITUTION.md).
+
+## 1.0.0 · 2026-12-18 · ratified by parf
+
+- **Change:** first version. Article 1 (one document — one subject, №D77) asked by parf; articles 2–8
+  proposed by the CEO and adopted by parf ("да — правильно"). Earlier drafts the same day also held the
+  UI/UX rules and "no cost screen" as articles; parf's definition ("foundational rules that must never be
+  broken") moved them out to binding decisions (№D75, №D74). The file moved from `Plans/mvp/` to `Plans/`
+  (project level, not a feature plan).
+- **Sync Impact Report:**
+  - Agent instructions: `.ai-team/common.md` (read first; reread before spec, plan, implementation and
+    review), `.ai-team/review.md` (a breach is a FAIL citing the article) — updated.
+  - Plans: `Plans/mvp/README.md` links it — updated. №M52 tag-cleanup keeps previous tags with `--undo`
+    (art. 4), never changes a person's own tags (art. 7), golden before/after (art. 8); №M53 fork notes and
+    questions cite sources (art. 3), mixed reports archived and linked, never deleted (art. 4, 7) — updated
+    by the CTO.
+  - Checks: none automated yet.
