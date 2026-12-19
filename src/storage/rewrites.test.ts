@@ -773,3 +773,44 @@ test('restoreRemoved refuses when item has replaced_by', async () => {
   expect(after!.archived_at).not.toBeNull();
   await s.close();
 });
+
+test('replace with again: the current rewrite rewritten from its own text; its chat thread and notes move, then back on undo', async () => {
+  const s = await db.open();
+  const orig = await s.items.store(item('rw-again', 'original text'));
+  const rw1 = await s.rewrites.create(orig.id, { title: 'Clean', body: 'clean v1', rewrite: rw(orig.id, 'h-rw-again') });
+  await s.items.setUserState('owner', rw1, { starred: true });
+  const pair = await s.chat.addPair(rw1, 'owner', 'summarize', 'Summarize', { text: 'A summary.', cost_usd: 0.001 });
+  const note = await s.items.store(item('rw-again-note', 'A summary.', { kind: 'note', source: 'note', parentId: rw1, extra: { chat_of: { item: rw1, turn: pair.turn.id } } }));
+  const other = await s.items.store(item('rw-again-child', 'a child', { kind: 'note', source: 'note', parentId: rw1 }));
+  const h1 = (await s.items.internal(rw1))!.content_hash;
+
+  // not stale: the old path still refuses; again needs the text the job read
+  await expect(s.rewrites.replace(rw1, { title: 'Clean', body: 'v2', rewrite: rw(orig.id, 'h-rw-again') })).rejects.toThrow('rewrite is not stale');
+  await expect(s.rewrites.replace(rw1, { title: 'Clean', body: 'v2', rewrite: rw(orig.id, 'h-rw-again') }, [], { again: { fromHash: 'other' } })).rejects.toThrow('the rewrite changed');
+
+  const rw2 = await s.rewrites.replace(rw1, { title: 'Clean', body: 'clean v2, much smaller', rewrite: rw(orig.id, 'h-rw-again', { length: 'very-short' }) }, [], { again: { fromHash: h1 } });
+  expect(await s.items.internal(rw1)).toBeNull();
+  const o2 = (await s.items.internal(orig.id))!;
+  expect(o2.archived_at).not.toBeNull();
+  expect(o2.extra.replaced_by).toBe(rw2);
+  expect((await s.items.internal(rw2))!.source_key).toBe(`rewrite:${orig.id}`);
+  expect((await s.items.userState('owner', rw2)).starred).toBe(true);
+  expect((await s.chat.thread(rw2, 'owner')).map(t => t.id)).toEqual([pair.user_turn.id, pair.turn.id]);
+  const n2 = (await s.items.internal(note.id))!;
+  expect(n2.parent_id).toBe(rw2);
+  expect(n2.extra.chat_of).toEqual({ item: rw2, turn: pair.turn.id });
+  expect((await s.items.internal(other.id))!.parent_id).toBe(rw2);
+  // an id that is no longer the current rewrite is refused (a race lost)
+  await expect(s.rewrites.replace(rw1, { title: 'Clean', body: 'v3', rewrite: rw(orig.id, 'h-rw-again') }, [], { again: { fromHash: h1 } })).rejects.toThrow('rewrite not found');
+
+  // undo: the original is back with the thread and the notes
+  expect(await s.rewrites.undo(rw2)).toBe(orig.id);
+  expect(await s.items.internal(rw2)).toBeNull();
+  expect((await s.items.internal(orig.id))!.archived_at).toBeNull();
+  expect((await s.chat.thread(orig.id, 'owner')).length).toBe(2);
+  const n3 = (await s.items.internal(note.id))!;
+  expect(n3.parent_id).toBe(orig.id);
+  expect(n3.extra.chat_of).toEqual({ item: orig.id, turn: pair.turn.id });
+  expect((await s.items.internal(other.id))!.parent_id).toBe(orig.id);
+  await s.close();
+});

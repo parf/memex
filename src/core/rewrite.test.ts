@@ -14,12 +14,13 @@ import { Worker, jobIdOf, type JobTransport } from '../enrichment/worker';
 import { handleExecutorMessage, CUT, type Doors } from '../bus/executor';
 import { cliRequest, format as cliText } from '../cli/cli';
 import { parseCommand } from '../bus/commands';
-import { rewriteStep, REWRITE_JOBS, type RewriteStore, type RewriteMeta } from './rewrite';
+import { rewriteStep, REWRITE_JOBS, costOf, ratePerKChars, type RewriteStore, type RewriteMeta } from './rewrite';
 import {
   assemble, inventedFacts, parts, plan, pickLang, detectLang, messyCrawl, langList, rewriteTitle, RewriteRefused, PART_CHARS,
   maxTokensFor, MAX_OUTPUT_TOKENS, KEY_POINTS_TOKENS, MAX_PARTS,
 } from './rewrite-rules';
 import { REWRITE, REWRITE_PART, REWRITE_KEY_POINTS } from '../models/instructions';
+import { Rewrites } from '../storage/rewrites';
 
 const admin = adminPrincipal('owner');
 const O = { maxOriginalBytes: 1e6 };
@@ -161,13 +162,13 @@ function fakeRewrites(store: any): RewriteStore & { made: { id: number; of: numb
   };
 }
 
-async function setup(o: { limit?: number } = {}) {
+async function setup(o: { limit?: number; real?: boolean } = {}) {
   const store = await db.open();
   const connectors = new Connectors(store, [noteConnector]);
   for (const n of ['note', 'off', 'research']) await connectors.ensureSource(n, 'note', 'owner');
   await store.db.query(`update sources set external_models=false where name='off'`);
   const rw = fakeRewrites(store);
-  (store as any).rewrites = rw;
+  (store as any).rewrites = o.real ? new Rewrites(store.db) : rw;    // real: track B's store (the shared store may hold the fake)
   const budget = new Budget(store, () => o.limit ?? 1);
   const woke: number[] = [];
   const api = new Api({ store, owner: 'owner', access: new Access(store, 'owner'), connectors, budget, maxOriginalBytes: 1 << 20, wake: () => woke.push(1) });
@@ -228,10 +229,10 @@ test('estimate, go through the worker and the executor, the check, go again, und
   expect(job.state).toBe('done');
   expect(job.result).toEqual({ rewrite: made.id, check: 1 });                     // the text is not kept in the job row
 
-  expect(await x.call({ action: 'go', id })).toEqual({ id, rewrite_id: made.id, state: 'done' });
-  expect(await x.call({ action: 'go', id: made.id })).toEqual({ id, rewrite_id: made.id, state: 'done' });
   const again = await x.call({ action: 'estimate', id: made.id });                   // a rewrite's id means its original
-  expect(again).toMatchObject({ id, eligible: false, reason: `already rewritten (item ${made.id}): undo first`, rewrite: made.id, stale: false });
+  expect(again).toMatchObject({ id, eligible: true, rewrite: made.id, stale: false, chars: made.body.length });   // improve: its own text
+  expect(again.reason).toBeUndefined();
+  expect(cliText('rewrite', again)).toContain(`its rewrite (item ${made.id}) is the text: --go rewrites it again; --undo returns to the original`);
 
   expect(await x.call({ action: 'undo', id: made.id })).toEqual({ original: id });
   expect((await x.store.items.internal(id))!.archived_at).toBeNull();
@@ -423,4 +424,126 @@ test('the command line and the bus words', () => {
   expect(cliText('rewrite', { id: 454, job: 3, state: 'waiting' })).toBe('rewrite going: job 3 (waiting) — run "mmx rewrite 454" to see how it goes');
   expect(cliText('rewrite', { rewrite_id: 9, state: 'done' })).toContain('rewrite: item 9');
   expect(cliText('rewrite', { original: 454 })).toBe('the rewrite is removed; item 454 is back');
+});
+
+// ---- improve: a current rewrite rewritten again (CEO, 2026-12-18) ----
+
+const ELAB = '## Key points\n\n- Orca reviews pull requests.\n- Pro costs 1,299 per year.\n\n## Details\n\n' + 'Orca reads every change and explains each finding. '.repeat(30);
+
+const jobRow = async (x: Awaited<ReturnType<typeof setup>>, item: number, job: number) => (await x.store.jobs.ofItem(item)).find(j => j.id === job)!;
+
+/** go, the job sent, the made-up answer back; the payload sent. */
+async function runImprove(x: Awaited<ReturnType<typeof setup>>, args: Record<string, unknown>, answer: string) {
+  const g = await x.call({ action: 'go', ...args });
+  expect(g.job).toBeDefined();
+  await x.w.tick(); await Bun.sleep(20);
+  const m = x.sent[x.sent.length - 1];
+  expect(m.id).toBe(g.job);
+  await x.w.onResult(g.job, JSON.stringify({ ok: true, result: { hash: m.body.payload.hash, texts: [answer], key_points: null, model: 'm1' }, usage: [] }));
+  return { job: g.job, payload: m.body.payload };
+}
+
+test('improve twice: Elaborate, then Much smaller of the current text (cost from it); pending refuses; undo returns to the original', async () => {
+  const x = await setup({ real: true });
+  const id = await x.item('imp', PAGE + '\nImprove twice.');
+  const origHash = (await x.store.items.internal(id))!.content_hash;
+  await runImprove(x, { id, length: 'elaborate' }, ELAB);
+  const first = (await x.store.rewrites.of(id))!.id;
+  const body1 = (await x.store.items.internal(first))!.body;
+  expect(body1).toContain('Orca reads every change');
+
+  // estimate on either id: eligible, the current rewrite named, the cost and the parts of ITS text
+  const est = await x.call({ action: 'estimate', id: first, length: 'very-short' });
+  expect(est).toMatchObject({ id, eligible: true, rewrite: first, stale: false, chars: body1.length, chunks: 1 });
+  expect(est.cost_usd).toBe(costOf(body1.length, 1, await ratePerKChars(x.store)));
+  expect(est.cost_usd).toBeGreaterThan(costOf((PAGE + '\nImprove twice.').length, 1, await ratePerKChars(x.store)));
+  expect((await x.call({ action: 'estimate', id })).rewrite).toBe(first);
+
+  // go on the original's id: queued on the original; while it waits, pending refuses and go answers the same job
+  const g = await x.call({ action: 'go', id, length: 'very-short' });
+  expect(await x.call({ action: 'estimate', id: first })).toMatchObject({ eligible: false, reason: 'a rewrite of it is going', pending: { job: g.job, state: 'ready' } });
+  expect(await x.call({ action: 'go', id: first })).toEqual({ id, job: g.job, state: 'ready' });
+  await x.w.tick(); await Bun.sleep(20);
+  const m = x.sent[x.sent.length - 1];
+  expect(m.id).toBe(g.job);
+  expect(m.body.payload.calls[0].text).toContain('Orca reads every change');           // the current text is sent, not the original
+  expect(m.body.payload.calls[0].text).not.toContain('Improve twice.');
+  expect(m.body.payload.calls[0].instruction.text).toContain('very short');
+  expect(m.body.payload.hash).toBe((await x.store.items.internal(first))!.content_hash);
+  const res = await x.store.db.query<any>(`select amount_usd from reservations where job_id=$1 order by id desc limit 1`, [g.job]);
+  expect(Number(res.rows[0].amount_usd)).toBeCloseTo(est.cost_usd, 6);                  // reserved at the current text's cost
+  const small = '## Key points\n\n- Orca reviews pull requests for 499 teams.';
+  await x.w.onResult(g.job, JSON.stringify({ ok: true, result: { hash: m.body.payload.hash, texts: [small], key_points: null, model: 'm1' }, usage: [] }));
+
+  const second = (await x.store.rewrites.of(id))!.id;
+  expect(second).not.toBe(first);
+  expect(await x.store.items.internal(first)).toBeNull();                                // replaced: one rewrite per original
+  const r2 = (await x.store.items.internal(second))!;
+  expect(r2.body.trim()).toBe(small);
+  expect(r2.extra.rewrite).toMatchObject({ of: id, length: 'very-short', original_hash: origHash, check: ['number 499'] });   // checked against the original
+  expect((await x.store.items.internal(id))!.archived_at).not.toBeNull();
+  expect((await jobRow(x, id, g.job)).result).toEqual({ rewrite: second, check: 1, replaced: first });
+
+  // undo after two improves: the original comes back, no rewrite left
+  expect(await x.call({ action: 'undo', id: second })).toEqual({ original: id });
+  expect((await x.store.items.internal(id))!.archived_at).toBeNull();
+  expect(await x.store.rewrites.of(id)).toBeNull();
+  expect(await x.store.items.internal(second)).toBeNull();
+});
+
+test('improve: an undo during the job refuses the answer (final) and the rewrite does not come back; an edited rewrite fails and shows', async () => {
+  const x = await setup({ real: true });
+  const id = await x.item('imp-undo', PAGE + '\nUndo during.');
+  await runImprove(x, { id }, ELAB);
+  const first = (await x.store.rewrites.of(id))!.id;
+  const g = await x.call({ action: 'go', id: first, length: 'shorter' });
+  await x.w.tick(); await Bun.sleep(20);
+  const hash = x.sent[x.sent.length - 1].body.payload.hash;
+  expect(await x.call({ action: 'undo', id })).toEqual({ original: id });
+  await x.w.onResult(g.job, JSON.stringify({ ok: true, result: { hash, texts: ['## Key points\n\n- Shorter.'], key_points: null }, usage: [] }));
+  expect((await x.store.jobs.get(g.job))!).toMatchObject({ state: 'failed', attempts: 1 });
+  expect((await jobRow(x, id, g.job)).error).toContain('the rewrite it was to improve is gone');
+  expect(await x.store.rewrites.of(id)).toBeNull();
+  expect((await x.store.items.internal(id))!.archived_at).toBeNull();
+  expect((await x.store.db.query<any>(`select count(*)::int n from items where source_key like $1`, [`rewrite:${id}%`])).rows[0].n).toBe(0);
+
+  // undone before the job is sent: skipped, nothing sent
+  await runImprove(x, { id }, ELAB);
+  const again = (await x.store.rewrites.of(id))!.id;
+  const g2 = await x.call({ action: 'go', id: again });
+  await x.call({ action: 'undo', id: again });
+  const before = x.sent.length;
+  await x.w.tick(); await Bun.sleep(20);
+  expect(x.sent.length).toBe(before);
+  expect((await jobRow(x, id, g2.job)).result).toEqual({ skipped: 'the rewrite it was to improve is gone (undone or replaced)' });
+
+  // the current rewrite's text changes during the call: refused, and the poll shows the failure though a rewrite exists
+  await runImprove(x, { id }, ELAB);
+  const cur = (await x.store.rewrites.of(id))!.id;
+  const g3 = await x.call({ action: 'go', id: cur });
+  await x.w.tick(); await Bun.sleep(20);
+  const h3 = x.sent[x.sent.length - 1].body.payload.hash;
+  await x.store.db.query(`update items set content_hash='edited' where id=$1`, [cur]);
+  await x.w.onResult(g3.job, JSON.stringify({ ok: true, result: { hash: h3, texts: ['## Key points\n\n- X.'], key_points: null }, usage: [] }));
+  expect((await x.store.jobs.get(g3.job))!.state).toBe('failed');
+  expect((await x.store.rewrites.of(id))!.id).toBe(cur);
+  expect((await x.call({ action: 'estimate', id })).last).toEqual({ job: g3.job, state: 'failed', reason: 'the rewrite changed after the estimate: ask again' });
+});
+
+test('improve: the rewrite\'s chat thread and saved notes survive the improve and the undo', async () => {
+  const x = await setup({ real: true });
+  const id = await x.item('imp-chat', PAGE + '\nChat survives.');
+  await runImprove(x, { id }, ELAB);
+  const first = (await x.store.rewrites.of(id))!.id;
+  const pair = await x.store.chat.addPair(first, 'owner', null, 'What is it?', { text: 'A tool.', cost_usd: 0.001 });
+  const saved = (await ingest(x.store, { kind: 'note', source: 'note', sourceKey: 'saved-turn', title: 'Answer', text: 'A tool.', original: enc('A tool.'), parentId: first, extra: { chat_of: { item: first, turn: pair.turn.id } } } as any, pol('note'), O)).id!;
+  await x.store.db.query(`update items set parent_id=$2, extra = extra || $3::jsonb where id=$1`, [saved, first, JSON.stringify({ chat_of: { item: first, turn: pair.turn.id } })]);
+  await runImprove(x, { id, length: 'shorter' }, '## Key points\n\n- Orca reviews pull requests.');
+  const second = (await x.store.rewrites.of(id))!.id;
+  expect(second).not.toBe(first);
+  expect((await x.store.chat.thread(second, 'owner')).map(t => t.text)).toEqual(['What is it?', 'A tool.']);
+  expect((await x.store.items.internal(saved))!).toMatchObject({ parent_id: second, extra: expect.objectContaining({ chat_of: { item: second, turn: pair.turn.id } }) });
+  await x.call({ action: 'undo', id: second });
+  expect((await x.store.chat.thread(id, 'owner')).length).toBe(2);
+  expect((await x.store.items.internal(saved))!.parent_id).toBe(id);
 });

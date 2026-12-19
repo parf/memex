@@ -534,7 +534,9 @@ function formatRewrite(d: any): string {
   if (d.pending) return `${head}\na rewrite is going: job ${d.pending.job} (${d.pending.state})`;
   const last = d.last ? `\nthe last try (job ${d.last.job}) ${d.last.state === 'skipped' ? 'was skipped' : 'failed'}: ${d.last.reason}` : '';
   if (!d.eligible) return `${head}${last}\nno rewrite: ${d.reason}${d.rewrite && !d.stale ? ` (undo: mmx rewrite ${d.rewrite} --undo)` : ''}`;
-  return `${head}${last}${d.stale ? `\nits rewrite (item ${d.rewrite}) is stale: --go makes it again` : ''}\nrun the same command with --go to rewrite it`;
+  const cur = d.rewrite === undefined ? '' : d.stale ? `\nits rewrite (item ${d.rewrite}) is stale: --go makes it again from the original`
+    : `\nits rewrite (item ${d.rewrite}) is the text: --go rewrites it again; --undo returns to the original`;
+  return `${head}${last}${cur}\nrun the same command with --go to rewrite it`;
 }
 
 function formatAgents(data: any): string {
