@@ -803,6 +803,13 @@ test('replace with again: the current rewrite rewritten from its own text; its c
   // an id that is no longer the current rewrite is refused (a race lost)
   await expect(s.rewrites.replace(rw1, { title: 'Clean', body: 'v3', rewrite: rw(orig.id, 'h-rw-again') }, [], { again: { fromHash: h1 } })).rejects.toThrow('rewrite not found');
 
+  // the original no longer names it as its rewrite: refused under the lock, nothing changes
+  await s.db.query(`update items set extra = jsonb_set(extra, '{replaced_by}', '0'::jsonb) where id=$1`, [orig.id]);
+  const h2 = (await s.items.internal(rw2))!.content_hash;
+  await expect(s.rewrites.replace(rw2, { title: 'Clean', body: 'v4', rewrite: rw(orig.id, 'h-rw-again') }, [], { again: { fromHash: h2 } })).rejects.toThrow('it is not the current rewrite');
+  expect((await s.items.internal(rw2))!.body).toBe('clean v2, much smaller');
+  await s.db.query(`update items set extra = jsonb_set(extra, '{replaced_by}', to_jsonb($2::bigint)) where id=$1`, [orig.id, rw2]);
+
   // undo: the original is back with the thread and the notes
   expect(await s.rewrites.undo(rw2)).toBe(orig.id);
   expect(await s.items.internal(rw2)).toBeNull();

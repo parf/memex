@@ -21,6 +21,7 @@ import {
 } from './rewrite-rules';
 import { REWRITE, REWRITE_PART, REWRITE_KEY_POINTS } from '../models/instructions';
 import { Rewrites } from '../storage/rewrites';
+import { ReplacementConflict } from '../storage/replacements';
 
 const admin = adminPrincipal('owner');
 const O = { maxOriginalBytes: 1e6 };
@@ -546,4 +547,19 @@ test('improve: the rewrite\'s chat thread and saved notes survive the improve an
   await x.call({ action: 'undo', id: second });
   expect((await x.store.chat.thread(id, 'owner')).length).toBe(2);
   expect((await x.store.items.internal(saved))!.parent_id).toBe(id);
+});
+
+test('improve: a race lost under the storage lock is a final refusal, not a paid retry', async () => {
+  const x = await setup({ real: true });
+  const id = await x.item('imp-race', PAGE + '\nRace.');
+  await runImprove(x, { id }, ELAB);
+  const cur = (await x.store.rewrites.of(id))!.id;
+  const g = await x.call({ action: 'go', id });
+  await x.w.tick(); await Bun.sleep(20);
+  const hash = x.sent[x.sent.length - 1].body.payload.hash;
+  const rs = (x.store as any).rewrites;
+  rs.replace = async () => { throw new ReplacementConflict(id, 'it is not the current rewrite'); };
+  await x.w.onResult(g.job, JSON.stringify({ ok: true, result: { hash, texts: ['## Key points\n\n- Y.'], key_points: null }, usage: [] }));
+  expect(await jobRow(x, id, g.job)).toMatchObject({ state: 'failed', attempts: 1, error: expect.stringContaining('it is not the current rewrite') });
+  expect((await x.store.rewrites.of(id))!.id).toBe(cur);
 });
