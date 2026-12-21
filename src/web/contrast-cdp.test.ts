@@ -1,5 +1,5 @@
 import { test, expect, describe, beforeAll, afterAll } from 'bun:test';
-import { readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'fs';
 import { resolve } from 'path';
 import { spawn, type Subprocess } from 'bun';
 
@@ -67,7 +67,10 @@ describe.skipIf(!CHROME)('CDP contrast (requires Chrome)', () => {
     if (!wsUrl) throw new Error('Chrome did not expose DevTools WebSocket');
   });
 
-  afterAll(() => { try { proc?.kill(); } catch {} });
+  afterAll(() => {
+    try { proc?.kill(); } catch {}
+    try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  });
 
   async function openTab(html: string): Promise<{ send: CdpSend; close: () => Promise<void> }> {
     const htmlPath = `${tmpDir}/page-${Date.now()}.html`;
