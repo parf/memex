@@ -1321,16 +1321,17 @@ details[data-mmx-item-menu][open] > .mmx-more-dropdown {
   left: auto;
   top: calc(100% + 0.35rem);
 }
+.mmx-item-menu-slot[hidden] {
+  display: none !important;
+}
 @media (max-width: 575.98px) {
-  details[data-mmx-item-menu][open] {
-    display: block !important;
-    width: 100%;
-  }
-  details[data-mmx-item-menu][open] > .mmx-more-dropdown {
+  .mmx-item-menu-slot > .mmx-more-dropdown {
+    display: block;
     position: static;
     width: 100%;
     min-width: 0;
-    margin-top: 0.35rem;
+    margin: -0.5rem 0 0.75rem;
+    scroll-margin-bottom: 1rem;
     box-shadow: none;
   }
 }
@@ -1543,6 +1544,13 @@ details[data-mmx-item-menu][open] > .mmx-more-dropdown {
 .mmx-edge-amber {
   border-left: 3px solid var(--tblr-warning) !important;
 }
+/* the pick checkboxes on To confirm and the request's page: outlines at least 3:1 on the card (4.5:1 light, 4.4:1 dark) */
+[data-mmx-choose-form] .form-check-input:not(:checked) {
+  border-color: #767676;
+}
+[data-bs-theme="dark"] [data-mmx-choose-form] .form-check-input:not(:checked) {
+  border-color: #8a8a8a;
+}
 .mmx-edge-grey {
   border-left: 3px solid var(--tblr-secondary) !important;
 }
@@ -1608,6 +1616,10 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
       }
     }
     document.querySelectorAll('details.memex-user-menu[open], details.mmx-more-menu[open], details.mmx-improve-pop[open]').forEach(function (d) {
+      if (d.hasAttribute('data-mmx-item-menu') && t instanceof Node) {
+        var slot = document.querySelector('[data-mmx-item-menu-slot]');
+        if (slot && slot.contains(t)) return;
+      }
       if (!(t instanceof Node) || !d.contains(t)) d.removeAttribute('open');
     });
   });
@@ -1660,10 +1672,44 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
     });
   });
 
-  // 1c-pre. Flip ⋯ menus above trigger when viewport space below is short
+  // 1c-pre. Mobile inline item ⋯ menu (≤575.98px, trigger stays put + scrollIntoView) & desktop R6 flip
+  var itemMenuMq = window.matchMedia ? window.matchMedia('(max-width: 575.98px)') : null;
+  var undockItemMenu = function () {
+    var slot = document.querySelector('[data-mmx-item-menu-slot]');
+    var det = document.querySelector('details[data-mmx-item-menu]');
+    if (!slot || !det) return;
+    var dd = slot.querySelector('.mmx-more-dropdown');
+    if (dd) det.appendChild(dd);
+    slot.setAttribute('hidden', '');
+  };
+  if (itemMenuMq && typeof itemMenuMq.addEventListener === 'function') {
+    itemMenuMq.addEventListener('change', function (ev) {
+      if (!ev.matches) undockItemMenu();
+    });
+  }
   document.addEventListener('toggle', function (e) {
     var d = e.target;
     if (!(d instanceof HTMLElement) || !d.classList.contains('mmx-more-menu')) return;
+    if (d.hasAttribute('data-mmx-item-menu')) {
+      if (!d.hasAttribute('open')) {
+        d.classList.remove('mmx-menu-up');
+        undockItemMenu();
+        return;
+      }
+      if (itemMenuMq && itemMenuMq.matches) {
+        var slot = document.querySelector('[data-mmx-item-menu-slot]');
+        var ddMob = d.querySelector('.mmx-more-dropdown') || (slot && slot.querySelector('.mmx-more-dropdown'));
+        if (slot && ddMob) {
+          d.classList.remove('mmx-menu-up');
+          slot.appendChild(ddMob);
+          slot.removeAttribute('hidden');
+          requestAnimationFrame(function () {
+            if (typeof ddMob.scrollIntoView === 'function') ddMob.scrollIntoView({ block: 'nearest' });
+          });
+          return;
+        }
+      }
+    }
     if (!d.hasAttribute('open')) { d.classList.remove('mmx-menu-up'); return; }
     var dd = d.querySelector('.mmx-more-dropdown');
     if (!dd) return;

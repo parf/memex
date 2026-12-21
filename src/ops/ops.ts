@@ -84,6 +84,7 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   const estimates = await store.sources.estimates();
   const held_items = await store.items.heldCount();
   const suggestions = await store.items.suggestedResearchCount();
+  const choose = await store.items.chooseCount();   // M53: each select-matches card is one decision
   // the parked count is the whole queue's (the list is global too), whoever reads the counts above
   const parked_count = Number((await store.jobs.counts()).failed ?? parked.length);
   let backup_error: { at: string; error: string } | null = null;
@@ -98,7 +99,7 @@ export async function status(store: Store, budget: Budget, p: Principal) {
   return {
     ...base, ...(person ? { jobs } : {}), sources, parked, estimates, held_items,
     suggestions_count: suggestions,
-    confirm_count: suggestions + actionableEstimates.length + parked_count + held_items,
+    confirm_count: suggestions + choose + actionableEstimates.length + parked_count + held_items,
     could_not_ingest_24h: failedIngest,
     arrivals, cost_per_item_usd: arrived7 ? Math.round(Number(spent7) / arrived7 * 1e6) / 1e6 : null,
     last_backup: b ? { at: b.at, items: b.items, checked_at: b.checked_at, check_ok: b.check_ok } : null,
