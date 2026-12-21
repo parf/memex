@@ -1704,7 +1704,9 @@ const MEMEX_JS = `// Self-hosted progressive enhancement for Memex Web (script-s
           slot.appendChild(ddMob);
           slot.removeAttribute('hidden');
           requestAnimationFrame(function () {
-            if (typeof ddMob.scrollIntoView === 'function') ddMob.scrollIntoView({ block: 'nearest' });
+            var mb = ddMob.getBoundingClientRect().bottom;
+            var vh = window.innerHeight;
+            if (mb > vh) window.scrollBy({ top: mb - vh + 16, behavior: 'instant' });
           });
           return;
         }
