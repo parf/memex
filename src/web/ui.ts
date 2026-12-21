@@ -3990,9 +3990,9 @@ function authPage(
         ${MEMEX_HERO_SVG}
         <p class="text-secondary mb-3">Search your notes, mail, chats and files together.</p>
         <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
-          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
+          <a href="https://memex.work" rel="noopener noreferrer" class="mmx-tap-link">memex.work</a>
           <span class="text-secondary">·</span>
-          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
+          <a href="https://parf.dev" rel="noopener noreferrer" class="mmx-tap-link">parf.dev</a>
         </div>
       </div>
     </div>

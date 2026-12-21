@@ -795,9 +795,7 @@ header.navbar .mmx-tip[data-tip]::after,
   .mmx-card-meta a,
   .card-body a.badge,
   .table td a.text-reset,
-  .list-group-item > div > a:not(.btn),
-  .alert a:not(.btn),
-  .d-flex > a:not(.btn):not(.navbar-brand) {
+  a.mmx-tap-link {
     min-height: 44px;
     display: inline-flex;
     align-items: center;

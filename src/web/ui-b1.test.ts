@@ -964,7 +964,9 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
         var before = getComputedStyle(measure, '::before');
         if (before.position === 'absolute' && before.content !== 'none' &&
             parseFloat(before.width) >= 43.5 && parseFloat(before.height) >= 43.5) continue;
-        // Inline text links: height is what matters for touch; width varies with text content
+        // Inline text links in sentences are exempt (WCAG 2.5.8): display inline, not a button
+        if (el.tagName === 'A' && !el.classList.contains('btn') && cs.display === 'inline') continue;
+        // Standalone links with >=44px height: width varies with text content
         if (!needH && needW && el.tagName === 'A' && !el.classList.contains('btn')) continue;
         under44.push({ tag: el.tagName, cls: el.className.slice(0, 50), w: Math.round(r.width), h: Math.round(r.height), text: (el.textContent || '').trim().slice(0, 20) });
       }
@@ -1041,6 +1043,58 @@ test('browser E2E (375px): global 44px — no interactive control < 44px, no ove
       if (result.under44.length > 0) {
         throw new Error(`${editLink.href}: ${result.under44.length} controls < 44px: ${JSON.stringify(result.under44)}`);
       }
+    }
+
+    // Inline sentence links must stay display:inline and not inflate line height
+    // (WCAG 2.5.8 exempts inline links in running text)
+    await cdp('Page.navigate', { url: `${base}/confirm` });
+    await Bun.sleep(400);
+    const inlineCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var results = [];
+        // Parked job row: "Enrichment of <a>item N</a> failed..."
+        var parkedLink = document.querySelector('.list-group-item a[href^="/item/"]');
+        if (parkedLink) {
+          var cs = getComputedStyle(parkedLink);
+          var r = parkedLink.getBoundingClientRect();
+          var parent = parkedLink.parentElement;
+          var parentH = parent ? parent.getBoundingClientRect().height : 0;
+          results.push({ ctx: 'parked-row', display: cs.display, minH: cs.minHeight, h: Math.round(r.height*10)/10, parentH: Math.round(parentH*10)/10 });
+        }
+        return JSON.stringify(results);
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    for (const r of inlineCheck) {
+      expect(r.display).toBe('inline');
+      expect(parseFloat(r.minH) || 0).toBe(0);
+    }
+
+    // Also check /status for the same parked row inline links
+    await cdp('Page.navigate', { url: `${base}/status` });
+    await Bun.sleep(400);
+    const statusInlineCheck = JSON.parse((await cdp('Runtime.evaluate', {
+      expression: `(() => {
+        var results = [];
+        // Alert links if present
+        var alertLinks = document.querySelectorAll('.alert a');
+        alertLinks.forEach(a => {
+          var cs = getComputedStyle(a);
+          results.push({ ctx: 'alert', display: cs.display, minH: cs.minHeight, text: a.textContent.trim().slice(0, 30) });
+        });
+        // List-group-item inline links (parked job sentences)
+        var lgLinks = document.querySelectorAll('.list-group-item a[href^="/item/"]');
+        lgLinks.forEach(a => {
+          var cs = getComputedStyle(a);
+          results.push({ ctx: 'list-group-item', display: cs.display, minH: cs.minHeight, text: a.textContent.trim().slice(0, 30) });
+        });
+        return JSON.stringify(results);
+      })()`,
+      returnByValue: true,
+    })).result.result.value);
+    for (const r of statusInlineCheck) {
+      expect(r.display).toBe('inline');
+      expect(parseFloat(r.minH) || 0).toBe(0);
     }
   } finally {
     ws.close();

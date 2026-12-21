@@ -884,8 +884,8 @@ test('login page: token instructions, inline SVG + description, external links, 
   expect(html).not.toMatch(/\sstyle=/i);
   expect(html).not.toContain('<style');
   // 3) Links to memex.work and parf.dev with rel="noopener noreferrer"
-  expect(html).toContain('<a href="https://memex.work" rel="noopener noreferrer">');
-  expect(html).toContain('<a href="https://parf.dev" rel="noopener noreferrer">');
+  expect(html).toContain('<a href="https://memex.work" rel="noopener noreferrer" class="mmx-tap-link">');
+  expect(html).toContain('<a href="https://parf.dev" rel="noopener noreferrer" class="mmx-tap-link">');
   // 4) Footer with version and escaped runtime hostname
   expect(html).toContain('memex 0.1.0 (abc1234) installed at kb-box.&lt;script&gt;');
   expect(html).not.toContain('kb-box.<script>');
