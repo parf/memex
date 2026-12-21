@@ -1,6 +1,7 @@
 import { test, expect, describe, beforeAll, afterAll } from 'bun:test';
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'fs';
-import { resolve } from 'path';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
+import { resolve, join } from 'path';
+import { tmpdir } from 'os';
 import { spawn, type Subprocess } from 'bun';
 
 const CHROME = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']
@@ -43,10 +44,10 @@ type CdpSend = (method: string, params?: any, sid?: string) => Promise<any>;
 describe.skipIf(!CHROME)('CDP contrast (requires Chrome)', () => {
   let proc: Subprocess;
   let wsUrl: string;
-  const tmpDir = '/tmp/cdp-contrast-' + process.pid;
+  let tmpDir: string;
 
   beforeAll(async () => {
-    mkdirSync(tmpDir, { recursive: true });
+    tmpDir = mkdtempSync(join(tmpdir(), 'cdp-contrast-'));
     proc = spawn({
       cmd: [CHROME!, '--headless=new', '--no-sandbox', '--disable-gpu',
         '--remote-debugging-port=0', `--user-data-dir=${tmpDir}/chrome`, 'about:blank'],
@@ -67,8 +68,13 @@ describe.skipIf(!CHROME)('CDP contrast (requires Chrome)', () => {
     if (!wsUrl) throw new Error('Chrome did not expose DevTools WebSocket');
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     try { proc?.kill(); } catch {}
+    if (proc) {
+      const timeout = setTimeout(() => { try { proc.kill(9); } catch {} }, 3000);
+      try { await proc.exited; } catch {}
+      clearTimeout(timeout);
+    }
     try { rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   });
 
