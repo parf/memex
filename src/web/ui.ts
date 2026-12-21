@@ -2916,9 +2916,11 @@ function feedCards(
       const up = Number(h.votes?.up ?? 0);
       const mine = h.votes?.mine === 'up' || h.votes?.mine === 'down' ? h.votes.mine : null;
       const upVal = mine === 'up' ? 'none' : 'up';
+      const upOn = mine === 'up';
+      const upAria = `${upOn ? 'Remove upvote' : 'Upvote'}, ${up} ${up === 1 ? 'vote' : 'votes'}`;
       const upCtrl = form && opts.canVote
-        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="mmx-list-up${mine === 'up' ? ' active' : ''}" aria-label="${mine === 'up' ? 'Remove upvote' : 'Upvote'}, ${up} ${up === 1 ? 'vote' : 'votes'}" title="${mine === 'up' ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${mine === 'up'}" data-shortcut-action="up">▲</button></form>`
-        : `<span class="mmx-list-up" aria-hidden="true">▲</span>`;
+        ? `<form method=post action="/item/${h.id}/vote" class="memex-inline">${hidden(form())}${backField}<button name=value value="${upVal}" class="btn btn-sm mmx-toggle mmx-toggle-up${upOn ? ' mmx-act-pressed' : ''} memex-icon-btn mmx-list-up-btn" aria-label="${upAria}" title="${upOn ? 'Remove upvote (+)' : 'Upvote (+)'}" aria-pressed="${upOn}" data-shortcut-action="up">${icon('thumb-up', upOn)}</button></form>`
+        : (up > 0 ? `<span class="mmx-list-up-static text-secondary" aria-hidden="true">${icon('thumb-up')}</span>` : '');
       const cardSafeUrl = safeHttpUrl(h.url);
       const domain = cardSafeUrl ? shortUrl(cardSafeUrl).split('/')[0] : '';
       const domainHtml = cardSafeUrl && domain
@@ -4005,9 +4007,9 @@ function authPage(
         ${MEMEX_HERO_SVG}
         <p class="text-secondary mb-3">Search your notes, mail, chats and files together.</p>
         <div class="d-flex justify-content-center justify-content-lg-start gap-3 small">
-          <a href="https://memex.work" rel="noopener noreferrer">memex.work</a>
+          <a href="https://memex.work" rel="noopener noreferrer" class="mmx-tap-link">memex.work</a>
           <span class="text-secondary">·</span>
-          <a href="https://parf.dev" rel="noopener noreferrer">parf.dev</a>
+          <a href="https://parf.dev" rel="noopener noreferrer" class="mmx-tap-link">parf.dev</a>
         </div>
       </div>
     </div>
