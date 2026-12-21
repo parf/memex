@@ -884,8 +884,8 @@ test('login page: token instructions, inline SVG + description, external links, 
   expect(html).not.toMatch(/\sstyle=/i);
   expect(html).not.toContain('<style');
   // 3) Links to memex.work and parf.dev with rel="noopener noreferrer"
-  expect(html).toContain('<a href="https://memex.work" rel="noopener noreferrer">');
-  expect(html).toContain('<a href="https://parf.dev" rel="noopener noreferrer">');
+  expect(html).toContain('<a href="https://memex.work" rel="noopener noreferrer" class="mmx-tap-link">');
+  expect(html).toContain('<a href="https://parf.dev" rel="noopener noreferrer" class="mmx-tap-link">');
   // 4) Footer with version and escaped runtime hostname
   expect(html).toContain('memex 0.1.0 (abc1234) installed at kb-box.&lt;script&gt;');
   expect(html).not.toContain('kb-box.<script>');
@@ -2632,9 +2632,11 @@ test('M34 Y-View: [Cards | List] switch, mx_view cookie & ?view=list override, d
   const listHtml = await listRes.text();
   expect(listHtml).toContain('<ol class="mmx-list card list-unstyled mb-0">');
   expect(listHtml).not.toContain('UNIQUE-SUMMARY-HIDDEN-IN-LIST');
-  // Line 1: rank, upvote ▲, title, (domain)
+  // Line 1: rank, upvote thumb, title, (domain)
   expect(listHtml).toContain('<span class="mmx-list-rank text-secondary">1.</span>');
-  expect(listHtml).toContain('data-shortcut-action="up">▲</button>');
+  expect(listHtml).toContain('data-shortcut-action="up">');
+  expect(listHtml).toContain('mmx-toggle mmx-toggle-up');
+  expect(listHtml).toContain('icon-tabler-thumb-up');
   expect(listHtml).toContain(`data-shortcut-open href="/item/${rep.id}" class="mmx-list-title"`);
   expect(listHtml).toContain('>(tea.example.org)</a>');
   // Line 2: points, source title, category, tags, N sources, star, hide

@@ -83,6 +83,10 @@ reviewing. They follow the mdhouse UI/UX principles (owner decision, 2026-12-18)
 16. **Responsive by design.** Long labels and action rows wrap. Touch targets stay easy to tap (at least 44 px).
     The main action stays reachable at phone width. A single global media query in `memex.css` enforces
     44 px min-block-size on all interactive controls at ≤ 575 px or coarse pointer; per-screen overrides are unnecessary.
+    Inline links in running text (sentences, paragraphs, alerts) are exempt per WCAG 2.5.8 and keep
+    their native `display: inline`. For a standalone link that needs 44 px outside the structural
+    selectors already covered (`.card-sm`, `.footer`, `.mmx-card-meta`, `.table td`), add
+    `class="mmx-tap-link"` to the `<a>`.
 
 ## Toggle buttons
 
