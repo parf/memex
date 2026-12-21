@@ -27,10 +27,13 @@ the owner's latest decisions. The common Agent Bus tag is `memex-team`; your ide
 - Different tasks with non-overlapping paths may share the `dev` worktree. Use a separate worktree
   and branch when paths overlap, bases differ or work is long-lived. Never overwrite another agent's
   changes.
-- **Worktrees live in `/var/tmp/mmx-wt/<branch>`, never in `~/src`** (owner, 2026-12-21: no `~/src/memex-*`).
-  `dev` is the one long-lived worktree (`/var/tmp/mmx-wt/dev`). Whoever creates a task worktree removes it
-  (`git worktree remove`; the branch stays) as soon as the branch is merged into `dev` or dropped; CTO checks
-  `git worktree list` at each READY and removes leftovers.
+- **One worktree per worker, never in `~/src`** (owner, 2026-12-21). Each role has exactly one worktree,
+  `/var/tmp/mmx-wt/<role>` (CTO's is the integration worktree on `dev`); no extra task worktrees, no
+  `~/src/memex-*`. A new task is a new branch checked out in that same worktree.
+- **Sync before switching; never leave unsynced data.** Before switching task or branch, ending a session,
+  a reset or an account switch: commit all owned changes and make the branch reachable from the main repo
+  (`git status` clean, no untracked work files, no stash). A finished branch is merged into `dev` or
+  explicitly dropped by CTO. CTO checks `git worktree list` and every worker's status at each READY.
 - Each worker owns its files and commits. Inspect diffs and stage only owned changes. Report
   unfamiliar dirty files; never silently commit, discard or reset them.
 - Clean up your own temporary files after verifying and handing off the result. Put large Git
