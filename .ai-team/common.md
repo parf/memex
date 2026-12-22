@@ -76,7 +76,7 @@ permission discussions with the owner. Continue independent authorized work.
 4. Preserve the owner's answer; apply it to the plan and `DECISIONS.md` and notify the worker.
 5. Do not implement behavior that depends on an unanswered question.
 
-On receiving role instructions, set your Kitty tab label with `ab_tab_title` to your role (`cto`,
+On receiving role instructions, set your tab label with `ab_tab_title` to your role (`cto`,
 `w1`, `w2`, `w3`, `w-api`, `review`; CEO keeps `mmx/ceo`); the label resets when the launcher restarts.
 Then confirm the role and current assignment to the sender, and wait if no task was assigned. Do not start work merely because the team launched.
 
@@ -109,10 +109,12 @@ local.
 
 **Account switch.** Each role's account is set in [roster](roster). `start-agents.sh --switch <role> <account>`
 asks the agent on the bus (topic `account-switch-<role>`) to stop at a safe boundary, commit owned work and
-write `<role dir>/HANDOFF.md`, waits for the reply `HANDOFF-READY <path>`, closes the tab, updates the roster
-and starts the role on the new account. The new session starts **without** the old conversation: the handoff
+write `<role dir>/handoff-<role>.md`, and waits for the reply `HANDOFF-READY <path>`. Between two Claude accounts
+it then updates the roster and asks the session to call `ab_reset` with the new account number; the role
+restarts in the same tab. For any other move it closes the tab, updates the roster and starts the role on the
+new account. The new session starts **without** the old conversation: the handoff
 file is all it gets. Asked for an account switch: start nothing new, write the file (also list open bus
-threads with topic/tag), reply exactly `HANDOFF-READY <path>` and wait; do not close your own tab.
+threads with topic/tag), reply exactly `HANDOFF-READY <path>` and wait; do not close your own tab, and call `ab_reset` only when the separate reset request arrives.
 
 **Hold.** A role that must not run for a while (out of credit or usage, parked) is held, not removed:
 `start-agents.sh --hold <role|account> [YYYY-MM-DD[THH:MM]|3h|-] [reason]` writes `.ai-team/hold` and closes a
@@ -122,9 +124,9 @@ held, never switched to a subscription account.
 
 ## Agent availability and recovery
 
-When a peer is silent, inspect its Kitty screen first: `kitty @ --to "$KITTY_LISTEN_ON" ls` to find
-the exact `#mmx/` window, `get-text --match 'id:<window-id>'` to read it. Only CEO/CTO may press Escape
-in a verified team session stuck on a prompt (`send-key --match 'id:<window-id>' escape`), then ask
-the agent to route its question. Never answer or approve another session's prompt. Never control
+When a peer is silent, read its screen first: `herdr-core ls --table` to find its terminal (`memex / <tab title>`
+in the WHERE column), then `herdr-core read <terminal>`. Terminals of other teams are in the same list: check the
+space name. Only CEO/CTO may press Escape in a verified team session stuck on a prompt
+(`herdr-core keys <terminal> esc`), then ask the agent to route its question. Never answer or approve another session's prompt. Never control
 another team's session. At a usage limit, stop sending work until reset. Session restarts stay with
 the owner.

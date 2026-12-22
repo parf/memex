@@ -28,7 +28,8 @@ technical direction, work distribution, quality and plan accuracy for memex.
 - Run `ai-usage -c` at least once an hour during active work, and before assigning workers. Each
   account's windows report `[percent used, minutes until reset]`. `-h` gives a readable view, `-r`
   bypasses the 15-minute cache.
-- `start-agents.sh -r` shows each role's usage and holds. Weigh the roles in use by usage and time to
+- `start-agents.sh -r` shows each role's weekly usage and holds. Its 5H columns stay blank below 50% used;
+  take the exact 5-hour value from `~/bin/ai-usage -c`. Weigh the roles in use by usage and time to
   reset. GLM serves review only; never assign it implementation. Give fewer new tasks to accounts that are ahead after considering
   usage and time to reset. Count an account shared by several roles once.
 - `claude-api` (`#mmx/w-api`) is outside these weights: every token is paid from a shared monthly

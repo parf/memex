@@ -1,7 +1,9 @@
 # memex AI development team
 
 The AI team is the development model for memex. It uses the `memex-team` Agent Bus tag and the `#mmx/`
-name prefix. Start/status script: [start-agents.sh](start-agents.sh). Names and descriptions identify
+name prefix. Start/status script: [start-agents.sh](start-agents.sh), a thin starter for the shared ai-team
+engine (`~/src/ai-team`, or `AI_TEAM_HOME`); the team's settings are in [team.conf](team.conf). Each role runs
+in its own tab of the `memex` space in herdr. Names and descriptions identify
 sessions; each agent also needs these role instructions in its working context.
 
 ## Roles
@@ -75,27 +77,31 @@ CTO also owns [usage and workload control](cto.md#usage-and-workload-control).
 
 ```bash
 .ai-team/start-agents.sh                 # help, roster and status only
+.ai-team/start-agents.sh --check         # validate roster and team.conf; show each role's launcher
 .ai-team/start-agents.sh -r              # roster only: each role's account, its usage and state
 .ai-team/start-agents.sh --run           # open tabs for missing roles (held roles are skipped)
 .ai-team/start-agents.sh --run w1        # open only w1's tab, if missing
 .ai-team/start-agents.sh --run --as w2=<account>  # this run only: w2 on another account, roster unchanged
-.ai-team/start-agents.sh --switch w2 <account>    # for good: handoff, close, roster, restart there
-.ai-team/start-agents.sh --roles         # tell active roles to re-read their instructions
-.ai-team/start-agents.sh --stop          # close the team's windows except ceo's
-.ai-team/start-agents.sh --stop w2 --dry-run      # show what would close; change nothing
+.ai-team/start-agents.sh --switch w2 <account>    # for good: handoff, roster, restart there
+.ai-team/start-agents.sh --stop          # close the team's tabs except ceo's
+.ai-team/start-agents.sh --stop w2 --dry-run      # show what would close; --dry-run works only with --run and --stop
 .ai-team/start-agents.sh --hold w2 3h "reason"    # --run skips w2 for 3 hours (or a date, or - = until --unhold)
 .ai-team/start-agents.sh --hold <account>         # hold an account: every role on it
 .ai-team/start-agents.sh --hold w2 --soft         # mark only; --stop-held closes held roles that still run
 .ai-team/start-agents.sh --unhold w2
 .ai-team/start-agents.sh --run --fresh      # start missing roles in new sessions (like /clear)
-.ai-team/start-agents.sh --hold-full     # soft-hold workers whose account's week is at its cap (P X)
 ```
 
 Each role's account is named once, in [roster](roster) (role · account · tab title · description; its
-order is the start order). The launcher, the `AB_ACCOUNT` environment variable and the description's
-", account X" come from it. Holds are temporary state in `.ai-team/hold` (untracked): role or account,
-until, reason. Roster usage comes from `~/bin/ai-usage -c` when it is installed; without it the usage
-columns stay blank. Every started session is told to read its role and then its `HANDOFF.md`, if any.
+order is the start order). The `AB_ACCOUNT` environment variable and the description's ", account X" come
+from it; the account's launcher comes from `~/.config/ai-team/accounts.toml`. Holds are temporary state in `.ai-team/hold` (untracked): role or account,
+until, reason. Roster usage comes from `~/bin/ai-usage -c` when it is installed. The 5H columns
+stay blank below 50% used; run `~/bin/ai-usage -c` for the exact value. Every started session is told to read
+its role and then its `HANDOFF.md` or `handoff-<role>.md`, if any. There is no command that tells running roles
+to re-read their instructions: send them a bus message.
 
-The script never invokes raw `codex`, `claude` or `opencode`; identity, resume and Agent Bus
-integration go through the `ab-*` launchers. Kitty with remote control is required.
+`--hold-full` does nothing for this team until `hold_full_roles` is set in `team.conf`; use `--hold`.
+
+Identity, resume and Agent Bus integration go through the `ab-*` launchers, never raw `codex`, `claude` or
+`opencode`. herdr is required (`front` in `team.conf`). Read a role's tab with `herdr-core read <terminal>`;
+`herdr-core ls --table` lists the terminals.
